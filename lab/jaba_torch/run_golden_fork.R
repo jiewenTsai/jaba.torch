@@ -1,3 +1,4 @@
+# 已被取代（TD-O）：checks/run_golden.R 已經併入這裡的修正，並處理 BUGS 前端移除。請改用 checks/run_golden.R。
 # run_golden_fork.R：checks/run_golden.R 的複本（2026-12-07 工程組），只改一處：`jaba:::match_method` 改成從
 # 已載入的套件取（JABA_SRC 指向 jaba.torch 根目錄時，命名空間叫 jaba.torch；`jaba:::` 會默默載入另外安裝的 jaba）。
 # 結尾檢查沒有載入名為 jaba 的命名空間。原檔可能有人正在跑，所以不改原檔。

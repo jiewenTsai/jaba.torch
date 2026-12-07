@@ -1,0 +1,45 @@
+namespace of jaba(): jaba.torch from /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch 
+g026   ok    start 4.22e-16 moved 1.05e-15    0.3 s  parameter list, random index, map and full parameter vector
+g036   ok    start 2.01e-16 moved 6.00e-16    0.6 s  generated quantities get role gen and stay out of the objective
+g038   ok    start 0.00e+00 moved 1.53e-15    0.2 s  latent classes are an enumerated level
+g044   ok    start 6.99e-16 moved 3.51e-16    0.0 s  the oracle includes the log Jacobian of log, simplex and pd parameters
+g050   ok    start 7.60e-16 moved 3.47e-15    0.2 s  a random-intercept model without priors equals lmer and shows the prio
+g108   ok    start 3.69e-16 moved 7.42e-16    0.0 s  ELGM and MCMC rebuild a likelihood-only model with its priors
+g121   ok    start 8.09e-16 moved 1.43e-15    0.0 s  univariate densities match nimble's calculate()
+g129   ok    start 2.88e-16 moved 2.88e-16    0.1 s  AD gradient matches numerical gradient (LCA, marginalized index)
+g130   ok    start 6.20e-16 moved 1.65e-15    0.0 s  log_edge() still finds an SD whose MLE is 0 after the curvature prescr
+g153   ok    start 3.61e-16 moved 1.08e-15    0.0 s  eight schools: the tail probe flags log(tau) and not mu
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g193   ok    start 6.29e-16 moved 0.00e+00    1.8 s  summary() does not build the AD Hessian of a grid sum over 3-dimension
+g213   ok    start 7.41e-16 moved 9.26e-16    0.1 s  a step of 0.5 warns for 40 items, not for 20
+g214   ok    start 4.12e-16 moved 2.88e-15    0.0 s  jaba_stan() with laplace = TRUE and no inner layer falls back to FALSE
+g230   ok    start 1.67e-15 moved 1.19e-15    0.0 s  Cox regression as a counting-process Poisson model equals coxph (Bresl
+g349   ok    start 2.22e-16 moved 1.00e-15    0.1 s  EFA: ML fit, geomin rotation and delta-method SEs match lavaan::efa
+g351   ok    start 2.85e-15 moved 2.09e-15    0.0 s  fit indices match lavaan for a one-factor CFA, complete and with missi
+g376   ok    start 1.89e-15 moved 0.00e+00    0.0 s  a vector with some elements fixed by a declaration and the rest estima
+g378   ok    start 1.13e-16 moved 1.13e-16    0.3 s  MNLFA (moderated 2PL with anchor item) matches the mnlfa package
+g384   ok    start 0.00e+00 moved 1.44e-15    0.1 s  2PL ML matches mirt (LSAT7)
+g415   ok    start 1.43e-15 moved 2.21e-15    0.0 s  original-scale summary gives positive parameters log-scale intervals
+rtmb: 20 of 20 pass (tol 1e-10)
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/result_rtmb_20261207_185827.csv 
+namespace jaba loaded: TRUE 
