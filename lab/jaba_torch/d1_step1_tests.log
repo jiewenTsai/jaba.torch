@@ -1,0 +1,6 @@
+RESULT test-torch-ml.R tests 1 failed 0 skipped 1 error 0
+RESULT test-torch-fork.R tests 2 failed 0 skipped 0 error 0
+RESULT test-torch-dispatch.R tests 7 failed 0 skipped 0 error 0
+RESULT test-torch-newton.R tests 2 failed 0 skipped 0 error 0
+RESULT test-torch-louis-fixed.R tests 1 failed 0 skipped 0 error 0
+RESULT test-torch-control.R tests 6 failed 0 skipped 0 error 0

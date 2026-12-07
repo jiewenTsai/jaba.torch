@@ -1,0 +1,13 @@
+RESULT test-l2-aghq-quantiles.R tests 1 failed 0 skipped 0 error 0
+RESULT test-torch-fork.R tests 2 failed 0 skipped 0 error 0
+RESULT test-torch-ml.R tests 1 failed 0 skipped 1 error 0
+RESULT test-l1-follow-jaba.R tests 4 failed 0 skipped 0 error 0
+RESULT test-torch-control.R tests 6 failed 0 skipped 0 error 0
+RESULT test-torch-laplace.R tests 4 failed 0 skipped 0 error 0
+RESULT test-torch-newton.R tests 2 failed 0 skipped 0 error 0
+RESULT test-l1-jaba-entry.R tests 3 failed 0 skipped 0 error 0
+══ Failed ══════════════════════════════════════════════════════════════════════
+── 1. Failure ('test-torch-dispatch.R:47:3'): "torch" without a quadrature layer
+RESULT test-torch-dispatch.R tests 7 failed 1 skipped 0 error 0
+RESULT test-torch-louis-fixed.R tests 1 failed 0 skipped 0 error 0
+RESULT test-torch-dispatch.R tests 7 failed 0 skipped 0 error 0 (rerun after updating the D1 expectation)

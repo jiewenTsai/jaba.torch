@@ -99,6 +99,11 @@ jaba_vi <- function(model, data = NULL, ..., method = c("gh", "draws"), q = 7, S
   optimizer <- match.arg(optimizer)
   ff <- from_fit(model, start, "jaba_vi")
   model <- model_or_build(ff$model, data, list(...), "jaba_vi")
+  model <- torch_laplace_restore(model)
+  if (identical(model$laplace_engine, "torch") && length(model$layers$random) > 0) {
+    stop("jaba_vi: laplace_engine = \"torch\" is not available with jaba_vi(); refit with ",
+      "control = list(laplace_engine = \"tmb\")", call. = FALSE)
+  }
   start <- check_outer_start(model, ff$start, "jaba_vi")
   t0 <- proc.time()[["elapsed"]]
   setup <- vi_setup(model, start, method, q, S, seed, max_nodes)

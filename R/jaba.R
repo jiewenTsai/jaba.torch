@@ -533,6 +533,19 @@ default_bounds <- function(br, fixed, log_par, pd_par) {
 #'   splits the units into that many batches (more chunks, less peak memory)
 #'   and `threads` is the number of torch threads while the torch layer
 #'   computes (`NULL` leaves it); the session's setting is restored afterwards.
+#'
+#'   A model with a Laplace layer and no quadrature layer (for example a SEM
+#'   with one block of latent variables per person) uses a block-diagonal
+#'   Laplace with `"torch"` in `jaba_ml()` only: each unit's block (at most 8
+#'   latent variables) is solved by a batched Newton method. It is slower than
+#'   TMB on these models and is there as a check of the batched block code;
+#'   use `"tmb"` for real work. Not supported with it yet (an error says so):
+#'   `weights`, a fixed quadrature grid, latent variables with transforms,
+#'   `jaba_elgm()`, `jaba_mcmc()`, `jaba_vi()`, `jaba_casewise()`,
+#'   `simulate()`, and `cut(se = "sandwich")`, `"md"` or the default `"auto"`
+#'   (write `cut(se = "corrected")` or `"naive"`). Refitting `fit$model` with
+#'   `control = list(laplace_engine = "tmb")` uses TMB again.
+#'
 #'   A model with no Laplace layer (only quadrature, or neither) has nothing
 #'   for `"torch"` to do: it is fitted exactly as without it, with the same
 #'   numbers, and no error is raised.
@@ -728,6 +741,9 @@ warn_identical_classes <- function(fit) {
 
 # 一次估計（jaba_ml 的本體）
 ml_one <- function(model, start, control, check_grid, weights) {
+  # jaba.torch D1：從 torch 配適的 fit$model 重估，先換回建模時的 TMB 物件（研究組 TE18 C 點）。
+  # 引擎再依 control 選：control 給了用 control 的，沒給用模式上記的
+  model <- torch_laplace_restore(model)
   # jaba.torch：torch 的檢查放最前面，下面提早 return 的分支（weights、blavaan 的兩步起點）也要先過（TE18 B 點）
   torch_needs_quadrature(model, control, "jaba_ml", weights)
   if (!is.null(weights)) return(weighted_ml(model, weights, start = start, control = control))
@@ -735,6 +751,9 @@ ml_one <- function(model, start, control, check_grid, weights) {
     return(blavaan_two_stage(model, control = control))
   }
   if (!is.null(model$sr_adaptive)) return(adaptive_ml(model, start = start, control = control))
+  # jaba.torch D1：純 Laplace 的模式指定 torch 時，Laplace 層換成 torch 的區塊批次物件（R/torch_laplace.R）。
+  # 之後的起點檢查、nlminb、補步、SE 都用它；建模時的 TMB 物件留在 model$tmb_obj，這次配適不對它求值
+  model <- torch_laplace_engage(model, control, start)
   obj <- model$obj
   par0 <- if (is.null(start)) obj$par else start
   check_start_objective(model, par0, "jaba_ml")
@@ -797,7 +816,12 @@ ml_one <- function(model, start, control, check_grid, weights) {
     }
   }
   if (check_grid) check_sr_range(model, opt$par)
-  new_fit(model, opt, sec, extra = list(refine_convergence = refine_code, n_nan_eval = n_nan_eval))
+  # 純 Laplace 的模式記下 Laplace 層的引擎（"torch" 或 "tmb"）；adaptive_ml() 每一輪的估計不記
+  eng <- if (length(model$layers$random) > 0 && !isTRUE(model$skip_grid_check)) {
+    if (is_torch_laplace(model$obj)) "torch" else "tmb"
+  }
+  new_fit(model, opt, sec, extra = list(refine_convergence = refine_code, n_nan_eval = n_nan_eval,
+    laplace_engine = eng))
 }
 
 # sr 格點範圍夠不夠：把每個 sr 變數的格點兩端各加寬一半範圍（±7 → ±14），在同一個估計值重算目標函數。
@@ -1401,6 +1425,13 @@ fit_outer_hessian <- function(object) {
 # 外層參數的 Hessian（只取 free 這些參數）：能用 AD 就用 AD，否則對 AD 梯度做 scaled_hessian。
 # summary()、boundary_se() 與 AGHQ（outer_ff）都經過這裡或 ad_hessian()
 outer_hessian <- function(obj, par, free = seq_along(par)) {
+  # jaba.torch D1：torch 的純 Laplace 物件，差分用的梯度把內層停止條件收緊到 1e-12（eng_D1 §3.1，研究組 TE18 D 點）。
+  # options(jaba.torch_se_tol) 只給檢核的對照用
+  if (is.function(obj$with_tol)) {
+    tw <- obj$with_tol
+    obj$with_tol <- NULL
+    return(tw(getOption("jaba.torch_se_tol", 1e-12), outer_hessian(obj, par, free)))
+  }
   h <- ad_hessian(obj, par)
   if (!is.null(h)) return(h[free, free, drop = FALSE])
   gr_free <- function(x) {
@@ -1575,7 +1606,12 @@ print.jaba_fit <- function(x, ...) {
   cat(sprintf("%s %.6f, convergence %d, max |gradient| %.2g, %.2f s\n", label, x$nll, x$convergence,
     x$max_grad, x$sec_fit))
   describe_layers(x$model)
-  if (identical(x$laplace_engine, "torch")) {
+  if (identical(x$laplace_engine, "torch") && is_torch_laplace(x$model$obj)) {
+    li <- x$model$obj$jaba_torch_laplace
+    cat(sprintf(paste0("  Laplace layer: torch (block-diagonal Laplace, k = %d in %d units of up to %d, %d chunks; ",
+      "slower than TMB); control = list(laplace_engine = \"tmb\") uses TMB\n"), li$k, li$n_unit, li$max_dim,
+      li$n_chunk))
+  } else if (identical(x$laplace_engine, "torch")) {
     li <- x$model$obj$jaba_louis
     cat(sprintf(paste0("  Laplace layer: torch (dense Laplace, k = %d, %d chunks); ",
       "control = list(laplace_engine = \"tmb\") uses TMB\n"), li$k, li$n_chunk))

@@ -196,6 +196,7 @@ residuals.jaba_fit <- function(object, ...) not_implemented("residuals()")
 simulate.jaba_fit <- function(object, nsim = 1, seed = NULL, random = FALSE, engine = c("auto", "rtmb", "ir"), ...) {
   engine <- match.arg(engine)
   model <- object$model
+  torch_laplace_guard(model, "simulate", "simulation")
   local_seed(seed)
   layers <- model$layers
   latent_vars <- c(layers$random, layers$sr, layers$marginalize)

@@ -34,7 +34,8 @@ test_that("\"torch\" is an error on block-diagonal (C1) Laplace layers and with 
   expect_error(dispatch_obj(m2, "torch"), "louis_shared")
 })
 
-test_that("\"torch\" without a quadrature layer is an error, not a silent TMB fit", {
+# D1（eng_D1.md）：純 Laplace 的模式在 jaba_ml() 走 torch 的區塊批次 Laplace；其他入口照舊報錯，不默默用 TMB
+test_that("\"torch\" without a quadrature layer: block Laplace in jaba_ml(), an error elsewhere", {
   set.seed(1)
   dat <- list(y = rnorm(60), g = rep(1:12, 5), n_g = 12)
   m <- jaba(jaba_model({
@@ -44,7 +45,12 @@ test_that("\"torch\" without a quadrature layer is an error, not a silent TMB fi
     u ~ normal(0, tau, dim = n_g) |> laplace()
     y ~ normal(mu + u[g], sigma)
   }), dat)
-  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "needs an adaptive quadrature")
+  skip_if_no_torch()
+  ft <- jaba_ml(m, control = list(laplace_engine = "torch"))
+  fr <- jaba_ml(m, control = list(laplace_engine = "tmb"))
+  expect_identical(ft$laplace_engine, "torch")
+  expect_lt(abs(ft$nll - fr$nll), 1e-8)
+  expect_error(suppressMessages(jaba_elgm(m, control = list(laplace_engine = "torch"))), "jaba_ml\\(\\) only")
 })
 
 test_that("laplace_is with a torch layer is an error before any draw", {
