@@ -1,0 +1,49 @@
+Package: jaba.torch
+Title: jaba on an R torch Compute Backend
+Version: 0.0.0.9000
+Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
+Description: Experimental fork of jaba (commit a5f2cd6) that keeps the embedded
+    model interface and the IR and swaps the compute core for R torch. The core
+    is ELGM-based three-layer nested estimation; modular estimation (cut, SMI,
+    SAM) is the highlight. See design/design.md.
+License: GPL (>= 3)
+Encoding: UTF-8
+Depends:
+    R (>= 4.1.0)
+Imports:
+    torch,
+    RTMB,
+    TMB,
+    Matrix,
+    methods,
+    parallel,
+    stats,
+    utils
+Suggests:
+    aghq,
+    coda,
+    mvQuad,
+    tmbstan,
+    rstan,
+    blavaan,
+    lavaan,
+    mirt,
+    numDeriv,
+    GPArotation,
+    gamlss.dist,
+    mnlfa,
+    quantreg,
+    survival,
+    CDM,
+    GDINA,
+    glmmTMB,
+    lme4,
+    MASS,
+    ordinal,
+    poLCA,
+    testthat (>= 3.0.0),
+    withr
+Config/testthat/edition: 3
+Config/testthat/parallel: true
+Roxygen: list(markdown = TRUE)
+Config/roxygen2/version: 8.1.0
