@@ -1527,3 +1527,21 @@
   - 涵蓋率分母改用心理計量子集（203 案），門檻 80%。目前 77.8%，所以樣板的涵蓋主張還沒成立，要靠之後的擴充補上。
   - TE37 之後的紀錄傳 C2N。
 - 已寫進 design.md §7.1。
+
+### TE49 2026-12-08 實驗 libtorch 有、R torch 沒包或沒匯出的實用功能（使用者問）
+- 問題：有沒有 libtorch 有、R torch 沒包到，而需要我們自己開發維護的工具。
+- 設定：R torch 0.17.0，查 32 個候選函數的匯出狀態，並實測幾個。
+- 結果（已驗證）：
+  - 有匯出：cholesky_solve、cholesky_inverse、logcumsumexp、polygamma、searchsorted、bucketize、bincount、block_diag、cartesian_prod、kron、tril_indices、vander、lgamma、mvlgamma、logaddexp。
+  - 只有內部包裝（要用 getFromNamespace 或 torch:::，R CMD check 會有 NOTE）：
+    - linalg_ldl_factor、linalg_ldl_solve、linalg_lu_factor、linalg_lu_solve。
+    - 全部 109 個 torch_special_*（log_ndtr、ndtri、erfcx、xlog1py、logit、multigammaln 等），還有 igammac。
+    - log_ndtr 在 −40 處的梯度是 40.025，尾端穩定。
+  - torch_index_add、scatter_add、scatter_reduce、index_reduce、segment_reduce 這幾個函數形式只在內部，但張量方法 $index_add() 等都能用。實測 index_add 正確。
+  - 完全沒有：nested tensor 的建構、vmap 和前向 AD 的層級管理、確定性演算法開關（TE41）、AOTI 載入器（TE43）。
+- 推論：
+  - 要自己維護的只有一個薄薄的內部存取層：集中用 getFromNamespace 取 special_*、ldl、lu，並在 R torch 改名時一處修正。
+  - 確定性開關要上 GPU 時才需要，是幾行 Rcpp。
+  - 其他沒包的東西我們用不到，或有替代方法：參數複製代替 vmap，補空加遮罩代替 nested。
+  - 真正要自己開發的都是 libtorch 也沒有的：稀疏 Cholesky 加選擇性反矩陣、二元常態 CDF、betainc、igamma 對形狀的導數。
+  - 可以考慮向 mlverse/torch 提 PR 匯出 special_* 和 ldl/lu。這是對外的動作，要使用者同意。
