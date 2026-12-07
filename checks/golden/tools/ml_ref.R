@@ -53,8 +53,33 @@ build_args <- function(a) {
   b$bayes <- NULL
   b
 }
+# 環境變數 CUT_SE（TD-Q，跟進 jaba adc85fa）：cut 的 SE 預設從 "corrected" 改成 "auto"。設 CUT_SE=corrected 時，
+# 模式碼裡的 cut(...) 都沒寫 se 時一律補上 se = "corrected"，好和 a5f2cd6 的舊參考值比；已有任何一個 cut 寫了 se
+# （g289 "sandwich"、g293 "md"）就不動：jaba 要求每個 cut 的 se 相同，沒寫的跟著寫了的走，預設改了也不影響。
+# 內嵌語法的 |> cut() 解析後就是 cut(分配)
+cut_se <- Sys.getenv("CUT_SE", "")
+is_cut_call <- function(x) is.call(x) && identical(x[[1]], as.name("cut"))
+any_cut_se <- function(x) {
+  if (!is.call(x)) return(FALSE)
+  if (is_cut_call(x) && "se" %in% names(x)) return(TRUE)
+  any(vapply(as.list(x)[-1], \(y) !is.null(y) && any_cut_se(y), logical(1)))
+}
+force_cut_se <- function(x, se) {
+  if (!is.call(x)) return(x)
+  if (is_cut_call(x)) x$se <- se
+  for (i in seq_along(x)[-1]) if (!is.null(x[[i]])) x[[i]] <- force_cut_se(x[[i]], se)
+  x
+}
+# BUGS 碼的 cut(x) 沒有 se 引數（cut_modules() 的 BUGS 分支一律用預設），所以只改內嵌語法；BUGS 的 cut 案例（g234）
+# 改不回 "corrected"，列在 FORK.md
+with_cut_se <- function(code, se) {
+  if (!inherits(code, "jaba_dsl") || !is.call(code$expr) || any_cut_se(code$expr)) return(code)
+  code$expr <- force_cut_se(code$expr, se)
+  code
+}
 ml_args <- function(case, id) {
   a <- case$args
+  if (nzchar(cut_se)) a[[1]] <- with_cut_se(a[[1]], cut_se)
   m0 <- if (is.null(a$method)) NA_character_ else get("match_method", envir = ns_jaba)(a$method)
   if (is.na(m0) || m0 != "ml") a <- build_args(a)
   a$method <- "ml"
