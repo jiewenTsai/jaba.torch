@@ -1,0 +1,30 @@
+── Attaching core tidyverse packages ──────────────────────── tidyverse 2.0.0 ──
+✔ dplyr     1.2.1     ✔ readr     2.2.0
+✔ forcats   1.0.1     ✔ stringr   1.6.0
+✔ ggplot2   4.0.5     ✔ tibble    3.3.1
+✔ lubridate 1.9.5     ✔ tidyr     1.3.2
+✔ purrr     1.2.2     
+── Conflicts ────────────────────────────────────────── tidyverse_conflicts() ──
+✖ readr::edition_get()   masks testthat::edition_get()
+✖ tidyr::expand()        masks Matrix::expand()
+✖ dplyr::filter()        masks stats::filter()
+✖ dplyr::lag()           masks stats::lag()
+✖ readr::local_edition() masks testthat::local_edition()
+✖ tidyr::pack()          masks Matrix::pack()
+✖ tidyr::unpack()        masks Matrix::unpack()
+ℹ Use the conflicted package (<http://conflicted.r-lib.org/>) to force all conflicts to become errors
+AUDIT model 1: class C1, n_lap 7, max_block 7, build 1.0 s
+AUDIT expr 24 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_auto' not found
+AUDIT expr 25 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_auto' not found
+AUDIT model 2: class C1, n_lap 7, max_block 7, build 3.5 s
+AUDIT expr 29 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_sr' not found
+AUDIT expr 30 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_sr' not found
+AUDIT model 3: class C1, n_lap 10, max_block 10, build 2.8 s
+AUDIT expr 34 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_sim' not found
+AUDIT expr 35 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_sim' not found
+AUDIT expr 36 error: object 'cmp_sr' not found
+AUDIT expr 37 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ML seconds: auto 1.168  SR 3.566  sim 2.787 
+ELGM: 略過（jaba 的外層有 9 個參數 > 6）
+AUDIT done irt_extra__x03_few_raters: 3 models, 9 s
+exit 0

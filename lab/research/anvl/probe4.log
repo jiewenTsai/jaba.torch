@@ -1,0 +1,7 @@
+dtype: f64 
+value diff: 0 
+grad max diff: 7.619726e-11 
+hess max diff: 5.844192e-11 
+logdet diff: 1.106008e-10 
+third-order error: No pullback rule for primitive lu.
+ℹ Cannot compute gradient through this primitive. 

@@ -1,0 +1,3 @@
+        len1         len6      len4000    len1_grad len4000_grad 
+       16.00        13.00        18.75        18.25        27.25 
+microseconds per op (forward; *_grad includes backward)

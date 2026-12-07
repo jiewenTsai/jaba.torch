@@ -1,0 +1,17 @@
+AUDIT model 1: class C1, n_lap 12, max_block 12, build 48.4 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            c1, dc, bA, bC, bI, bIA, bIC, sigma_id, sigma_s
+  integrated out (grid sum):         z
+  integrated out (Laplace):          v
+  nodes 149299; vectorized lines 10; row loops 0
+  seconds: parse 0.66, generate 0.38, tape 2.42
+  outer parameters 13
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+build seconds: 48.568 
+AUDIT expr 17 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+ML seconds: 0.001 
+AUDIT expr 19 error: object 'fit' not found
+AUDIT expr 23 error: object 'vals' not found
+AUDIT expr 24 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done rethinking__r12_trolley_sr: 1 models, 49 s
+exit 0

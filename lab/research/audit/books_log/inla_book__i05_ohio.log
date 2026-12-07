@@ -1,0 +1,26 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.5 s
+AUDIT expr 12 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 13 error: error in evaluating the argument 'x' in selecting a method for function 'print': error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+ML wall time 0.50 s
+AUDIT expr 18 error: object 'fit' not found
+AUDIT expr 19 error: object 'fit' not found
+AUDIT expr 20 error: object 'vals' not found
+AUDIT expr 23 error: object 'jaba_est' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.8 s
+ELGM (centered) k = 3 wall time 0.86 s
+AUDIT expr 27 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+AUDIT expr 28 error: object 'fit_b' not found
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.1 s
+AUDIT expr 32 error: object 'fit_nc' not found
+AUDIT model 4: class C0, n_lap 0, max_block 0, build 0.1 s
+ELGM (non-centered) k = 3 wall time 0.07 s
+AUDIT expr 36 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_bnc' not found
+AUDIT expr 37 error: object 'fit_bnc' not found
+AUDIT expr 39 error: error in evaluating the argument 'x' in selecting a method for function 'which': object 'fit_b' not found
+AUDIT expr 40 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm' not found
+AUDIT expr 42 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm' not found
+AUDIT expr 43 error: object 'elgm' not found
+AUDIT expr 44 error: object 'res' not found
+AUDIT expr 45 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done inla_book__i05_ohio: 4 models, 2 s
+exit 0

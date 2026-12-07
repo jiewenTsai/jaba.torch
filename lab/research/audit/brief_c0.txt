@@ -1,0 +1,224 @@
+1|test-l1-dsl.R|2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7)|S{theta}|M{}
+2|test-l1-dsl.R|2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7)|S{theta}|M{}
+5|test-l1-dsl.R|a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS|S{}|M{z}
+6|test-l1-dsl.R|a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS|S{}|M{z}
+7|test-l1-dsl.R|a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt|S{theta}|M{}
+8|test-l1-dsl.R|a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt|S{theta}|M{}
+11|test-l1-dsl.R|method pipes carry their settings: quadrature(points =), grid(nodes =), integrat|S{theta}|M{}
+14|test-l1-dsl.R|loglik() gives the same fit as the built-in distribution (Poisson)|S{}|M{}
+15|test-l1-dsl.R|loglik() gives the same fit as the built-in distribution (Poisson)|S{}|M{}
+16|test-l1-dsl.R|lower = truncates data and parameters|S{}|M{}
+18|test-l1-dsl.R|statement order, design matrices, unused data and badly scaled data (stress-test|S{}|M{}
+19|test-l1-dsl.R|statement order, design matrices, unused data and badly scaled data (stress-test|S{}|M{}
+20|test-l1-dsl.R|statement order, design matrices, unused data and badly scaled data (stress-test|S{}|M{}
+21|test-l1-dsl.R|statement order, design matrices, unused data and badly scaled data (stress-test|S{}|M{}
+23|test-l1-dsl.R|min() and max() with two arguments are elementwise; pow() outside a reducer is i|S{}|M{}
+30|test-l1-frontend.R|regression without inits or layers equals lm()|S{}|M{}
+31|test-l1-frontend.R|a per-person unknown with a known prior warns unless named in latent|S{}|M{}
+35|test-l1-ir-layer.R|the rows of a marginalized variable get the role marginalize|S{}|M{cls}
+36|test-l1-ir.R|generated quantities get role gen and stay out of the objective|S{}|M{}
+37|test-l1-model-structure.R|2PL: one sr level of persons, items in the outer layer|S{theta}|M{}
+40|test-l1-model-structure.R|two factors per person form one two-dimensional unit|S{z1;z2}|M{}
+41|test-l1-model-structure.R|latent classes are an enumerated level|S{}|M{cls}
+43|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)|S{}|M{}
+44|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)|S{}|M{}
+45|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)|S{}|M{}
+46|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)|S{}|M{}
+47|test-l1-oracle.R|a point where the probability scale saturates is skipped, not reported as a diff|S{}|M{}
+49|test-l1-priors.R|a random-intercept model without priors equals lmer and shows the priors it adde|S{u}|M{}
+50|test-l1-priors.R|a 2PL without item priors starts the slopes at 1 and matches mirt|S{theta}|M{}
+51|test-l1-review.R|a sum over two ranges of one array is the full sum, not the diagonal|S{}|M{}
+52|test-l1-review.R|the Gibbs prior of a discrete parameter is added (non-uniform dcat)|S{}|M{}
+53|test-l1-review.R|marginalize sums only the missing classes and refuses a fully observed variable|S{}|M{z}
+54|test-l1-review.R|map: labels name the free elements and bounds follow them|S{}|M{}
+55|test-l1-review.R|T() divides by F(U) - F(L), for data and for a half-t prior|S{}|M{}
+56|test-l1-review.R|T() divides by F(U) - F(L), for data and for a half-t prior|S{}|M{}
+57|test-l1-review.R|missing data: scalar responses are skipped, other NA patterns stop with a messag|S{}|M{}
+62|test-l1-structure.R|dcat_sum_one gives the same objective when probabilities sum to one|S{}|M{}
+69|test-l1-structure.R|summary names boundary estimates and keeps the other SEs|S{}|M{}
+72|test-l1-structure.R|a coarse sr grid on a centered effect with a small SD is flagged|S{u}|M{}
+73|test-l1-structure.R|a likelihood ridge (one item: b and sigma) is reported as not identified|S{theta}|M{}
+75|test-l1-structure.R|a large-scale covariate is not mistaken for a runaway estimate|S{}|M{}
+78|test-l1-structure.R|separation in reference coding is reported for both coefficients|S{}|M{}
+79|test-l1-structure.R|an sr grid range that is narrow for the estimated prior SD is reported|S{theta}|M{}
+81|test-l1-structure.R|an sr grid range that the posterior outgrows is reported|S{z}|M{}
+84|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log scale|S{theta}|M{}
+85|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log scale|S{theta}|M{}
+86|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log scale|S{theta}|M{}
+87|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log scale|S{theta}|M{}
+88|test-l1-structure.R|a softmax class-probability vector works inside marginalize|S{}|M{cls}
+89|test-l1-structure.R|a softmax class-probability vector works inside marginalize|S{}|M{cls}
+90|test-l1-structure.R|dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta|S{theta}|M{}
+91|test-l1-structure.R|dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta|S{theta}|M{}
+92|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+93|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+94|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+95|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+96|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+97|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+98|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+100|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed on the eta scale|S{}|M{}
+101|test-l1-structure.R|the outer Hessian is exact AD for sr-only models and matches numerical differenc|S{theta}|M{}
+102|test-l1-structure.R|BUGS/JAGS model text with T() truncation gives the same model as quote()|S{}|M{}
+110|test-l2-bayes.R|ELGM and MCMC rebuild a likelihood-only model with its priors|S{}|M{}
+113|test-l2-converge.R|jaba_elgm() names the parameters of a flat direction (a distribution without arg|S{}|M{}
+114|test-l2-converge.R|jaba_elgm() reports the distance to the mode in joint SEs|S{}|M{}
+115|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+116|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+117|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+118|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+119|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+120|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+121|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+122|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+123|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+124|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+125|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+126|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+127|test-l2-densities.R|univariate densities match nimble's calculate()|S{}|M{}
+132|test-l2-mcse.R|tmbstan chains start apart (chain 1 at the mode)|S{}|M{}
+133|test-l2-shash-ald.R|dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF)|S{}|M{}
+134|test-l2-shash-ald.R|dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF)|S{}|M{}
+135|test-l2-shash-ald.R|dald: ML location equals quantreg::rq, and the density integrates to 1|S{}|M{}
+136|test-l2-simplex.R|a ddirch probability vector in fixed is estimated on the simplex|S{}|M{}
+137|test-l2-simplex.R|a ddirch probability vector in fixed is estimated on the simplex|S{}|M{}
+138|test-l3-bayes-simple.R|ELGM reports positive parameters on the original scale by posterior moments|S{}|M{}
+139|test-l3-bayes-simple.R|ELGM with many outer parameters switches to the sparse grid and fills quantiles|S{}|M{}
+147|test-l3-bayes.R|sparse-grid AGHQ is exact for a Gaussian posterior in 3 dimensions|S{}|M{}
+152|test-l3-bayes.R|AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-uniform: lo|S{}|M{}
+153|test-l3-elgm-checks.R|eight schools: the tail probe flags log(tau) and not mu|S{theta}|M{}
+154|test-l3-extensions.R|jaba_register adds a deterministic function and a density|S{}|M{}
+155|test-l3-extensions.R|jaba_register adds a deterministic function and a density|S{}|M{}
+156|test-l3-extensions.R|SIR draws from jaba_elgm reproduce a skewed conjugate posterior|S{}|M{}
+157|test-l3-grid-fixes.R|two SR layers integrate together whatever their order|S{u;theta}|M{}
+158|test-l3-grid-fixes.R|two SR layers integrate together whatever their order|S{theta;u}|M{}
+159|test-l3-heywood.R|diverging adaptive rounds fall back to the fixed grid and name the running param|S{theta}|M{}
+164|test-l3-integration.R|a mixture with an sr effect inside marginalize equals the analytic dmnorm form|S{u}|M{z}
+165|test-l3-integration.R|a mixture with an sr effect inside marginalize equals the analytic dmnorm form|S{}|M{z}
+166|test-l3-integration.R|joint marginalization of K dbern attributes equals the 2^K-profile dcat form|S{}|M{alpha}
+167|test-l3-integration.R|joint marginalization of K dbern attributes equals the 2^K-profile dcat form|S{}|M{z}
+168|test-l3-latent-moments.R|2PL latent moments approach 0 and 1 as the points increase|S{theta}|M{}
+185|test-l3-mcmc.R|Gibbs over a change point matches the closed-form posterior|S{}|M{}
+186|test-l3-mcmc.R|Gibbs over a change point matches the closed-form posterior|S{}|M{}
+200|test-l3-quadrature-rules.R|options(jaba.inner_rule = "stroud7") beats the product rule with 3 points per di|S{theta}|M{}
+201|test-l3-quadrature-rules.R|summary() does not build the AD Hessian of a grid sum over 3-dimensional units|S{theta}|M{}
+203|test-l3-recentre.R|the Bayesian outer layer re-centres the inner quadrature at each value (HPV)|S{u}|M{}
+205|test-l3-recentre.R|Seeds: the re-centred objective equals integrate() over each plate|S{b}|M{}
+209|test-l3-simulate.R|jaba's own densities simulate: ordinal, SHASH, asymmetric Laplace, probit|S{}|M{}
+210|test-l3-simulate.R|models simulate() cannot draw from give a clear error|S{}|M{}
+211|test-l3-simulate.R|simulate() draws grid-integrated latent variables (sr, adaptive) from their prio|S{theta}|M{}
+214|test-l3-simulate.R|latent classes that are summed out are drawn by the IR engine (LCA)|S{}|M{cls}
+215|test-l3-simulate.R|the IR engine draws multivariate normal rows with the model's covariance|S{}|M{}
+216|test-l3-simulate.R|RTMB returning the data unchanged is caught, not passed off as a draw|S{}|M{}
+217|test-l3-simulate.R|RTMB returning the data unchanged is caught, not passed off as a draw|S{}|M{}
+218|test-l3-simulate.R|simulate() draws at the fit's parameters even after the same obj was fitted else|S{}|M{}
+219|test-l3-simulate.R|truncated data are drawn inside the bounds (IR engine; RTMB would ignore them)|S{}|M{}
+220|test-l3-simulate.R|the IR engine uses the estimated default cut points (jaba_c1_cut, gaps)|S{}|M{}
+224|test-l3-wald-check.R|an exactly quadratic -logLik gives ratio 1 and no flag|S{}|M{}
+225|test-l3-wald-check.R|a skewed binomial likelihood on the logit scale is flagged (Wald too narrow)|S{}|M{}
+226|test-l4-casewise.R|2PL (sr): case-wise scores and EAP equal mirt|S{th}|M{}
+228|test-l4-casewise.R|latent classes (marginalize): per-person log-likelihoods and scores equal the cl|S{}|M{z}
+231|test-l4-casewise.R|sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid|S{z1;z2}|M{}
+236|test-l4-casewise.R|jaba_casewise() uses the points of an adaptive fit by default, so the scores sum|S{theta}|M{}
+237|test-l4-censored.R|dinterval censoring (left, interval, right) matches survreg|S{}|M{}
+238|test-l4-cox.R|Cox regression as a counting-process Poisson model equals coxph (Breslow ties)|S{}|M{}
+239|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the full-model estimates a|S{theta}|M{}
+290|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|S{theta}|M{}
+322|test-l4-dsl-counts-surviva|negative_binomial matches glm.nb and glmmTMB nbinom2|S{}|M{}
+324|test-l4-dsl-counts-surviva|zero_inflated_poisson matches glmmTMB with ziformula = ~1|S{}|M{}
+325|test-l4-dsl-counts-surviva|weibull with censor() matches survreg; logistic matches optim|S{}|M{}
+326|test-l4-dsl-counts-surviva|weibull with censor() matches survreg; logistic matches optim|S{}|M{}
+327|test-l4-dsl-counts-surviva|beta_proportion matches glmmTMB beta_family|S{}|M{}
+328|test-l4-dsl-counts-surviva|latent class regression with categorical(logit =) and enumerate() matches poLCA|S{}|M{cls}
+331|test-l4-dsl-dissertation.R|van der Linden RT-IRT with correlated ability and speed matches birt|S{z}|M{}
+332|test-l4-dsl-dissertation.R|RT-IRT with cross-loadings of time on ability matches birt|S{ability;speed}|M{}
+333|test-l4-dsl-dissertation.R|RT-IRT with the time SD moderated by ability matches birt|S{ability;speed}|M{}
+334|test-l4-dsl-dissertation.R|RT-IRT with SHASH time residuals matches birt|S{z}|M{}
+335|test-l4-dsl-dissertation.R|RT-IRT with times right-censored at a time limit matches birt|S{z}|M{}
+336|test-l4-dsl-dissertation.R|HGRM with discrimination, DIF and latent mean and SD moderated by log time match|S{SA}|M{}
+337|test-l4-dsl-dissertation.R|two-class mixture Rasch with enumerate() and quadrature() matches Gauss-Hermite|S{z}|M{cls}
+338|test-l4-dsl-extensions.R|censor(upper =) on a log-normal time matches survreg|S{}|M{}
+339|test-l4-dsl-extensions.R|asymmetric_laplace() gives the rq quantile regression|S{}|M{}
+340|test-l4-dsl-extensions.R|shash() matches a direct optim of the SHASH density|S{}|M{}
+341|test-l4-dsl-extensions.R|ordered_probit(scale =) is the HETOP model of ordinal::clm with a scale part|S{}|M{}
+342|test-l4-dsl-extensions.R|categorical(logit =) is the nominal response model of mirt (Science)|S{theta}|M{}
+343|test-l4-dsl-extensions.R|partial_credit(disc = a[item, ]) is the TPPCM (CDM::data.Students)|S{theta}|M{}
+346|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science)|S{theta}|M{}
+347|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science)|S{theta}|M{}
+348|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science)|S{theta}|M{}
+349|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models|S{theta}|M{}
+350|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models|S{theta}|M{}
+351|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models|S{}|M{alpha}
+352|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models|S{}|M{alpha}
+353|test-l4-dsl-psychometric.R|LCA in the embedded syntax matches poLCA (carcinoma, 3 classes)|S{}|M{cls}
+361|test-l4-inference.R|vcov() equals the covariance attached to summary()|S{}|M{}
+363|test-l4-inference.R|unit weights of 1 give the ML fit (lmer)|S{u}|M{}
+365|test-l4-inference.R|integer unit weights equal duplicated clusters|S{u}|M{}
+367|test-l4-inference.R|the quadrature memory estimate counts grid evaluations and warns when it is larg|S{theta}|M{}
+368|test-l4-inference.R|the memory-saving (atomic) quadrature tape gives the expanded tape's fit|S{z1;z2}|M{}
+370|test-l4-inference.R|weighted SEs include data that belong to no unit|S{u}|M{}
+375|test-l4-inference.R|the memory estimate counts each element's own data (missing responses excluded)|S{theta}|M{}
+376|test-l4-inference.R|jaba_casewise() works after a fit with the atomic tape|S{theta}|M{}
+377|test-l4-missing-discrete.R|a missing binary outcome with no dependents is skipped|S{}|M{}
+378|test-l4-missing-discrete.R|a partly observed binary predictor is summed over its two values|S{}|M{d}
+379|test-l4-missing-discrete.R|a partly observed dcat predictor is summed over its classes|S{}|M{g}
+383|test-l4-missing.R|a partly missing covariate in random or sr is integrated out (matches lavaan FIM|S{x}|M{}
+384|test-l4-missing.R|zero-inflated Poisson via marginalize on a single dbern node equals the closed f|S{}|M{z0}
+385|test-l4-missing.R|a vector with some elements fixed by a declaration and the rest estimated|S{}|M{}
+386|test-l4-mnlfa.R|MNLFA (moderated 2PL with anchor item) matches the mnlfa package|S{z}|M{}
+387|test-l4-ordinal.R|dordlogit with fixed effects equals clm|S{}|M{}
+388|test-l4-ordinal.R|cut points without priors get an ordered default and per-item cuts vectorize|S{}|M{}
+389|test-l4-ordinal.R|random judge intercepts by quadrature equal clmm with nAGQ = 20|S{u}|M{}
+390|test-l4-ordinal.R|jaba(method = ) estimates in one step and checks its arguments|S{}|M{}
+391|test-l4-ordinal.R|dordprobit with fixed effects equals clm with a probit link|S{}|M{}
+394|test-l4-review-batch1.R|a truncated latent variable is not integrated outside its support|S{u}|M{}
+395|test-l4-review-batch1.R|a partly defined deterministic variable and an unindexed pi are handled|S{}|M{}
+396|test-l4-review-batch1.R|named bounds apply to the named variable only, and prior bounds show in print()|S{}|M{}
+397|test-l4-review-batch1.R|named bounds apply to the named variable only, and prior bounds show in print()|S{}|M{}
+399|test-l4-review-batch1.R|a variance estimated at 0 on the log scale is reported, and collinear SEs are ke|S{}|M{}
+400|test-l4-review-batch1.R|a mixture stuck at the one-class saddle warns, and n_starts finds the two classe|S{}|M{z}
+406|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace|S{u}|M{}
+410|test-l4-review-batch3.R|anova gives the likelihood-ratio test of nested fits|S{u}|M{}
+413|test-l4-review-batch3.R|a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc|S{u}|M{}
+423|test-l4-review-batch3.R|derived symmetric matrices list their lower triangle|S{b}|M{}
+425|test-l4-vi.R|for a Gaussian model the ELBO, estimates and SEs equal ML|S{u}|M{}
+426|test-l4-vi.R|Newton, L-BFGS-B and nlminb reach the same ELBO and SEs|S{u;v}|M{}
+427|test-l4-vi.R|two latent variables per unit use the within-unit covariance of q|S{u;v}|M{}
+430|test-l4-vi.R|jaba_vi refuses models without continuous latent variables and too many nodes|S{}|M{}
+432|test-l4-vi.R|between-item factors use 1-D marginal nodes and sigma points for the dmnorm prio|S{z}|M{}
+433|test-l4-vi.R|jaba(method = "vi") equals jaba_vi()|S{v}|M{}
+436|bugs__b06_ordinal|b06_ordinal#10: fit <- tryCatch(jaba_ml(code, dat), error = function(e) {     ca|S{u}|M{}
+437|bugs__b06_ordinal|b06_ordinal#26: fit_s <- jaba_ml(code_single, dat_single)|S{}|M{}
+439|bugs__b10_salm|b10_salm#11: fit <- try_ml()|S{lambda}|M{}
+442|bugs__b10_salm|b10_salm#28: fit_b <- jaba_elgm(code, dat, inits = used_inits)|S{lambda}|M{}
+443|bugs__b10_seeds|b10_seeds#10: fit <- jaba_ml(code, dat)|S{b}|M{}
+444|bugs__b10_seeds|b10_seeds#26: fit_b <- jaba_elgm(code, dat)|S{b}|M{}
+445|bugs__b10_surgical|b10_surgical#14: res <- select(bind_rows(lapply(c("full11", "full12", "tenth12")|S{logit_theta}|M{}
+457|depaoli__d10_lgmm|d10_lgmm#17: fit <- jaba_ml(code, dat, inits = inits)|S{}|M{z}
+458|inla_book__i02_iid_binary|i02_iid_binary#13: fit <- jaba_ml(code, dat)|S{u}|M{}
+459|inla_book__i02_iid_binary|i02_iid_binary#31: fit_b <- jaba_elgm(code, dat)|S{u}|M{}
+460|inla_book__i05_nitrofen|i05_nitrofen#11: fit <- jaba_ml(code, dat)|S{u}|M{}
+462|inla_book__i05_ohio_ar1|i05_ohio_ar1#21: fit_b <- tryCatch(jaba_ml(code, dat, latent = list(sr = "v"), s|S{v}|M{}
+465|inla_book__i05_ohio_quadch|i05_ohio_quadcheck#8: f1 <- jaba_ml(code, dat)|S{u}|M{}
+467|inla_book__i05_ohio_quadch|i05_ohio_quadcheck#13: f3 <- jaba_ml(code_nc, dat, latent = list(sr = "z"))|S{z}|M{}
+469|inla_book__i05_ohio|i05_ohio#25: fit_b <- jaba_elgm(code, dat)|S{u}|M{}
+471|inla_book__i05_ohio|i05_ohio#34: fit_bnc <- jaba_elgm(code_nc, dat, latent = "z")|S{z}|M{}
+474|irt_extra__x02_2pl_item_sw|x02_2pl_item_sweep#11: fit_lsat <- jaba_ml(code, dat_lsat, latent = "theta")|S{theta}|M{}
+480|kaplan__kp07_multilevel|kp07_multilevel#11: mod <- jaba(code, dat)|S{b0;b1}|M{}
+486|kaplan__kp08_cfa_grm_ord|kp08_cfa_grm_ord#17: fit_n <- jaba_ml(code_normal, dat_normal, latent = c("z1", |S{z2;z1}|M{}
+487|kaplan__kp08_cfa_grm_ord|kp08_cfa_grm_ord#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c("z1", "z2"))|S{z2;z1}|M{}
+491|kaplan__kp08_cfa_grm|kp08_cfa_grm#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c("z1", "z2"))|S{z2;z1}|M{}
+492|kaplan__kp08_lca|kp08_lca#16: fit <- jaba_ml(code, dat, inits = list(p = p_start))|S{}|M{z}
+495|kruschke__k09_therapeutic_|k09_therapeutic_touch#11: fit <- jaba_ml(code, dat, latent = "z")|S{z}|M{}
+496|kruschke__k09_therapeutic_|k09_therapeutic_touch#31: fit_b <- jaba_elgm(code, dat, latent = "z", k = 15)|S{z}|M{}
+497|kruschke__k17_hier_regress|k17_hier_regression#16: fit_n <- jaba_ml(code_n, dat)|S{b0;b1}|M{}
+498|kruschke__k17_hier_regress|k17_hier_regression#21: fit_t <- jaba_ml(code_t, dat)|S{b0;b1}|M{}
+500|kruschke__k17_hier_regress|k17_hier_regression#36: if (sec_t < 30) {     t0 <- proc.time()[["elapsed"]]    |S{b0;b1}|M{}
+501|kruschke__k23_ordinal|k23_ordinal#19: mod_a <- jaba(code_a, dat)|S{}|M{}
+504|kruschke__k23_ordinal|k23_ordinal#31: fit_b0 <- try_fit(code_b, dat)|S{u}|M{}
+506|kruschke__k23_ordinal|k23_ordinal#39: mod_std <- jaba(code_a_std, dat)|S{}|M{}
+517|rethinking__r12_trolley|r12_trolley#41: fit_125 <- jaba_ml(code_125, dat_125)|S{}|M{}
+520|rethinking__r13_reedfrogs|r13_reedfrogs#10: fit <- jaba_ml(code, dat)|S{a}|M{}
+521|rethinking__r13_reedfrogs|r13_reedfrogs#16: fit_nc <- jaba_ml(code_nc, dat, latent = "z")|S{z}|M{}
+522|rethinking__r13_reedfrogs|r13_reedfrogs#28: fit_b <- jaba_elgm(code, dat)|S{a}|M{}
+523|rethinking__r13_reedfrogs|r13_reedfrogs#36: fit_b_nc <- jaba_elgm(code_nc, dat, latent = "z")|S{z}|M{}

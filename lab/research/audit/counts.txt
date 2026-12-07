@@ -1,0 +1,43 @@
+all builds: 525  unique models: 316 
+
+unique, all:
+
+  C0   C1   C2   C3 <NA> 
+ 224   86    2    3    1 
+
+unique by psych:
+            
+              C0  C1  C2  C3 <NA>
+  borderline   1   3   0   0    0
+  no         156  34   1   1    0
+  yes         67  49   1   2    1
+
+all builds by psych:
+            
+              C0  C1  C2  C3 <NA>
+  borderline   1   3   0   0    0
+  no         243  45   1   1    0
+  yes        100 126   2   2    1
+
+unique with a Laplace layer, by psych:
+            
+             C1 C2 C3
+  borderline  3  0  0
+  no         34  1  1
+  yes        47  1  2
+
+theta in laplace (unique, psych): 22 
+
+C1 C3 
+20  2 
+
+unique by source x class:
+       
+         C0  C1  C2  C3 <NA>
+  books  35  24   2   0    0
+  tests 189  62   0   3    1
+
+C3 share, psych unique: 2 / 119 = 1.7%
+C3 share, psych+borderline unique: 2 / 123 = 1.6%
+C3 share among psych unique WITH a Laplace layer: 2 / 50 = 4.0%
+C3 share, psych all builds: 2 / 230 = 0.9%

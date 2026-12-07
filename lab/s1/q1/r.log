@@ -1,0 +1,85 @@
+build 6.23 s
+u_mat check: 0.00e+00
+     point     par        p            fn               gr             J
+p0.1    p0    mu_a  0.01101 11578.2518422  -17.46427247768 11448.0163648
+p0.2    p0 sigma_a  0.28265 11578.2518422   25.04399323499 11448.0163648
+p0.3    p0    mu_b -1.02365 11578.2518422    5.17365684392 11448.0163648
+p0.4    p0    mu_b  0.02304 11578.2518422   17.82237733258 11448.0163648
+p0.5    p0    mu_b  0.66002 11578.2518422  -15.73080925359 11448.0163648
+p0.6    p0 sigma_b  0.36236 11578.2518422 -146.17280702506 11448.0163648
+p1.1    p1    mu_a  0.06101 11575.2784681   10.48985024239 11447.9272375
+p1.2    p1 sigma_a  0.33265 11575.2784681   51.28429062316 11447.9272375
+p1.3    p1    mu_b -0.97365 11575.2784681    7.07779846805 11447.9272375
+p1.4    p1    mu_b  0.07304 11575.2784681   17.94685822867 11447.9272375
+p1.5    p1    mu_b  0.71002 11575.2784681   -8.79513520531 11447.9272375
+p1.6    p1 sigma_b  0.41236 11575.2784681  -78.52989316299 11447.9272375
+            logdet   k              o iters
+p0.1 481.016202801 120 -41.2152605446     2
+p0.2 481.016202801 120 -41.2152605446     2
+p0.3 481.016202801 120 -41.2152605446     2
+p0.4 481.016202801 120 -41.2152605446     2
+p0.5 481.016202801 120 -41.2152605446     2
+p0.6 481.016202801 120 -41.2152605446     2
+p1.1 475.247709150 120 -44.8794700911     6
+p1.2 475.247709150 120 -44.8794700911     6
+p1.3 475.247709150 120 -44.8794700911     6
+p1.4 475.247709150 120 -44.8794700911     6
+p1.5 475.247709150 120 -44.8794700911     6
+p1.6 475.247709150 120 -44.8794700911     6
+x layout (nm_other): mu_a sigma_a mu_b sigma_b log_a b  len: 1 1 3 1 60 60 
+[1] 11578.25
+Warning message:
+In Rprof(file.path(out, "rprof.out"), interval = 0.005) :
+  interval too short for this platform, using '0.010000'
+R fresh fn+gr: median 2.561 s (2.422 2.298 2.946 2.737 2.561), inner iters 4 3 3 3 3
+R same-point fn+gr: median 1.094 s (1.013 1.275 1.096 1.038 1.094)
+R fresh fn only: median 0.965 s (1.461 0.965 0.983 0.965 0.759)
+                  total.time total.pct self.time
+"output"               10.15     78.32      0.02
+".External"            10.04     77.47     10.04
+"eval"                 10.04     77.47      0.00
+"o10$gr"                8.77     67.67      1.00
+"standardGeneric"       6.45     49.77      0.00
+"matrix"                6.41     49.46      0.00
+"gt$tp_t2"              4.32     33.33      0.00
+"eval_x"                4.22     32.56      0.36
+"inner"                 4.19     32.33      0.00
+"o10$fn"                4.19     32.33      0.00
+"inner_newton"          3.74     28.86      0.00
+"hess_xl"               2.73     21.06      0.03
+"as.matrix"             2.65     20.45      0.01
+"tp_wh"                 2.63     20.29      0.00
+"tp_h"                  1.91     14.74      0.00
+"tp_j"                  0.98      7.56      0.01
+"rowsum"                0.59      4.55      0.42
+"tp_l"                  0.32      2.47      0.00
+"callNextMethod"        0.27      2.08      0.01
+"agg_tp"                0.25      1.93      0.25
+".nextMethod"           0.21      1.62      0.14
+"add_at"                0.19      1.47      0.03
+"rowsum.default"        0.17      1.31      0.06
+"rowSums"               0.10      0.77      0.05
+"as.vector"             0.10      0.77      0.00
+	Command being timed: "taskset -c 8 Rscript /home/jw/Documents/ClaudePlayUbuntu/lab20260928_session03/jaba.torch/lab/research/jax/r_export.R"
+	User time (seconds): 59.57
+	System time (seconds): 2.72
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:02.32
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2309952
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 6
+	Minor (reclaiming a frame) page faults: 1596442
+	Voluntary context switches: 85
+	Involuntary context switches: 622
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 448
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

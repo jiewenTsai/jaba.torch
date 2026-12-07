@@ -1,0 +1,43 @@
+big_rtmb: ML 1452.6 s, nll 46481.1976062252, peak 11.73 GB
+List of 15
+ $ tag        : chr "big_rtmb"
+ $ engine     : chr "rtmb"
+ $ n          : int [1:2] 2000 20
+ $ chunks     : int 8
+ $ threads    : int 1
+ $ sec_fit    : num 1453
+ $ peak_fit_gb: num 11.7
+ $ nll        : num 46481
+ $ par        : Named num [1:6] -0.0823 0.2865 -1.0482 -0.0788 0.9342 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ convergence: int 0
+ $ quad_check : Named num [1:4] 1.00e+01 4.65e+04 4.65e+04 7.21e-05
+  ..- attr(*, "names")= chr [1:4] "q" "nll" "nll_2q" "shift_se"
+ $ engine_seen: chr "rtmb"
+ $ sec_summary: num 65.7
+ $ se         : Named num [1:6] 0.042 0.0306 0.1312 0.1288 0.1304 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ peak_all_gb: num 11.7
+	Command being timed: "taskset -c 9 bash run.sh t1_ml.R rtmb 2000 20 8 1 big_rtmb"
+	User time (seconds): 1495.68
+	System time (seconds): 26.71
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 25:24.78
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 11725340
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 2
+	Minor (reclaiming a frame) page faults: 14076680
+	Voluntary context switches: 624
+	Involuntary context switches: 80896
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

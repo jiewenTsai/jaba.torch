@@ -1,0 +1,66 @@
+a$igamma(x): d/dx only                   0.334695
+a$igamma(x): d/da                        ERROR: the derivative for 'igamma: input' is not implemented.
+special_log_ndtr (internal) d1           3.2831
+special_i0e (internal) d1                -0.204525
+exported R names with special_           109
+torch_special_airy_ai
+torch_special_airy_ai_out
+torch_special_bessel_j0
+torch_special_bessel_j0_out
+torch_special_bessel_j1
+torch_special_bessel_j1_out
+torch_special_bessel_y0
+torch_special_bessel_y0_out
+torch_special_bessel_y1
+torch_special_bessel_y1_out
+torch_special_chebyshev_polynomial_t
+torch_special_chebyshev_polynomial_t_out
+torch_special_chebyshev_polynomial_u
+torch_special_chebyshev_polynomial_u_out
+torch_special_chebyshev_polynomial_v
+torch_special_chebyshev_polynomial_v_out
+torch_special_chebyshev_polynomial_w
+torch_special_chebyshev_polynomial_w_out
+torch_special_digamma
+torch_special_digamma_out
+torch_special_entr
+torch_special_entr_out
+torch_special_erf
+torch_special_erf_out
+torch_special_erfc
+torch_special_erfc_out
+torch_special_erfcx
+torch_special_erfcx_out
+torch_special_erfinv
+torch_special_erfinv_out
+torch_special_exp2
+torch_special_exp2_out
+torch_special_expit
+torch_special_expit_out
+torch_special_expm1
+torch_special_expm1_out
+torch_special_gammainc
+torch_special_gammainc_out
+torch_special_gammaincc
+torch_special_gammaincc_out
+torch_special_gammaln
+torch_special_gammaln_out
+torch_special_hermite_polynomial_h
+torch_special_hermite_polynomial_h_out
+torch_special_hermite_polynomial_he
+torch_special_hermite_polynomial_he_out
+torch_special_i0
+torch_special_i0_out
+torch_special_i0e
+torch_special_i0e_out
+torch_special_i1
+torch_special_i1_out
+torch_special_i1e
+torch_special_i1e_out
+torch_special_laguerre_polynomial_l
+torch_special_laguerre_polynomial_l_out
+torch_special_legendre_polynomial_p
+torch_special_legendre_polynomial_p_out
+torch_special_log_ndtr
+torch_special_log_ndtr_out
+erf-based log Phi(-30) (naive)           -454.3212   30.0333

@@ -1,0 +1,17 @@
+torch 0.17.0 
+igamma(a, x)  [P(a, x)]            ERROR: object 'torch_igamma' not found
+igammac(a, x) [Q(a, x)]            ERROR: object 'torch_igammac' not found
+lgamma(x) 3rd order                arg1: 0.703157 | d2 0.490358 | d3 -0.236204
+digamma(x) 2nd order               arg1: 0.490358 | d2 -0.236204
+special_ndtr(x) 3rd                ERROR: object 'torch_special_ndtr' not found
+special_log_ndtr(x) 3rd            ERROR: object 'torch_special_log_ndtr' not found
+special_ndtri(p)                   ERROR: object 'torch_special_ndtri' not found
+erfinv(x)                          arg1: 0.95452
+special_i0e(x) 2nd                 ERROR: object 'torch_special_i0e' not found
+special_i1e(x) 2nd                 ERROR: object 'torch_special_i1e' not found
+xlogy(x, y)                        ERROR: object 'torch_xlogy' not found
+special_xlog1py(x, y)              ERROR: object 'torch_special_xlog1py' not found
+lbeta via lgamma 3rd               arg1: -1.72204 | d2 0.2203 | d3 -0.28346
+betainc exists: FALSE  betaln: FALSE  zeta: FALSE  gammainc: FALSE  polygamma: TRUE 
+polygamma(1, x) 2nd                arg1: -0.236204 | d2 0.223906
+cholesky logdet 2nd                ERROR: logdet: A must be batches of square matrices, but they are 2 by 1 matrices

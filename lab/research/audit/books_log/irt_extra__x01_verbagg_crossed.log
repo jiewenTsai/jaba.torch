@@ -1,0 +1,39 @@
+── Attaching core tidyverse packages ──────────────────────── tidyverse 2.0.0 ──
+✔ dplyr     1.2.1     ✔ readr     2.2.0
+✔ forcats   1.0.1     ✔ stringr   1.6.0
+✔ ggplot2   4.0.5     ✔ tibble    3.3.1
+✔ lubridate 1.9.5     ✔ tidyr     1.3.2
+✔ purrr     1.2.2     
+── Conflicts ────────────────────────────────────────── tidyverse_conflicts() ──
+✖ readr::edition_get()   masks testthat::edition_get()
+✖ tidyr::expand()        masks Matrix::expand()
+✖ dplyr::filter()        masks stats::filter()
+✖ dplyr::lag()           masks stats::lag()
+✖ readr::local_edition() masks testthat::local_edition()
+✖ tidyr::pack()          masks Matrix::pack()
+✖ tidyr::unpack()        masks Matrix::unpack()
+ℹ Use the conflicted package (<http://conflicted.r-lib.org/>) to force all conflicts to become errors
+AUDIT model 1: class C2, n_lap 48, max_block 48, build 1.3 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            beta, gamma, sigma_theta, sigma_b, sigma_dif
+  integrated out (quadrature, 10 pts): z
+  integrated out (Laplace):          b, delta
+    (b is latent because its distribution depends on unknown sigma_b)
+    (delta is latent because its distribution depends on unknown sigma_dif)
+  nodes 7972; vectorized lines 5; row loops 0
+  seconds: parse 0.16, generate 0.16, tape 0.06
+  outer parameters 9
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+AUDIT expr 26 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_auto' not found
+AUDIT expr 27 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_auto' not found
+AUDIT expr 28 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_auto' not found
+AUDIT expr 30 error: object 'cmp_auto_lap' not found
+AUDIT expr 31 error: object 'cmp_auto_lap' not found
+AUDIT expr 32 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ML seconds (auto, incl. build): 1.732 
+AUDIT model 2: class C2, n_lap 48, max_block 48, build 32.7 s
+SR + Laplace error: audit: fit skipped 
+SR + Laplace seconds: 32.83 
+ELGM: 略過（jaba 的外層有 9 個參數 > 6；RTMB 版的 ML 要 68 秒）
+AUDIT done irt_extra__x01_verbagg_crossed: 2 models, 36 s
+exit 0

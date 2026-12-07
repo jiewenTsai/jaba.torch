@@ -1,0 +1,4 @@
+fn(p_prev): NaN 
+Warning message:
+In he(par) : restarting interrupted promise evaluation
+fn(p_bad): NaN  (48.5 s)

@@ -1,0 +1,9 @@
+dtype: f64 
+value diff: 0 
+grad max diff: 7.619715e-11 
+hess error: No pushforward rule for primitive max.
+ℹ Cannot compute a tangent through this primitive. 
+logdet error: No pushforward rule for primitive max.
+ℹ Cannot compute a tangent through this primitive. 
+third-order error: No pushforward rule for primitive max.
+ℹ Cannot compute a tangent through this primitive. 

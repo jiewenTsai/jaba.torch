@@ -1,0 +1,4 @@
+  grad_psi hess_total     fn_new    gr_same    gr_only 
+     0.018      0.049      0.180      0.294      0.098 
+n_newton   n_hess  n_inner 
+      77       41       16 

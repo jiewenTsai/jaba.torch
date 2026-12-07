@@ -1,0 +1,528 @@
+row,unique_of,n_dup,source,file,test,call,psych,theta_in_laplace,bayes,laplace_vars,sr_vars,marg_vars,n_lap,n_sr,path,n_comp,max_block,block_sizes,nnz,density_max,nnz_tril,nnz_L_amd,nnz_L_nat,n_sep,class_auto,class_final,note,err
+1,1,1,tests,test-l1-dsl.R,2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7),1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+2,2,14,tests,test-l1-dsl.R,2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7),2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+3,3,1,tests,test-l1-dsl.R,Seeds in the embedded syntax gives the same fit as BUGS,1,no,FALSE,FALSE,b,,,21,0,laplace_only,21,1,1x21 (size x count),21,1,21,21,21,0,C1,C1,,NA
+4,4,1,tests,test-l1-dsl.R,Seeds in the embedded syntax gives the same fit as BUGS,2,no,FALSE,FALSE,b,,,21,0,laplace_only,21,1,1x21 (size x count),21,1,21,21,21,0,C1,C1,,NA
+5,5,1,tests,test-l1-dsl.R,a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS,1,no,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+6,6,1,tests,test-l1-dsl.R,a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS,2,no,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+7,7,1,tests,test-l1-dsl.R,"a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+8,8,1,tests,test-l1-dsl.R,"a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt",2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+9,9,1,tests,test-l1-dsl.R,multi_normal random intercepts and slopes match lme4 (sleepstudy),1,no,FALSE,FALSE,u,,,36,0,laplace_only,18,2,2x18 (size x count),72,1,54,54,54,0,C1,C1,,NA
+10,10,1,tests,test-l1-dsl.R,"ar1() with measurement error matches arima's ARMA(1, 1)",1,no,FALSE,FALSE,x,,,150,0,laplace_only,1,150,150x1 (size x count),448,0.019911111111111112,299,299,299,65,C2s,C3,"AR(1) chain of 150 in laplace(); tridiagonal, zero fill with natural order (banded); grows with series length",NA
+11,11,1,tests,test-l1-dsl.R,"method pipes carry their settings: quadrature(points =), grid(nodes =), integrate() alias",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+12,12,1,tests,test-l1-dsl.R,"vi() runs jaba_vi() with its settings, as jaba(method = ""vi"") on BUGS",1,no,FALSE,FALSE,b,,,21,0,laplace_only,21,1,1x21 (size x count),21,1,21,21,21,0,C1,C1,,NA
+13,13,1,tests,test-l1-dsl.R,"vi() runs jaba_vi() with its settings, as jaba(method = ""vi"") on BUGS",2,no,FALSE,FALSE,b,,,21,0,laplace_only,21,1,1x21 (size x count),21,1,21,21,21,0,C1,C1,,NA
+14,14,1,tests,test-l1-dsl.R,loglik() gives the same fit as the built-in distribution (Poisson),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+15,15,1,tests,test-l1-dsl.R,loglik() gives the same fit as the built-in distribution (Poisson),2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+16,16,1,tests,test-l1-dsl.R,lower = truncates data and parameters,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+17,17,1,tests,test-l1-dsl.R,fix() and a three-factor CFA match lavaan (Holzinger-Swineford),1,yes,TRUE,FALSE,eta,,,903,0,laplace_only,301,3,3x301 (size x count),2709,1,1806,1806,1806,0,C1,C1,,NA
+18,18,1,tests,test-l1-dsl.R,"statement order, design matrices, unused data and badly scaled data (stress-test findings)",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+19,19,1,tests,test-l1-dsl.R,"statement order, design matrices, unused data and badly scaled data (stress-test findings)",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+20,20,1,tests,test-l1-dsl.R,"statement order, design matrices, unused data and badly scaled data (stress-test findings)",3,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+21,21,2,tests,test-l1-dsl.R,"statement order, design matrices, unused data and badly scaled data (stress-test findings)",4,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+22,21,2,tests,test-l1-dsl.R,"statement order, design matrices, unused data and badly scaled data (stress-test findings)",5,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+23,23,1,tests,test-l1-dsl.R,min() and max() with two arguments are elementwise; pow() outside a reducer is indexed (review findings),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+24,24,5,tests,test-l1-engine-tmb.R,"parameter list, random index, map and full parameter vector",1,no,FALSE,FALSE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+25,24,5,tests,test-l1-engine-tmb.R,"inner mode, inner Hessian and joint density agree with each other",1,no,FALSE,FALSE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+26,24,5,tests,test-l1-engine-tmb.R,the inner start is used and then restored,1,no,FALSE,FALSE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+27,24,5,tests,test-l1-engine-tmb.R,state save and restore undo what fn() changes,1,no,FALSE,FALSE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+28,28,1,tests,test-l1-engine-tmb.R,jaba_elgm() leaves the objective in its state at the posterior mode,1,no,FALSE,TRUE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+29,24,5,tests,test-l1-engine-tmb.R,resetting the inner start sets the random effects to zero,1,no,FALSE,FALSE,u,,,6,0,laplace_only,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+30,30,1,tests,test-l1-frontend.R,regression without inits or layers equals lm(),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+31,31,1,tests,test-l1-frontend.R,a per-person unknown with a known prior warns unless named in latent,1,yes,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+32,2,14,tests,test-l1-frontend.R,a per-person unknown with a known prior warns unless named in latent,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+33,33,2,tests,test-l1-frontend.R,a per-person unknown with a known prior warns unless named in latent,3,yes,TRUE,FALSE,theta,,,1000,0,laplace_only,1000,1,1x1000 (size x count),1000,1,1000,1000,1000,0,C1,C1,,NA
+34,2,14,tests,test-l1-frontend.R,"jaba_ml(code, data, latent) is one step and matches mirt for the 2PL",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+35,35,5,tests,test-l1-ir-layer.R,the rows of a marginalized variable get the role marginalize,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+36,36,1,tests,test-l1-ir.R,generated quantities get role gen and stay out of the objective,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+37,37,1,tests,test-l1-model-structure.R,"2PL: one sr level of persons, items in the outer layer",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+38,38,1,tests,test-l1-model-structure.R,three-level model: students nested in schools,1,yes,FALSE,FALSE,u,theta,,6,60,schur_units,6,1,1x6 (size x count),6,1,6,6,6,0,C1,C1,,NA
+39,39,1,tests,test-l1-model-structure.R,"persons crossed with items: two level-1 groups, flagged as crossed",1,yes,FALSE,FALSE,b,theta,,5,60,schur_units,1,5,5x1 (size x count),25,1,15,15,15,0,C1,C1,,NA
+40,40,1,tests,test-l1-model-structure.R,two factors per person form one two-dimensional unit,1,yes,FALSE,FALSE,,z1;z2,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+41,41,1,tests,test-l1-model-structure.R,latent classes are an enumerated level,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+42,42,1,tests,test-l1-oracle.R,"the oracle agrees with the generated objective (ML, Laplace layer)",1,no,FALSE,FALSE,u,,,10,0,laplace_only,10,1,1x10 (size x count),10,1,10,10,10,0,C1,C1,,NA
+43,43,10,tests,test-l1-oracle.R,"the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)",1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+44,44,3,tests,test-l1-oracle.R,"the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)",2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+45,45,2,tests,test-l1-oracle.R,"the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)",3,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+46,46,1,tests,test-l1-oracle.R,"the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes)",4,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+47,47,1,tests,test-l1-oracle.R,"a point where the probability scale saturates is skipped, not reported as a difference",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+48,35,5,tests,test-l1-oracle.R,unsupported models return a reason instead of a comparison,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+49,49,1,tests,test-l1-priors.R,a random-intercept model without priors equals lmer and shows the priors it added,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+50,50,1,tests,test-l1-priors.R,a 2PL without item priors starts the slopes at 1 and matches mirt,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+51,51,1,tests,test-l1-review.R,"a sum over two ranges of one array is the full sum, not the diagonal",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+52,52,1,tests,test-l1-review.R,the Gibbs prior of a discrete parameter is added (non-uniform dcat),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+53,53,1,tests,test-l1-review.R,marginalize sums only the missing classes and refuses a fully observed variable,1,no,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+54,54,1,tests,test-l1-review.R,map: labels name the free elements and bounds follow them,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+55,55,1,tests,test-l1-review.R,"T() divides by F(U) - F(L), for data and for a half-t prior",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+56,56,1,tests,test-l1-review.R,"T() divides by F(U) - F(L), for data and for a half-t prior",2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+57,57,1,tests,test-l1-review.R,"missing data: scalar responses are skipped, other NA patterns stop with a message",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+58,2,14,tests,test-l1-structure.R,2PL objective is finite at the start and has one parameter per item,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+59,2,14,tests,test-l1-structure.R,SR layer sums theta out inside the objective (not an outer or random parameter),1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+60,35,5,tests,test-l1-structure.R,marginalized model reports class probabilities that sum to one,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+61,2,14,tests,test-l1-structure.R,jaba_code prints the generated objective,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+62,62,2,tests,test-l1-structure.R,dcat_sum_one gives the same objective when probabilities sum to one,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+63,62,2,tests,test-l1-structure.R,dcat_sum_one gives the same objective when probabilities sum to one,2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+64,2,14,tests,test-l1-structure.R,"unplaced, duplicated, misspelled and unstarted variables are refused with a clear message",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+65,2,14,tests,test-l1-structure.R,"unplaced, duplicated, misspelled and unstarted variables are refused with a clear message",2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+66,2,14,tests,test-l1-structure.R,coef() and summary() label the scale of the estimate,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+67,2,14,tests,test-l1-structure.R,coef() and summary() label the scale of the estimate,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+68,68,1,tests,test-l1-structure.R,model objects are garbage-collected (nothing keeps the build frame alive),1,yes,TRUE,FALSE,theta,,,100,0,laplace_only,100,1,1x100 (size x count),100,1,100,100,100,0,C1,C1,,NA
+69,69,1,tests,test-l1-structure.R,summary names boundary estimates and keeps the other SEs,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+70,70,1,tests,test-l1-structure.R,sr memory estimate counts data per unit and random elements touched,1,yes,FALSE,FALSE,b,theta,,5,0,tmb_sr_tape,1,5,5x1 (size x count),25,1,15,15,15,0,C1,C1,,NA
+71,71,1,tests,test-l1-structure.R,"an SD estimated at 0 gets NA SE and a boundary warning, not an error",1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+72,72,1,tests,test-l1-structure.R,a coarse sr grid on a centered effect with a small SD is flagged,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+73,73,2,tests,test-l1-structure.R,a likelihood ridge (one item: b and sigma) is reported as not identified,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+74,73,2,tests,test-l1-structure.R,a likelihood ridge (one item: b and sigma) is reported as not identified,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+75,75,1,tests,test-l1-structure.R,a large-scale covariate is not mistaken for a runaway estimate,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+76,76,2,tests,test-l1-structure.R,SEs with a Laplace layer do not depend on the scale of a covariate,1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+77,76,2,tests,test-l1-structure.R,SEs with a Laplace layer do not depend on the scale of a covariate,2,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+78,78,1,tests,test-l1-structure.R,separation in reference coding is reported for both coefficients,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+79,79,2,tests,test-l1-structure.R,an sr grid range that is narrow for the estimated prior SD is reported,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+80,79,2,tests,test-l1-structure.R,an sr grid range that is narrow for the estimated prior SD is reported,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+81,81,3,tests,test-l1-structure.R,an sr grid range that the posterior outgrows is reported,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+82,81,3,tests,test-l1-structure.R,an sr grid range that the posterior outgrows is reported,2,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+83,81,3,tests,test-l1-structure.R,an sr grid range that the posterior outgrows is reported,3,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+84,84,1,tests,test-l1-structure.R,dpois(exp(eta)) and softmax dcat are computed on the log scale,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+85,85,1,tests,test-l1-structure.R,dpois(exp(eta)) and softmax dcat are computed on the log scale,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+86,86,1,tests,test-l1-structure.R,dpois(exp(eta)) and softmax dcat are computed on the log scale,3,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+87,87,1,tests,test-l1-structure.R,dpois(exp(eta)) and softmax dcat are computed on the log scale,4,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+88,88,1,tests,test-l1-structure.R,a softmax class-probability vector works inside marginalize,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+89,89,1,tests,test-l1-structure.R,a softmax class-probability vector works inside marginalize,2,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+90,90,1,tests,test-l1-structure.R,dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+91,91,1,tests,test-l1-structure.R,dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+92,92,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+93,93,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+94,94,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",3,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+95,95,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",4,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+96,96,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",5,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+97,97,2,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",6,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+98,98,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",7,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+99,97,2,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",8,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+100,100,1,tests,test-l1-structure.R,"probit, cloglog and hand-written logistic links are computed on the eta scale",9,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+101,101,1,tests,test-l1-structure.R,the outer Hessian is exact AD for sr-only models and matches numerical differences,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+102,102,3,tests,test-l1-structure.R,BUGS/JAGS model text with T() truncation gives the same model as quote(),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+103,102,3,tests,test-l1-structure.R,BUGS/JAGS model text with T() truncation gives the same model as quote(),2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+104,102,3,tests,test-l1-structure.R,BUGS/JAGS model text with T() truncation gives the same model as quote(),3,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+105,44,3,tests,test-l1-transform.R,ir_layer() picks the transform from the prior and the layers,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+106,43,10,tests,test-l1-transform.R,ir_layer() picks the transform from the prior and the layers,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+107,44,3,tests,test-l2-bayes.R,pd_par Jacobian matches the numerical Jacobian of theta -> vech(W),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+108,45,2,tests,test-l2-bayes.R,pd_par Jacobian matches the numerical Jacobian of theta -> vech(W),2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+109,43,10,tests,test-l2-bayes.R,bayes objective adds the priors of the fixed variables,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+110,110,1,tests,test-l2-bayes.R,ELGM and MCMC rebuild a likelihood-only model with its priors,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+111,43,10,tests,test-l2-bayes.R,ELGM and MCMC rebuild a likelihood-only model with its priors,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+112,43,10,tests,test-l2-bayes.R,ELGM and MCMC rebuild a likelihood-only model with its priors,3,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+113,113,1,tests,test-l2-converge.R,jaba_elgm() names the parameters of a flat direction (a distribution without arguments parses),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+114,114,5,tests,test-l2-converge.R,jaba_elgm() reports the distance to the mode in joint SEs,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+115,115,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+116,116,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+117,117,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),3,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+118,118,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),4,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+119,119,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),5,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+120,120,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),6,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+121,121,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),7,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+122,122,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),8,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+123,123,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),9,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+124,124,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),10,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+125,125,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),11,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+126,126,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),12,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+127,127,1,tests,test-l2-densities.R,univariate densities match nimble's calculate(),13,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+128,2,14,tests,test-l2-derivative.R,"AD gradient matches numerical gradient (2PL, SR layer)",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+129,35,5,tests,test-l2-derivative.R,"AD gradient matches numerical gradient (LCA, marginalized index)",1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+130,130,1,tests,test-l2-log-edge.R,log_edge() still finds an SD whose MLE is 0 after the curvature prescreen,1,no,FALSE,FALSE,u,,,15,0,laplace_only,15,1,1x15 (size x count),15,1,15,15,15,0,C1,C1,,NA
+131,114,5,tests,test-l2-mcse.R,"jaba_mcmc() reports MCSE, tau and the log-posterior check",1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+132,132,1,tests,test-l2-mcse.R,tmbstan chains start apart (chain 1 at the mode),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+133,133,1,tests,test-l2-shash-ald.R,"dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF)",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+134,134,1,tests,test-l2-shash-ald.R,"dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF)",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+135,135,1,tests,test-l2-shash-ald.R,"dald: ML location equals quantreg::rq, and the density integrates to 1",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+136,136,1,tests,test-l2-simplex.R,a ddirch probability vector in fixed is estimated on the simplex,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+137,137,1,tests,test-l2-simplex.R,a ddirch probability vector in fixed is estimated on the simplex,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+138,138,6,tests,test-l3-bayes-simple.R,ELGM reports positive parameters on the original scale by posterior moments,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+139,139,1,tests,test-l3-bayes-simple.R,ELGM with many outer parameters switches to the sparse grid and fills quantiles,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+140,138,6,tests,test-l3-bayes-simple.R,MH runs four chains and reports split R-hat,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+141,138,6,tests,test-l3-bayes-simple.R,MH runs four chains and reports split R-hat,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+142,138,6,tests,test-l3-bayes-simple.R,ELGM quantiles: skewness-corrected grid moments agree with aghq marginals and cost no extra evaluations,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+143,138,6,tests,test-l3-bayes-simple.R,ELGM quantiles: skewness-corrected grid moments agree with aghq marginals and cost no extra evaluations,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+144,138,6,tests,test-l3-bayes-simple.R,ELGM quantiles: skewness-corrected grid moments agree with aghq marginals and cost no extra evaluations,3,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+145,43,10,tests,test-l3-bayes.R,AGHQ is exact for a Gaussian posterior (conjugate normal mean),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+146,43,10,tests,test-l3-bayes.R,AGHQ is exact for a Gaussian posterior (conjugate normal mean),2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+147,147,1,tests,test-l3-bayes.R,sparse-grid AGHQ is exact for a Gaussian posterior in 3 dimensions,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+148,43,10,tests,test-l3-bayes.R,sparse grid size bounds mvQuad's count and large product grids are refused,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+149,43,10,tests,test-l3-bayes.R,sparse grid size bounds mvQuad's count and large product grids are refused,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+150,43,10,tests,test-l3-bayes.R,sparse grid size bounds mvQuad's count and large product grids are refused,3,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+151,114,5,tests,test-l3-bayes.R,AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-uniform: logit),1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+152,152,1,tests,test-l3-bayes.R,AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-uniform: logit),2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+153,153,6,tests,test-l3-elgm-checks.R,eight schools: the tail probe flags log(tau) and not mu,1,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+154,154,1,tests,test-l3-extensions.R,jaba_register adds a deterministic function and a density,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+155,155,1,tests,test-l3-extensions.R,jaba_register adds a deterministic function and a density,2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+156,156,1,tests,test-l3-extensions.R,SIR draws from jaba_elgm reproduce a skewed conjugate posterior,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+157,157,1,tests,test-l3-grid-fixes.R,two SR layers integrate together whatever their order,1,no,FALSE,FALSE,,u;theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+158,158,1,tests,test-l3-grid-fixes.R,two SR layers integrate together whatever their order,2,no,FALSE,FALSE,,theta;u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+159,159,1,tests,test-l3-heywood.R,diverging adaptive rounds fall back to the fixed grid and name the running parameters,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+160,2,14,tests,test-l3-integration.R,SR equals direct midpoint-grid summation,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+161,35,5,tests,test-l3-integration.R,marginalize equals brute-force summation over classes,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+162,2,14,tests,test-l3-integration.R,"Laplace for theta is worse than SR (regression record, not a pass condition on size)",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+163,33,2,tests,test-l3-integration.R,"Laplace for theta is worse than SR (regression record, not a pass condition on size)",2,yes,TRUE,FALSE,theta,,,1000,0,laplace_only,1000,1,1x1000 (size x count),1000,1,1000,1000,1000,0,C1,C1,,NA
+164,164,1,tests,test-l3-integration.R,a mixture with an sr effect inside marginalize equals the analytic dmnorm form,1,no,FALSE,FALSE,,u,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+165,165,1,tests,test-l3-integration.R,a mixture with an sr effect inside marginalize equals the analytic dmnorm form,2,no,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+166,166,1,tests,test-l3-integration.R,joint marginalization of K dbern attributes equals the 2^K-profile dcat form,1,yes,FALSE,FALSE,,,alpha,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+167,167,1,tests,test-l3-integration.R,joint marginalization of K dbern attributes equals the 2^K-profile dcat form,2,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+168,168,4,tests,test-l3-latent-moments.R,2PL latent moments approach 0 and 1 as the points increase,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+169,168,4,tests,test-l3-latent-moments.R,2PL latent moments approach 0 and 1 as the points increase,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+170,153,6,tests,test-l3-latent.R,ELGM finds the mode on the unconstrained scale when the original-scale mode is at the boundary,1,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+171,153,6,tests,test-l3-latent.R,jaba_latent() averages the latent posterior over the outer posterior (eight schools),1,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+172,153,6,tests,test-l3-latent.R,"ELGM checks: gradient, scaled Hessian condition, log p(y) by importance sampling",1,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+173,153,6,tests,test-l3-latent.R,"ELGM checks: gradient, scaled Hessian condition, log p(y) by importance sampling",2,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+174,153,6,tests,test-l3-latent.R,"quantiles = ""sir"" takes means, SDs and quantiles from importance sampling",1,no,FALSE,TRUE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+175,175,8,tests,test-l3-louis.R,louis gives TMB's objective and gradient (item slopes inside the blocks),1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+176,175,8,tests,test-l3-louis.R,louis changes the quadrature centre without retaping,1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+177,177,1,tests,test-l3-louis.R,a slope shared by all blocks is not supported by louis,1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+178,175,8,tests,test-l3-louis.R,control checks laplace_engine and louis_max_block and keeps them from nlminb,1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+179,175,8,tests,test-l3-louis.R,jaba_ml gives the same fit with louis and TMB,1,yes,FALSE,FALSE,b,theta,,6,150,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+180,175,8,tests,test-l3-louis.R,moment centring brings a coarse grid closer to a fine one than the joint mode does,1,yes,FALSE,FALSE,b,theta,,6,150,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+181,175,8,tests,test-l3-louis.R,the importance-sampling correction of the Laplace layer matches TMB's joint density,1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+182,175,8,tests,test-l3-louis.R,louis re-centred values equal TMB's re-centred tape with exact centres,1,yes,FALSE,FALSE,b,theta,,6,80,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+183,175,8,tests,test-l3-louis.R,"louis re-centres each outer value at the posterior moments, closer to a fine grid",1,yes,FALSE,FALSE,b,theta,,6,150,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+184,114,5,tests,test-l3-mcmc.R,MH matches the closed-form Poisson-gamma posterior,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+185,185,2,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+186,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,2,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+187,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,3,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+188,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,4,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+189,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,5,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+190,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,6,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+191,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,7,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+192,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,8,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+193,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,9,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+194,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,10,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+195,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,11,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+196,186,11,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,12,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+197,185,2,tests,test-l3-mcmc.R,Gibbs over a change point matches the closed-form posterior,13,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+198,198,1,tests,test-l3-nested-moments.R,"nested jaba_casewise() gives the EAP, posterior SD and Kass-Steffey term of the product grid",1,yes,FALSE,FALSE,u,theta,,25,0,tmb_sr_tape,25,1,1x25 (size x count),25,1,25,25,25,0,C1,C1,,NA
+199,199,1,tests,test-l3-nested-moments.R,jaba_latent() uses nested quadrature for an ELGM fit of a three-layer model,1,yes,FALSE,TRUE,u,theta,,25,50,schur_units,25,1,1x25 (size x count),25,1,25,25,25,0,C1,C1,,NA
+200,200,1,tests,test-l3-quadrature-rules.R,"options(jaba.inner_rule = ""stroud7"") beats the product rule with 3 points per dimension in 4 dimensions",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+201,201,2,tests,test-l3-quadrature-rules.R,summary() does not build the AD Hessian of a grid sum over 3-dimensional units,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+202,201,2,tests,test-l3-quadrature-rules.R,summary() does not build the AD Hessian of a grid sum over 3-dimensional units,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+203,203,3,tests,test-l3-recentre.R,the Bayesian outer layer re-centres the inner quadrature at each value (HPV),1,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+204,203,3,tests,test-l3-recentre.R,ELGM and MH on HPV match the brute-force posterior,1,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+205,205,1,tests,test-l3-recentre.R,Seeds: the re-centred objective equals integrate() over each plate,1,no,FALSE,TRUE,,b,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+206,203,3,tests,test-l3-recentre.R,one Newton step from the extrapolated mode matches the exact inner solve; grid points in parallel,1,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+207,207,3,tests,test-l3-simulate.R,simulate() redraws the data and the random effects at the estimate,1,yes,TRUE,FALSE,theta,,,200,0,laplace_only,200,1,1x200 (size x count),200,1,200,200,200,0,C1,C1,,NA
+208,207,3,tests,test-l3-simulate.R,checkConsistency() works on a jaba model,1,yes,TRUE,FALSE,theta,,,200,0,laplace_only,200,1,1x200 (size x count),200,1,200,200,200,0,C1,C1,,NA
+209,209,1,tests,test-l3-simulate.R,"jaba's own densities simulate: ordinal, SHASH, asymmetric Laplace, probit",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+210,210,1,tests,test-l3-simulate.R,models simulate() cannot draw from give a clear error,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+211,211,2,tests,test-l3-simulate.R,"simulate() draws grid-integrated latent variables (sr, adaptive) from their prior",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+212,211,2,tests,test-l3-simulate.R,"simulate() draws grid-integrated latent variables (sr, adaptive) from their prior",2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+213,207,3,tests,test-l3-simulate.R,the IR engine draws the same distribution as RTMB's simulate(),1,yes,TRUE,FALSE,theta,,,200,0,laplace_only,200,1,1x200 (size x count),200,1,200,200,200,0,C1,C1,,NA
+214,214,1,tests,test-l3-simulate.R,latent classes that are summed out are drawn by the IR engine (LCA),1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+215,215,1,tests,test-l3-simulate.R,the IR engine draws multivariate normal rows with the model's covariance,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+216,216,1,tests,test-l3-simulate.R,"RTMB returning the data unchanged is caught, not passed off as a draw",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+217,217,1,tests,test-l3-simulate.R,"RTMB returning the data unchanged is caught, not passed off as a draw",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+218,218,1,tests,test-l3-simulate.R,simulate() draws at the fit's parameters even after the same obj was fitted elsewhere,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+219,219,1,tests,test-l3-simulate.R,truncated data are drawn inside the bounds (IR engine; RTMB would ignore them),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+220,220,1,tests,test-l3-simulate.R,"the IR engine uses the estimated default cut points (jaba_c1_cut, gaps)",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+221,168,4,tests,test-l3-sr-spacing.R,"a step of 0.5 warns for 40 items, not for 20",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+222,168,4,tests,test-l3-sr-spacing.R,"a step of 0.5 warns for 40 items, not for 20",2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+223,114,5,tests,test-l3-stan.R,jaba_stan() with laplace = TRUE and no inner layer falls back to FALSE,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+224,224,1,tests,test-l3-wald-check.R,an exactly quadratic -logLik gives ratio 1 and no flag,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+225,225,1,tests,test-l3-wald-check.R,a skewed binomial likelihood on the logit scale is flagged (Wald too narrow),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+226,226,2,tests,test-l4-casewise.R,2PL (sr): case-wise scores and EAP equal mirt,1,yes,FALSE,FALSE,,th,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+227,227,1,tests,test-l4-casewise.R,random intercept (random): per-cluster log-likelihoods and scores equal the closed form,1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+228,228,1,tests,test-l4-casewise.R,latent classes (marginalize): per-person log-likelihoods and scores equal the closed form,1,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+229,229,1,tests,test-l4-casewise.R,nested latent variables: the units are the upper level,1,no,FALSE,FALSE,u;t,,,80,0,laplace_only,20,4,4x20 (size x count),200,0.625,140,140,200,0,C1,C1,nested school + students both in laplace(): block = 1 + students per school (4 here); arrowhead with 1 hub when clusters are larger,NA
+230,226,2,tests,test-l4-casewise.R,IPCR finds a group difference in one item's intercept,1,yes,FALSE,FALSE,,th,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+231,231,3,tests,test-l4-casewise.R,sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid,1,no,FALSE,FALSE,,z1;z2,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+232,231,3,tests,test-l4-casewise.R,sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid,2,no,FALSE,FALSE,,z1;z2,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+233,231,3,tests,test-l4-casewise.R,sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid,3,no,FALSE,FALSE,,z1;z2,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+234,234,1,tests,test-l4-casewise.R,jaba_casewise() adds the Kass-Steffey term for the uncertainty of the estimates,1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+235,235,1,tests,test-l4-casewise.R,jaba_casewise() adds the Kass-Steffey term for the uncertainty of the estimates,2,no,FALSE,TRUE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+236,236,1,tests,test-l4-casewise.R,"jaba_casewise() uses the points of an adaptive fit by default, so the scores sum to zero",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+237,237,1,tests,test-l4-censored.R,"dinterval censoring (left, interval, right) matches survreg",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+238,238,1,tests,test-l4-cox.R,Cox regression as a counting-process Poisson model equals coxph (Breslow ties),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+239,239,1,tests,test-l4-cut.R,cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+240,240,2,tests,test-l4-cut.R,cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs,2,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+241,241,1,tests,test-l4-cut.R,cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs,3,yes,FALSE,FALSE,u,theta,,30,600,schur_units,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+242,240,2,tests,test-l4-cut.R,cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs,4,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+243,243,6,tests,test-l4-cut.R,"cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939",1,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+244,244,9,tests,test-l4-cut.R,"cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939",2,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+245,245,3,tests,test-l4-cut.R,"cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939",3,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+246,244,9,tests,test-l4-cut.R,"cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939",4,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+247,247,1,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",1,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+248,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",2,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+249,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",3,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+250,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",4,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+251,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",5,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+252,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",6,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+253,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",7,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+254,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",8,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+255,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",9,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+256,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",10,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+257,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",11,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+258,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",12,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+259,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",13,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+260,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",14,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+261,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",15,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+262,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",16,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+263,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",17,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+264,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",18,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+265,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",19,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+266,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",20,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+267,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",21,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+268,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",22,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+269,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",23,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+270,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",24,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+271,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",25,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+272,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",26,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+273,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",27,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+274,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",28,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+275,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",29,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+276,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",30,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+277,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",31,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+278,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",32,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+279,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",33,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+280,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",34,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+281,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",35,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+282,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",36,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+283,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",37,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+284,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",38,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+285,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",39,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+286,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",40,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+287,248,40,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",41,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+288,288,1,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",42,yes,TRUE,TRUE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+289,289,1,tests,test-l4-cut.R,"cut() with method = ""bayes"" gives the exact cut posterior of a normal model",43,yes,FALSE,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,not classified: cut(method = 'bayes') returns no model object; its stage models are rows 247/248/288,no model object (jaba_cut_bayes/jaba_bayes)
+290,290,1,tests,test-l4-cut.R,cut() in BUGS code gives the same fit as the embedded syntax,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+291,291,2,tests,test-l4-cut.R,cut() in BUGS code gives the same fit as the embedded syntax,2,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+292,292,1,tests,test-l4-cut.R,cut() in BUGS code gives the same fit as the embedded syntax,3,yes,FALSE,FALSE,u,theta,,30,600,schur_units,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+293,291,2,tests,test-l4-cut.R,cut() in BUGS code gives the same fit as the embedded syntax,4,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+294,294,1,tests,test-l4-cut.R,nested quadrature gives the per-school log-likelihoods of a three-layer model,1,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+295,295,1,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,1,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+296,296,2,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,2,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+297,297,1,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,3,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+298,296,2,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,4,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+299,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,5,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+300,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,6,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+301,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,7,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+302,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,8,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+303,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,9,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+304,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,10,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+305,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,11,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+306,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,12,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+307,299,9,tests,test-l4-cut.R,V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance,13,yes,TRUE,FALSE,theta,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+308,243,6,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",1,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+309,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",2,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+310,245,3,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",3,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+311,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",4,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+312,243,6,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",5,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+313,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",6,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+314,245,3,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",7,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+315,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",8,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+316,243,6,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",9,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+317,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",10,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+318,243,6,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",11,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+319,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",12,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+320,243,6,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",13,yes,TRUE,FALSE,eta2;eta1,,,602,0,laplace_only,602,1,1x602 (size x count),602,1,602,602,602,0,C1,C1,,NA
+321,244,9,tests,test-l4-cut.R,"cut(se = ""sandwich"") matches the bootstrap of the two-step estimator (HolzingerSwineford1939)",14,yes,TRUE,FALSE,eta1;eta2,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+322,322,1,tests,test-l4-dsl-counts-survival.R,negative_binomial matches glm.nb and glmmTMB nbinom2,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+323,323,1,tests,test-l4-dsl-counts-survival.R,negative_binomial matches glm.nb and glmmTMB nbinom2,2,no,FALSE,FALSE,u,,,20,0,laplace_only,20,1,1x20 (size x count),20,1,20,20,20,0,C1,C1,,NA
+324,324,1,tests,test-l4-dsl-counts-survival.R,zero_inflated_poisson matches glmmTMB with ziformula = ~1,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+325,325,1,tests,test-l4-dsl-counts-survival.R,weibull with censor() matches survreg; logistic matches optim,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+326,326,1,tests,test-l4-dsl-counts-survival.R,weibull with censor() matches survreg; logistic matches optim,2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+327,327,1,tests,test-l4-dsl-counts-survival.R,beta_proportion matches glmmTMB beta_family,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+328,328,1,tests,test-l4-dsl-counts-survival.R,latent class regression with categorical(logit =) and enumerate() matches poLCA,1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+329,329,1,tests,test-l4-dsl-counts-survival.R,ordinal mixed model matches clmm; LLTM is at least as good as glmer,1,no,FALSE,FALSE,u,,,9,0,laplace_only,9,1,1x9 (size x count),9,1,9,9,9,0,C1,C1,,NA
+330,330,1,tests,test-l4-dsl-counts-survival.R,ordinal mixed model matches clmm; LLTM is at least as good as glmer,2,yes,TRUE,FALSE,theta,,,316,0,laplace_only,316,1,1x316 (size x count),316,1,316,316,316,0,C1,C1,,NA
+331,331,1,tests,test-l4-dsl-dissertation.R,van der Linden RT-IRT with correlated ability and speed matches birt,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+332,332,1,tests,test-l4-dsl-dissertation.R,RT-IRT with cross-loadings of time on ability matches birt,1,yes,FALSE,FALSE,,ability;speed,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+333,333,1,tests,test-l4-dsl-dissertation.R,RT-IRT with the time SD moderated by ability matches birt,1,yes,FALSE,FALSE,,ability;speed,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+334,334,1,tests,test-l4-dsl-dissertation.R,RT-IRT with SHASH time residuals matches birt,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+335,335,1,tests,test-l4-dsl-dissertation.R,RT-IRT with times right-censored at a time limit matches birt,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+336,336,1,tests,test-l4-dsl-dissertation.R,"HGRM with discrimination, DIF and latent mean and SD moderated by log time matches birt",1,yes,FALSE,FALSE,,SA,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+337,337,1,tests,test-l4-dsl-dissertation.R,two-class mixture Rasch with enumerate() and quadrature() matches Gauss-Hermite,1,yes,FALSE,FALSE,,z,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+338,338,1,tests,test-l4-dsl-extensions.R,censor(upper =) on a log-normal time matches survreg,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+339,339,1,tests,test-l4-dsl-extensions.R,asymmetric_laplace() gives the rq quantile regression,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+340,340,1,tests,test-l4-dsl-extensions.R,shash() matches a direct optim of the SHASH density,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+341,341,1,tests,test-l4-dsl-extensions.R,ordered_probit(scale =) is the HETOP model of ordinal::clm with a scale part,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+342,342,1,tests,test-l4-dsl-extensions.R,categorical(logit =) is the nominal response model of mirt (Science),1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+343,343,1,tests,test-l4-dsl-extensions.R,"partial_credit(disc = a[item, ]) is the TPPCM (CDM::data.Students)",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+344,344,1,tests,test-l4-dsl-extensions.R,lkj_corr() fixes factor variances at 1 (HS CFA equals lavaan std.lv),1,yes,TRUE,FALSE,eta,,,903,0,laplace_only,301,3,3x301 (size x count),2709,1,1806,1806,1806,0,C1,C1,,NA
+345,345,1,tests,test-l4-dsl-extensions.R,a random item slope in a CCREM matches glmer (VerbAgg),1,yes,TRUE,FALSE,theta;z,,,364,0,laplace_only,1,364,364x1 (size x count),30748,0.23206738316628425,15556,16660,16660,48,C2s,C3,persons (316) and item intercept+slope (48) in laplace(); bipartite; AMD fill 16660 vs 15556; arrowhead with item border 48,NA
+346,346,1,tests,test-l4-dsl-psychometric.R,"GRM, GPCM and PCM in the embedded syntax match mirt (Science)",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+347,347,1,tests,test-l4-dsl-psychometric.R,"GRM, GPCM and PCM in the embedded syntax match mirt (Science)",2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+348,348,1,tests,test-l4-dsl-psychometric.R,"GRM, GPCM and PCM in the embedded syntax match mirt (Science)",3,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+349,349,1,tests,test-l4-dsl-psychometric.R,normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+350,350,1,tests,test-l4-dsl-psychometric.R,normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models,2,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+351,351,1,tests,test-l4-dsl-psychometric.R,normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models,3,yes,FALSE,FALSE,,,alpha,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+352,352,1,tests,test-l4-dsl-psychometric.R,normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models,4,yes,FALSE,FALSE,,,alpha,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+353,353,1,tests,test-l4-dsl-psychometric.R,"LCA in the embedded syntax matches poLCA (carcinoma, 3 classes)",1,yes,FALSE,FALSE,,,cls,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+354,354,1,tests,test-l4-dsl-psychometric.R,crossed random persons and items with DIF match glmer; school-level IRT equals BUGS,1,yes,TRUE,FALSE,theta;b,,,340,0,laplace_only,1,340,340x1 (size x count),15508,0.1341522491349481,7924,8200,8200,24,C2s,C3,persons (316) and items (24) both in laplace(); bipartite; AMD fill 8200 vs 7924; arrowhead with item border 24,NA
+355,355,1,tests,test-l4-dsl-psychometric.R,crossed random persons and items with DIF match glmer; school-level IRT equals BUGS,2,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+356,356,1,tests,test-l4-dsl-psychometric.R,crossed random persons and items with DIF match glmer; school-level IRT equals BUGS,3,yes,FALSE,FALSE,u,theta,,30,0,tmb_sr_tape,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+357,357,1,tests,test-l4-efa.R,"EFA: ML fit, geomin rotation and delta-method SEs match lavaan::efa",1,yes,TRUE,FALSE,f,,,602,0,laplace_only,301,2,2x301 (size x count),1204,1,903,903,903,0,C1,C1,,NA
+358,358,2,tests,test-l4-fit-indices.R,"fit indices match lavaan for a one-factor CFA, complete and with missing values (FIML)",1,yes,TRUE,FALSE,z,,,300,0,laplace_only,300,1,1x300 (size x count),300,1,300,300,300,0,C1,C1,,NA
+359,358,2,tests,test-l4-fit-indices.R,"fit indices match lavaan for a one-factor CFA, complete and with missing values (FIML)",2,yes,TRUE,FALSE,z,,,300,0,laplace_only,300,1,1x300 (size x count),300,1,300,300,300,0,C1,C1,,NA
+360,360,1,tests,test-l4-fit-indices.R,"fit indices with covariates use the conditional saturated model (lavaan fixed.x, FIML)",1,no,FALSE,FALSE,y1,,,50,0,laplace_only,50,1,1x50 (size x count),50,1,50,50,50,0,C1,C1,,NA
+361,361,3,tests,test-l4-inference.R,vcov() equals the covariance attached to summary(),1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+362,361,3,tests,test-l4-inference.R,jaba_delta() and jaba_wald() match the closed forms from lm,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+363,363,3,tests,test-l4-inference.R,unit weights of 1 give the ML fit (lmer),1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+364,363,3,tests,test-l4-inference.R,integer unit weights equal duplicated clusters,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+365,365,1,tests,test-l4-inference.R,integer unit weights equal duplicated clusters,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+366,363,3,tests,test-l4-inference.R,integer unit weights equal duplicated clusters,3,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+367,367,2,tests,test-l4-inference.R,the quadrature memory estimate counts grid evaluations and warns when it is large,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+368,368,1,tests,test-l4-inference.R,the memory-saving (atomic) quadrature tape gives the expanded tape's fit,1,yes,FALSE,FALSE,,z1;z2,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+369,369,1,tests,test-l4-inference.R,the atomic tape is not used under a Laplace layer,1,yes,FALSE,FALSE,v,theta,,10,60,schur_units,10,1,1x10 (size x count),10,1,10,10,10,0,C1,C1,,NA
+370,370,4,tests,test-l4-inference.R,weighted SEs include data that belong to no unit,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+371,370,4,tests,test-l4-inference.R,weighted SEs include data that belong to no unit,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+372,370,4,tests,test-l4-inference.R,weighted SEs include data that belong to no unit,3,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+373,370,4,tests,test-l4-inference.R,weighted SEs include data that belong to no unit,4,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+374,361,3,tests,test-l4-inference.R,jaba_delta() and jaba_wald() refuse non-finite values and bad arguments,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+375,375,1,tests,test-l4-inference.R,the memory estimate counts each element's own data (missing responses excluded),1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+376,376,1,tests,test-l4-inference.R,jaba_casewise() works after a fit with the atomic tape,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+377,377,1,tests,test-l4-missing-discrete.R,a missing binary outcome with no dependents is skipped,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+378,378,1,tests,test-l4-missing-discrete.R,a partly observed binary predictor is summed over its two values,1,no,FALSE,FALSE,,,d,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+379,379,1,tests,test-l4-missing-discrete.R,a partly observed dcat predictor is summed over its classes,1,no,FALSE,FALSE,,,g,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+380,380,1,tests,test-l4-missing-discrete.R,latent variables of one cluster are not split between quadrature and Laplace,1,no,FALSE,FALSE,w;u1;u0,,,90,0,laplace_only,30,3,3x30 (size x count),210,0.7777777777777778,150,150,150,0,C1,C1,,NA
+381,367,2,tests,test-l4-missing-discrete.R,a fit with adaptive quadrature can be restarted from its estimate,1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+382,382,1,tests,test-l4-missing.R,a partly missing covariate in random or sr is integrated out (matches lavaan FIML),1,no,FALSE,FALSE,x,,,10,0,laplace_only,10,1,1x10 (size x count),10,1,10,10,10,0,C1,C1,,NA
+383,383,1,tests,test-l4-missing.R,a partly missing covariate in random or sr is integrated out (matches lavaan FIML),2,no,FALSE,FALSE,,x,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+384,384,1,tests,test-l4-missing.R,zero-inflated Poisson via marginalize on a single dbern node equals the closed form,1,no,FALSE,FALSE,,,z0,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+385,385,1,tests,test-l4-missing.R,a vector with some elements fixed by a declaration and the rest estimated,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+386,386,1,tests,test-l4-mnlfa.R,MNLFA (moderated 2PL with anchor item) matches the mnlfa package,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+387,387,1,tests,test-l4-ordinal.R,dordlogit with fixed effects equals clm,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+388,388,1,tests,test-l4-ordinal.R,cut points without priors get an ordered default and per-item cuts vectorize,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+389,389,1,tests,test-l4-ordinal.R,random judge intercepts by quadrature equal clmm with nAGQ = 20,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+390,390,1,tests,test-l4-ordinal.R,jaba(method = ) estimates in one step and checks its arguments,1,no,FALSE,TRUE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+391,391,1,tests,test-l4-ordinal.R,dordprobit with fixed effects equals clm with a probit link,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+392,2,14,tests,test-l4-reference.R,2PL ML matches mirt (LSAT7),1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+393,393,1,tests,test-l4-reference.R,blavaan2bugs CFA matches lavaan (HolzingerSwineford1939),1,yes,TRUE,FALSE,eta,,,903,0,laplace_only,301,3,3x301 (size x count),2709,1,1806,1806,1806,0,C1,C1,,NA
+394,394,1,tests,test-l4-review-batch1.R,a truncated latent variable is not integrated outside its support,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+395,395,1,tests,test-l4-review-batch1.R,a partly defined deterministic variable and an unindexed pi are handled,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+396,396,1,tests,test-l4-review-batch1.R,"named bounds apply to the named variable only, and prior bounds show in print()",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+397,397,1,tests,test-l4-review-batch1.R,"named bounds apply to the named variable only, and prior bounds show in print()",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+398,398,1,tests,test-l4-review-batch1.R,"a variance estimated at 0 on the log scale is reported, and collinear SEs are kept",1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+399,399,1,tests,test-l4-review-batch1.R,"a variance estimated at 0 on the log scale is reported, and collinear SEs are kept",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+400,400,2,tests,test-l4-review-batch1.R,"a mixture stuck at the one-class saddle warns, and n_starts finds the two classes",1,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+401,400,2,tests,test-l4-review-batch1.R,"a mixture stuck at the one-class saddle warns, and n_starts finds the two classes",2,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+402,402,1,tests,test-l4-review-batch1.R,"a posterior mode on a bound does not break jaba_elgm(), MH or jaba_casewise()",1,no,FALSE,FALSE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+403,403,1,tests,test-l4-review-batch1.R,"a posterior mode on a bound does not break jaba_elgm(), MH or jaba_casewise()",2,no,FALSE,TRUE,u,,,30,0,laplace_only,30,1,1x30 (size x count),30,1,30,30,30,0,C1,C1,,NA
+404,404,2,tests,test-l4-review-batch1.R,"a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace",1,no,FALSE,FALSE,u,,,40,0,laplace_only,40,1,1x40 (size x count),40,1,40,40,40,0,C1,C1,,NA
+405,404,2,tests,test-l4-review-batch1.R,"a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace",2,no,FALSE,FALSE,u,,,40,0,laplace_only,40,1,1x40 (size x count),40,1,40,40,40,0,C1,C1,,NA
+406,406,12,tests,test-l4-review-batch1.R,"a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace",3,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+407,407,1,tests,test-l4-review-batch1.R,"a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace",4,no,FALSE,FALSE,u,,,150,0,laplace_only,150,1,1x150 (size x count),150,1,150,150,150,0,C1,C1,,NA
+408,406,12,tests,test-l4-review-batch3.R,nobs counts independent units and BIC uses it,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+409,406,12,tests,test-l4-review-batch3.R,anova gives the likelihood-ratio test of nested fits,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+410,410,1,tests,test-l4-review-batch3.R,anova gives the likelihood-ratio test of nested fits,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+411,406,12,tests,test-l4-review-batch3.R,original-scale summary gives positive parameters log-scale intervals,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+412,406,12,tests,test-l4-review-batch3.R,a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+413,413,2,tests,test-l4-review-batch3.R,a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc,2,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+414,413,2,tests,test-l4-review-batch3.R,a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc,3,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+415,406,12,tests,test-l4-review-batch3.R,functions for posterior results refuse a jaba_ml fit with a hint,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+416,416,1,tests,test-l4-review-batch3.R,explicit layers take starting values from the priors and loop sizes from data,1,no,FALSE,FALSE,u,,,40,0,laplace_only,40,1,1x40 (size x count),40,1,40,40,40,0,C1,C1,,NA
+417,417,2,tests,test-l4-review-batch3.R,explicit layers take starting values from the priors and loop sizes from data,2,no,FALSE,FALSE,u,,,40,0,laplace_only,40,1,1x40 (size x count),40,1,40,40,40,0,C1,C1,,NA
+418,417,2,tests,test-l4-review-batch3.R,latent accepts the printed method names,1,no,FALSE,FALSE,u,,,40,0,laplace_only,40,1,1x40 (size x count),40,1,40,40,40,0,C1,C1,,NA
+419,406,12,tests,test-l4-review-batch3.R,latent accepts the printed method names,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+420,406,12,tests,test-l4-review-batch3.R,latent accepts the printed method names,3,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+421,406,12,tests,test-l4-review-batch3.R,clear errors for common slips,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+422,406,12,tests,test-l4-review-batch3.R,clear errors for common slips,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+423,423,1,tests,test-l4-review-batch3.R,derived symmetric matrices list their lower triangle,1,no,FALSE,FALSE,,b,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+424,424,1,tests,test-l4-review-batch3.R,original-scale table keeps SEs of other parameters when a SD is at 0,1,no,FALSE,FALSE,u,,,200,0,laplace_only,200,1,1x200 (size x count),200,1,200,200,200,0,C1,C1,,NA
+425,425,1,tests,test-l4-vi.R,"for a Gaussian model the ELBO, estimates and SEs equal ML",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+426,426,1,tests,test-l4-vi.R,"Newton, L-BFGS-B and nlminb reach the same ELBO and SEs",1,no,FALSE,FALSE,,u;v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+427,427,2,tests,test-l4-vi.R,two latent variables per unit use the within-unit covariance of q,1,no,FALSE,FALSE,,u;v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+428,406,12,tests,test-l4-vi.R,for a logit GLMM the ELBO is below the log-likelihood,1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+429,406,12,tests,test-l4-vi.R,for a logit GLMM the ELBO is below the log-likelihood,2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+430,430,1,tests,test-l4-vi.R,jaba_vi refuses models without continuous latent variables and too many nodes,1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+431,427,2,tests,test-l4-vi.R,jaba_vi refuses models without continuous latent variables and too many nodes,2,no,FALSE,FALSE,,u;v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+432,432,1,tests,test-l4-vi.R,between-item factors use 1-D marginal nodes and sigma points for the dmnorm prior,1,yes,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+433,433,3,tests,test-l4-vi.R,"jaba(method = ""vi"") equals jaba_vi()",1,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+434,433,3,tests,test-l4-vi.R,"jaba(method = ""vi"") equals jaba_vi()",2,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+435,433,3,tests,test-l4-vi.R,"jaba(method = ""vi"") equals jaba_vi()",3,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+436,436,2,books,bugs__b06_ordinal,"b06_ordinal#10: fit <- tryCatch(jaba_ml(code, dat), error = function(e) {     cat(""jaba_ml error:"", conditionMessage",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+437,437,1,books,bugs__b06_ordinal,"b06_ordinal#26: fit_s <- jaba_ml(code_single, dat_single)",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+438,436,2,books,bugs__b06_ordinal,"b06_ordinal#35: fit_one <- jaba_ml(jaba(code, dat, dcat_sum_one = TRUE))",3,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+439,439,3,books,bugs__b10_salm,b10_salm#11: fit <- try_ml(),1,no,FALSE,FALSE,,lambda,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+440,439,3,books,bugs__b10_salm,"b10_salm#13: if (is.null(fit)) {     used_inits <- list(beta = 0, gamma = 0)     fit <- try_ml(inits = used_inits",2,no,FALSE,FALSE,,lambda,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+441,439,3,books,bugs__b10_salm,"b10_salm#14: if (is.null(fit)) {     used_inits <- list(beta = 0, gamma = 0, omega = 0.3)     fit <- try_ml(inits",3,no,FALSE,FALSE,,lambda,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+442,442,1,books,bugs__b10_salm,"b10_salm#28: fit_b <- jaba_elgm(code, dat, inits = used_inits)",4,no,FALSE,TRUE,,lambda,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+443,443,1,books,bugs__b10_seeds,"b10_seeds#10: fit <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,b,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+444,444,1,books,bugs__b10_seeds,"b10_seeds#26: fit_b <- jaba_elgm(code, dat)",2,no,FALSE,TRUE,,b,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+445,445,3,books,bugs__b10_surgical,"b10_surgical#14: res <- select(bind_rows(lapply(c(""full11"", ""full12"", ""tenth12""), one_set)), set, parameter, jaba_ml,",1,no,FALSE,FALSE,,logit_theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+446,445,3,books,bugs__b10_surgical,"b10_surgical#14: res <- select(bind_rows(lapply(c(""full11"", ""full12"", ""tenth12""), one_set)), set, parameter, jaba_ml,",2,no,FALSE,FALSE,,logit_theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+447,445,3,books,bugs__b10_surgical,"b10_surgical#14: res <- select(bind_rows(lapply(c(""full11"", ""full12"", ""tenth12""), one_set)), set, parameter, jaba_ml,",3,no,FALSE,FALSE,,logit_theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+448,448,1,books,depaoli__d03_bsem_crossload_factorscores,"d03_bsem_crossload_factorscores#17: fit_a <- jaba_ml(code, dat_fixed, latent = c(""z1"", ""z2"", ""cross""))",1,yes,FALSE,FALSE,cross,z1;z2,,20,10000,schur_units,1,20,20x1 (size x count),400,1,210,210,210,0,C1,C1,,NA
+449,449,1,books,depaoli__d03_bsem_crossload_factorscores,"d03_bsem_crossload_factorscores#24: fit_b <- jaba_ml(code_b, dat_est, latent = c(""z1"", ""z2""))",2,yes,FALSE,FALSE,cross,z1;z2,,20,10000,schur_units,1,20,20x1 (size x count),400,1,210,210,210,0,C1,C1,,NA
+450,450,1,books,depaoli__d03_bsem_crossload,"d03_bsem_crossload#22: fit_a <- jaba_ml(code_fixed, c(base, list(sd_c = sqrt(0.001))), latent = ""cross"", inits = inits)",1,yes,FALSE,FALSE,cross,,,20,0,laplace_only,1,20,20x1 (size x count),400,1,210,210,210,0,C1,C1,,NA
+451,451,1,books,depaoli__d03_bsem_crossload,"d03_bsem_crossload#27: fit_b <- jaba_ml(code_est, base, inits = c(inits, list(sd_c = 0.1)))",2,yes,FALSE,FALSE,cross,,,20,0,laplace_only,1,20,20x1 (size x count),400,1,210,210,210,0,C1,C1,,NA
+452,452,1,books,depaoli__d05_approx_mi,"d05_approx_mi#19: fit_a <- jaba_ml(code_fixed, dat_fixed, latent = c(""d"", ""e""), inits = inits)",1,yes,FALSE,FALSE,d;e,,,18,0,laplace_only,1,18,18x1 (size x count),324,1,171,171,171,0,C1,C1,,NA
+453,453,1,books,depaoli__d05_approx_mi,"d05_approx_mi#26: fit_b <- jaba_ml(code_est, base, inits = c(inits, list(sd_d = 0.1, sd_e = 0.1)))",2,yes,FALSE,FALSE,d;e,,,18,0,laplace_only,1,18,18x1 (size x count),324,1,171,171,171,0,C1,C1,,NA
+454,454,1,books,depaoli__d07_cfa_3level_cat_ord,"d07_cfa_3level_cat_ord#12: if (mode_run == ""auto"") {     mod <- jaba(code, dat, latent = c(""z1"", ""z2"")) } else {     mod <- jab",1,yes,FALSE,FALSE,s;rc;cc,z2;z1,,190,2000,schur_units,10,19,19x10 (size x count),2710,0.7506925207756233,1450,1450,1450,0,C1,C1,,NA
+455,455,1,books,depaoli__d07_cfa_3level_cat_sr,"d07_cfa_3level_cat#12: if (mode_run == ""auto"") {     mod <- jaba(code, dat, latent = c(""z1"", ""z2"")) } else {     mod <- jab",1,yes,FALSE,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,C1,INFERRED: spHess of fixed-grid SR tape gave bad_alloc (14 GB cap); same layers as rows 454/456 (19 blocks of 10),"Caught exception 'std::bad_alloc' in function 'MakeADHessObject2'
+"
+456,456,1,books,depaoli__d07_cfa_3level_cat,"d07_cfa_3level_cat#12: if (mode_run == ""auto"") {     mod <- jaba(code, dat, latent = c(""z1"", ""z2"")) } else {     mod <- jab",1,yes,FALSE,FALSE,s;rc;cc,z2;z1,,190,2000,schur_units,10,19,19x10 (size x count),2710,0.7506925207756233,1450,1450,1450,0,C1,C1,,NA
+457,457,1,books,depaoli__d10_lgmm,"d10_lgmm#17: fit <- jaba_ml(code, dat, inits = inits)",1,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+458,458,1,books,inla_book__i02_iid_binary,"i02_iid_binary#13: fit <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+459,459,1,books,inla_book__i02_iid_binary,"i02_iid_binary#31: fit_b <- jaba_elgm(code, dat)",2,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+460,460,1,books,inla_book__i05_nitrofen,"i05_nitrofen#11: fit <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+461,461,1,books,inla_book__i05_ohio_ar1,"i05_ohio_ar1#16: fit_a <- tryCatch(jaba_ml(code, dat), error = function(e) {     cat(""jaba_ml (auto) error:"", conditi",1,no,FALSE,FALSE,v,,,2148,0,laplace_only,537,4,4x537 (size x count),5370,0.625,3759,3759,3759,0,C1,C1,,NA
+462,462,3,books,inla_book__i05_ohio_ar1,"i05_ohio_ar1#21: fit_b <- tryCatch(jaba_ml(code, dat, latent = list(sr = ""v""), sr_grid = seq(-6, 6, 0.1)), error = fu",2,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+463,462,3,books,inla_book__i05_ohio_ar1,"i05_ohio_ar1#26: res <- bind_rows(res, fit_sr_int(""sr via integrate, default start"", ""LE-MML (SR)""))",3,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+464,462,3,books,inla_book__i05_ohio_ar1,"i05_ohio_ar1#27: res <- bind_rows(res, fit_sr_int(""sr via integrate, rho start 0.9, rho <= 0.99"", ""LE-MML (SR)"", init",4,no,FALSE,FALSE,,v,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+465,465,3,books,inla_book__i05_ohio_quadcheck,"i05_ohio_quadcheck#8: f1 <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+466,465,3,books,inla_book__i05_ohio_quadcheck,"i05_ohio_quadcheck#11: f2 <- jaba_ml(code, dat, sr_adaptive = 25)",2,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+467,467,2,books,inla_book__i05_ohio_quadcheck,"i05_ohio_quadcheck#13: f3 <- jaba_ml(code_nc, dat, latent = list(sr = ""z""))",3,no,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+468,465,3,books,inla_book__i05_ohio,"i05_ohio#10: fit <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+469,469,1,books,inla_book__i05_ohio,"i05_ohio#25: fit_b <- jaba_elgm(code, dat)",2,no,FALSE,TRUE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+470,467,2,books,inla_book__i05_ohio,"i05_ohio#31: fit_nc <- jaba_ml(code_nc, dat, latent = ""z"")",3,no,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+471,471,1,books,inla_book__i05_ohio,"i05_ohio#34: fit_bnc <- jaba_elgm(code_nc, dat, latent = ""z"")",4,no,FALSE,TRUE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+472,472,2,books,irt_extra__x01_verbagg_crossed,"x01_verbagg_crossed#22: mod <- jaba(code, dat, latent = ""z"")",1,yes,FALSE,FALSE,b;delta,z,,48,316,schur_units,1,48,48x1 (size x count),2304,1,1176,1176,1176,28,C2,C2,"items b, delta (48) in laplace(), theta by quadrature: one dense 48 block (VerbAgg real size)",NA
+473,472,2,books,irt_extra__x01_verbagg_crossed,"x01_verbagg_crossed#36: fit_sr <- tryCatch(jaba_ml(code, dat, latent = list(sr = ""z"", random = c(""b"", ""delta""))), error = fu",2,yes,FALSE,FALSE,b;delta,z,,48,0,tmb_sr_tape,1,48,48x1 (size x count),2304,1,1176,1176,1176,28,C2,C2,"items b, delta (48) in laplace(), theta by quadrature: one dense 48 block (VerbAgg real size)",NA
+474,474,2,books,irt_extra__x02_2pl_item_sweep,"x02_2pl_item_sweep#11: fit_lsat <- jaba_ml(code, dat_lsat, latent = ""theta"")",1,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+475,475,1,books,irt_extra__x02_2pl_item_sweep,"x02_2pl_item_sweep#14: fit_lsat_lap <- jaba_ml(code, dat_lsat, latent = list(random = ""theta""))",2,yes,TRUE,FALSE,theta,,,1000,0,laplace_only,1000,1,1x1000 (size x count),1000,1,1000,1000,1000,0,C1,C1,,NA
+476,474,2,books,irt_extra__x02_2pl_item_sweep,"x02_2pl_item_sweep#28: sweep_rows <- map_dfr(c(5, 20, 40), function(n_item) {     ref <- filter(reps, n_item == !!n_item, r",3,yes,FALSE,FALSE,,theta,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+477,477,2,books,irt_extra__x03_few_raters,"x03_few_raters#22: fit_auto <- jaba_ml(code, dat, latent = ""z"")",1,yes,FALSE,FALSE,rho,z,,7,135,schur_units,1,7,7x1 (size x count),49,1,28,28,28,0,C1,C1,,NA
+478,477,2,books,irt_extra__x03_few_raters,"x03_few_raters#27: fit_sr <- jaba_ml(code, dat, latent = list(sr = ""z"", random = ""rho""))",2,yes,FALSE,FALSE,rho,z,,7,0,tmb_sr_tape,1,7,7x1 (size x count),49,1,28,28,28,0,C1,C1,,NA
+479,479,1,books,irt_extra__x03_few_raters,"x03_few_raters#32: fit_sim <- jaba_ml(code, dat_sim, latent = list(sr = ""z"", random = ""rho""))",3,yes,FALSE,FALSE,rho,z,,10,0,tmb_sr_tape,1,10,10x1 (size x count),96,0.96,53,54,54,0,C1,C1,,NA
+480,480,3,books,kaplan__kp07_multilevel,"kp07_multilevel#11: mod <- jaba(code, dat)",1,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+481,480,3,books,kaplan__kp07_multilevel,"kp07_multilevel#14: fit_try <- tryCatch(jaba_ml(code, dat), error = function(e) conditionMessage(e))",2,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+482,480,3,books,kaplan__kp07_multilevel,"kp07_multilevel#16: fit <- jaba_ml(code, dat, inits = list(gamma00 = 500, sigma_read = 100, sigma_b0 = 30, sigma_b1 = 10",3,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+483,483,1,books,kaplan__kp07_pisa_grm_school_ord,"kp07_pisa_grm_school_ord#15: mod <- jaba(code, dat, latent = ""z"")",1,yes,FALSE,FALSE,u,z,,164,4838,schur_units,164,1,1x164 (size x count),164,1,164,164,164,0,C1,C1,,NA
+484,484,1,books,kaplan__kp07_pisa_grm_school_sr,"kp07_pisa_grm_school_sr#15: mod <- jaba(code, dat, latent = list(sr = ""z"", random = ""u""), sr_grid = seq(-6, 6, 0.4))",1,yes,FALSE,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,C1,INFERRED: spHess of fixed-grid SR tape gave bad_alloc (14 GB cap); same layers as rows 483/485 (164 singletons),"Caught exception 'std::bad_alloc' in function 'MakeADHessObject2'
+"
+485,485,1,books,kaplan__kp07_pisa_grm_school,"kp07_pisa_grm_school#15: mod <- jaba(code, dat, latent = ""z"")",1,yes,FALSE,FALSE,u,z,,164,4838,schur_units,164,1,1x164 (size x count),164,1,164,164,164,0,C1,C1,,NA
+486,486,3,books,kaplan__kp08_cfa_grm_ord,"kp08_cfa_grm_ord#17: fit_n <- jaba_ml(code_normal, dat_normal, latent = c(""z1"", ""z2""))",1,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+487,487,2,books,kaplan__kp08_cfa_grm_ord,"kp08_cfa_grm_ord#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c(""z1"", ""z2""))",2,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+488,486,3,books,kaplan__kp08_cfa_grm_ord15,"kp08_cfa_grm_ord15#17: fit_n <- jaba_ml(code_normal, dat_normal, latent = c(""z1"", ""z2""))",1,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+489,487,2,books,kaplan__kp08_cfa_grm_ord15,"kp08_cfa_grm_ord15#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c(""z1"", ""z2""), sr_adaptive = 15)",2,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+490,486,3,books,kaplan__kp08_cfa_grm,"kp08_cfa_grm#17: fit_n <- jaba_ml(code_normal, dat_normal, latent = c(""z1"", ""z2""))",1,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+491,491,1,books,kaplan__kp08_cfa_grm,"kp08_cfa_grm#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c(""z1"", ""z2""))",2,yes,FALSE,FALSE,,z2;z1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+492,492,1,books,kaplan__kp08_lca,"kp08_lca#16: fit <- jaba_ml(code, dat, inits = list(p = p_start))",1,yes,FALSE,FALSE,,,z,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+493,493,2,books,kruschke__k09_baseball,"k09_baseball#19: fit_auto <- jaba_ml(code, dat, latent = ""z"")",1,no,FALSE,FALSE,u,z,,9,948,schur_units,9,1,1x9 (size x count),9,1,9,9,9,0,C1,C1,,NA
+494,493,2,books,kruschke__k09_baseball,"k09_baseball#24: fit_sr <- jaba_ml(code, dat, latent = list(sr = ""z"", random = ""u""))",2,no,FALSE,FALSE,u,z,,9,0,tmb_sr_tape,9,1,1x9 (size x count),9,1,9,9,9,0,C1,C1,,NA
+495,495,1,books,kruschke__k09_therapeutic_touch,"k09_therapeutic_touch#11: fit <- jaba_ml(code, dat, latent = ""z"")",1,no,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+496,496,1,books,kruschke__k09_therapeutic_touch,"k09_therapeutic_touch#31: fit_b <- jaba_elgm(code, dat, latent = ""z"", k = 15)",2,no,FALSE,TRUE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+497,497,1,books,kruschke__k17_hier_regression,"k17_hier_regression#16: fit_n <- jaba_ml(code_n, dat)",1,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+498,498,2,books,kruschke__k17_hier_regression,"k17_hier_regression#21: fit_t <- jaba_ml(code_t, dat)",2,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+499,498,2,books,kruschke__k17_hier_regression,"k17_hier_regression#26: fit_t2 <- jaba_ml(code_t, dat, inits = list(sigma0 = 1, sigma1 = 0.3, zsigma = 0.5, nu_m1 = 10))",3,no,FALSE,FALSE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+500,500,1,books,kruschke__k17_hier_regression,"k17_hier_regression#36: if (sec_t < 30) {     t0 <- proc.time()[[""elapsed""]]     fit_b <- jaba_elgm(code_t, dat)     sec_b <",4,no,FALSE,TRUE,,b0;b1,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+501,501,3,books,kruschke__k23_ordinal,"k23_ordinal#19: mod_a <- jaba(code_a, dat)",1,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+502,501,3,books,kruschke__k23_ordinal,"k23_ordinal#24: fit_a0 <- try_fit(code_a, dat)",2,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+503,501,3,books,kruschke__k23_ordinal,"k23_ordinal#27: fit_a <- try_fit(code_a, dat, inits = inits_a)",3,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+504,504,2,books,kruschke__k23_ordinal,"k23_ordinal#31: fit_b0 <- try_fit(code_b, dat)",4,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+505,504,2,books,kruschke__k23_ordinal,"k23_ordinal#34: fit_b <- try_fit(code_b, dat, inits = inits_b)",5,no,FALSE,FALSE,,u,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+506,506,3,books,kruschke__k23_ordinal,"k23_ordinal#39: mod_std <- jaba(code_a_std, dat)",6,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+507,506,3,books,kruschke__k23_ordinal,"k23_ordinal#43: fit_std0 <- try_fit(code_a_std, dat)",7,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+508,506,3,books,kruschke__k23_ordinal,"k23_ordinal#47: fit_a_std <- try_fit(code_a_std, dat, inits = inits_std)",8,no,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+509,509,2,books,kruschke__k24_poisson,"k24_poisson#16: fit_he <- jaba_ml(code, dat_he)",1,no,FALSE,FALSE,a1;a2,a12,,8,16,schur_units,1,8,8x1 (size x count),40,0.625,24,33,30,0,C1,C1,,NA
+510,510,2,books,kruschke__k24_poisson,"k24_poisson#22: fit_he_sr <- jaba_ml(code_nc, dat_he, latent = list(sr = ""z"", random = c(""v1"", ""v2"")), sr_grid = seq",2,no,FALSE,FALSE,v1;v2,z,,8,0,tmb_sr_tape,1,8,8x1 (size x count),40,0.625,24,33,30,0,C1,C1,,NA
+511,510,2,books,kruschke__k24_poisson,"k24_poisson#26: fit_he_sr2 <- tryCatch(jaba_ml(code_nc, dat_he, latent = list(sr = ""z"", random = c(""v1"", ""v2""))), er",3,no,FALSE,FALSE,v1;v2,z,,8,0,tmb_sr_tape,1,8,8x1 (size x count),40,0.625,24,33,30,0,C1,C1,,NA
+512,509,2,books,kruschke__k24_poisson,"k24_poisson#30: fit_44 <- tryCatch(jaba_ml(code, dat_44), error = function(e) {     cat(""4x4 error:"", conditionMessa",4,no,FALSE,FALSE,a1;a2,a12,,8,16,schur_units,1,8,8x1 (size x count),40,0.625,24,33,30,0,C1,C1,,NA
+513,513,1,books,kruschke__k24_poisson,"k24_poisson#38: if (sec_he < 30) {     t0 <- proc.time()[[""elapsed""]]     fit_b <- jaba_elgm(code, dat_he)     sec_b",5,no,FALSE,TRUE,a1;a2,a12,,8,16,schur_units,1,8,8x1 (size x count),40,0.625,24,33,30,0,C1,C1,,NA
+514,514,1,books,rethinking__r12_trolley_ord,"r12_trolley_ord#8: mod <- jaba(code, dat)",1,borderline,FALSE,FALSE,v,u,,12,331,schur_units,1,12,12x1 (size x count),144,1,78,78,78,0,C1,C1,,NA
+515,515,1,books,rethinking__r12_trolley_sr,"r12_trolley_sr#10: mod <- jaba(code_nc, dat, latent = list(sr = ""z"", random = ""v""), sr_grid = seq(-7, 7, 0.1))",1,borderline,FALSE,FALSE,v,z,,12,0,tmb_sr_tape,1,12,12x1 (size x count),144,1,78,78,78,0,C1,C1,,NA
+516,516,1,books,rethinking__r12_trolley,"r12_trolley#10: mod <- jaba(code, dat)",1,borderline,FALSE,FALSE,v,u,,12,331,schur_units,1,12,12x1 (size x count),144,1,78,78,78,0,C1,C1,,NA
+517,517,1,books,rethinking__r12_trolley,"r12_trolley#41: fit_125 <- jaba_ml(code_125, dat_125)",2,borderline,FALSE,FALSE,,,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+518,518,2,books,rethinking__r13_chimpanzees,"r13_chimpanzees#9: fit_raw <- jaba_ml(code, dat)",1,no,FALSE,FALSE,g,a,,6,7,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+519,518,2,books,rethinking__r13_chimpanzees,"r13_chimpanzees#15: fit <- jaba_ml(code, dat0)",2,no,FALSE,FALSE,g,a,,6,7,schur_units,1,6,6x1 (size x count),36,1,21,21,21,0,C1,C1,,NA
+520,520,1,books,rethinking__r13_reedfrogs,"r13_reedfrogs#10: fit <- jaba_ml(code, dat)",1,no,FALSE,FALSE,,a,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+521,521,1,books,rethinking__r13_reedfrogs,"r13_reedfrogs#16: fit_nc <- jaba_ml(code_nc, dat, latent = ""z"")",2,no,FALSE,FALSE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+522,522,1,books,rethinking__r13_reedfrogs,"r13_reedfrogs#28: fit_b <- jaba_elgm(code, dat)",3,no,FALSE,TRUE,,a,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+523,523,2,books,rethinking__r13_reedfrogs,"r13_reedfrogs#36: fit_b_nc <- jaba_elgm(code_nc, dat, latent = ""z"")",4,no,FALSE,TRUE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+524,523,2,books,rethinking__r13_reedfrogs,"r13_reedfrogs#39: fit_b_nc9 <- jaba_elgm(code_nc, dat, latent = ""z"", k = 9)",5,no,FALSE,TRUE,,z,,0,NA,none,0,0, (size x count),0,NA,0,0,0,0,C0,C0,,NA
+525,525,1,books,rethinking__r14_social,"r14_social#12: mod <- jaba(code, dat)",1,no,FALSE,FALSE,gr,dd,,50,600,schur_units,1,50,50x1 (size x count),2500,1,1275,1275,1275,30,C2,C2,"household effects (50) in laplace(), dyads by quadrature: one dense 50 block (social network, non-psychometric)",NA

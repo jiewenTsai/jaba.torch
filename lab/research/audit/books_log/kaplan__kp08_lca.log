@@ -1,0 +1,15 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.6 s
+AUDIT expr 18 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+seconds (build + fit): 0.597 
+AUDIT expr 21 error: object 'fit' not found
+AUDIT expr 22 error: object 'vals' not found
+AUDIT expr 23 error: object 'vals' not found
+AUDIT expr 24 error: object 'vals' not found
+AUDIT expr 25 error: object 'alpha_hat' not found
+AUDIT expr 31 error: object 'jaba_tab' not found
+AUDIT expr 32 error: object 'out' not found
+AUDIT expr 33 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ELGM: skipped (17 outer parameters > 6)
+AUDIT done kaplan__kp08_lca: 1 models, 1 s
+exit 0

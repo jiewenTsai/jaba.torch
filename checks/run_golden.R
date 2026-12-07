@@ -1,0 +1,132 @@
+# golden 檢核的 runner（草稿）：逐案重建模式，在兩個點算目標函數，和凍結的參考值比。
+# 用法：Rscript checks/run_golden.R <backend: rtmb|torch> [ids 或 n:<抽幾案>] [tol]
+#   rtmb：和 golden.csv（jaba a5f2cd6）比。重建用 JABA_SRC 指向的 jaba；要重現 golden 值，JABA_SRC 要是 a5f2cd6。
+#   torch：golden 的值是 RTMB 建模物件（model$obj：SR 固定格點或 TMB Laplace）的值，torch 原型算的是 louis
+#          （適應求積、固定中心）的值，兩者是不同的近似，不能直接比（見 lab/research/review/golden_port.md §3）。
+#          所以 torch 模式比的是同一個中心、同一個點的 RTMB louis 物件與 torch 物件（第二層參考），草稿。
+# 門檻：相對差 |a - b| / max(1, |a|) ≤ tol（預設 1e-10，design.md §6），和 golden.R 的相對差同一個定義。
+# 規則：R 一律單執行緒 BLAS；由呼叫者用 taskset 綁核心、ulimit -v 限記憶體。
+args_cmd <- commandArgs(trailingOnly = TRUE)
+backend <- args_cmd[1]
+sel_arg <- if (length(args_cmd) >= 2) args_cmd[2] else "all"
+tol <- if (length(args_cmd) >= 3) as.numeric(args_cmd[3]) else 1e-10
+if (is.na(backend) || !backend %in% c("rtmb", "torch")) stop("usage: Rscript run_golden.R rtmb|torch [ids|n:K] [tol]")
+Sys.setenv(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", NOT_CRAN = "true")
+root <- Sys.getenv("JT_ROOT", "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch")
+gdir <- file.path(root, "checks", "golden")
+jaba_src <- Sys.getenv("JABA_SRC", file.path(root, "checks/golden/jaba_a5f2cd6"))
+suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
+if (backend == "torch") {
+  source(file.path(root, "lab", "jaba_torch", "jt_load.R"))
+  torch::torch_set_num_threads(1L)
+}
+
+reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
+pick <- if (identical(sel_arg, "all")) {
+  reg$id
+} else if (startsWith(sel_arg, "n:")) {
+  # 抽樣：固定種子，跨檔案分層（每個測試檔先各抽一案，再補到 K 案）
+  k <- as.integer(sub("^n:", "", sel_arg))
+  set.seed(20261207)
+  first <- vapply(split(reg$id, reg$file), \(v) v[sample.int(length(v), 1)], character(1))
+  rest <- setdiff(reg$id, first)
+  ids <- if (length(first) >= k) sample(first, k) else c(first, sample(rest, k - length(first)))
+  sort(ids)
+} else {
+  strsplit(sel_arg, ",")[[1]]
+}
+
+rel <- function(a, b) ifelse(is.na(a) & is.na(b), 0, abs(a - b) / pmax(1, abs(a)))
+probe <- function(obj) {
+  p0 <- obj$par
+  f0 <- tryCatch(as.numeric(obj$fn(p0)), error = function(e) NA_real_)
+  f1 <- tryCatch(as.numeric(obj$fn(1.01 * p0 + 0.01)), error = function(e) NA_real_)
+  invisible(obj$fn(p0))
+  c(n_par = length(p0), fn_start = f0, fn_moved = f1)
+}
+
+# 重建一案：引數原樣，呼叫前的 .Random.seed 還原。replay = "fit"（原呼叫有 method 或是 cut）整個照跑，
+# 和 golden.R 記錄時相同。replay = "build" 時拿掉估計（method 與估計設定），只給 torch 模式建模用；
+# 貝氏方法照 jaba() 的規則改成 bayes = TRUE；replay = "fit"（cut 模式）照原呼叫整個跑
+replay <- function(case, mode) {
+  a <- case$args
+  if (!is.null(case$seed)) assign(".Random.seed", case$seed, envir = globalenv())
+  if (mode == "build" && !is.null(a$method)) {
+    mm <- jaba:::match_method(a$method)
+    keep <- intersect(names(a), setdiff(names(formals(jaba)), c("method", "...")))
+    nms <- if (is.null(names(a))) rep("", length(a)) else names(a)
+    unnamed <- which(nms == "" | is.na(nms))
+    a <- c(a[unnamed], a[keep])
+    if (mm %in% c("bayes", "mcmc", "stan")) a$bayes <- TRUE
+  }
+  do.call(jaba, a, quote = TRUE)
+}
+
+one_rtmb <- function(r) {
+  case <- readRDS(file.path(gdir, r$path))
+  t0 <- proc.time()[["elapsed"]]
+  out <- tryCatch({
+    mod <- suppressWarnings(suppressMessages(replay(case, r$replay)))
+    obj <- if (!is.null(mod$obj)) mod$obj else mod$model$obj
+    probe(obj)
+  }, error = function(e) {
+    message(r$id, ": ", conditionMessage(e))
+    c(n_par = NA, fn_start = NA, fn_moved = NA)
+  })
+  data.frame(id = r$id, n_par_ref = r$n_par, n_par_now = out[["n_par"]],
+    rel_start = rel(r$fn_start, out[["fn_start"]]), rel_moved = rel(r$fn_moved, out[["fn_moved"]]),
+    sec = proc.time()[["elapsed"]] - t0)
+}
+
+# torch（草稿，只支援原型能接的模式：一個求積變數、一維單位、identity 變換、有 Laplace 層）：
+# 在建模時的外層起點，RTMB louis 物件與 torch 物件用同一個中心（聯合眾數）比 fn 與 gr
+one_torch <- function(r) {
+  case <- readRDS(file.path(gdir, r$path))
+  t0 <- proc.time()[["elapsed"]]
+  res <- tryCatch({
+    mod <- suppressWarnings(suppressMessages(replay(case, "build")))
+    model <- if (!is.null(mod$obj)) mod else mod$model
+    p0 <- model$obj$par
+    q <- 10L
+    lo_t <- jt_adaptive_obj(model, p0, q, 4L)
+    lap <- model$obj
+    lap$fn(p0)
+    lp <- eng_last_par(lap)
+    rnd <- eng_random_index(lap)
+    hess <- eng_inner_hessian(lap, lp)
+    start <- eng_par_list(lap, p0)
+    rnd_names <- names(lp)[rnd]
+    pos <- unlist(lapply(model$layers$sr, \(v) which(rnd_names == v)))
+    model$sr_units <- sr_unit_info(model)
+    old <- model$laplace_engine
+    model$laplace_engine <- "louis"
+    lo_r <- louis_dispatch(model, p0, q, lap, lp, hess, start, pos, lp[rnd][pos])
+    model$laplace_engine <- old
+    pts <- list(p0, 1.01 * p0 + 0.01)
+    fr <- vapply(pts, \(p) as.numeric(lo_r$fn(p)), numeric(1))
+    ft <- vapply(pts, \(p) as.numeric(lo_t$fn(p)), numeric(1))
+    gr_r <- as.vector(lo_r$gr(p0))
+    gr_t <- as.vector(lo_t$gr(p0))
+    c(rel_start = rel(fr[1], ft[1]), rel_moved = rel(fr[2], ft[2]), gr_abs = max(abs(gr_r - gr_t)))
+  }, error = function(e) {
+    message(r$id, ": ", conditionMessage(e))
+    c(rel_start = NA, rel_moved = NA, gr_abs = NA)
+  })
+  data.frame(id = r$id, rel_start = res[["rel_start"]], rel_moved = res[["rel_moved"]], gr_abs = res[["gr_abs"]],
+    sec = proc.time()[["elapsed"]] - t0)
+}
+
+rows <- reg[match(pick, reg$id), , drop = FALSE]
+out <- do.call(rbind, lapply(seq_len(nrow(rows)), \(i) {
+  r <- rows[i, ]
+  res <- if (backend == "rtmb") one_rtmb(r) else one_torch(r)
+  res$pass <- !is.na(res$rel_start) & !is.na(res$rel_moved) & res$rel_start <= tol & res$rel_moved <= tol
+  if (backend == "rtmb") res$pass <- res$pass & identical(as.numeric(r$n_par), as.numeric(res$n_par_now))
+  cat(sprintf("%-6s %-5s start %.2e moved %.2e %6.1f s  %s\n", r$id, if (isTRUE(res$pass)) "ok" else "FAIL",
+    res$rel_start, res$rel_moved, res$sec, substr(r$test, 1, 70)))
+  res
+}))
+cat(sprintf("%s: %d of %d pass (tol %.0e)\n", backend, sum(out$pass), nrow(out), tol))
+out_file <- file.path(gdir, sprintf("result_%s_%s.csv", backend, format(Sys.time(), "%Y%m%d_%H%M%S")))
+utils::write.csv(out, out_file, row.names = FALSE)
+cat("written", out_file, "\n")

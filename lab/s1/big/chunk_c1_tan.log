@@ -1,0 +1,41 @@
+List of 15
+ $ tag                   : chr "c1_tan"
+ $ torch                 : chr "0.17.0"
+ $ threads               : int 1
+ $ chunks                : int 1
+ $ tan                   : logi TRUE
+ $ gc_mb                 : chr ""
+ $ data_peak_gb          : num 0.502
+ $ val_p0                : Named num [1:3] 4.69e-16 9.95e-11 0.00
+  ..- attr(*, "names")= chr [1:3] "fn_rel" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:3] 5.01e-15 2.70e-09 3.00
+  ..- attr(*, "names")= chr [1:3] "fn_rel" "gr_abs_max" "newton_it"
+ $ fn_gr_peak_gb         : num 8.36
+ $ fresh_fn_gr_s         : num [1:5] 3.19 3.11 3.05 3.32 3.09
+ $ fresh_fn_gr_median_s  : num 3.11
+ $ fn_only_peak_gb       : num 7.15
+ $ fresh_fn_only_s       : num [1:5] 2.63 2.38 2.45 2.21 2.58
+ $ fresh_fn_only_median_s: num 2.45
+	Command being timed: "taskset -c 8 Rscript louis_torch_chunk.R c1_tan 1"
+	User time (seconds): 31.06
+	System time (seconds): 5.25
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:37.32
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 7154864
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 4915767
+	Voluntary context switches: 1508
+	Involuntary context switches: 4018
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

@@ -1,0 +1,10 @@
+x003: jaba.torch: statements not handled:
+.tr <- .tr_log(pars[["a"]], a, .tri[["a"]])
+x003   FAIL  start NA moved NA    1.2 s  jaba_ml gives the same fit with louis and TMB
+x005: jaba.torch: statements not handled:
+.tr <- .tr_log(pars[["a"]], a, .tri[["a"]])
+x005   FAIL  start NA moved NA    1.1 s  louis gives TMB's objective and gradient (item slopes inside the block
+g384: attempt to apply non-function
+g384   FAIL  start NA moved NA    0.1 s  2PL ML matches mirt (LSAT7)
+torch: 0 of 3 pass (tol 1e-10)
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/result_torch_20261207_163036.csv 

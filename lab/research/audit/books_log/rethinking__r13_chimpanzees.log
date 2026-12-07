@@ -1,0 +1,17 @@
+AUDIT model 1: class C1, n_lap 6, max_block 6, build 0.4 s
+AUDIT expr 10 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_raw' not found
+AUDIT expr 11 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_raw' not found
+AUDIT expr 12 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_raw' not found
+AUDIT model 2: class C1, n_lap 6, max_block 6, build 0.7 s
+AUDIT expr 17 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 18 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+AUDIT expr 25 error: ℹ In index: 1.
+Caused by error in `pick()`:
+! object 'sm' not found
+AUDIT expr 29 error: object 'jaba_tab' not found
+AUDIT expr 30 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+ML seconds: 0.672 
+ELGM: skipped (book model has 7 outer parameters: a_bar, b[1:4], sigma_a, sigma_g)
+AUDIT done rethinking__r13_chimpanzees: 2 models, 2 s
+exit 0

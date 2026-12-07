@@ -1,0 +1,24 @@
+small_torch: ML 190.4 s, nll 4827.7851256237, peak 1.55 GB
+List of 16
+ $ tag        : chr "small_torch"
+ $ engine     : chr "torch"
+ $ n          : int [1:2] 400 10
+ $ chunks     : int 4
+ $ threads    : int 1
+ $ sec_fit    : num 190
+ $ peak_fit_gb: num 1.55
+ $ nll        : num 4828
+ $ par        : Named num [1:6] 0.011 0.283 -1.024 0.023 0.66 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ convergence: int 0
+ $ quad_check : Named num [1:4] 1.00e+01 4.83e+03 4.83e+03 1.34e-04
+  ..- attr(*, "names")= chr [1:4] "q" "nll" "nll_2q" "shift_se"
+ $ engine_seen: chr "torch"
+ $ sec_summary: num 3.33
+ $ se         : Named num [1:6] 0.0722 0.0624 0.1429 0.1357 0.1352 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ peak_all_gb: num 1.55
+ $ jt_objs    : num [1:2, 1:8] 103 2 58 1 2630 ...
+  ..- attr(*, "dimnames")=List of 2
+  .. ..$ : NULL
+  .. ..$ : chr [1:8] "n_fn" "n_gr" "n_hess" "n_inner" ...

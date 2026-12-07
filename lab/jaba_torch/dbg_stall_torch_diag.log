@@ -1,0 +1,23 @@
+fn(p_prev): 48051.56 
+jt inner it 1 |g| 1.07e+16 dec 1.68e+17 J 8.37817137133e+16 fresh TRUE tau 0
+jt inner it 2 |g| 1.4e+04 dec 7.71e+05 J 69220.6729928 fresh FALSE tau 0
+jt inner it 3 |g| 2.83e+04 dec 2.77e+03 J 68702.4975022 fresh TRUE tau 10
+jt inner it 4 |g| 2.32e+04 dec 1.97e+03 J 66148.9611723 fresh TRUE tau 10
+jt inner it 5 |g| 1.89e+04 dec 1.71e+03 J 64273.3833792 fresh TRUE tau 10
+jt inner it 6 |g| 1.51e+04 dec 1.51e+03 J 62647.0217011 fresh TRUE tau 10
+jt inner it 7 |g| 1.19e+04 dec 1.35e+03 J 61207.0446236 fresh TRUE tau 10
+jt inner it 8 |g| 9.35e+03 dec 1.15e+04 J 59918.4511623 fresh TRUE tau 0.1
+jt inner it 9 |g| 5.99e+03 dec 8.11e+03 J 55823.6902278 fresh TRUE tau 0.001
+jt inner it 10 |g| 4.53e+03 dec 2.36e+03 J 50787.099512 fresh TRUE tau 1e-05
+jt inner it 11 |g| 1.32e+03 dec 476 J 49363.4839308 fresh TRUE tau 1e-07
+jt inner it 12 |g| 319 dec 108 J 49074.8342016 fresh TRUE tau 0
+jt inner it 13 |g| 87.7 dec 26.2 J 49009.0656191 fresh TRUE tau 0
+jt inner it 14 |g| 25.7 dec 5.41 J 48993.1929166 fresh TRUE tau 0
+jt inner it 15 |g| 6.8 dec 0.624 J 48990.0223023 fresh TRUE tau 0
+jt inner it 16 |g| 1.22 dec 0.0165 J 48989.6809788 fresh TRUE tau 0
+jt inner it 17 |g| 0.906 dec 1.56e-05 J 48989.6725852 fresh TRUE tau 0
+jt inner it 18 |g| 0.906 dec 1.5e-11 J 48989.6725774 fresh TRUE tau 0
+jt inner it 19 |g| 0.906 dec 7.05e-16 J 48989.6725774 fresh TRUE tau 0
+fn(p_bad): 50124.7424904501  (11.4 s)
+    n_newton       n_hess n_stall_stop 
+          32           28            1 

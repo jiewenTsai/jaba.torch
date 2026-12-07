@@ -1,0 +1,17 @@
+List of 13
+ $ tag                   : chr "mt4"
+ $ anvl                  : chr "0.6.0.9000"
+ $ compile_plus_first_s  : num 2.74
+ $ compile_fn_only_s     : num 0.591
+ $ check_p0              : Named num [1:4] 4770 4770 226 226
+  ..- attr(*, "names")= chr [1:4] "j_anvl" "j_R" "ld_anvl" "ld_R"
+ $ val_p0                : Named num [1:4] 9.42e-16 6.23e-07 2.93e-10 0.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:4] 1.04e-14 1.78e-11 2.52e-10 3.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ fresh_fn_gr_s         : num [1:5] 0.085 0.067 0.089 0.065 0.087
+ $ fresh_fn_gr_median_s  : num 0.085
+ $ fresh_newton_it       : int [1:5] 3 3 3 3 3
+ $ fresh_fn_only_s       : num [1:5] 0.068 0.041 0.04 0.043 0.043
+ $ fresh_fn_only_median_s: num 0.043
+ $ t_newton_parts_ms     : num 7.45

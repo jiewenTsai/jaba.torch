@@ -1,0 +1,92 @@
+3|test-l1-dsl.R|Seeds in the embedded syntax gives the same fit as BUGS|C1||L{b}|S{}|M{}|n21|1x21|d1.00|sep0
+4|test-l1-dsl.R|Seeds in the embedded syntax gives the same fit as BUGS|C1||L{b}|S{}|M{}|n21|1x21|d1.00|sep0
+9|test-l1-dsl.R|multi_normal random intercepts and slopes match lme4 (sleepstudy)|C1||L{u}|S{}|M{}|n36|2x18|d1.00|sep0
+10|test-l1-dsl.R|ar1() with measurement error matches arima's ARMA(1, 1)|C2s||L{x}|S{}|M{}|n150|150x1|d0.02|sep65
+12|test-l1-dsl.R|vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS|C1||L{b}|S{}|M{}|n21|1x21|d1.00|sep0
+13|test-l1-dsl.R|vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS|C1||L{b}|S{}|M{}|n21|1x21|d1.00|sep0
+17|test-l1-dsl.R|fix() and a three-factor CFA match lavaan (Holzinger-Swineford)|C1||L{eta}|S{}|M{}|n903|3x301|d1.00|sep0
+24|test-l1-engine-tmb.R|parameter list, random index, map and full parameter vector|C1||L{u}|S{}|M{}|n6|1x6|d1.00|sep0
+28|test-l1-engine-tmb.R|jaba_elgm() leaves the objective in its state at the posterior mode|C1|B|L{u}|S{}|M{}|n6|1x6|d1.00|sep0
+33|test-l1-frontend.R|a per-person unknown with a known prior warns unless named in latent|C1||L{theta}|S{}|M{}|n1000|1x1000|d1.00|sep0
+38|test-l1-model-structure.R|three-level model: students nested in schools|C1||L{u}|S{theta}|M{}|n6|1x6|d1.00|sep0
+39|test-l1-model-structure.R|persons crossed with items: two level-1 groups, flagged as crossed|C1||L{b}|S{theta}|M{}|n5|5x1|d1.00|sep0
+42|test-l1-oracle.R|the oracle agrees with the generated objective (ML, Laplace layer)|C1||L{u}|S{}|M{}|n10|1x10|d1.00|sep0
+68|test-l1-structure.R|model objects are garbage-collected (nothing keeps the build frame ali|C1||L{theta}|S{}|M{}|n100|1x100|d1.00|sep0
+70|test-l1-structure.R|sr memory estimate counts data per unit and random elements touched|C1||L{b}|S{theta}|M{}|n5|5x1|d1.00|sep0
+71|test-l1-structure.R|an SD estimated at 0 gets NA SE and a boundary warning, not an error|C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+76|test-l1-structure.R|SEs with a Laplace layer do not depend on the scale of a covariate|C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+130|test-l2-log-edge.R|log_edge() still finds an SD whose MLE is 0 after the curvature prescr|C1||L{u}|S{}|M{}|n15|1x15|d1.00|sep0
+175|test-l3-louis.R|louis gives TMB's objective and gradient (item slopes inside the block|C1||L{b}|S{theta}|M{}|n6|6x1|d1.00|sep0
+177|test-l3-louis.R|a slope shared by all blocks is not supported by louis|C1||L{b}|S{theta}|M{}|n6|6x1|d1.00|sep0
+198|test-l3-nested-moments.R|nested jaba_casewise() gives the EAP, posterior SD and Kass-Steffey te|C1||L{u}|S{theta}|M{}|n25|1x25|d1.00|sep0
+199|test-l3-nested-moments.R|jaba_latent() uses nested quadrature for an ELGM fit of a three-layer |C1|B|L{u}|S{theta}|M{}|n25|1x25|d1.00|sep0
+207|test-l3-simulate.R|simulate() redraws the data and the random effects at the estimate|C1||L{theta}|S{}|M{}|n200|1x200|d1.00|sep0
+227|test-l4-casewise.R|random intercept (random): per-cluster log-likelihoods and scores equa|C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+229|test-l4-casewise.R|nested latent variables: the units are the upper level|C1||L{u;t}|S{}|M{}|n80|4x20|d0.62|sep0
+234|test-l4-casewise.R|jaba_casewise() adds the Kass-Steffey term for the uncertainty of the |C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+235|test-l4-casewise.R|jaba_casewise() adds the Kass-Steffey term for the uncertainty of the |C1|B|L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+240|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the full-model e|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+241|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the full-model e|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+243|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho|C1||L{eta2;eta1}|S{}|M{}|n602|1x602|d1.00|sep0
+244|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho|C1||L{eta1;eta2}|S{}|M{}|n602|2x301|d1.00|sep0
+245|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho|C1||L{eta1;eta2}|S{}|M{}|n602|2x301|d1.00|sep0
+247|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of a normal |C1|B|L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+248|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of a normal |C1|B|L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+288|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of a normal |C1|B|L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+289|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of a normal |NA||L{NA}|S{NA}|M{NA}|nNA|NA|dNA|sepNA
+291|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+292|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+294|test-l4-cut.R|nested quadrature gives the per-school log-likelihoods of a three-laye|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+295|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2) equals th|C1||L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+296|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2) equals th|C1||L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+297|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2) equals th|C1||L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+299|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2) equals th|C1||L{theta}|S{}|M{}|n50|1x50|d1.00|sep0
+323|test-l4-dsl-counts-surviva|negative_binomial matches glm.nb and glmmTMB nbinom2|C1||L{u}|S{}|M{}|n20|1x20|d1.00|sep0
+329|test-l4-dsl-counts-surviva|ordinal mixed model matches clmm; LLTM is at least as good as glmer|C1||L{u}|S{}|M{}|n9|1x9|d1.00|sep0
+330|test-l4-dsl-counts-surviva|ordinal mixed model matches clmm; LLTM is at least as good as glmer|C1||L{theta}|S{}|M{}|n316|1x316|d1.00|sep0
+344|test-l4-dsl-extensions.R|lkj_corr() fixes factor variances at 1 (HS CFA equals lavaan std.lv)|C1||L{eta}|S{}|M{}|n903|3x301|d1.00|sep0
+345|test-l4-dsl-extensions.R|a random item slope in a CCREM matches glmer (VerbAgg)|C2s||L{theta;z}|S{}|M{}|n364|364x1|d0.23|sep48
+354|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; school-level IR|C2s||L{theta;b}|S{}|M{}|n340|340x1|d0.13|sep24
+355|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; school-level IR|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+356|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; school-level IR|C1||L{u}|S{theta}|M{}|n30|1x30|d1.00|sep0
+357|test-l4-efa.R|EFA: ML fit, geomin rotation and delta-method SEs match lavaan::efa|C1||L{f}|S{}|M{}|n602|2x301|d1.00|sep0
+358|test-l4-fit-indices.R|fit indices match lavaan for a one-factor CFA, complete and with missi|C1||L{z}|S{}|M{}|n300|1x300|d1.00|sep0
+360|test-l4-fit-indices.R|fit indices with covariates use the conditional saturated model (lavaa|C1||L{y1}|S{}|M{}|n50|1x50|d1.00|sep0
+369|test-l4-inference.R|the atomic tape is not used under a Laplace layer|C1||L{v}|S{theta}|M{}|n10|1x10|d1.00|sep0
+380|test-l4-missing-discrete.R|latent variables of one cluster are not split between quadrature and L|C1||L{w;u1;u0}|S{}|M{}|n90|3x30|d0.78|sep0
+382|test-l4-missing.R|a partly missing covariate in random or sr is integrated out (matches |C1||L{x}|S{}|M{}|n10|1x10|d1.00|sep0
+393|test-l4-reference.R|blavaan2bugs CFA matches lavaan (HolzingerSwineford1939)|C1||L{eta}|S{}|M{}|n903|3x301|d1.00|sep0
+398|test-l4-review-batch1.R|a variance estimated at 0 on the log scale is reported, and collinear |C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+402|test-l4-review-batch1.R|a posterior mode on a bound does not break jaba_elgm(), MH or jaba_cas|C1||L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+403|test-l4-review-batch1.R|a posterior mode on a bound does not break jaba_elgm(), MH or jaba_cas|C1|B|L{u}|S{}|M{}|n30|1x30|d1.00|sep0
+404|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive point mea|C1||L{u}|S{}|M{}|n40|1x40|d1.00|sep0
+407|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive point mea|C1||L{u}|S{}|M{}|n150|1x150|d1.00|sep0
+416|test-l4-review-batch3.R|explicit layers take starting values from the priors and loop sizes fr|C1||L{u}|S{}|M{}|n40|1x40|d1.00|sep0
+417|test-l4-review-batch3.R|explicit layers take starting values from the priors and loop sizes fr|C1||L{u}|S{}|M{}|n40|1x40|d1.00|sep0
+424|test-l4-review-batch3.R|original-scale table keeps SEs of other parameters when a SD is at 0|C1||L{u}|S{}|M{}|n200|1x200|d1.00|sep0
+448|depaoli__d03_bsem_crossloa|d03_bsem_crossload_factorscores#17: fit_a <- jaba_ml(code, dat_fixed, |C1||L{cross}|S{z1;z2}|M{}|n20|20x1|d1.00|sep0
+449|depaoli__d03_bsem_crossloa|d03_bsem_crossload_factorscores#24: fit_b <- jaba_ml(code_b, dat_est, |C1||L{cross}|S{z1;z2}|M{}|n20|20x1|d1.00|sep0
+450|depaoli__d03_bsem_crossloa|d03_bsem_crossload#22: fit_a <- jaba_ml(code_fixed, c(base, list(sd_c |C1||L{cross}|S{}|M{}|n20|20x1|d1.00|sep0
+451|depaoli__d03_bsem_crossloa|d03_bsem_crossload#27: fit_b <- jaba_ml(code_est, base, inits = c(init|C1||L{cross}|S{}|M{}|n20|20x1|d1.00|sep0
+452|depaoli__d05_approx_mi|d05_approx_mi#19: fit_a <- jaba_ml(code_fixed, dat_fixed, latent = c("|C1||L{d;e}|S{}|M{}|n18|18x1|d1.00|sep0
+453|depaoli__d05_approx_mi|d05_approx_mi#26: fit_b <- jaba_ml(code_est, base, inits = c(inits, li|C1||L{d;e}|S{}|M{}|n18|18x1|d1.00|sep0
+454|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat_ord#12: if (mode_run == "auto") {     mod <- jaba(c|C1||L{s;rc;cc}|S{z2;z1}|M{}|n190|19x10|d0.75|sep0
+455|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- jaba(code,|NA||L{NA}|S{NA}|M{NA}|nNA|NA|dNA|sepNA
+456|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- jaba(code,|C1||L{s;rc;cc}|S{z2;z1}|M{}|n190|19x10|d0.75|sep0
+461|inla_book__i05_ohio_ar1|i05_ohio_ar1#16: fit_a <- tryCatch(jaba_ml(code, dat), error = functio|C1||L{v}|S{}|M{}|n2148|4x537|d0.62|sep0
+472|irt_extra__x01_verbagg_cro|x01_verbagg_crossed#22: mod <- jaba(code, dat, latent = "z")|C2||L{b;delta}|S{z}|M{}|n48|48x1|d1.00|sep28
+475|irt_extra__x02_2pl_item_sw|x02_2pl_item_sweep#14: fit_lsat_lap <- jaba_ml(code, dat_lsat, latent |C1||L{theta}|S{}|M{}|n1000|1x1000|d1.00|sep0
+477|irt_extra__x03_few_raters|x03_few_raters#22: fit_auto <- jaba_ml(code, dat, latent = "z")|C1||L{rho}|S{z}|M{}|n7|7x1|d1.00|sep0
+479|irt_extra__x03_few_raters|x03_few_raters#32: fit_sim <- jaba_ml(code, dat_sim, latent = list(sr |C1||L{rho}|S{z}|M{}|n10|10x1|d0.96|sep0
+483|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school_ord#15: mod <- jaba(code, dat, latent = "z")|C1||L{u}|S{z}|M{}|n164|1x164|d1.00|sep0
+484|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school_sr#15: mod <- jaba(code, dat, latent = list(sr = |NA||L{NA}|S{NA}|M{NA}|nNA|NA|dNA|sepNA
+485|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school#15: mod <- jaba(code, dat, latent = "z")|C1||L{u}|S{z}|M{}|n164|1x164|d1.00|sep0
+493|kruschke__k09_baseball|k09_baseball#19: fit_auto <- jaba_ml(code, dat, latent = "z")|C1||L{u}|S{z}|M{}|n9|1x9|d1.00|sep0
+509|kruschke__k24_poisson|k24_poisson#16: fit_he <- jaba_ml(code, dat_he)|C1||L{a1;a2}|S{a12}|M{}|n8|8x1|d0.62|sep0
+510|kruschke__k24_poisson|k24_poisson#22: fit_he_sr <- jaba_ml(code_nc, dat_he, latent = list(sr|C1||L{v1;v2}|S{z}|M{}|n8|8x1|d0.62|sep0
+513|kruschke__k24_poisson|k24_poisson#38: if (sec_he < 30) {     t0 <- proc.time()[["elapsed"]] |C1|B|L{a1;a2}|S{a12}|M{}|n8|8x1|d0.62|sep0
+514|rethinking__r12_trolley_or|r12_trolley_ord#8: mod <- jaba(code, dat)|C1||L{v}|S{u}|M{}|n12|12x1|d1.00|sep0
+515|rethinking__r12_trolley_sr|r12_trolley_sr#10: mod <- jaba(code_nc, dat, latent = list(sr = "z", r|C1||L{v}|S{z}|M{}|n12|12x1|d1.00|sep0
+516|rethinking__r12_trolley|r12_trolley#10: mod <- jaba(code, dat)|C1||L{v}|S{u}|M{}|n12|12x1|d1.00|sep0
+518|rethinking__r13_chimpanzee|r13_chimpanzees#9: fit_raw <- jaba_ml(code, dat)|C1||L{g}|S{a}|M{}|n6|6x1|d1.00|sep0
+525|rethinking__r14_social|r14_social#12: mod <- jaba(code, dat)|C2||L{gr}|S{dd}|M{}|n50|50x1|d1.00|sep30

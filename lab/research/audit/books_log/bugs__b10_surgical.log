@@ -1,0 +1,17 @@
+
+========== full11 ==========
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.3 s
+jaba_ml error: audit: fit skipped 
+
+========== full12 ==========
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.6 s
+jaba_ml error: audit: fit skipped 
+
+========== tenth12 ==========
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.0 s
+jaba_ml error: audit: fit skipped 
+AUDIT expr 14 error: Can't select columns that don't exist.
+✖ Column `set` doesn't exist.
+AUDIT expr 15 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done bugs__b10_surgical: 3 models, 1 s
+exit 0

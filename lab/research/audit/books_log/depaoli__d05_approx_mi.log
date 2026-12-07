@@ -1,0 +1,25 @@
+jaba: d, e has 3 or more correlated elements per unit, so it is integrated by Laplace, which can be inaccurate when each unit has little data (binary responses). Check the fit against adaptive quadrature (|> quadrature() in jaba_model(), or latent = list(quadrature = ...)), or reparameterize.
+AUDIT model 1: class C1, n_lap 18, max_block 18, build 1.6 s
+AUDIT expr 21 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_a' not found
+AUDIT expr 22 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_a' not found
+AUDIT expr 23 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_a' not found
+fixed sd seconds (build + fit): 1.695 
+jaba: d, e has 3 or more correlated elements per unit, so it is integrated by Laplace, which can be inaccurate when each unit has little data (binary responses). Check the fit against adaptive quadrature (|> quadrature() in jaba_model(), or latent = list(quadrature = ...)), or reparameterize.
+AUDIT model 2: class C1, n_lap 18, max_block 18, build 2.0 s
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+AUDIT expr 29 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_b' not found
+AUDIT expr 30 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_b' not found
+estimated sd seconds (build + fit): 2.038 
+AUDIT expr 33 error: object 'fit_a' not found
+AUDIT expr 34 error: object 'fit_a' not found
+AUDIT expr 35 error: object 'fit_b' not found
+AUDIT expr 42 error: object 'va' not found
+AUDIT expr 43 error: object 'tab_a' not found
+AUDIT expr 44 error: object 'tab_a' not found
+AUDIT expr 45 error: object 'tab_a' not found
+AUDIT expr 46 error: object 'vb' not found
+AUDIT expr 47 error: object 'tab_a' not found
+AUDIT expr 48 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ELGM: skipped (fixed: 36, estimated: 38 outer parameters > 6)
+AUDIT done depaoli__d05_approx_mi: 2 models, 5 s
+exit 0

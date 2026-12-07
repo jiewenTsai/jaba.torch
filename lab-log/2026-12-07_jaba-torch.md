@@ -1,0 +1,167 @@
+# jaba.torch 實驗紀錄
+
+編號：TE 實驗、TD 討論、TA 分析、TL 文獻，和 jaba 的 E、D 分開。實驗助手（lab-assistant）從 2026-12-07 開始記錄。這份 lab-log 只是暫存，要傳到 C2N 或 C2D 才算正式保存。每條：問題、設定、預期（含事先的 kill 門檻）、結果、判定、狀態。已驗證和推論分開寫。
+
+分工（使用者，2026-12-07）：
+- 工程組：寫程式，處理數值工程問題，實際跑。
+- 研究組：讀論文、讀書、讀統計模式，提出預測和替代做法，審查工程組。
+- 兩組互相對抗：一組的主張由另一組核對 log 和程式後才算「已驗證」。分歧記成 TD。
+
+### TD01 2026-12-07 討論 交接與開工
+- 交接包從 jaba 對話來（README.md、START_PROMPT.md）。lab/ 腳本的路徑原本指向 lab20260928_session03/jaba.torch，已改成本資料夾（45 個檔）。
+- 第一個任務：T1 的 ML 慢（400 × 10 torch 190.4 秒，RTMB 43.1 秒），疑似內層 Newton 每次約 25 步。工程組追原因並修，研究組獨立預測原因並審查。
+- 資源：12 核。工程組 taskset 8–11，最多 4 個 R；研究組 6–7，最多 2 個 R。
+
+### TD02 2026-12-07 討論 使用者重申套件定位
+- 主體：以 ELGM 改良的三層巢狀估計（外層 φ 格點與 ELGM、中層 ψ Laplace、內層 θ 求積）。
+- 亮點：模組化估計，cut、SMI、SAM。
+- 涵蓋：大部分心理計量模式，至少 Mplus 做得到的那些。
+- 已寫進 design/design.md 第 0 節。已轉告兩組：
+  - 工程組：內層 Newton 的修法要能撐住 ELGM、cut 那種多點、移中心的反覆呼叫。
+  - 研究組：列 Mplus 模式清單，對照 torch 的缺口；重新檢查 T1 到 T4 的順序；提出 cut、SMI、SAM 的預測和 kill 門檻。
+- 狀態：階段順序要不要改，等研究組的審查，再由使用者決定。
+
+### TD03 2026-12-07 討論 前端與 IR 的歸屬
+- 使用者決定：實驗階段 jaba.torch 也維護自己的前端（內嵌式模式介面）和中介層 IR，計算後端是 R torch。等 jaba 和 jaba.torch 都成熟後，再討論要不要把語法和 IR 抽成獨立套件。
+- 分叉點：jaba worktree api-consolidate，commit a5f2cd6（2026-12-07）。worktree 有未提交的改動（DESCRIPTION、NEWS.md、golden.R、tutorials），所以從 commit 複製，不從工作樹複製。dsl.R 967 行，ir.R 739 行，codegen.R 544 行。
+- 時機：工程組正在用 load_all(JABA_SRC) 跑 T1，現在複製會打斷，等內層 Newton 修好再分叉。
+- 狀態：決定已定，分叉還沒做。
+
+### TD04 2026-12-07 討論 jaba 的 golden 模式搬過來當檢核標準
+- 使用者決定：研究組把 jaba 跑過的 400 多個模式搬到 jaba.torch，當作檢核標準。
+- 來源：jaba commit a5f2cd6 的 bench/golden（golden.csv 427 列，鍵是測試檔、測試名稱、第幾次呼叫 jaba()，記 n_par、fn_start、fn_moved）。模式本身在 tests/testthat 裡。另外加 bench/books、bench/elgm、bench/modular。已有 E50 的 torch 掃描（lab/research/s2/scan_golden.csv，434 列）。
+- 交給研究組（任務 C）：
+  - 抽成可以單獨跑的案例，放 checks/golden/。
+  - 參考值照原樣帶過來。
+  - 每案標上 Mplus 類別、Laplace 結構類別、torch 狀態、適用估計法。
+  - runner 草稿 checks/run_golden.R，先在 RTMB 上抽 20 案自我驗證。
+  - 要不要另外凍結 ML 估計值當第二層參考，先估時間再問。
+- 外層最佳化、SE、ELGM、cut、SMI、SAM 要不要一起分叉過來：使用者知道還沒定，到分叉時再決定。
+- 狀態：任務已交出，還沒有結果。
+
+### TE01 2026-12-07 實驗 研究組：內層 Newton 步數多的事前預測與浮點極限重現
+- 問題：T1 的 ML（400 × 10）內層平均約 25 步，原因是什麼。研究組在看 trace 之前只讀程式碼預測。
+- 設定：報告 lab/research/review/research_T1.md §0（16:10 凍結）。重現腳本 floor_check.R、floor_check2.R，log floor_check*.log。taskset 6-7。
+- 預期（事前預測與 kill）：
+  - 第 1 名：原型沒有 jaba louis.R:518-533 的浮點極限停止規則。失敗後從 psi_build、再從 0 重跑（jt_louis.R:245-249），壞點最多 600 步後回 NaN。kill：≥ 150 步的求解少於 2 次，或合計不到總步數 50%。
+  - 第 2 名：沒有 predict_psi 隱函數外推。kill：步數中位數 ≤ 4，或第一步 |g| 中位數 < 1e-3。
+  - 第 3 名：Hessian 重用加 ridge，Newton 退化成線性收斂。kill：10 到 50 步的求解 < 5%，而且從 psi_build 起的 trace 是二次收斂。
+  - 修完後 400 × 10 的 ML 在 25 到 45 秒。kill：> 60 秒或平均步數 > 8。
+- 結果：
+  - μ_b = (−1, 0, 1)、σ_b 或 σ_a 在 1e-5 以下時，每點 600 步、約 590 次 Hessian、43 到 90 秒、回 NaN，|g| 每步不變。
+  - μ = 0 時不卡。卡住的界線約在 σ ≈ 1.5e-4，比研究組預測的「1e-6 以下」高，這點研究組自己估錯了。
+- 判定：機制成立。真正的 ML 路徑有沒有走到這些點還不能判斷，要等工程組的 trace。
+- 狀態：重現已驗證（研究組實際跑過）。對 ML 慢的歸因還沒驗證。工程組尚未核對。
+
+### TD05 2026-12-07 討論 研究組的數學審查、門檻審查與重排建議
+- 數學審查（研究組，未經工程組核對）：
+  - Louis Hessian 和伴隨梯度在眾數是對的。
+  - 和 jaba 不一致：原型的 v 含 ∂ψJ（jt_louis.R:292-312），jaba 不含，gr 會差 1e-9 到 1e-8；原型忽略 jaba.louis_shared；is_corr = NULL，ELGM 的 laplace_is 修正會默默不做。
+  - 最大的結構漏洞：原型的 Laplace 層是一個 k × k 稠密塊，jaba 是區塊對角。「每人一塊」的模式（C1，E51 裡 22 個心理計量模式中有 20 個）會爆。T1 的三個模式都是題目放 Laplace，抓不到。
+- 門檻審查：
+  - gr 門檻 1e-8 實際上是在測內層容忍度。
+  - fn 門檻 1e-10 對 Laplace 模式太嚴：RTMB 對自己重跑，427 案中 7 案的 fn_moved 差 1.0e-10 到 3.4e-10。
+  - 要補：端到端 ML 一致性、內層失敗次數、C1 案例、邊界案例、多種子。
+- T2 預測：
+  - ELGM 後驗動差差 < 1e-8。
+  - 格點批次在 400 × 10 快 3 到 8 倍，在 2000 × 20 只快 1.2 到 2 倍，所以「快不到 2 倍不做」會依資料大小反轉。建議比較對象改成逐點 torch 與 RTMB 4 工作者中較快的那個。
+  - 格點批次要動 jaba 的 bayes.R:389，和「bayes.R 不改」衝突。
+  - libtorch 被 mclapply fork 可能卡住（推論）。
+- Mplus 清單 M1 到 M19（User's Guide 第 8 版第 5 到 9 章）。前端或 IR 的主要缺口是 LTA、HMM 的前向遞迴。
+- 研究組建議的新順序：
+  - T1a 修內層。
+  - T1b C1 區塊對角。
+  - T2a ELGM 逐點，加 cut ML、SAM。
+  - T2b 格點批次。
+  - T3a 變換、多維單位、邊際化。
+  - T3b cut 貝氏與 SMI。
+  - T4 casewise。
+  - T4 的 80% 門檻改用 Mplus 核心 9 類當分母。
+- cut、SMI、SAM 的預測：research_T1.md §6，P-M1 到 P-M8。內部 kill：SMI 的 η = 0 要重現 cut，η = 1 要重現聯合模式。
+- 狀態：都是研究組的建議，等工程組回應和使用者決定。
+
+### TE02 2026-12-07 實驗 研究組：golden 案例搬移與 RTMB 自我驗證
+- 問題：jaba 的 golden 模式能不能抽成 jaba.torch 可以單獨跑的檢核案例。
+- 設定：
+  - 用 git archive 唯讀匯出 jaba a5f2cd6，重跑測試組，攔截每次 jaba() 呼叫，存下引數和呼叫前的種子。
+  - 產出 checks/golden/cases/ 436 個 rds 和 registry.csv：427 個 golden 案例，另加 test-l3-louis.R 的 9 案（參考值是 capture 的值，已標明）。
+  - runner 是 checks/run_golden.R。報告在 lab/research/review/golden_port.md。
+- 預期：fn 在 1e-10 內重現 golden.csv。
+- 結果：
+  - capture 對 golden：429/436 在 1e-10 內，436/436 在 1e-8 內。
+  - runner 在新行程上，抽 20 案 20/20 通過，louis 等 10 案 10/10 通過，門檻 1e-10（selfcheck_rtmb_n20.log、selfcheck_rtmb_louis.log，Claude 看過 log 的結尾）。
+  - torch 端只有 24/436 案能接上原型，實際跑通 0 案。
+- 判定：RTMB 端的搬移成立。torch 端還不能用，原因是 golden 存的是 RTMB 聯合目標 model$obj 的 fn，和 torch louis 物件是不同的近似。torch 要另外提供聯合目標的版本，這樣就有 164 案可以直接比。
+- 後續：
+  - a5f2cd6 快照原本在 scratchpad，Claude 已複製到 checks/golden/jaba_a5f2cd6（4.2 MB）。
+  - run_golden.R 在 JABA_SRC 沒設時，預設用這份快照。
+  - bench/books 這次沒搬。
+  - ML 參考值還沒凍結：估計兩核 15 到 30 分鐘，研究組建議先試跑 20 案。
+- 狀態：RTMB 端已驗證（研究組跑過，Claude 看過 log）。工程組尚未核對。
+
+### TD06 2026-12-07 討論 使用者採用三項建議
+- 階段順序：採用研究組的新順序 T1a → T1b → T2a → T2b → T3a → T3b → T4，寫進 design.md 7.1。各階段的 kill 門檻要等工程組回應後才定案。
+- ML 參考值：先試跑 20 案，交給研究組，用 taskset 6-7。
+- 分叉範圍：前端、IR 之外，外層的 ELGM（bayes.R）、cut、SMI、SAM 也一起從 a5f2cd6 分叉到 jaba.torch。理由是 T2b 的格點批次要改 bayes.R:389，分叉後不必動 jaba。時機照 TD03，等工程組修完內層 Newton。
+- 提議者：三項都是 Claude 依研究組報告提出，使用者同意。
+
+### TE03 2026-12-07 實驗 研究組：ML 參考值試跑 20 案
+- 問題：golden 案例在 RTMB 上做整個 ML（nll、par、SE）能不能凍結成第二層參考，重跑的變異有多大。
+- 設定：
+  - checks/golden/tools/ml_ref.R，jaba a5f2cd6 快照，R 4.5.3、RTMB 2.0、TMB 1.9.25。
+  - 20 案涵蓋 13 個 Mplus 類別，Laplace 結構 C0 10 案、C1 8 案、C3 2 案，另有 louis 一案（x003）和邊際化三案（g035、g003、g328）。
+  - 跑三次：run1（核 6）、run2（核 7，和 run1 同時跑、同順序）、run3_reverse（核 6，反向順序）。
+- 預期：拿重跑的變異來定參考值的容忍度。
+- 結果：
+  - 20/20 跑完，沒有錯誤。三次的 nll、par、SE 都逐位元相同。Claude 另外讀 rds 比對 run1 和 run3_reverse 的 nll、par，20/20 identical。
+  - 配適共 76.8 秒，SE 共 8.0 秒，最長 g040 約 30 秒。峰值 0.39 到 1.19 GB。
+  - 收斂碼為 1 的有 g035（LCA）和 g040（三層）。有部分 SE 不是有限值的有 g041、g323、g035、g040。torch 版也要重現這些狀態。
+- 判定：參考值可以凍結。重跑變異是 0，不能拿來定容忍度。
+- 研究組提議的容忍度（未定案）：
+  - RTMB 對 RTMB：nll 相對差 1e-12，par 和 SE 相對差 1e-10。
+  - torch 對 RTMB：|Δnll| ≤ 1e-6，|Δpar| ≤ 1e-3 × SE，SE 相對差 ≤ 1e-3，收斂碼相同，非有限 SE 的位置相同。
+  - 校準 torch 門檻的實驗：RTMB 從起點 + 1e-3 重跑，量同引擎、不同起點的差（還沒做）。
+- 全部 436 案的估計：兩核 15 到 35 分鐘，每案加 600 秒逾時。還沒開跑。
+- 狀態：已驗證（研究組跑過，Claude 獨立比對過 rds）。
+
+### TE04 2026-12-07 實驗 工程組：內層 Newton 步數多的原因與修正，T1 判定
+- 問題：T1 的 ML 內層平均約 25 步，原因是什麼。修好之後，2000 × 20 的整個 ML 能不能過 T1 的門檻。
+- 設定：
+  - 報告在 lab/jaba_torch/eng_report_T1_newton.md。
+  - 修改 jt_louis.R，原檔保存為 *.orig.R。
+  - 400 × 10 和 2000 × 20 都跑整個 jaba ML，taskset 8–11。
+  - 事前的 kill 門檻：修好後平均內層步數 ≤ 5。
+- 結果：
+  - 原因（已驗證）：2755 步裡有 2400 步來自 4 次求解。這 4 次都發生在 sigma_a = 1e-8（外層把 SD 試到下界）時，|g| 停在 0.5 到 1.1 下不去。
+    - 原型沒有 jaba 的浮點極限停止規則（E39 的 n_stall），所以每次走 200 步，換 3 個起點各走一遍，最後回 NaN。
+    - 其餘 106 次求解平均 3.35 步（ana_trace_small.log：mean 3.349057，n 106）。
+  - 排除的原因：
+    - Hessian 不對：不成立，trace 是二次收斂。
+    - float32 混入：不成立，這條路徑上全是 Double。
+    - 收斂判準、暖啟動、線搜尋：和 jaba 相同。
+  - 第二個原因只在 2000 × 20 出現，事前沒有定 kill 門檻。阻尼尺度用 max|H_ii|，和 jaba 相同。SD 在下界時 max|H_ii| ≈ 1e16，其他方向的步長被壓到 1e-8 倍。
+    - 改成逐元素 Marquardt 縮放後，19 步就停在浮點極限。
+    - 推論：jaba 的 RTMB 版也有同樣問題。工程組試著在 RTMB 上重現，沒有成功，在前一個點就回 NaN，原因沒追。
+  - 修改：照 jaba 的 inner_newton 重寫，加上浮點極限停止，阻尼改成逐元素（options(jt.ridge = "max") 可以回到 jaba 的寫法）。沿用上一個 Hessian 的做法會讓 gr 誤差升到 7.8e-9，只快 3%，預設關掉。
+  - 固定中心：fn 相對差 ≤ 4.7e-15，gr 絕對差 ≤ 2.6e-9。
+  - 400 × 10 整個 ML：平均 3.61 步，nll 和 RTMB 差 4.9e-10。機器負載 4 到 10，同一份 RTMB 自己在 60 到 108 秒之間跳，所以時間不能和 43.1 秒比。三組同時跑的配對 torch / RTMB 是 0.78、1.10、0.75。
+  - 2000 × 20 整個 ML：
+    - RTMB：1452.6 秒，VmHWM 11.73 GB。
+    - 舊阻尼版 torch，和 RTMB 同時起跑：741.2 秒，峰值 5.50 GB。Claude 看過 ml_big_*.log 的結尾。
+    - 最終版 torch：587.9 秒，平均 3.80 步，VmHWM 5.39 GB。在 RTMB 跑到一半時另外起跑。
+    - 最終版對 RTMB：nll 差 1.3e-10，參數差 1.5e-7，SE 差 3.2e-8。
+- 判定：
+  - 步數門檻（≤ 5）：過。
+  - 精度：過。
+  - 速度：過。torch 比 RTMB 快這點可靠，快多少不可靠。
+  - 記憶體：看用哪個基準，見 TD07。
+- 狀態：已驗證（工程組跑過，Claude 看過主要 log）。研究組還沒核對。
+
+### TD07 2026-12-07 討論 研究組的事前預測對照工程組的結果，記憶體門檻的基準
+- 研究組的第 1 名預測（缺浮點極限停止，步數分布兩極）成立：≥ 150 步的求解有 4 次，合計占總步數 87%，沒有觸發 kill。
+- 第 2 名（缺 predict_psi 外推）被推翻：一般求解的步數中位數 ≤ 4，觸發 kill。
+- 第 3 名（Hessian 重用讓收斂退化成線性）被推翻：trace 是二次收斂。
+- 研究組沒有預測到的：max|H_ii| 阻尼在 2000 × 20 的問題，是工程組發現的。
+- 研究組另外預測修好後 400 × 10 在 25 到 45 秒。機器負載太高，這個預測無法判定。
+- 記憶體門檻的基準：Claude 判定用同一輪、同一任務的 RTMB（整個 ML 的 11.73 GB），torch 是它的 46%，過。E49 的 7.9 GB 量的是固定中心的 fn + gr，不是整個 ML，兩者不能直接比。這是 Claude 的判斷，等使用者確認。
+- 要轉給 jaba：阻尼 max|H_ii| 的問題可能也出現在 jaba louis.R:443，屬於推論，在 RTMB 上沒有重現。

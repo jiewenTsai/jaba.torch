@@ -1,0 +1,13 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.5 s
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 20 error: error in evaluating the argument 'x' in selecting a method for function 'print': error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+seconds (build + fit): 0.543 
+AUDIT expr 22 error: object 'fit' not found
+AUDIT expr 23 error: object 'v' not found
+AUDIT expr 24 error: object 'v' not found
+AUDIT expr 28 error: object 'jaba_tab' not found
+AUDIT expr 29 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+rho_2 rtmb_ml is tanh(7.6) from the README (boundary)
+ELGM: skipped (15 outer parameters > 6)
+AUDIT done depaoli__d10_lgmm: 1 models, 2 s
+exit 0

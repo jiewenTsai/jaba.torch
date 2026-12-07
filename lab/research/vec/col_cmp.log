@@ -1,0 +1,5 @@
+col_plain H rel diff 8.320064e-16 t2 rel diff 9.464543e-16 
+col_vec H rel diff 8.809479e-16 t2 rel diff 7.571634e-16 
+all_vec H rel diff 2.544961e-15 t2 rel diff 1.892909e-15 
+lsa vs sub: H rel 2.20237e-16 t2 rel 3.785817e-16 
+abs vs sub: H rel 2.447078e-16 t2 rel 3.785817e-16 

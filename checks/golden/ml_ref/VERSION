@@ -1,0 +1,10 @@
+jaba commit: a5f2cd6 (checks/golden/jaba_a5f2cd6, git archive export)
+R: R version 4.5.3 (2026-03-11)
+RTMB: 2.0
+TMB: 1.9.25
+Matrix: 1.7.6
+BLAS threads: 1 (OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1)
+cores: taskset -c 6 / 7, ulimit -v 12000000
+date: 2026-12-07 16:39 CST
+script: checks/golden/tools/ml_ref.R
+runs: run1 (core 6), run2 (core 7, same order, in parallel with run1), run3_reverse (core 6, reversed order)

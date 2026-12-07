@@ -1,0 +1,31 @@
+test-l1-dsl.R                             23 calls    9.3 s
+test-l3-simulate.R                        14 calls   85.0 s
+test-l4-casewise.R                        12 calls   68.5 s
+test-l4-dsl-psychometric.R                11 calls   26.9 s
+test-l4-dsl-extensions.R                   8 calls   12.6 s
+test-l4-dsl-counts-survival.R              9 calls    5.4 s
+test-l4-vi.R                              11 calls    9.3 s
+test-l2-converge.R                         2 calls    1.4 s
+test-l3-latent.R                           5 calls    6.5 s
+test-l4-missing-discrete.R                 5 calls    1.2 s
+test-l3-bayes.R                            8 calls    0.9 s
+test-l4-ordinal.R                          5 calls    0.7 s
+test-l3-grid-fixes.R                       2 calls    1.4 s
+test-l1-engine-tmb.R                       6 calls    0.7 s
+test-l1-frontend.R                         5 calls    1.9 s
+test-l2-shash-ald.R                        3 calls    0.2 s
+test-l3-mcmc.R                            14 calls    8.1 s
+test-l1-transform.R                        2 calls    0.2 s
+test-l3-nested-moments.R                   2 calls   66.9 s
+test-l2-bayes.R                            6 calls    0.3 s
+test-l5-bayes.R                            0 calls    0.0 s
+test-l4-mnlfa.R                            1 calls    2.9 s
+test-l4-cox.R                              1 calls    0.1 s
+test-l3-sr-spacing.R                       2 calls    1.0 s
+test-l3-latent-moments.R                   2 calls    2.0 s
+test-l3-heywood.R                          1 calls    0.9 s
+test-l4-censored.R                         1 calls    0.1 s
+test-l5-sem.R                              0 calls    0.0 s
+test-l3-stan.R                             1 calls    1.0 s
+part 1: 162 calls in 316 s
+exit 0
