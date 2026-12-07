@@ -258,7 +258,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
       n_stall <- if (stalled) n_stall + 1L else 0L
       if (n_stall >= 2L) {
         stats$n_stall_stop <- stats$n_stall_stop + 1L
-        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L, floor = TRUE))
+        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L, floor = TRUE, g_max = g_max))
       }
       a <- 1
       acc <- NULL
@@ -313,7 +313,8 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
       inner_newton(psi0, gj, ph, h0)
     }
     if (isTRUE(getOption("jaba.torch_trace"))) {
-      stats$itrace <- rbind(stats$itrace, c(steps = stats$n_newton - n_new0, tries = n_try, ok = st$ok, p))
+      stats$itrace <- rbind(stats$itrace, c(steps = stats$n_newton - n_new0, tries = n_try, ok = st$ok,
+        floor = isTRUE(st$floor), g_floor = st$g_max %||% NA, p))
       stats$gtrace <- c(stats$gtrace, NA)
     }
     # 浮點極限停止的 ψ（遠端點，|g| 停在 1e-1 到 1e2）不當下一次的暖啟動：2000 × 20 的 ML 裡，下一次求解

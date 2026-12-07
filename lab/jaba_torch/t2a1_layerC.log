@@ -1,0 +1,10 @@
+namespace: jaba.torch 
+eight     RTMB: -32.52985097800051 (1.4 s) | torch: -32.52985097800051 (2.2 s) | identical: TRUE vs a5f2cd6: log_ml identical TRUE, summary identical TRUE
+g400      RTMB: -208.9552292181235 (0.5 s) | torch: -208.9552292181235 (0.5 s) | identical: TRUE vs a5f2cd6: log_ml identical TRUE, summary identical TRUE
+jaba_elgm: 8 outer parameters; using a sparse grid (level 4, about 609 points) instead of the product grid
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+g189      RTMB: -199.5415873345829 (3.0 s) | torch: jaba: laplace_engine = "torch" cannot be used here: the Laplace layer is block-diagonal (about one block per unit); the dense torch engine is much slower than TMB here, use laplace_engine = "tmb" (0.2 s) | identical: FALSE vs a5f2cd6: log_ml identical TRUE, summary identical TRUE
+g289      RTMB: 2524.143767406676 (6.4 s) | torch: jaba_ml: laplace_engine = "torch" needs an adaptive quadrature() layer; for other models use laplace_engine = "tmb" (not supported yet) (0.3 s) | identical: FALSE 
+twopl_ml  RTMB: 13607.52932887703 (3.4 s) | torch: 13607.52932887703 (3.5 s) | identical: TRUE 
+twopl_k1  RTMB: -13668.52354420585 (12.1 s) | torch: -13668.52354420585 (18.7 s) | identical: TRUE 
