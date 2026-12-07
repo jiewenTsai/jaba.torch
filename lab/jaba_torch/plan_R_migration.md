@@ -1,6 +1,12 @@
 # 計畫：把原型搬進 R/，louis_dispatch 改成套件內部的後端選擇（design.md §5 的 A 案）
 
-工程組，2026-12-07。這只是計畫，**R/ 還沒動**。行號指 jaba.torch commit 54453ff 的 R/（就是 jaba a5f2cd6 原樣）。
+工程組，2026-12-07。行號指 jaba.torch commit 54453ff 的 R/（就是 jaba a5f2cd6 原樣）。
+**TD12 已照這份計畫搬完**（commit 4c43c80、6949f68、33c0fcc、2440dc0、713b3fe），和計畫不同的地方：
+- §2 第 5 點的 fork 保護不成立。已驗證（fork_autograd.log、fork_pkg.log）：父行程反傳過之後，子行程再反傳一定卡死，
+  子行程先設 1 個執行緒也一樣。改成：這個行程用過 torch 就不 fork（`torch_cores()`，1 核加警告）。
+- 沒有 Laplace 層的模式指定 "torch" 時照原路走，不報錯（層 C 要逐位相同）。
+- 設定照使用者的決定放在 `control = list(torch = list(chunks = , threads = ))`。
+- 各處改了什麼，記在根目錄的 FORK.md。
 
 ## 0. 分叉版的現況（已驗證）
 
@@ -95,12 +101,13 @@ golden 裡的 cut 與 SAM 全部是 C1；多數又是純 Laplace（θ 或因素�
 | 順序 | 階段 | 內容 | 檢核組（研究組 prep_T1b_T2a） | 依賴 |
 |---|---|---|---|---|
 | 1 | **T2a-1** | ELGM 逐點在稠密 louis 路徑上跑通：TPPCM 400 × 10，d = 6，product k = 3，729 點；laplace_is 要報錯；cores = 2 不卡（§2 的 fork 保護） | 層 A（P-T2-1、P-T2-1b、P-T2-2、P-T2-3）；層 C（P-T2a-9：torch 不介入的五案要和 RTMB 逐位相同，g189 要報錯） | §5 的 commit 1 到 4。只需要 laplace_engine = "torch" 接線和 fork 保護，不用等 T1b |
-| 2 | **T1b** | 區塊對角 Laplace：批次 `linalg_cholesky_ex`（研究組已驗證可以反傳，逐塊回 info）；Hessian 存成 [n_blk, c, c]；同一個求積單位讀到的區塊要合併 | §1.1 的 11 個 golden 加 2 個合成；§1.4 的門檻；P-T1b-1 到 P-T1b-8 | 先決定 D1：純 Laplace 的 C1 要不要接。要接，就得在建模時另開一個掛鉤，不是 louis_dispatch |
-| 3 | **T2a-2** | cut ML（g242、g234、g301）、global SAM（g238，含 lavaan 參考值）、C1 的 ELGM（GLMM、g393、g025） | 層 B（P-M1、P-M3、P-M2 的 g289 要報錯） | T1b（以及 D1 = 要接） |
+| 2 | **T1b** | 區塊對角 Laplace：批次 `linalg_cholesky_ex`（研究組已驗證可以反傳，逐塊回 info）；Hessian 存成 [n_blk, c, c]；同一個求積單位讀到的區塊要合併 | §1.1 的 11 個 golden 加 2 個合成；§1.4 的門檻；P-T1b-1 到 P-T1b-8。**速度與記憶體對 TMB 比（使用者決定）：時間 ≤ 2 倍、記憶體 ≤ 1.5 倍，超過就 kill，C1 留在 TMB** | T2a-1 |
+| 2b | **D1** | 使用者決定：要。建模時另開掛鉤，讓純 Laplace 的模式（θ 或因素直接放 laplace()，jaba() 建模時交給 TMB）也能走 torch。現在這種模式指定 "torch" 由 `torch_needs_quadrature()` 報錯，D1 做好後改寫 | T1b 的區塊版加上純 Laplace 的 golden（g238 等） | T1b 之後；T2a-2 的前提 |
+| 3 | **T2a-2** | cut ML（g242、g234、g301）、global SAM（g238，含 lavaan 參考值）、C1 的 ELGM（GLMM、g393、g025） | 層 B（P-M1、P-M3、P-M2 的 g289 要報錯） | T1b 與 D1 |
 
 對計畫本身的修改：
 - §2 第 2 點「C1 一律 stop」是 T2a-1 期間的行為。T1b 做好後，改成「區塊對角的 torch」。
 - 區塊版的 log det 要斷言 dtype 是 Double。研究組又踩到一次 float32 陷阱：`2 * torch_log(diag)$sum()` 是 Float，要寫成 `$sum() * 2`。
 - §4 的測試加上 T2a-1 的 ELGM 測試：後驗平均、SD、log p(y) 對 RTMB louis ≤ 1e-6；浮點極限停止 0 次。
-- 研究組建議 T1b 的速度與記憶體門檻對 TMB 另訂（torch ≤ 2 倍時間、≤ 1.5 倍記憶體），要使用者決定。
+- 研究組建議 T1b 的速度與記憶體門檻對 TMB 另訂（torch ≤ 2 倍時間、≤ 1.5 倍記憶體）。使用者已採用（TD12）：超過就 kill，C1 留在 TMB。
   TD11 說速度只當 kill 門檻，我同意他們的預測：C1 上 torch 不會贏 TMB。T1b 的目的是讓 C1 能進 torch 的管線，不是求快。
