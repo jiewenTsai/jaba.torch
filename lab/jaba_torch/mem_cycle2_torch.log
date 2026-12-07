@@ -1,0 +1,13 @@
+torch round 0: RSS 0.622 GB
+torch round 1: RSS 1.022 GB  freed 1 of 1  (fn 5058.428513)
+torch round 2: RSS 1.052 GB  freed 2 of 2  (fn 5058.428513)
+torch round 3: RSS 1.129 GB  freed 3 of 3  (fn 5058.428513)
+torch round 4: RSS 1.171 GB  freed 4 of 4  (fn 5058.428513)
+torch round 5: RSS 1.171 GB  freed 5 of 5  (fn 5058.428513)
+torch round 6: RSS 1.171 GB  freed 6 of 6  (fn 5058.428513)
+torch round 7: RSS 1.171 GB  freed 7 of 7  (fn 5058.428513)
+torch round 8: RSS 1.171 GB  freed 8 of 8  (fn 5058.428513)
+torch round 9: RSS 1.171 GB  freed 9 of 9  (fn 5058.428513)
+torch round 10: RSS 1.172 GB  freed 10 of 10  (fn 5058.428513)
+torch round 11: RSS 1.172 GB  freed 11 of 11  (fn 5058.428513)
+torch round 12: RSS 1.204 GB  freed 12 of 12  (fn 5058.428513)
