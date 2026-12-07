@@ -437,3 +437,14 @@
   - 研究組又踩到一次 2 * x$sum() 變單精度的陷阱，已記在 §2.3。
 - 判定：後驗物件的方向可行，但 φ 要用 SIR 抽，不能用格點原子抽樣。介面等使用者決定。
 - 狀態：已驗證（研究組跑過）。介面是草案。
+
+### TD16 2026-12-07 討論 後驗物件走 torch 風格，兩個 jaba 的錯轉給 jaba
+- 後驗物件：使用者看了研究組的 S3 草案（jaba_post、jaba_dpost 等），回覆「我覺得可以有 torch 風格」。
+  - 交給研究組任務 K：改成仿 torch.distributions 的物件寫法，例如 post$sample()、log_prob()、cdf()、icdf()、mean、variance、marginal()。
+  - 要查：能不能繼承 R torch 的 Distribution 基底類別、預設回傳張量還是 R 數值、Laplace 部分的 rsample、SIR 部分要怎麼標示。
+  - 原本的 S3 草案保留當對照，as_draws 和 as.mcmc 照樣保留。
+  - 方向已定，細節等研究組的草案再請使用者確認。
+- 使用者同意把兩個 jaba 的錯轉給 ubuntu-jaba：
+  - aghq_summary() 在只有上界的參數上，把 q025 和 q975 對調。
+  - 被 cut 的參數沒寫先驗時，cut_modules() 報 R 內部錯誤。
+  - 一起附上 TE09 的 cut 缺失偏誤當參考。分叉版等 jaba 修好再跟進。
