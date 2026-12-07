@@ -205,3 +205,14 @@
   - 不穩定的 30 案：torch 的 nll 不得高於兩次 RTMB 中較差的那次再加 1e-6，par 和 SE 不比。
   - 每案適用哪條規則，記在 stability.csv 的 ml_tol 欄。
 - 狀態：已驗證（研究組跑過，Claude 核對過分類計數）。門檻是研究組的提議，等工程組回應。
+
+### TD09 2026-12-07 討論 jaba 回覆：阻尼問題在 RTMB 版重現並修正
+- 來源：ubuntu-jaba 對話的訊息（jaba lab-log E63）。數字是對方回報的，jaba.torch 這邊沒有重跑。
+- 重現：TPPCM 2000 × 20，先求 p_prev，再到 p_bad（sigma_b = 1e-8，用工程組 dbg_stall.R 的兩點），laplace_engine = "louis"。
+  - max(abs(diag), 1)：200 步判失敗，|g| 593，288.8 秒，fn = NaN。
+  - pmax(abs(diag), 1)（逐元素）：13 步，停在浮點極限，11.7 秒，fn = 50124.7424904501，和 jaba.torch 的結果一致。
+- 更正 TE04：工程組在 RTMB 上沒有重現，是因為沒設 laplace_engine = "louis"，走了 TMB 路徑，不是 RTMB 沒有這個問題。工程組「jaba 也有同樣問題」的推論成立。
+- jaba 的處理：
+  - commit 58f9b7d 改成逐元素，整套測試 301 個區塊，0 失敗。
+  - 另加退路：逐元素 12 次都失敗時，退回 max 共同尺度再試一輪，針對研究組提的反例（H 不正定、對角小、非對角大）。退路還沒 commit。
+- jaba.torch：記在 FORK.md。原型 jt_louis.R 目前沒有這個退路，要請工程組照 jaba 補上。
