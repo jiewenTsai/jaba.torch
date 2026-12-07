@@ -584,3 +584,12 @@
   - adc85fa：cut(se = "auto") 的預設
   - c92881c：BUGS 讀取器的資料矩陣索引
   - 9af88bf、ef17e7d、c85c301：註解、版本號、quick start
+
+### TD21 2026-12-07 討論 jaba 分叉後其餘 6 個 commit 先不跟
+- 選項：(1) 跟 a54007f、c92881c、adc85fa 三個（Claude 建議）；(2) 只跟兩個修正 a54007f、c92881c；(3) 先都不跟。
+- 決定（使用者）：先都不跟，等研究組審完 TE13 再一起處理。
+- 待決的 commit：
+  - a54007f：louis 物件的記憶體釋放。
+  - c92881c：BUGS 讀取器的資料矩陣索引。
+  - adc85fa：cut 的 SE 預設改成 se = "auto"，會改變 cut 案例的預設輸出。
+  - 9af88bf、ef17e7d、c85c301：註解、版本號、quick start。
