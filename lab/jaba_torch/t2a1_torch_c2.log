@@ -1,0 +1,28 @@
+namespace: jaba.torch  commit: 530915f 
+torch_c2: arm torch cores 2  log_ml -4844.580964322127  elgm 768.8 s  peak 1.37 GB  
+warnings:
+  jaba_elgm: cores = 2 is not used after laplace_engine = "torch" in this R session (forked processes hang in torch's autograd); running on 1 core
+torch objects 2: solves 3017, Newton steps 8040 (mean 2.66), Hessians 6944, floor stops 4, max steps 15, > 50 steps 0
+	Command being timed: "bash run.sh t2a1_elgm.R torch 2 torch_c2"
+	User time (seconds): 772.22
+	System time (seconds): 4.01
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 12:56.50
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1367996
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 8
+	Minor (reclaiming a frame) page faults: 468751
+	Voluntary context switches: 441263
+	Involuntary context switches: 344349
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 32
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

@@ -1,0 +1,26 @@
+namespace: jaba.torch  commit: 1945e6a 
+torch_c1: arm torch cores 1  log_ml -4844.580964319332  elgm 641.6 s  peak 1.38 GB  
+torch objects 2: solves 3016, Newton steps 8039 (mean 2.67), Hessians 6942, floor stops 4, max steps 15, > 50 steps 0
+	Command being timed: "bash run.sh t2a1_elgm.R torch 1 torch_c1"
+	User time (seconds): 643.44
+	System time (seconds): 3.38
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 10:47.20
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1377884
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 3
+	Minor (reclaiming a frame) page faults: 494534
+	Voluntary context switches: 430952
+	Involuntary context switches: 346962
+	Swaps: 0
+	File system inputs: 240
+	File system outputs: 32
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
