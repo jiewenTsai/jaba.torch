@@ -64,3 +64,44 @@ dispatch_obj <- function(model, engine, par = model$obj$par, torch = NULL) {
   model$sr_units <- sr_unit_info(model)
   adaptive_obj(model, par, 10)
 }
+
+# D1：純 Laplace 的兩因素 SEM（每人 2 維一塊；eng_D1 §0.2 的模式加一個共變數 x）
+sem_data <- function(n, binary = FALSE, seed = 1) {
+  set.seed(seed)
+  lam <- c(1, 0.8, 0.9, 1, 0.7, 0.8)
+  nu0 <- c(0, 0.2, -0.1, 0.1, 0, 0.3)
+  sig <- c(0.6, 0.7, 0.5, 0.6, 0.8, 0.5)
+  f1 <- c(1, 1, 1, 0, 0, 0)
+  eta1 <- rnorm(n)
+  eta2 <- 0.4 * eta1 + rnorm(n)
+  ind <- rep(1:6, each = n)
+  person <- rep(seq_len(n), 6)
+  lin <- lam[ind] * (f1[ind] * eta1[person] + (1 - f1[ind]) * eta2[person])
+  y <- if (binary) rbinom(6 * n, 1, plogis(lin - 0.2)) else nu0[ind] + lin + rnorm(6 * n, 0, sig[ind])
+  # x：不是整數的共變數（float64 的陷阱，torch_num_consts()）
+  list(y = y, person = person, ind = ind, f1 = f1, f2 = 1 - f1, n = n, n_ind = 6, x = round(rnorm(n), 3))
+}
+sem_model <- function(binary = FALSE) {
+  if (binary) {
+    return(jaba_model({
+      nu ~ normal(0, 10, dim = n_ind)
+      lambda ~ normal(0, 10, dim = n_ind)
+      beta ~ normal(0, 10)
+      gam ~ normal(0, 10)
+      eta1 ~ normal(gam * x, 1, dim = n) |> laplace()
+      eta2 ~ normal(beta * eta1, 1, dim = n) |> laplace()
+      y ~ bernoulli(logit = nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]))
+    }))
+  }
+  jaba_model({
+    nu ~ normal(0, 10, dim = n_ind)
+    lambda ~ normal(0, 10, dim = n_ind)
+    sigma ~ half_normal(10, dim = n_ind)
+    beta ~ normal(0, 10)
+    gam ~ normal(0, 10)
+    eta1 ~ normal(gam * x, 1, dim = n) |> laplace()
+    eta2 ~ normal(beta * eta1, 1, dim = n) |> laplace()
+    y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind])
+  })
+}
+

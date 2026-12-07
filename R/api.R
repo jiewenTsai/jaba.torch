@@ -50,7 +50,11 @@ as_bayes <- function(model, caller) {
   }
   message(caller, ": rebuilding the model with bayes = TRUE (adds the priors of `fixed`); to avoid this, ",
     "build it once with jaba(..., bayes = TRUE)")
-  do.call(jaba_build_code, c(model$input, list(bayes = TRUE)), quote = TRUE)
+  out <- do.call(jaba_build_code, c(model$input, list(bayes = TRUE)), quote = TRUE)
+  # jaba.torch：模式上記的 Laplace 引擎跟著走（torch 配適的 fit$model 重建後不默默改用 TMB）
+  out$laplace_engine <- model$laplace_engine
+  out$torch_control <- model$torch_control
+  out
 }
 
 # 貝氏外層的目標函數：sr_adaptive 的模式先找後驗眾數（逐輪更新求積中心），model$obj 是格點固定在眾數的
@@ -58,6 +62,7 @@ as_bayes <- function(model, caller) {
 # AGHQ 的節點、MH 的每一步與 SIR 的提案都用它求值（outer_ff()）。固定在眾數的格點離眾數遠時會失準。
 # 這樣 ML 與貝氏用同一種內層積分，不會改成 Laplace
 freeze_adaptive <- function(model, start = NULL, control = list()) {
+  model <- torch_laplace_restore(model)
   if (is.null(model$sr_adaptive)) {
     torch_needs_quadrature(model, control, "jaba")
     return(list(model = model, start = start))

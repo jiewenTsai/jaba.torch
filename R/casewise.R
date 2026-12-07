@@ -63,6 +63,7 @@
 #' @export
 jaba_casewise <- function(fit, q = NULL, max_points = 2000) {
   if (!inherits(fit, "jaba_fit")) stop("jaba_casewise: needs a jaba_fit from jaba_ml()", call. = FALSE)
+  torch_laplace_guard(fit$model, "jaba_casewise", "per-unit scores (T4)")
   if (is.null(fit$model$ir)) stop("jaba_casewise: needs a model built from BUGS code", call. = FALSE)
   model <- fit$model
   # 預設用配適的點數：逐單位的項才會加回配適的對數概似，score 在估計值的和才是 0（2026-12-06 稽核）

@@ -432,6 +432,15 @@ jaba_cut <- function(model, data, constants, inits, method, est_args, silent, bu
   all_data <- c(constants, data)
   mods <- cut_modules(model, all_data, build$latent)
   psi <- mods$psi
+  # jaba.torch D1（eng_D1 §1.4）：sandwich 與 MD 要逐單位的分數（jaba_casewise()），torch 還沒有（T4）。
+  # 在第一步之前就停，不讓使用者等配適完才知道。"auto" 在 20 個單位以上會選它們，所以也停
+  if (identical(est_args$control$laplace_engine, "torch") && method == "ml" && mods$se %in% c("auto", "sandwich", "md")) {
+    stop(sprintf(paste0("jaba: cut(se = \"%s\")%s with laplace_engine = \"torch\" needs per-unit scores (stacked ",
+      "sandwich, Mancl-DeRouen), which torch does not compute yet; write cut(se = \"corrected\") (two-step ",
+      "corrected SE) or \"naive\", or use laplace_engine = \"tmb\""), mods$se,
+      if (mods$se == "auto") " (the default, which picks the sandwich or MD with 20 or more units)" else ""),
+      call. = FALSE)
+  }
   # 起始值：使用者給的照用（每一步只取用得到的名稱）；jaba 加的 SD 與尺度從 1、位置從 0 開始
   # （half_normal 先驗的眾數 0 在 SD 的界限上）
   start_of <- function(m) {
@@ -587,6 +596,15 @@ cut_corrected_cov <- function(mods, fit1, fit2, data, inits, run) {
     }
   }
   obj <- if (!is.null(joint$sr_adaptive)) adaptive_obj(joint, par, joint$sr_adaptive) else joint$obj
+  # jaba.torch D1：第二步用 torch 時，H₂₁ 也用 torch 算（研究組 P-M2：一次配適不混用兩個引擎的數字）。
+  # outer_hessian() 在 torch 物件上把內層收緊到 1e-12（eng_D1 §3.1）
+  if (is_torch_laplace(fit2$model$obj)) {
+    tc <- fit2$model$torch_control
+    obj <- tryCatch(torch_laplace_obj(joint, par, n_chunk = tc$chunks, n_threads = tc$threads), error = function(e) {
+      stop("jaba: cut(): the joint model for the corrected SE cannot use laplace_engine = \"torch\": ",
+        sub("^jaba\\.torch: ", "", conditionMessage(e)), call. = FALSE)
+    })
+  }
   h <- outer_hessian(obj, par)
   i_psi <- which(jn %in% psi)
   i_beta <- which(!jn %in% psi)
