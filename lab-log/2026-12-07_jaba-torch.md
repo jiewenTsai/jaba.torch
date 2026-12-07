@@ -306,3 +306,23 @@
     - 有 29 案的 rds 帶著指向安裝版 jaba 的閉包。
 - 判定：T1a 收尾。速度依 TD11 不再另外比。C1 用稠密 torch 不可行，要做 T1b 的批次區塊版，或者 C1 永遠交給 TMB。
 - 狀態：已驗證（工程組跑過，Claude 抽查過 log）。研究組還沒核對 TD05 的反駁。
+
+### TD12 2026-12-07 討論 設定位置、T1b、D1 掛鉤、sTiles
+- 工程組收尾 TD11（commit 3fa5d0b）。
+  - TD10 速度重測：torch 322.0 秒，RTMB 1135.5 秒。比值不校正是 0.28，依研究組的 1.80 倍全額校正是 0.51。T1 速度門檻過，之後不再另外比速度。
+  - plan_R_migration.md §7 和研究組 prep_T1b_T2a.md 對齊後，T2a 拆成兩段：
+    - golden 的 cut、SAM 案例全是 C1，多半是純 Laplace，建模時就交給 TMB，torch 現在的掛鉤（只在 adaptive_obj 裡）碰不到。
+    - 新順序：T2a-1（TPPCM 400 × 10 的 ELGM 走稠密 louis，729 點）→ T1b（批次 linalg_cholesky_ex 的區塊對角）→ T2a-2（cut g242、g234、g301，SAM g238，C1 的 ELGM）。
+- 使用者決定：
+  - torch 的設定放在 control：control = list(torch = list(chunks, threads))。
+  - T1b 做批次區塊版，排在 T2a-1 之後。
+  - D1：要。建模時另開掛鉤，讓純 Laplace 的模式也能走 torch，排在 T1b 之後。
+  - T1b 的門檻改成對 TMB 比：時間 ≤ 2 倍、記憶體 ≤ 1.5 倍。
+- sTiles（使用者提到的招牌菜參考）：
+  - 是 R-INLA、pyINLA 的稀疏矩陣引擎，做稀疏 SPD 的 Cholesky、solve、selected inverse。
+  - C API 可以在同一個稀疏樣式下一次分解 N_θ 個超參數點。
+  - 已發布的版本只有 CPU，CRAN 有 R 套件。授權寫「研究與學術使用免費」。
+  - 文獻：arXiv 2501.02483（ISC 2025）、2504.19171、2609.29765，還沒核對。
+  - 來源是 Claude 用 web-fetch 讀的網頁，論文本身沒讀。
+  - 已交給研究組，併進 H2 評估：和「ELGM 格點當張量軸」的關係，以及能不能補 C3 稀疏 Cholesky 的缺口。
+- 工程組開始：torch 核心搬進 R/、golden 回歸、T2a-1。
