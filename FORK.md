@@ -46,7 +46,12 @@
       `outer_hessian()` 加 `newton_polish()`）。jaba 只在 conv ≠ 0 時經 `newton_check()` 補。
       `adaptive_ml()` 每一輪的估計（skip_grid_check）不補，最後一輪結束後補一次（用點數檢查已算好的 Hessian）。
       `fit$opt$polish` 記補步前後的 decrement、是否接受、梯度是否有限。代價：每次 ML 多一個外層 Hessian
-      （有 Laplace 層時 2p 次梯度）。加權 ML、blavaan 的兩步沒有改。
+      （有 Laplace 層時 2p 次梯度）。blavaan 的兩步沒有改。
+    - V1 補（1b13564）R/casewise.R `weighted_ml()`（`jaba_ml(weights = )`）：最後一輪結束後也補一步 Newton
+      （用加權磁帶的 AD Hessian，界限上的參數不動），補步後在新點重算 nll、Hessian 與逐單位 score；
+      `fit$opt$polish` 同上。jaba 的加權 ML 不補步。0f8fbdc 漏了這條，加權案例（g294 等）的閘門因此判不了。
+    - 補步算不出 decrement 時照實記下、閘門不過：g288（HolzingerSwineford1939 的完整模式，未加權）補步後
+      ν = NA（`newton_polish()` 沒有得到有限的 decrement），1b13564 的凍結把它記成閘門不過。
     - V2 R/bayes.R `jaba_elgm()`：補步被接受後在新眾數重算 Hessian（`hess_classify()`），格點尺度用它。
       jaba 沿用補步前那一點的 Hessian。研究組 U3 §2：TPPCM 400 × 10 對參考值的差 2.1e-7 → 2.4e-9。
       ELGM 的結果多一欄 `polish`；cut bayes 每個 ψ 抽樣的 `stage2[[m]]` 也留 `polish`。

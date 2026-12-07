@@ -135,11 +135,13 @@ polish_trace_take <- function() {
   data.frame(nu_before = m[, 1], nu_after = m[, 2], moved = m[, 3] == 1, grad_finite = m[, 4] == 1)
 }
 
-# 眾數閘門（使用者 TD29）：補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷。
-# pol 是 newton_polish() 的結果（或 fit$opt$polish）
+# 眾數閘門（使用者 TD29；2026-12-07 協調者澄清）：補步後的 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷。
+# 「補步被接受」的用意是確認眾數夠好：補步因為已在浮點的底而被拒時，pol$nu 是補步前那一點的 decrement，
+# 它 ≤ 1e-5 就算通過。decrement 是 NA（算不出來），或補步後仍 > 1e-5，才不過。
+# pol 是 newton_polish() 的結果（或 fit$opt$polish）；pol$moved 只記錄
 mode_gate <- function(pol, tol = 1e-5) {
   if (is.null(pol)) return(FALSE)
-  isTRUE(pol$moved) && is.finite(pol$nu) && pol$nu <= tol && isTRUE(pol$grad_finite)
+  isTRUE(is.finite(pol$nu)) && pol$nu <= tol && isTRUE(pol$grad_finite)
 }
 
 # jaba.torch（TD30 V1）：ML 的估計值不管 nlminb 的收斂碼，都在 free 的參數上補一步 Newton（jaba 只在 conv ≠ 0 時，

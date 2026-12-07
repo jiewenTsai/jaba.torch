@@ -22,6 +22,7 @@ suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
 # match_method 從已載入的套件取（`jaba:::` 在分叉版會默默載入另外安裝的 jaba）。a5f2cd6 快照照舊用 jaba
 options(jaba.internal_bugs = TRUE)
 ns_jaba <- environment(jaba)
+source(file.path(root, "checks/golden/tools/guard_jaba_ns.R"))
 build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
 # golden 裡有 jaba_cut() 內部的模組呼叫（jaba(<jaba_model>, constants = list(), ...)，g235 到 g303 等 60 案）。
 # jaba 07d6907 之後 jaba() 拒收內嵌語法配 constants 等建模引數，jaba_cut() 自己改呼叫 jaba_build_code()；
@@ -117,7 +118,7 @@ for (id in ids) {
   rds <- file.path(out_dir, paste0(id, ".rds"))
   if (resume && file.exists(rds)) next
   r <- reg[reg$id == id, ]
-  case <- readRDS(file.path(gdir, r$path))
+  case <- read_case(file.path(gdir, r$path), id, ns_jaba)
   a <- ml_args(case, id)
   gc()
   reset_hwm()
@@ -180,7 +181,8 @@ for (id in ids) {
     gate_m2 = if (is.null(res$gate_m2)) NA else res$gate_m2,
     nu_after = if (is.null(res[["polish"]])) NA_real_ else res[["polish"]]$nu,
     n_polish = if (is.null(res$polish_calls)) NA_integer_ else nrow(res$polish_calls),
-    error = substr(res$error %||% NA_character_, 1, 300))
+    error = substr(res$error %||% NA_character_, 1, 300), jaba_loaded_here = id %in% guard_state$loaded_by,
+    fork_s3_intact = fork_s3_intact(ns_jaba))
   cat(sprintf("%s %-5s nll %.10f conv %s gate %s (m1 %s) nu %.2e fit %.1f s se %.1f s peak %.2f GB %s\n", id,
     if (is.null(res$error)) "ok" else "NA", res$nll %||% NA_real_, format(res$convergence %||% NA),
     format(res$gate %||% NA), format(res$gate_m1 %||% NA), res[["polish"]]$nu %||% NA_real_, sec_fit, sec_se,

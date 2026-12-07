@@ -1,6 +1,7 @@
 # golden 檢核的 runner（草稿）：逐案重建模式，在兩個點算目標函數，和凍結的參考值比。
 # 用法：Rscript checks/run_golden.R <backend: rtmb|torch> [ids 或 n:<抽幾案>] [tol] [ref=<版本>]
-#   ref=：參考值的版本（TD26）。預設 a5f2cd6（registry.csv 的值），研究組抽查完之前不改預設。
+#   ref=：參考值的版本。預設 fork（TD30 V3：分叉版自己的 RTMB 引擎凍結的值，見下）；
+#     ref=a5f2cd6（registry.csv 的值）與 ref=5028497 留作歷史對照。
 #     ref=5028497：用 checks/golden/golden_5028497.csv（只換了受 newton_polish 影響的案例，見 tools/build_ref.R），
 #     JABA_SRC 沒設時用 checks/golden/jaba_5028497 快照。印出每案的值來源與眾數閘門
 #   rtmb：和 golden.csv（jaba a5f2cd6）比。重建用 JABA_SRC 指向的 jaba；要重現 golden 值，JABA_SRC 要是 a5f2cd6。
@@ -11,7 +12,7 @@
 # 規則：R 一律單執行緒 BLAS；由呼叫者用 taskset 綁核心、ulimit -v 限記憶體。
 args_cmd <- commandArgs(trailingOnly = TRUE)
 ref_arg <- grep("^ref=", args_cmd, value = TRUE)
-ref_tag <- if (length(ref_arg) > 0) sub("^ref=", "", ref_arg[1]) else "a5f2cd6"
+ref_tag <- if (length(ref_arg) > 0) sub("^ref=", "", ref_arg[1]) else "fork"
 # ref=fork（TD30 V3）：分叉版自己的 RTMB 引擎凍結的參考值，資料夾寫在 checks/golden/ref_fork_current.txt
 # （tools/freeze_fork.R、tools/merge_fork.R）。JABA_SRC 沒設時用分叉版本身。numeric = FALSE 的案（g159）不比數值
 args_cmd <- args_cmd[!grepl("^ref=", args_cmd)]
