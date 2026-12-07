@@ -175,6 +175,10 @@ torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
   - T1b 對 TMB 的門檻不變：時間 ≤ 2 倍，記憶體 ≤ 1.5 倍。
   - 推翻（使用者，2026-12-07，TD38）：T1b 的時間只記錄、不 kill，前提是先做依記憶體自動決定批數。記憶體 ≤ 1.5 倍保留。理由見 prep_T1b.md：CPU 上每次求值有固定開銷，chunks = 1 時合成 SEM 是 TMB 的 2.4 到 4.3 倍。
   - g040 的求積退化解（torch 沒有像 TMB 那樣觸發重配）要在 T1b 之前修好（TD38）。
+  - T1b 之前再加兩步（使用者，2026-12-08，TD42）：Z1b → Z6 → Z7 → T1b。
+    - Z6（研究組）：數 golden 範圍內第 1 類案例有多少能用單一 ELGM 樣板表達。門檻 80%。
+    - Z7（工程組）：R torch（L0）寫 ELGM 樣板，先做 2PL、GRM、CFA。門檻：過 R1，而且每次求值比 D1 一般路徑快 5 倍以上。
+    - 需要編譯的 C++ 層只留給 L3（CHOLMOD，交叉隨機效果）。AOTI 和 jit 不當主力（TE45、TE47）。見 libtorch-depth.md。
 - 引擎比較的參考值規則（使用者，TD22）：
   - 兩邊都要先過眾數品質閘門。TD29 起的條件：newton_polish 的補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷（原本是 conv = 0 而且 decrement ≤ 1e-5）。
   - 驗證引擎時在同一個眾數上比，門檻 1e-8。
