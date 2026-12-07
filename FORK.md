@@ -10,5 +10,5 @@
 
 | jaba commit | 內容 | jaba.torch 狀態 |
 |---|---|---|
-| 58f9b7d（louis-engine，還沒 push） | louis.R newton_step() 的阻尼尺度從 max(abs(diag), 1) 改成逐元素 pmax(abs(diag), 1)。jaba lab-log E63。 | R/louis.R 還沒跟進。原型 lab/jaba_torch/jt_louis.R 已經是逐元素。 |
-| 58f9b7d 之後的下一個（還沒 commit） | 逐元素 12 次都失敗時，退回 max 共同尺度再試一輪，針對 H 不正定、對角小、非對角大的情況。 | 等 jaba 給 hash。 |
+| 58f9b7d（louis-engine，已 push） | louis.R newton_step() 的阻尼尺度從 max(abs(diag), 1) 改成逐元素 pmax(abs(diag), 1)。jaba lab-log E63。 | 已跟進（和 beb9112 一起套用）。原型 jt_louis.R 本來就是逐元素。 |
+| beb9112（louis-engine，已 push） | 逐元素 12 次都失敗時，退回 max 共同尺度再試一輪，針對 H 不正定、對角小、非對角大的情況。jaba 第二輪測試 301 區塊 0 失敗，p_bad 仍是 13 步。 | 已跟進：只套用 jaba 58f9b7d~1..beb9112 對 R/louis.R 的 diff，git apply 乾淨，沒有衝突。原型已請工程組補上。 |

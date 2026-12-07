@@ -216,3 +216,5 @@
   - commit 58f9b7d 改成逐元素，整套測試 301 個區塊，0 失敗。
   - 另加退路：逐元素 12 次都失敗時，退回 max 共同尺度再試一輪，針對研究組提的反例（H 不正定、對角小、非對角大）。退路還沒 commit。
 - jaba.torch：記在 FORK.md。原型 jt_louis.R 目前沒有這個退路，要請工程組照 jaba 補上。
+- 補記（同日）：jaba 的退路已 commit 並 push，hash 是 beb9112（在 58f9b7d 之後）。jaba 回報第二輪測試 301 個區塊 0 失敗，p_bad 仍是 13 步，fn 50124.7424904501。FORK.md 已更新。分叉版 R/louis.R 要不要跟進 58f9b7d 和 beb9112，等使用者決定。
+- 補記：使用者同意跟進。分叉版 R/louis.R 已套用 jaba 58f9b7d 與 beb9112 對 louis.R 的改動（git apply 沒有衝突）。a5f2cd6 到 58f9b7d 之間 jaba 的其他改動（例如 0.7.0、louis 釋放磁帶）沒有跟進。分叉版還沒跑測試。
