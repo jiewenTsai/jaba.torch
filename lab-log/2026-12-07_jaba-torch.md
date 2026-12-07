@@ -370,3 +370,16 @@
   - A（隨機逼近小批次）不做。
 - 寫進 design.md 第 0 節，排在 T2a-2 之後。成立條件是 P-T1b-1、P-H2-B、P-H2-C 都沒被推翻。
 - 研究組另外在做兩件事：確認 TPPCM ELGM 參考值實際走哪個引擎（T2a-1 要用），以及跑 P-H1-1 的模擬（在共變項模式上 cut、缺失依賴 y 時的偏誤）。
+
+### TL01 2026-12-07 文獻 Cheng, Lyu, & Wang (2026)：R torch 給統計與心理計量的實務入門
+- 書目：Cheng, Y., Lyu, W., & Wang, C. (2026). A practical introduction to R torch for statisticians and psychometricians. Journal of Educational and Behavioral Statistics. https://doi.org/10.3102/10769986261448256（Crossref 核對過，2026-07-21）。
+- 取得：Dropbox pdf2md，Cheng_2026_practical-introduction-r-torch.md（MinerU 4.2.3，2026-11-24 轉檔）。
+- 內容（Claude 讀了 md 的標題、案例和關鍵段落，沒有逐字精讀）：
+  - 教學文：張量、broadcasting、autograd、GPU、除錯、記憶體回收。
+  - 四個案例：Monte Carlo 估 π；2PL 的 EM，31 點 Gauss-Hermite，M 步用 L-BFGS；神經網路迴歸；CFA 的 ML，用 Adam。
+  - 範例全用預設的 float32（CPUFloatType）。Hessian 用 autograd_grad 逐元素迴圈算。沒有 Laplace、稀疏矩陣或巢狀層次。
+- 和 jaba.torch 的關係：
+  - 這是心理計量界引用 R torch 的入門參考，jaba.torch 的文件可以引用。
+  - 和 jaba.torch 不重疊。jaba.torch 做的是三層巢狀（求積加 Laplace 加 ELGM）、louis Hessian、精確分批、float64 和模組化估計。
+  - 它用 float32，和本專案的 E47 對比：float32 達不到內層 Newton 1e-8 的門檻。寫論文時可以當作「為什麼要 float64」的對照。
+- 對應：TD13、TD14（前人文獻的定位）。未傳給研究組。
