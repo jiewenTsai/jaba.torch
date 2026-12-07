@@ -535,8 +535,11 @@ torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
   }
   torch_state$used <- TRUE
   torch_threads(model$torch_control)
-  tryCatch(torch_louis_obj(model, par, q, lap, lp, hess, start, pos, mode),
+  obj <- tryCatch(torch_louis_obj(model, par, q, lap, lp, hess, start, pos, mode),
     error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
+  # options(jaba.torch_trace = TRUE)：記下這個行程建過的每個物件的統計（ELGM 會建好幾個），給檢核用
+  if (isTRUE(getOption("jaba.torch_trace"))) torch_state$stats <- c(torch_state$stats, list(obj$torch_stats))
+  obj
 }
 
 # 有 Laplace 層、但沒有適應性求積的模式（純 Laplace，或固定格點）的 Laplace 層在 jaba() 建模時就交給 TMB，
