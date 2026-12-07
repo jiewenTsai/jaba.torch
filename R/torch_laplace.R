@@ -31,7 +31,7 @@ torch_laplace_why <- function(model) {
 
 # model：jaba() 建好的純 Laplace 模式（model$obj 是 TMB 物件，只讀它的 map 與起始值，不求值）。
 # par：外層起點；n_chunk、n_threads：control$torch
-torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = 8L, n_threads = NULL, max_dim = 8L) {
+torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_threads = NULL, max_dim = 8L) {
   t_build <- proc.time()[[3]]
   torch_local_threads(n_threads)
   fail <- function(why) stop("jaba.torch: ", why, call. = FALSE)

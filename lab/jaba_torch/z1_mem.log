@@ -1,0 +1,15 @@
+engine tmb chunks default N 50000 build 34.85 s ML 66.79 s SE 24.25 s fn+gr 0.5066 s peak 2.163 GB nll 378141.3009461701 conv 0 decrement 1.67e-10 n_eval 2/1
+gate TRUE nu 1.67e-10 moved TRUE; SE head 0.0051988864 0.0047374775 0.0045930835 0.0054955044
+engine torch chunks 1 N 10000 build 7.42 s ML 149.68 s SE 19.09 s fn+gr 0.2800 s peak 1.027 GB nll 75565.4456658196 conv 0 decrement 7.42e-13 n_eval 32/13
+gate TRUE nu 7.42e-13 moved TRUE; SE head 0.0117295574 0.0106645583 0.0103105699 0.0122226614
+Error in `load_all()`:
+engine torch chunks 1 N 50000 build 27.71 s ML 387.30 s SE 55.31 s fn+gr 0.5076 s peak 2.204 GB nll 378141.3009461618 conv 0 decrement 4.65e-13 n_eval 28/9
+gate TRUE nu 4.65e-13 moved TRUE; SE head 0.0051988864 0.0047374775 0.0045930835 0.0054955044
+engine torch chunks 8 N 50000 build 16.21 s ML 183.48 s SE 117.92 s fn+gr 1.5506 s peak 2.138 GB nll 378141.3009461619 conv 0 decrement 1.17e-10 n_eval 27/8
+gate TRUE nu 1.17e-10 moved TRUE; SE head 0.0051988864 0.0047374775 0.0045930835 0.0054955044
+MEMDONE
+engine torch chunks auto N 10000 build 7.12 s ML 148.80 s SE 18.76 s fn+gr 0.2544 s peak 1.039 GB nll 75565.4456658196 conv 0 decrement 6.86e-13 n_eval 35/13
+gate TRUE nu 6.86e-13 moved TRUE; SE head 0.0117295574 0.0106645583 0.0103105699 0.0122226614
+engine torch chunks auto N 50000 build 31.71 s ML 395.32 s SE 41.92 s fn+gr 0.5280 s peak 2.300 GB nll 378141.3009461619 conv 0 decrement 3.79e-13 n_eval 23/8
+gate TRUE nu 3.79e-13 moved TRUE; SE head 0.0051988864 0.0047374775 0.0045930835 0.0054955044
+AUTODONE

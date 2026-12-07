@@ -180,6 +180,21 @@ t_fun <- list(
   st$phi_flat[[x$name]]$index_select(1L, ca)
 }
 
+# 任務 Z1（eng_Z1 §2.2，研究組 prep_T1b §2：8 批的固定開銷讓 golden 的 fn + gr 是 TMB 的中位數 278 倍，1 批 15 倍）：
+# control$torch$chunks 沒寫時，依一次完整求值的計算圖大小決定批數，小問題 1 批。
+# 估計：Σ 行的列數 × 節點數 n_t × torch_bytes_per_row_node 位元組；每批的預算 options(jaba.torch_chunk_bytes)。
+# 每列每節點的位元組數由合成 SEM（R6 的模式，每人 2 維一塊，6 題）chunks = 1 的峰值記憶體校準（eng_Z1 §5，z1_mem.log）：
+# N 10000（6 萬列）峰值 1.03 GB，N 301 是 0.54 GB，差 0.49 GB / 6 萬列 ≈ 8 KB（上界：N 50000 的 1 批峰值 2.20 GB，
+# 只比 TMB 的 2.16 GB 多 2%，那時的峰值是建 TMB 物件，不是 torch 的計算圖）。
+# 預算 4 GB：N 50000（30 萬列，估計 2.4 GB）仍是 1 批
+torch_bytes_per_row_node <- 8000
+torch_auto_chunks <- function(prep, n_t = 1L) {
+  rows <- sum(vapply(prep$lines, \(l) as.numeric(l$n), numeric(1)))
+  est <- rows * n_t * torch_bytes_per_row_node
+  budget <- getOption("jaba.torch_chunk_bytes", 4e9)
+  as.integer(max(1, min(prep$n_unit, ceiling(est / budget))))
+}
+
 # ---- 讀產生的逐單位函數，把每一行分成「單位」或「全域」----
 # ul：單位標記（unit_labels() 的結果）。NULL 時用 sr 的單位（求積模式，恰好一個 sr 變數）；
 # 純 Laplace 的模式（D1，R/torch_laplace.R）給 Laplace 變數的單位標記，可以沒有 sr
@@ -378,9 +393,10 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
 # 按單位切批：每一批是連續的單位，單位行只留那些單位的資料列；全域行另成一個求值器。
 # 一行裡有些列不屬於任何單位（單位編號 n_unit + 1，例如不連到任何 Laplace 元素的觀測）時，那些列放進全域求值器
 # （D1 之前這些列被漏掉；求積模式的 golden 沒有這種行，所以結果不變）
-torch_chunks <- function(prep, lay, shared, n_chunk) {
+torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L) {
   n_unit <- prep$n_unit
   lines <- prep$lines
+  if (is.null(n_chunk)) n_chunk <- torch_auto_chunks(prep, n_t)
   has_unit <- vapply(lines, \(l) !l$glob, logical(1))
   has_glob <- vapply(lines, \(l) l$glob || any(l$unit == n_unit + 1L), logical(1))
   unit_ids <- which(has_unit)

@@ -1336,6 +1336,16 @@ adaptive_ml <- function(model, start = NULL, control = list(), max_rounds = 10, 
       se_2q <- shift_se(obj_2q)
       fit$quad_check <- c(q = q, nll = fit$nll, nll_2q = nll_2q, shift_se = se_2q)
       big <- if (is.finite(se_2q)) se_2q > se_tol else is.finite(nll_2q) && abs(nll_2q - fit$nll) > 0.01
+      # jaba.torch 任務 Z1（eng_Z1 §2.1，研究組 prep_T1b g040）：torch 的 Laplace 層會停在求積失效造成的假眾數上
+      # （變異數接近 0），那裡的 Hessian 正定、shift_se 小，但 q 與 2q 的 -logLik 差很多。torch 時這個差 > 1 也重配；
+      # 重配後仍失效、過不了眾數閘門或重配出錯時報錯，不回數字（TMB 的判斷不變）
+      is_torch <- identical(model$laplace_engine, "torch")
+      if (is_torch && !big && is.finite(nll_2q) && abs(nll_2q - fit$nll) > 1) big <- TRUE
+      if (is_torch && !is.finite(nll_2q)) {
+        stop(sprintf(paste0("jaba_ml: laplace_engine = \"torch\": the quadrature check with %d points could not be ",
+          "evaluated at the estimate, so the result cannot be trusted; use laplace_engine = \"tmb\""), 2 * q),
+          call. = FALSE)
+      }
       if (big) {
         message(sprintf(paste0("jaba_ml: with %d quadrature points per dimension the estimate would move %.2g joint ",
           "SEs (-logLik %.4f with %d, %.4f with %d); refitting with %d (set sr_adaptive to choose)"), 2 * q, se_2q,
@@ -1344,9 +1354,16 @@ adaptive_ml <- function(model, start = NULL, control = list(), max_rounds = 10, 
         model_2q$sr_adaptive <- 2 * q
         fit_2q <- tryCatch(adaptive_ml(model_2q, start = fit$par, control = control, max_rounds = max_rounds,
           tol = tol, check_q = FALSE), error = function(e) {
+          if (is_torch) {
+            stop(sprintf(paste0("jaba_ml: laplace_engine = \"torch\": the quadrature with %d points failed at the ",
+              "estimate (-logLik %.4f with %d points, %.4f with %d; often a variance near 0) and the refit with %d ",
+              "points failed (%s); use laplace_engine = \"tmb\""), q, fit$nll, q, nll_2q, 2 * q, 2 * q,
+              conditionMessage(e)), call. = FALSE)
+          }
           message("jaba_ml: the refit with ", 2 * q, " points failed (", conditionMessage(e), "); keeping ", q)
           NULL
         })
+        if (is_torch) torch_quad_recheck(model, fit_2q, q, fit$nll, nll_2q)
         if (!is.null(fit_2q)) return(fit_2q)
       }
     } else {
@@ -1460,4 +1477,26 @@ unit_score_hessian <- function(model, par, group = NULL, rows = NULL, q = 7, max
   hess <- array(NA_real_, c(p, p, n_group))
   for (k in seq_along(rows)) hess[rows[k], , ] <- -t(j2[(k - 1) * n_group + seq_len(n_group), , drop = FALSE])
   list(scores = scores[seq_len(n_group), , drop = FALSE], hess = hess, n_unit = n_group)
+}
+
+# jaba.torch 任務 Z1：torch 的 2q 重配之後再檢查一次。重配的估計值上 2q 與 4q 的 -logLik 差 > 1（求積仍失效），
+# 或重配結果過不了眾數閘門（TD29）時報錯，不回數字
+torch_quad_recheck <- function(model, fit_2q, q, nll_q, nll_2q_at_q) {
+  q2 <- 2 * q
+  fail <- function(why) {
+    stop(sprintf(paste0("jaba_ml: laplace_engine = \"torch\": the quadrature with %d points failed at the estimate ",
+      "(-logLik %.4f with %d points, %.4f with %d; often a variance near 0), and after refitting with %d points %s. ",
+      "torch does not return these numbers; use laplace_engine = \"tmb\""), q, nll_q, q, nll_2q_at_q, q2, q2, why),
+      call. = FALSE)
+  }
+  if (!mode_gate(fit_2q$opt$polish)) {
+    fail(sprintf("the estimate does not pass the mode check (Newton decrement %s)", format(fit_2q$opt$polish$nu %||% NA)))
+  }
+  obj_4q <- tryCatch(adaptive_obj(model, fit_2q$par, 2 * q2), error = function(e) NULL)
+  if (!is.null(obj_4q)) louis_moments(obj_4q, fit_2q$par)
+  nll_4q <- if (is.null(obj_4q)) NA_real_ else tryCatch(as.numeric(obj_4q$fn(fit_2q$par)), error = function(e) NA_real_)
+  if (!is.finite(nll_4q) || abs(nll_4q - fit_2q$nll) > 1) {
+    fail(sprintf("-logLik is %.4f with %d points and %s with %d", fit_2q$nll, q2, format(nll_4q), 2 * q2))
+  }
+  invisible(TRUE)
 }

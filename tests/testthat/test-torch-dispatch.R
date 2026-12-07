@@ -3,6 +3,8 @@ test_that("control$torch is validated", {
   expect_equal(louis_control(list(laplace_engine = "torch"))$engine, "torch")
   expect_equal(louis_control(list(torch = list(chunks = 4, threads = 2)))$torch, list(chunks = 4L, threads = 2L))
   expect_null(louis_control(list())$torch$threads)
+  # 任務 Z1：chunks 沒寫時是 NULL（建物件時依記憶體估計自動決定）
+  expect_null(louis_control(list())$torch$chunks)
   expect_error(louis_control(list(laplace_engine = "gpu")), "\"torch\"")
   expect_error(louis_control(list(torch = list(chunk = 4))), "unknown element chunk")
   expect_error(louis_control(list(torch = list(chunks = 0))), "chunks must be a positive integer")
@@ -78,4 +80,16 @@ test_that("\"torch\" leaves models without a Laplace layer alone", {
   f2 <- jaba_ml(mk(), control = list(laplace_engine = "torch"))
   expect_identical(f2$par, f1$par)
   expect_identical(f2$nll, f1$nll)
+})
+
+# 任務 Z1（eng_Z1 §2.2）：自動批數。小問題 1 批；預算調小時批數變多；明寫的值照用
+test_that("torch chunks default to an estimate from memory, one batch for small problems", {
+  skip_if_no_torch()
+  m <- jaba(tppcm_model(), tppcm_data(100, 5))
+  o <- dispatch_obj(m, "torch")
+  expect_equal(o$jaba_louis$n_chunk, 1L)
+  withr::local_options(jaba.torch_chunk_bytes = 1e6)
+  o_small <- dispatch_obj(m, "torch")
+  expect_gt(o_small$jaba_louis$n_chunk, 1L)
+  expect_equal(dispatch_obj(m, "torch", torch = list(chunks = 3))$jaba_louis$n_chunk, 3L)
 })
