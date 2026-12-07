@@ -81,6 +81,8 @@ jt_hess_part <- function(out, sc, n_k, n_p, base_pt, graph) {
 jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
                          n_chunk = getOption("jt.chunks", 8L)) {
   t_build <- proc.time()[[3]]
+  # jaba 的共用格點（實驗選項）原型沒有做：照做會默默用每單位適應格點，函數值和 RTMB 不同（研究組 Q1）
+  if (isTRUE(getOption("jaba.louis_shared"))) stop("jaba.torch: options(jaba.louis_shared = TRUE) is not supported")
   prep <- jt_prepare(model)
   lay <- jt_layout(prep)
   ul <- prep$ul
@@ -177,19 +179,33 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   memo$h_ok <- NULL
   memo$key <- NULL
   inner_tol <- 1e-8
-  # 阻尼的尺度：jaba 用 max|H_ii| 一個數（ridge = "max"）。SD 在下界時有些 H_ii ≈ 1e16，其他 O(1)，
-  # 阻尼 1e-8 × 1e16 = 1e8 把一般方向的步長壓到 1e-8 倍，Newton 退化成極慢的梯度法（dbg_stall_torch.log）。
-  # 預設改成逐元素 max(|H_ii|, 1)（Marquardt 的對角縮放，ridge = "diag"）
+  # 阻尼的尺度：逐元素 max(|H_ii|, 1)（Marquardt 的對角縮放）。共同尺度 max|H_ii| 在 SD 在下界時（某些 H_ii ≈ 1e16）
+  # 把一般方向的步長壓到 1e-8 倍，Newton 退化成極慢的梯度法（dbg_stall_torch.log）。jaba 58f9b7d 已改成逐元素。
+  # 退路（同 jaba 58f9b7d 之後的 newton_step()）：逐元素 12 次都失敗時（H 不正定、對角小、非對角大），
+  # 退回共同尺度再試一輪。options(jt.ridge = "max") 只用共同尺度（舊行為），"diag_only" 不要退路，
+  # "max_abs" 是研究組 TE06 的變體（阻尼 = τ，從絕對 1e-8 起，最多 40 次）；這三個只給比較與測試用
   newton_dir <- function(hh, g, tau = 0) {
-    scale <- if (identical(getOption("jt.ridge", "diag"), "max")) max(abs(diag(hh)), 1) else pmax(abs(diag(hh)), 1)
-    for (attempt in seq_len(12)) {
-      h_try <- if (tau > 0) hh + diag(tau * scale, k) else hh
-      r <- tryCatch(chol(h_try), error = function(e) NULL)
-      if (!is.null(r)) {
-        step <- backsolve(r, forwardsolve(t(r), g))
-        if (all(is.finite(step)) && sum(step * g) > 0) return(list(step = step, tau = tau))
+    abs_diag <- abs(diag(hh))
+    ridge <- getOption("jt.ridge", "diag")
+    n_try <- if (ridge == "max_abs") 40L else 12L
+    scales <- switch(ridge,
+      max = list(max = max(abs_diag, 1)),
+      max_abs = list(abs = 1),
+      diag_only = list(diag = pmax(abs_diag, 1)),
+      list(diag = pmax(abs_diag, 1), max = max(abs_diag, 1))
+    )
+    for (sk in names(scales)) {
+      scale <- scales[[sk]]
+      tau_try <- tau
+      for (attempt in seq_len(n_try)) {
+        h_try <- if (tau_try > 0) hh + diag(tau_try * scale, k) else hh
+        r <- tryCatch(chol(h_try), error = function(e) NULL)
+        if (!is.null(r)) {
+          step <- backsolve(r, forwardsolve(t(r), g))
+          if (all(is.finite(step)) && sum(step * g) > 0) return(list(step = step, tau = tau_try, scale = sk))
+        }
+        tau_try <- if (tau_try == 0) 1e-8 else tau_try * 10
       }
-      tau <- if (tau == 0) 1e-8 else tau * 10
     }
     NULL
   }
@@ -217,6 +233,8 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
     tau <- 0
     g_prev <- Inf
     n_stall <- 0L
+    # options(jt.inner_tol) 只給比較用（每次呼叫時讀），預設 1e-8 同 jaba
+    inner_tol <- getOption("jt.inner_tol", inner_tol)
     for (it in seq_len(200)) {
       g_max <- max(abs(gj$g))
       if (isTRUE(getOption("jt.trace"))) stats$gtrace <- c(stats$gtrace, g_max)
@@ -240,7 +258,7 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
       n_stall <- if (stalled) n_stall + 1L else 0L
       if (n_stall >= 2L) {
         stats$n_stall_stop <- stats$n_stall_stop + 1L
-        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L))
+        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L, floor = TRUE))
       }
       a <- 1
       acc <- NULL
@@ -298,7 +316,9 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
       stats$itrace <- rbind(stats$itrace, c(steps = stats$n_newton - n_new0, tries = n_try, ok = st$ok, p))
       stats$gtrace <- c(stats$gtrace, NA)
     }
-    if (st$ok) {
+    # 浮點極限停止的 ψ（遠端點，|g| 停在 1e-1 到 1e2）不當下一次的暖啟動：2000 × 20 的 ML 裡，下一次求解
+    # 從它起步，起點 |g| 370 對 2.79，步數 5 → 14（研究組 TE06 §3.2）。options(jt.memo_floor = TRUE) 回到舊行為（比較用）
+    if (st$ok && (!isTRUE(st$floor) || isTRUE(getOption("jt.memo_floor")))) {
       memo$psi <- st$psi
       memo$h_ok <- st$h
     }
@@ -356,6 +376,9 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
       l_psi <- l_psi + as.numeric(undef0(gg[[1]], ps))
       l_phi <- add_phi(l_phi, gg[-1], ph)
     }
+    # v = H⁻¹ ∂ψ[J + ½ tr(W H)]。jaba 的 louis.R 不含 ∂ψ J（眾數上為 0）；options(jt.v_noJ = TRUE) 照 jaba
+    # （只給 eng_response_TD05 的比較用）
+    if (isTRUE(getOption("jt.v_noJ"))) l_psi <- l_psi - grad_psi(st$psi, phi_t(p))$g
     v <- tt(solve(st$h, l_psi))
     # 交叉項 ∂/∂φ (∇_ψ J · v)
     c_phi <- lapply(l_phi, \(x) x * 0)
@@ -465,7 +488,8 @@ jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   }
   stats$sec_build <- proc.time()[[3]] - t_build
   obj <- list(par = par, fn = fn, gr = gr, env = env, n_fallback = n_fallback, jaba_laplace = TRUE,
-    jaba_hess_compress = FALSE, with_centre = with_centre, is_corr = NULL, hyper_fit = hyper_fit,
+    jaba_hess_compress = FALSE, with_centre = with_centre,
+    is_corr = function(...) stop("jaba.torch: laplace_is is not supported"), hyper_fit = hyper_fit,
     moment_centre = moment_centre, with_moments = with_moments, q_req = q_req,
     centre = function() cur_centre, set_centre = set_centre, jt_stats = stats,
     jaba_louis = list(n_block = 1L, block_size = k, k = k, n_outer_in_blocks = 0L, n_row_units = n_unit,
@@ -483,6 +507,18 @@ jt_install <- function() {
   wrapped <- function(model, par, q, lap, lp, hess, start, pos, mode) {
     if (!isTRUE(getOption("jt.enable")) || length(model$layers$random) == 0) {
       return(orig(model, par, q, lap, lp, hess, start, pos, mode))
+    }
+    # jaba 的 auto 只在 ψ 的 Hessian 稠密（耦合 > 50%）、有 lse 磁帶或 bayes 時用 louis，其他交給 TMB 的稀疏 Laplace。
+    # 原型原本跳過這道門，C1（每人一塊）也會走稠密的 torch 版。現在照 jaba 的門：不過就交回 orig（它會回 NULL）。
+    # laplace_engine = "louis"（forced）時照樣用 torch
+    engine <- model$laplace_engine %||% "auto"
+    if (engine == "tmb") return(orig(model, par, q, lap, lp, hess, start, pos, mode))
+    if (engine != "louis" && !isTRUE(getOption("jt.skip_gate"))) {
+      ok_tape <- identical(model$quad_tape, "lse") || isTRUE(model$bayes)
+      idx <- setdiff(seq_len(nrow(hess)), pos)
+      if (!ok_tape || length(idx) < 20 || !eng_dense_block(hess, idx, pos)) {
+        return(orig(model, par, q, lap, lp, hess, start, pos, mode))
+      }
     }
     out <- tryCatch(jt_louis_obj(model, par, q, lap, lp, hess, start, pos, mode), error = function(e) e)
     if (!inherits(out, "error")) {
