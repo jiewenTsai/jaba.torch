@@ -30,8 +30,12 @@
       D1 的建模掛鉤做好後改寫。
     - R/api.R `jaba_mcmc(method = "stan")`：laplace_engine "torch" 也報錯（同 "louis"）。
     - R/jaba.R `print.jaba_fit()`：torch 印 "Laplace layer: torch (dense Laplace, k = …, … chunks)"；`?jaba_ml` 的 control 說明加一段。
-    - R/torch_core.R：`torch_state`（used、child）、`torch_threads()`（套用 control$torch$threads；fork 子行程裡不調高）、
-      `torch_fork_safe()`（commit 4 接到 mclapply）。
+    - R/torch_core.R：`torch_state$used`（這個行程建過 torch 物件）、`torch_threads()`（套用 control$torch$threads）。
+  - fork 保護（TD12 commit 4）：R/bayes.R 的 `is_sample()`、`grid_normalize()`（jaba_elgm 的兩個 mclapply）與
+    R/latent.R 的 `jaba_latent()`，fork 之前先 `cores <- torch_cores(cores, caller)`：這個行程建過 torch 物件就改成 1 核並警告。
+    原因（已驗證，lab/jaba_torch/fork_autograd.log、fork_pkg.log）：父行程跑過 torch 反傳之後，子行程再反傳就卡死，
+    父行程 1 個執行緒、子行程先設 1 個執行緒都一樣（R torch 的反傳在自己的執行緒池跑，fork 後池子不在）。
+    R/louis.R 的 laplace_is mclapply 不改：torch 物件在那之前就被 caps 擋掉。
   - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
     test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
     fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。

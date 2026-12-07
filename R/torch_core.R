@@ -12,26 +12,24 @@ NULL
 
 dt64 <- function() torch_float64()
 
-# fork 之後的子行程：父行程 torch 執行緒 > 1 時，子行程一跑 torch 就卡死（工程組 TD05 第 5 條，fork_probe）。
-# torch_fork_safe(f) 讓 mclapply 的每個子行程先設 1 個執行緒；torch_state$child 讓 torch_threads() 不再調高。
-# 這個行程沒建過 torch 物件（torch_state$used = FALSE，例如 RTMB 路徑）時原樣回傳 f，什麼都不碰
+# fork 安全（TD12 commit 4，已驗證，lab/jaba_torch/fork_autograd.log）：父行程跑過 torch 的反傳（autograd_grad）之後，
+# mclapply 的子行程再跑反傳就卡死，父行程 1 個執行緒也一樣。R torch 的反傳在自己的執行緒池裡跑（torch 0.8.1 的 #883），
+# fork 只複製呼叫的那個執行緒，池子在子行程裡不存在。torch 引擎的 fn 一定要反傳，所以子行程裡設執行緒數救不了
+# （工程組 TD05 第 5 條原本的結論只對「父行程沒反傳過」成立）。做法：這個行程建過 torch 物件（torch_state$used）
+# 之後，要 fork 的地方一律改成 1 核，並警告。沒建過（RTMB 路徑）時 cores 原樣回傳，什麼都不碰
 torch_state <- new.env(parent = emptyenv())
-torch_state$child <- FALSE
 torch_state$used <- FALSE
 torch_threads <- function(tc) {
-  if (!is.null(tc$threads) && !isTRUE(torch_state$child)) torch_set_num_threads(tc$threads)
+  if (!is.null(tc$threads)) torch_set_num_threads(tc$threads)
   invisible(NULL)
 }
-torch_fork_safe <- function(f) {
-  if (!isTRUE(torch_state$used)) return(f)
-  force(f)
-  function(...) {
-    if (!isTRUE(torch_state$child)) {
-      torch_state$child <- TRUE
-      try(torch_set_num_threads(1L), silent = TRUE)
-    }
-    f(...)
+torch_cores <- function(cores, caller) {
+  if (cores > 1 && isTRUE(torch_state$used)) {
+    warning(caller, ": cores = ", cores, " is not used after laplace_engine = \"torch\" in this R session ",
+      "(forked processes hang in torch's autograd); running on 1 core", call. = FALSE)
+    return(1L)
   }
+  cores
 }
 tt <- function(x) torch_tensor(x, dtype = dt64())
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())

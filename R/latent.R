@@ -116,6 +116,8 @@ jaba_latent <- function(fit, q = 7, max_draws = 200, cores = 1L, max_points = 20
   if (is.null(ref)) stop("jaba_latent: the latent posterior could not be computed at the mode", call. = FALSE)
   rows <- lapply(seq_len(nrow(nodes$x)), \(j) nodes$x[j, ])
   cores <- if (.Platform$OS.type == "windows") 1L else max(1L, as.integer(cores))
+  # jaba.torch：這個行程用過 torch 引擎之後不 fork（R/torch_core.R 的 torch_cores()）
+  cores <- torch_cores(cores, "jaba_latent")
   # fork 之後每個行程各自用 lap（TMB 物件不跨行程共享，所以安全）
   res <- if (cores > 1 && length(rows) > cores) parallel::mclapply(rows, one, mc.cores = cores) else lapply(rows, one)
   ok <- !vapply(res, is.null, logical(1))

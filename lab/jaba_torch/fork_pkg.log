@@ -1,0 +1,22 @@
+# 2026-12-07T18:01:42+08:00 taskset 8,9
+== wrap threads presched: 1 4 0
+[3.4 s]  loaded 
+[5.4 s]  obj, threads 4 
+[5.9 s]  f0 
+child 1 3260597 start
+child 2 3260601 start
+exit 124
+== wrap threads presched: 1 1 1
+[3.2 s]  loaded 
+[4.9 s]  obj, threads 1 
+[5.4 s]  f0 
+child 1 3261154 start
+child 2 3261155 start
+exit 124
+== wrap threads presched: 0 1 1
+[3.1 s]  loaded 
+[4.8 s]  obj, threads 1 
+[5.2 s]  f0 
+child 1 3261619 start
+child 2 3261620 start
+exit 124
