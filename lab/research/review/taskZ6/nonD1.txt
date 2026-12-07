@@ -1,0 +1,433 @@
+349 non-D1 cases; 216 distinct models
+g001 n=1 [.d_dbern_logit .d_dnorm] L=quad S=scatter_ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) b ~ normal(0, 2, dim = n_item) theta ~ quadrature(normal(0, 1, dim = n_person)) eta <- a[item] * (theta[person] - b[item]) y ~ bernoulli(logit = eta) }
+g002 n=18 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+g003 n=1 [.d_dnorm] L=marg S=marginalize sr= mg=z 
+  { p ~ dirichlet(rep(1, n_class)) mu ~ normal(0, 10, dim = n_class) sigma ~ half_normal(5) z ~ enumerate(categorical(p, dim = n)) y ~ normal(mu[z], sigma) }
+g004 n=1 [.d_dnorm] L=marg S=marginalize sr= mg=z 
+  { p[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) mu[k] ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 5), 0, Inf) for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(mu[z[i]], sd = sigma) } }
+g005 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 2, dim = n_item) theta ~ quadrature(normal(0, 1, dim = c(n_person, 2))) y ~ bernoulli(logit = a[item] * theta[person, dimension[item]] + d[item]) }
+g006 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 2) } for (p in 1:P) for (k in 1:2) theta[p, k] ~ dnorm(0, sd = 1) for (p in 1:P) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p, dimension[j]] + d[j])) }
+g007 n=1 [.d_dnorm] L=laplace S=row_loop sr= mg= torch 建物件或求值出錯： a unit has 150 Laplace elements (at most 8 per unit; a
+  { mu ~ normal(0, 10) rho ~ uniform(-1, 1) sigma ~ half_normal(5) sigma_y ~ half_normal(5) x ~ laplace(ar1(rho, sigma, dim = n_t)) y ~ normal(mu + x, sigma_y) }
+g008 n=1 [.d_dmnorm_rows .d_dnorm] L=laplace S=mvn sr= mg= torch 建物件或求值出錯： transforms of latent variables (pd) are not supported 
+  { nu ~ normal(0, 10, dim = n_ind) lambda ~ fix(normal(0, 10, dim = n_ind), lambda_fix) sigma ~ half_normal(10, dim = n_ind) Phi ~ inv_wishart(4, diag(3)) eta ~ laplace(multi_normal(c(0, 0, 0), cov = Phi, dim = n)) y ~ normal(nu[ind] + lambda[ind] * eta[person,
+g009 n=1 [.d_dloglik] L= S=scatter_ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) eta <- b0 + b1 * x y ~ loglik(y * eta - exp(eta) - lgamma(y + 1)) }
+g010 n=1 [.d_dpois_log] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) y ~ poisson(log = b0 + b1 * x) }
+g011 n=2 [.d_dnorm] L= S=cdf sr= mg= 
+  { mu ~ normal(0, 10) sigma ~ half_normal(5) y ~ normal(mu, sigma, lower = 0) }
+g012 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { b ~ normal(0, 2, dim = n_item) theta ~ quadrature(normal(0, 1, dim = n_person), points = 15) y ~ bernoulli(logit = theta[person] - b[item]) }
+g013 n=1 [.d_dnorm] L= S=row_loop sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) s ~ half_normal(5) y ~ normal(b0 + b1 * max(0, x), s) }
+g014 n=1 [.d_dmnorm_rows .d_dnorm] L=laplace S=mvn sr= mg= torch 建物件或求值出錯： transforms of latent variables (pd) are not supported 
+  { beta0 ~ normal(0, 1000) beta1 ~ normal(0, 1000) sigma ~ half_normal(100) Sigma ~ inv_wishart(3, diag(2)) u ~ laplace(multi_normal(c(0, 0), cov = Sigma, dim = n_subj)) y ~ normal(beta0 + u[subj, 1] + (beta1 + u[subj, 2]) * time, sigma) }
+g017 n=1 [.d_dnorm] L= S=scatter_ok sr= mg= 
+  { y ~ normal(mu, s) mu <- b0 + b1 * x s ~ half_normal(5) b1 ~ normal(0, 10) b0 ~ normal(0, 10) }
+g018 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { beta ~ normal(0, 10, dim = 3) s ~ half_normal(5) y ~ normal(X %*% beta, s) }
+g019 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { beta ~ normal(0, 10, dim = 3) s ~ half_normal(5) y ~ normal(inprod(X[obs, ], beta), s) }
+g020 n=2 [.d_dnorm] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) s ~ half_normal(5) y ~ normal(b0 + b1 * x, s) }
+g022 n=1 [.d_dbin_logit .d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： the model has no Laplace layer
+  { alpha0 ~ normal(0, 10) alpha1 ~ normal(0, 10) sigma ~ half_normal(1) b ~ vi(normal(0, sigma, dim = n_plate), q = 9) r ~ binomial(n, logit = alpha0 + alpha1 * x1 + b) }
+g034 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dunif(0, 100) }
+g035 n=5 [.d_dbern_logit] L=marg S=marginalize sr= mg=cls 
+  { for (k in 1:K) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } for (g in 1:2) a_logit[g] ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit[1]) ea[2] <- exp(a_logit[2]) ea[3] <- 1 for (k in 1:K) alpha[k] <- ea[k]/(ea[1] + ea[2] + ea[3]) for (i in 1:N) { cls[i] ~ dcat(
+g036 n=1 [.d_dnorm] L= S=scatter_ok sr= mg= 
+  { mu ~ dnorm(0, sd = 10) s ~ dexp(1) for (i in 1:N) { m[i] <- mu + x[i] y[i] ~ dnorm(m[i], sd = s) } m_new <- mu + 5 y_new ~ dnorm(m_new, sd = s) gap <- m_new - mu }
+g037 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = J) b ~ normal(0, 2, dim = J) theta ~ quadrature(normal(0, 1, dim = n)) y ~ bernoulli(logit = a[item] * (theta[person] - b[item])) }
+g038 n=1 [.d_dbern_logit] L=marg S=marginalize sr= mg=cls 
+  { b ~ normal(0, 2, dim = J) g0 ~ normal(0, 2) cls ~ enumerate(categorical(logit = k01 * g0, dim = n)) y ~ bernoulli(logit = 2 * cls[person] - 3 - b[item]) }
+g039 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { mu ~ normal(0, 5) sb ~ half_normal(2) s ~ half_normal(2) b ~ laplace(normal(0, sb, dim = J)) theta ~ quadrature(normal(0, s, dim = n)) y ~ bernoulli(logit = mu + theta[person] - b[item]) }
+g040 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = J) gamma ~ normal(0, 5) tau ~ half_normal(2) sw ~ half_normal(2) u ~ laplace(normal(gamma * z, tau, dim = n_school)) theta ~ quadrature(normal(u[school], sw, dim = n)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g041 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=z1 z2 mg= 
+  { b ~ normal(0, 2, dim = J) w ~ normal(0, 1, dim = J) z1 ~ quadrature(normal(0, 1, dim = n)) z2 ~ quadrature(normal(0, 1, dim = n)) y ~ bernoulli(logit = z1[person] + w[item] * z2[person] - b[item]) }
+g042 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { b ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b * x[i])) }
+g044 n=11 [.d_dnorm] L= S=ok sr= mg= 
+  { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) } }
+g045 n=5 [.d_dmnorm_rows .d_dwish] L= S=row_loop sr= mg= 
+  { W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2]) } }
+g047 n=1 [.d_ddirch .d_dnorm .d_dunif] L= S=row_loop sr= mg= 
+  { p[1:3] ~ ddirch(alpha[1:3]) s ~ dunif(0, 5) for (i in 1:N) { k[i] ~ dcat(p[1:3]) y[i] ~ dnorm(0, sd = s) } }
+g049 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+g050 n=1 [.d_dnorm] L=quad S=ok sr=u mg= 
+  { for (i in 1:N) { rt[i] ~ dnorm(b0 + u[subj[i]] + b1 * days[i], sd = sigma) } for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } }
+g051 n=1 [.d_dnorm] L= S=row_loop sr= mg= 
+  { for (r in 1:2) { for (c in 1:2) { W[r, c] ~ dnorm(0, sd = 10) } } tot <- sum(W[1:2, 1:2]) for (i in 1:N) { y[i] ~ dnorm(tot, sd = 1) } }
+g052 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(mu[g[i]], sd = s[g[i]]) } for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) s[k] ~ dgamma(1, 1) } }
+g053 n=1 [.d_dnorm] L=marg S=marginalize sr= mg=z 
+  { for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(m[z[i]], sd = 1) } }
+g054 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i], sd = 1) } }
+g055 n=1 [.d_dnorm] L= S=cdf sr= mg= 
+  "model { for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) T(0, ) }\n mu ~ dnorm(0, sd = 10) }"
+g056 n=1 [.d_dnorm .d_dt] L= S=ok sr= mg= 
+  "model { for (i in 1:N) { y[i] ~ dnorm(mu, sd = s) }\n mu ~ dnorm(0, sd = 10)\n s ~ dt(0, 1, 3) T(0, ) }"
+g057 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (t in 1:N) { y[t] ~ dnorm(m1 + (m2 - m1) * step(t - cp - 0.5), sd = 1) } cp ~ dcat(pi[1:K]) }
+g059 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=u mg= 
+  { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) }
+g060 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) s ~ dunif(0, 10) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) }
+g061 n=2 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) b[j] ~ dnorm(0, sd = 2) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } sigma ~ dunif(0, 10) }
+g063 n=1 [.d_dbern_logit] L=marg S=marginalize sr= mg=cls 
+  { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/sum(ea[1:2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[cls[
+g064 n=1 [.d_dbern_logit] L=marg S=marginalize sr= mg=cls 
+  { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/(ea[1] + ea[2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[c
+g066 n=2 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+g068 n=3 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=z mg= 
+  { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(sigma * z[p] - b[j])) } }
+g071 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  "# JAGS style\nmodel {\n for (i in 1:N) {\n y[i] ~ dnorm(mu, 1 / pow(s, 2)) # precision\n }\n mu ~ dnorm(0, 0.01)\n s ~ dt(0, 1, 3) T(0,)\n}"
+g072 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(mu, 1/pow(s, 2)) } mu ~ dnorm(0, 0.01) s ~ T(dt(0, 1, 3), 0, ) }
+g073 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  "/tmp/RtmpzvF8eP/file30a4b4692ae161.bug"
+g076 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p])) } }
+g077 n=1 [.d_dbern .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(1 * ilogit(a[j] * theta[p])) } }
+g078 n=2 [] L= S=scatter_ok sr= mg= 
+  { c1 ~ dnorm(0, sd = 10) gap ~ dexp(1) b ~ dnorm(0, sd = 10) for (i in 1:N) { eta[i] <- b * x[i] p[i, 1] <- phi(c1 - eta[i]) p[i, 2] <- phi(c1 + gap - eta[i]) - phi(c1 - eta[i]) p[i, 3] <- 1 - phi(c1 + gap - eta[i]) y[i] ~ dcat(p[i, 1:3]) } }
+g080 n=1 [.d_dnorm .d_dpois_log] L=quad S=scatter_ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { log(lam[p, j]) <- a[j] * theta[p] y[p, j] ~ dpois(lam[p, j]) } } }
+g081 n=1 [.d_dnorm .d_dpois] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dpois(1 * exp(a[j] * theta[p])) } }
+g082 n=1 [.d_dnorm] L=quad S=scatter_ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/sum(e[p, j, 1:3]) y[p, j]
+g083 n=1 [.d_dnorm] L=quad S=scatter_ok sr=theta mg= 
+  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/(e[p, j, 1] + e[p, j, 2] 
+g087 n=1 [.d_dbern_probit] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g088 n=1 [.d_dbern] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(1 * phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g089 n=1 [.d_dbern_cloglog] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g090 n=1 [.d_dbern] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(1 * icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g091 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(1/(1 + exp(-(b0 + b1 * x[i])))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g092 n=2 [.d_dbern] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(1 * ilogit(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g093 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dbern(exp(b0 + b1 * x[i])/(1 + exp(b0 + b1 * x[i]))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g095 n=1 [.d_dbern_cloglog] L= S=scatter_ok sr= mg= 
+  { for (i in 1:n) { p[i] <- icloglog(b0 + b1 * x[i]) y[i] ~ dbern(p[i]) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+g096 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * d[i])) }
+g100 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { mu ~ dnorm(0, sd = 10) for (j in 1:J) b[j] ~ dnorm(mu, sd = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+g101 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { for (g in 1:2) b[g] ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b[grp[i]])) }
+g102 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) b[j] ~ dnorm(0, sd = 3) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+g113 n=1 [.d_dflat .d_dnorm] L= S=ok sr= mg= 
+  { a ~ dflat() b ~ dflat() for (i in 1:N) { y[i] ~ dnorm(a + b, 1) } }
+g114 n=5 [.d_dgamma .d_dpois] L= S=ok sr= mg= 
+  { lambda ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lambda) } }
+g115 n=1 [.d_dexp .d_dgamma] L= S=ok sr= mg= 
+  { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, s) }
+g116 n=1 [.d_dexp .d_dgamma] L= S=ok sr= mg= 
+  { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, scale = s) }
+g117 n=1 [.d_dexp .d_dinvgamma] L= S=ok sr= mg= 
+  { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, scale = s) }
+g118 n=1 [.d_dexp .d_dinvgamma] L= S=ok sr= mg= 
+  { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, rate = s) }
+g119 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dnorm(m, 4) }
+g120 n=1 [.d_dlnorm .d_dnorm] L= S=ok sr= mg= 
+  { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dlnorm(m, 4) }
+g121 n=1 [.d_dexp .d_dweib] L= S=ok sr= mg= 
+  { s ~ dexp(1) for (i in 1:10) y[i] ~ dweib(1.7, s) }
+g122 n=1 [.d_dnorm .d_dt] L= S=ok sr= mg= 
+  { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dt(m, 2, 4) }
+g123 n=1 [.d_dlogis .d_dnorm] L= S=ok sr= mg= 
+  { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dlogis(m, 2) }
+g124 n=1 [.d_dbeta .d_dnegbin] L= S=ok sr= mg= 
+  { p ~ dbeta(1, 1) for (i in 1:10) y[i] ~ dnegbin(p, 3) }
+g125 n=1 [.d_dexp .d_dgamma] L= S=ok sr= mg= 
+  { r ~ dgamma(1, 1) for (i in 1:10) y[i] ~ dexp(r) }
+g126 n=1 [.d_dpois .d_dunif] L= S=ok sr= mg= 
+  { l ~ dunif(0, 10) for (i in 1:10) y[i] ~ dpois(l) }
+g127 n=1 [.d_dbeta .d_dbin] L= S=ok sr= mg= 
+  { p ~ dbeta(2, 3) for (i in 1:10) y[i] ~ dbin(p, 5) }
+g130 n=2 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (j in 1:J) { u[j] ~ dnorm(0, sd = su) } for (i in 1:N) { y[i] ~ dnorm(b + u[cl[i]], sd = se) } }
+g132 n=1 [.d_dgamma .d_dnorm .d_dpois] L= S=ok sr= mg= 
+  { lambda ~ dgamma(2, 1) mu ~ dnorm(0, 1) for (i in 1:N) { y[i] ~ dpois(lambda * exp(mu * x[i])) } }
+g133 n=1 [.d_dald] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dald(b0 + b1 * x[i], sigma, 0.9) } }
+g134 n=1 [.d_dshash] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) } }
+g135 n=1 [.d_dshash] L= S=cdf sr= mg= 
+  { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) cc[i] ~ dinterval(y[i], 2.5) } }
+g136 n=2 [] L= S=ok sr= mg= 
+  { p[1:3] ~ ddirch(a[1:3]) for (i in 1:N) { z[i] ~ dcat(p[1:3]) } }
+g138 n=6 [.d_dgamma .d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dgamma(2, 0.5) }
+g142 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(inprod(b[1:7], x[i, 1:7]), sd = 1) } for (k in 1:7) { b[k] ~ dnorm(0, sd = 10) } }
+g146 n=2 [.d_dbin .d_dunif] L= S=ok sr= mg= 
+  { p ~ dunif(0, 1) y ~ dbin(p, n) }
+g152 n=1 [.d_dnorm] L= S=scatter_ok sr= mg= 
+  { for (j in 1:3) { beta[j] ~ dnorm(0, sd = 10) } for (i in 1:N) { mu[i] <- beta[1] + beta[2] * x1[i] + beta[3] * x2[i] y[i] ~ dnorm(mu[i], sd = 1) } }
+g153 n=6 [.d_dnorm .d_dunif] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) { theta[j] ~ dnorm(mu, sd = tau) y[j] ~ dnorm(theta[j], sd = s[j]) } mu ~ dnorm(0, sd = 20) tau ~ dunif(0, 30) }
+g154 n=1 [.d_dnorm] L= S=row_loop sr= mg= 
+  { m <- sq_plus(b, 1) for (i in 1:N) { y[i] ~ dnorm(m, sd = 1) } }
+g155 n=1 [.d_dlogis] L= S=ok sr= mg= 
+  { for (i in 1:N) { y[i] ~ dlogis(mu, scale = 2) } }
+g156 n=1 [.d_dgamma .d_dpois] L= S=ok sr= mg= 
+  { lam ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lam) } }
+g157 n=2 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=u theta mg= 
+  { mu ~ dnorm(0, sd = 5) su ~ dunif(0, 5) sv ~ dunif(0, 5) for (s in 1:S) u[s] ~ dnorm(0, sd = su) for (i in 1:N) theta[i] ~ dnorm(0, sd = sv) for (r in 1:R) { y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]])) } }
+g159 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) b ~ normal(0, 5, dim = n_item) theta ~ quadrature(normal(0, 1, dim = n)) y ~ bernoulli(logit = a[item] * theta[person] - b[item]) }
+g160 n=1 [.d_dnorm] L=quad+marg S=marginalize sr=u mg=z 
+  { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) u[i] ~ dnorm(0, sd = 1) for (t in 1:T) { y[i, t] ~ dnorm(b0[z[i]] + tau * u[i] + b1[z[i]] * time[t], sd = sigma) } } }
+g161 n=1 [.d_dmnorm_rows] L=marg S=row_loop sr= mg=z 
+  { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) for (t in 1:T) { m[k, t] <- b0[k] + b1[k] * time[t] } } for (t in 1:T) { for (s in 1:T) { V[t, s] <- tau * tau + sigma * sigma * (t == s) } } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) y
+g162 n=1 [.d_dbern .d_dbern_logit] L=marg S=marginalize sr= mg=alpha 
+  { for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(ilogit(lpa[k])) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(s1[j]) + (1 - eta[i, j]) * ilogit(g[j])) } } }
+g163 n=1 [.d_dbern] L=marg S=marginalize sr= mg=z 
+  { for (l in 1:L) { pr[l] <- prod(pow(ilogit(lpa[1:K]), att[l, 1:K]) * pow(1 - ilogit(lpa[1:K]), 1 - att[l, 1:K])) for (j in 1:J) { eta[l, j] <- prod(pow(att[l, 1:K], Q[j, 1:K])) } } for (i in 1:N) { z[i] ~ dcat(pr[1:L]) for (j in 1:J) { y[i, j] ~ dbern(eta[z[i
+g168 n=4 [.d_dbern_logit .d_dnorm] L=quad S=scatter_ok sr=theta mg= 
+  { for (j in 1:J) { a[j] ~ dlnorm(0, 1) b[j] ~ dnorm(0, sd = 2) } for (i in 1:N) { theta[i] ~ dnorm(0, 1) for (j in 1:J) { logit(p[i, j]) <- a[j] * (theta[i] - b[j]) y[i, j] ~ dbern(p[i, j]) } } }
+g175 n=13 [.d_dpois] L= S=scatter_ok sr= mg= 
+  { cp ~ dcat(pi[1:K]) l1 ~ dgamma(2, 1) l2 ~ dgamma(2, 1) for (t in 1:T) { lambda[t] <- l1 + (l2 - l1) * step(t - cp - 1) y[t] ~ dpois(lambda[t]) } }
+g189 n=2 [.d_dbern_logit .d_dnorm] L=laplace+quad S=cdf sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) sigma ~ half_normal(3) tau ~ half_normal(3) u ~ laplace(normal(0, tau, dim = n_school)) theta ~ quadrature(normal(u[school], sigma, dim = n)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g191 n=2 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) theta ~ quadrature(normal(0, 1, dim = c(n, d))) y ~ bernoulli(logit = inprod(lmat[item, ], theta[person, ]) - b[item]) }
+g192 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) theta ~ grid(normal(0, 1, dim = c(n, d))) y ~ bernoulli(logit = inprod(lmat[item, ], theta[person, ]) - b[item]) }
+g194 n=3 [.d_dbin_logit .d_dlogis .d_dnorm .d_dpois] L=quad S=scatter_ok sr=u mg= 
+  { for (i in 1:n) { u[i] ~ dlogis(0, 1) phi[i] <- ilogit(u[i]) Z[i] ~ dbin(phi[i], N[i]) Y[i] ~ dpois(T[i] * exp(th1 + th2 * phi[i])) } th1 ~ dnorm(0, sd = 100) th2 ~ dnorm(0, sd = 100) }
+g196 n=1 [.d_dbin_logit .d_dnorm .d_dunif] L=quad S=scatter_ok sr=b mg= 
+  { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] +
+g198 n=5 [.d_dbern_logit .d_dnorm .d_dpois_log] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (j in 1:J) { b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } sig ~ dexp(1) m ~ dnorm(0, sd = 10) l ~ dnorm(0, sd = 10) for (i in 1:N) { z[i] ~ dnorm(m, sd = sig) k[i] ~ dpois
+g199 n=1 [.d_dordlogit_cols] L= S=ok sr= mg= 
+  { for (k in 1:2) { cut0[k] ~ dnorm(0, sd = 5) } for (i in 1:N) { y[i] ~ dordlogit(0, cut0[1:2]) } }
+g200 n=1 [.d_dbern_logit] L=marg S=marginalize sr= mg=cls 
+  { for (k in 1:2) { for (j in 1:J) { lp[k, j] ~ dnorm(0, sd = 3) } } a_logit ~ dnorm(0, sd = 3) alpha[1] <- ilogit(a_logit) alpha[2] <- 1 - alpha[1] for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) { y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } }
+g201 n=1 [.d_dloglik] L= S=ok sr= mg= 
+  { mu ~ normal(0, 10) y ~ loglik(-(y - mu)^2/2, dim = n) }
+g202 n=1 [.d_dreadonly] L= S=ok sr= mg= 
+  { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dreadonly(mu) } }
+g204 n=1 [.d_dpois_log] L= S=ok sr= mg= 
+  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dpois(exp(b0 + b1 * x[i])) } }
+g208 n=1 [.d_dmnorm_rows] L= S=mvn sr= mg= 
+  { for (k in 1:2) { mu[k] ~ dnorm(0, sd = 10) } S[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], cov = S[1:2, 1:2]) } }
+g210 n=1 [.d_dordlogit_cols] L= S=level_recursion sr= mg= 
+  { for (i in 1:N) { y[i] ~ dordlogit(b * x[i], cut[1:3]) } }
+g215 n=1 [.d_dbin_logit] L= S=ok sr= mg= 
+  { eta ~ dnorm(0, sd = 10) p <- ilogit(eta) y ~ dbin(p, n) }
+g216 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { a ~ dnorm(0, sd = 10) b ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = 1) } }
+g217 n=2 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=th mg= 
+  { for (i in 1:N) { th[i] ~ dnorm(0, sd = 1) for (k in 1:J) { y[i, k] ~ dbern(ilogit(a[k] * th[i] + d[k])) } } }
+g221 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) sigma ~ half_normal(3) theta ~ quadrature(normal(0, sigma, dim = n)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g222 n=1 [.d_dbern_logit] L=marg S=marginalize sr= mg=z 
+  { pc[1] <- ilogit(lp) pc[2] <- 1 - ilogit(lp) for (i in 1:N) { z[i] ~ dcat(pc[1:2]) for (k in 1:4) { y[i, k] ~ dbern(ilogit(b[z[i], k])) } } }
+g223 n=1 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (s in 1:S) { u[s] ~ dnorm(mu, sd = su) } for (i in 1:N) { t[i] ~ dnorm(u[sch[i]], sd = st) for (k in 1:2) { y[i, k] ~ dnorm(t[i], sd = se) } } }
+g225 n=4 [.d_dnorm .d_dpois_log] L=quad S=ok sr=z1 z2 mg= 
+  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) for (t in 1:4) { u[i, t] ~ dpois(exp(mi + c11 * z1[i] + (ms + c21 * z1[i] + c22 * z2[i]) * (t - 1))) } } }
+g229 n=1 [.d_dnorm] L= S=cdf sr= mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = s) cc[i] ~ dinterval(y[i], cuts[1:2]) } }
+g230 n=1 [.d_dpois_log] L= S=ok sr= mg= 
+  { for (r in 1:R) { dn[r] ~ dpois(exp(b[1] * x[id[r]] + b[2] * w[id[r]] + lh[k[r]])) } }
+g231 n=1 [.d_dbern_logit .d_dnorm] L=quad S=scatter_ok sr=theta mg= 
+  { cut_sd_theta ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:n_person) { theta[i] ~ dnorm(0, sd = cut_sd_theta) } for (k in 1:n_obs) { y[k] ~ dbern(p[k]) } for (k in 1:n_obs) { logit(p[k]) <- theta[person[k]] - b[item[k]] } for (j in 1:n_item) { b[j] ~ dnorm(0, sd
+g232 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=scatter_ok sr=theta mg= 
+  { cut_loc_theta ~ dnorm(0, sd = 5) gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) { theta[i] ~ dnorm(cut_loc_theta + u[school[i]],
+g233 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=scatter_ok sr=theta mg= 
+  { cut_loc_theta ~ dnorm(0, sd = 5) for (j in 1:n_item) { b[j] ~ dnorm(0, sd = 5) } gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) 
+g234 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=scatter_ok sr=theta mg= 
+  { for (j in 1:n_item) { b[j] ~ dnorm(0, sd = 5) } gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) { theta[i] ~ dnorm(u[school[i]], 
+g239 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { cut_sd_theta ~ half_normal(1) theta ~ quadrature(normal(mu = 0, sigma = cut_sd_theta, dim = n_person)) y ~ bernoulli(logit = theta[person] - b[item]) b ~ normal(0, 5, dim = n_item) }
+g240 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { cut_loc_theta ~ normal(0, 5) gamma ~ normal(0, 5) tau ~ half_normal(2) sw ~ half_normal(2) u ~ laplace(normal(gamma * z, tau, dim = n_school)) theta ~ quadrature(normal(mu = cut_loc_theta + u[school], sigma = sw, dim = n_person)) y ~ bernoulli(logit = theta[
+g241 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { cut_loc_theta ~ normal(0, 5) b ~ normal(0, 5, dim = n_item) gamma ~ normal(0, 5) tau ~ half_normal(2) sw ~ half_normal(2) u ~ laplace(normal(gamma * z, tau, dim = n_school)) theta ~ quadrature(normal(mu = cut_loc_theta + u[school], sigma = sw, dim = n_person
+g242 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { b ~ cut(normal(0, 5, dim = n_item)) gamma ~ normal(0, 5) tau ~ half_normal(2) sw ~ half_normal(2) u ~ laplace(normal(gamma * z, tau, dim = n_school)) theta ~ quadrature(normal(u[school], sw, dim = n_person)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g285 n=1 [NA] L=NA S=not_scanned sr= mg= 
+  { b ~ cut(normal(0, 10, dim = J), draws = 40, feedback = TRUE) beta ~ normal(0, 10) theta ~ laplace(normal(beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) }
+g289 n=1 [.d_dnorm] L=laplace S=ok sr= mg= cut(se = "sandwich") 要逐單位分數（T4）
+  { nu ~ cut(normal(0, 10, dim = n_ind), se = "sandwich") lambda ~ cut(normal(0, 10, dim = n_ind)) sigma ~ cut(half_normal(10, dim = n_ind)) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(beta * eta1, 1, dim = n)) y ~ normal(nu[
+g293 n=1 [.d_dnorm] L=laplace S=ok sr= mg= cut(se = "md") 要逐單位分數（T4）
+  { nu ~ cut(normal(0, 10, dim = n_ind), se = "md") lambda ~ cut(normal(0, 10, dim = n_ind)) sigma ~ cut(half_normal(10, dim = n_ind)) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(beta * eta1, 1, dim = n)) y ~ normal(nu[ind] +
+g294 n=3 [.d_dnorm] L=laplace S=ok sr= mg= weights（jaba_ml() 的 torch 不做加權）
+  { eta2 ~ laplace(normal(mu = 0, sigma = 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) eta1 ~ laplace(normal(0, 1, dim = n)) sig
+g295 n=3 [.d_dnorm] L=laplace S=ok sr= mg= weights（jaba_ml() 的 torch 不做加權）
+  { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * 
+g300 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) gamma ~ normal(0, 5) tau ~ half_normal(2) sw ~ half_normal(2) u ~ laplace(normal(gamma * z, tau, dim = n_school)) theta ~ quadrature(normal(u[school], sw, dim = n_person)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g314 n=1 [.d_dbeta] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) phi ~ gamma(1, 0.1) y ~ beta_proportion(inv_logit(b0 + b1 * x), phi) }
+g315 n=1 [.d_dbern] L=marg S=marginalize sr= mg=cls 
+  { g0 ~ normal(0, 5) g1 ~ normal(0, 5) p ~ beta(1, 1, dim = c(n_item, 2)) cls ~ enumerate(categorical(logit = k01 * (g0 + g1 * z), dim = n)) y ~ bernoulli(p = p[item, cls[person]]) }
+g316 n=1 [.d_dnegbin] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) phi ~ gamma(1, 0.1) y ~ negative_binomial(log = b0 + b1 * x, phi = phi) }
+g317 n=1 [.d_dnegbin .d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) phi ~ gamma(1, 0.1) tau ~ half_normal(2) u ~ laplace(normal(0, tau, dim = n_g)) y ~ negative_binomial(log = b0 + b1 * x + u[g], phi = phi) }
+g320 n=1 [.d_dweib] L= S=cdf sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) k ~ gamma(1, 0.1) t ~ censor(weibull(k, exp(b0 + b1 * x)), upper = 4) }
+g321 n=1 [.d_dlogis] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) sc ~ half_normal(5) y ~ logistic(b0 + b1 * x, sc) }
+g322 n=1 [.d_dzipois] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) zi ~ beta(1, 1) y ~ zero_inflated_poisson(log = b0 + b1 * x, zi = zi) }
+g323 n=1 [.d_dnorm .d_dordlogit_cols] L=quad S=scatter_ok sr=SA mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) b ~ fix(normal(0, 5, dim = c(n_item, 3)), b_fix) beta_i ~ normal(0, 2, dim = n_item) pa ~ normal(0, 1) beta ~ normal(0, 2) psi ~ normal(0, 1) SA ~ quadrature(normal(beta * logT, exp(psi * logT), dim = n)) a_ij <- lam[item]
+g324 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=ability speed mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) xi ~ normal(0, 10, dim = n_item) rho ~ normal(0, 1, dim = n_item) sig ~ half_normal(2, dim = n_item) s_speed ~ half_normal(2) ability ~ quadrature(normal(0, 1, dim = n)) speed ~ quadrature(no
+g325 n=1 [.d_dbern_logit .d_dnorm .d_dshash] L=quad S=ok sr=z mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) xi ~ normal(0, 10, dim = n_item) sig ~ half_normal(2, dim = n_item) skew ~ normal(0, 2, dim = n_item) tail ~ lognormal(0, 1, dim = n_item) s_speed ~ half_normal(2) r ~ uniform(-1, 1) z ~ quad
+g326 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=ability speed mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) xi ~ normal(0, 10, dim = n_item) rho ~ normal(0, 1, dim = n_item) psi ~ normal(0, 1, dim = n_item) sig ~ half_normal(2, dim = n_item) s_speed ~ half_normal(2) ability ~ quadrature(normal(0, 1
+g327 n=1 [.d_dbern_logit .d_dnorm] L=quad S=cdf sr=z mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) xi ~ normal(0, 10, dim = n_item) sig ~ half_normal(2, dim = n_item) s_speed ~ half_normal(2) r ~ uniform(-1, 1) z ~ quadrature(normal(0, 1, dim = c(n, 2))) y ~ bernoulli(logit = d[item] + lam
+g328 n=1 [.d_dbern_logit .d_dnorm] L=quad+marg S=marginalize sr=z mg=cls 
+  { w ~ dirichlet(rep(1, n_class)) b ~ normal(0, 5, dim = c(n_item, n_class)) s ~ half_normal(3, dim = n_class) cls ~ enumerate(categorical(w, dim = n)) z ~ quadrature(normal(0, 1, dim = n)) y ~ bernoulli(logit = s[cls[person]] * z[person] - b[item, cls[person]]
+g329 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=z mg= 
+  { lam ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) xi ~ normal(0, 10, dim = n_item) sig ~ half_normal(2, dim = n_item) s_speed ~ half_normal(2) r ~ uniform(-1, 1) z ~ quadrature(normal(0, 1, dim = c(n, 2))) y ~ bernoulli(logit = d[item] + lam
+g330 n=1 [.d_dbern_logit .d_dnorm] L=laplace S=scatter_ok sr= mg= torch 建物件或求值出錯： a unit has 364 Laplace elements (at most 8 per unit; a
+  { mu ~ normal(0, 5) b_anger ~ normal(0, 5) b_male ~ normal(0, 5) sigma_p ~ half_normal(2) s_int ~ half_normal(2) s_slope ~ half_normal(2) r ~ uniform(-1, 1) theta ~ laplace(normal(0, sigma_p, dim = n)) z ~ laplace(normal(0, 1, dim = c(n_item, 2))) u_int <- s_i
+g331 n=1 [.d_dald] L= S=ok sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) s ~ half_normal(5) y ~ asymmetric_laplace(b0 + b1 * x, s, 0.9) }
+g332 n=1 [.d_dcatlogit_cols .d_dnorm] L=quad S=ok sr=theta mg= 
+  { a ~ fix(normal(0, 5, dim = c(n_item, 4)), zero_first) c ~ fix(normal(0, 5, dim = c(n_item, 4)), zero_first) theta ~ quadrature(normal(0, 1, dim = n)) y ~ categorical(logit = a[item, ] * theta[person] + c[item, ]) }
+g333 n=1 [.d_dlnorm] L= S=cdf sr= mg= 
+  { b0 ~ normal(0, 10) b1 ~ normal(0, 10) s ~ half_normal(5) t ~ censor(lognormal(b0 + b1 * x, s), upper = 5) }
+g334 n=1 [.d_dmnorm_rows .d_dnorm] L=laplace S=mvn sr= mg= torch 建物件或求值出錯： statements not handled:
+  { nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) sigma ~ half_normal(10, dim = n_ind) R ~ lkj_corr(1, dim = 3) eta ~ laplace(multi_normal(c(0, 0, 0), cov = R, dim = n)) y ~ normal(nu[ind] + lambda[ind] * eta[person, factor[ind]], sigma[ind
+g335 n=1 [.d_dordprobit_cols] L= S=ok sr= mg= 
+  { mu ~ fix(normal(0, 5, dim = n_g), mu_fix) s ~ fix(lognormal(0, 1, dim = n_g), s_fix) cut ~ normal(0, 5, dim = 3) y ~ ordered_probit(mu[g], cut, scale = s[g]) }
+g336 n=1 [.d_dnorm .d_dtppcm_cols] L=quad S=ok sr=theta mg= 
+  { a ~ normal(1, 2, dim = c(n_item, 3)) b ~ normal(0, 3, dim = c(n_item, 3)) theta ~ grid(normal(0, 1, dim = n)) y ~ partial_credit(theta[person], b[item, ], disc = a[item, ]) }
+g337 n=1 [.d_dshash] L= S=ok sr= mg= 
+  { mu ~ normal(0, 10) sigma ~ half_normal(5) skew ~ normal(0, 5) tail ~ lognormal(0, 1) y ~ shash(mu, sigma, skew, tail) }
+g338 n=1 [.d_dbern_logit .d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： a unit has 340 Laplace elements (at most 8 per unit; a
+  { mu ~ normal(0, 5) b_anger ~ normal(0, 5) b_male ~ normal(0, 5) sigma_p ~ half_normal(2) sigma_i ~ half_normal(2) theta ~ laplace(normal(0, sigma_p, dim = n)) b ~ laplace(normal(0, sigma_i, dim = n_item)) y ~ bernoulli(logit = mu + b_anger * anger + b_male * 
+g339 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { b ~ normal(0, 5, dim = n_item) tau ~ half_normal(2) u ~ laplace(normal(0, tau, dim = n_school)) theta ~ quadrature(normal(u[school], 1, dim = n)) y ~ bernoulli(logit = theta[person] - b[item]) }
+g340 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { for (j in 1:J) { b[j] ~ dnorm(0, sd = 5) } tau ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } for (p in 1:N) { theta[p] ~ dnorm(u[school[p]], sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } }
+g341 n=1 [.d_dnorm .d_dordlogit_cols] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) kappa ~ normal(0, 5, dim = c(n_item, 3)) theta ~ quadrature(normal(0, 1, dim = n)) y ~ ordered_logistic(a[item] * theta[person], kappa[item, ]) }
+g342 n=1 [.d_dnorm .d_dpcm_cols] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) delta ~ normal(0, 5, dim = c(n_item, 3)) theta ~ quadrature(normal(0, 1, dim = n)) y ~ partial_credit(theta[person], delta[item, ], disc = a[item]) }
+g343 n=1 [.d_dnorm .d_dpcm_cols] L=quad S=ok sr=theta mg= 
+  { delta ~ normal(0, 5, dim = c(n_item, 3)) sigma ~ half_normal(2) theta ~ quadrature(normal(0, sigma, dim = n)) y ~ partial_credit(theta[person], delta[item, ]) }
+g344 n=1 [.d_dbern] L=marg S=marginalize sr= mg=cls 
+  { w ~ dirichlet(rep(1, n_class)) p ~ beta(1, 1, dim = c(n_item, n_class)) cls ~ enumerate(categorical(w, dim = n)) y ~ bernoulli(p = p[item, cls[person]]) }
+g345 n=1 [.d_dbern_probit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { a ~ lognormal(0, 1, dim = n_item) d ~ normal(0, 5, dim = n_item) theta ~ quadrature(normal(0, 1, dim = n)) y ~ bernoulli(probit = a[item] * theta[person] + d[item]) }
+g346 n=1 [.d_dbern_probit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 5) } for (p in 1:N) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(phi(a[j] * theta[p] + d[j])) } } }
+g347 n=1 [.d_dbern] L=marg S=marginalize sr= mg=alpha 
+  { pk ~ beta(1, 1, dim = K) alpha ~ enumerate(bernoulli(p = pk, dim = c(n, K))) guess ~ normal(0, 3, dim = n_item) one_minus_slip ~ normal(0, 3, dim = n_item) mastery <- prod(alpha[person, ]^Q[item, ]) y ~ bernoulli(p = mastery * inv_logit(one_minus_slip[item])
+g348 n=1 [.d_dbern] L=marg S=marginalize sr= mg=alpha 
+  { for (k in 1:K) { pk[k] ~ dbeta(1, 1) } for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(pk[k]) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(one_minus_slip[j]) + (1 - eta[i, j]) * ilogit(guess[j])
+g349 n=1 [.d_dnorm] L=laplace S=scatter_ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { lam[1, 2] <- 0 for (i in 1:N) { for (k in 1:2) { f[i, k] ~ dnorm(0, sd = 1) } for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j, 1] * f[i, 1] + lam[j, 2] * f[i, 2], sd = s[j]) } } }
+g350 n=2 [.d_dnorm] L=laplace S=scatter_ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { lam[1] <- 1 for (j in 2:4) { lam[j] <- l[j - 1] } for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) for (j in 1:4) { y[i, j] ~ dnorm(nu[j] + lam[j] * sf * z[i], sd = s[j]) } } }
+g352 n=1 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (i in 1:N) { y1[i] ~ dnorm(a[1] + b[1] * x[i, 1], sd = s[1]) y2[i] ~ dnorm(a[2] + b[2] * x[i, 2] + b[3] * y1[i], sd = s[2]) } }
+g353 n=4 [.d_dnorm] L=quad S=ok sr=u mg= 
+  { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + u[cl[i]], sd = s) } }
+g356 n=3 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (i in 1:N) { theta[i] ~ dnorm(0, sd = s) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } }
+g357 n=3 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:n) { y[i] ~ dnorm(b0 + b1 * x1[i] + b2 * x2[i], sd = s) } }
+g359 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { for (k in 1:S) { v[k] ~ dnorm(0, sd = sv) } for (i in 1:N) { theta[i] ~ dnorm(v[school[i]], sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } }
+g360 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=theta mg= 
+  { for (i in 1:N) { theta[i] ~ dnorm(0, sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } }
+g361 n=1 [.d_dnorm .d_dordlogit_cols] L=quad S=scatter_ok sr=z1 z2 mg= 
+  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(r * z1[i], sd = 1) for (j in 1:3) { y[i, j] ~ dordlogit(a[j] * z1[i], cut[j, 1:2]) } for (j in 4:6) { y[i, j] ~ dordlogit(a[j] * z2[i], cut[j, 1:2]) } } }
+g365 n=4 [.d_dnorm] L=quad S=ok sr=u mg= 
+  { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + u[cl[i]], sd = s) } for (k in 1:K) { z[k] ~ dnorm(m2, sd = s2) } }
+g370 n=1 [.d_dbern_logit] L= S=ok sr= mg= 
+  { for (i in 1:n) { yb[i] ~ dbern(ilogit(b0 + b1 * x[i])) } }
+g371 n=1 [.d_dbern_logit .d_dnorm] L=marg S=marginalize sr= mg=d 
+  { for (i in 1:n) { d[i] ~ dbern(ilogit(a0 + a1 * x[i])) y[i] ~ dnorm(b0 + b1 * x[i] + b2 * d[i], sd = s) } }
+g372 n=1 [.d_dnorm] L=marg S=marginalize sr= mg=g 
+  { for (i in 1:n) { g[i] ~ dcat(pg[1:3]) y2[i] ~ dnorm(mu[g[i]] + b1 * x[i], sd = s) } pg[1:3] ~ ddirch(alpha[1:3]) for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) } }
+g373 n=1 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (j in 1:J) { w[j] ~ dnorm(mu_w, sd = s_w) u0[j] ~ dnorm(mu0, sd = s0) u1[j] ~ dnorm(mu1 + k * (w[j] - mu_w), sd = s1) } for (i in 1:N) { y[i] ~ dnorm(u0[cl[i]] + u1[cl[i]] * m[i], sd = s_y) mm[i] ~ dnorm(w[cl[i]], sd = s_m) } }
+g374 n=2 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (i in 1:N) { x[i] ~ dnorm(mx, sd = sx) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } }
+g376 n=1 [.d_dnorm] L= S=scatter_ok sr= mg= 
+  { m[1] <- 0 for (i in 1:N) { y[i] ~ dnorm(m[g[i]], sd = 1) } }
+g377 n=1 [.d_dbern_logit .d_dpois] L=marg S=marginalize sr= mg=z0 
+  { for (i in 1:N) { z0[i] ~ dbern(ilogit(g[1] + g[2] * x[i])) y[i] ~ dpois(exp(b[1] + b[2] * x[i]) * (1 - z0[i])) } }
+g378 n=1 [.d_dbern_logit .d_dnorm] L=quad S=scatter_ok sr=z mg= 
+  { a1[1] <- 0 b1[1] <- 0 b2[1] <- 0 for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) th[i] <- g[1] * female[i] + g[2] * age[i] + exp(d1 * female[i]) * z[i] for (j in 1:J) { y[i, j] ~ dbern(ilogit((a0[j] + a1[j] * female[i]) * th[i] + b0[j] + b1[j] * female[i] + b2[j] *
+g379 n=1 [.d_dordlogit_cols] L= S=level_recursion sr= mg= 
+  { for (i in 1:N) { y[i] ~ dordlogit(b2 * contact[i], cut[g[i], 1:4]) } }
+g380 n=2 [.d_dordlogit_cols] L= S=level_recursion sr= mg= 
+  { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } }
+g381 n=1 [.d_dordprobit_cols] L= S=level_recursion sr= mg= 
+  { for (i in 1:N) { y[i] ~ dordprobit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } }
+g383 n=1 [.d_dnorm .d_dordlogit_cols] L=quad S=level_recursion sr=u mg= 
+  { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i] + u[judge[i]], cut[1:4]) } for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } }
+g385 n=1 [.d_dmnorm .d_dnorm] L=laplace S=row_loop sr= mg= torch 建物件或求值出錯： transforms of latent variables (pd) are not supported 
+  structure(list(code = { for (i in 1:N) { x1[i] ~ dnorm(mu[i, 1], 1/theta[1, 1, g[i]]) x2[i] ~ dnorm(mu[i, 2], 1/theta[2, 2, g[i]]) x3[i] ~ dnorm(mu[i, 3], 1/theta[3, 3, g[i]]) x4[i] ~ dnorm(mu[i, 4], 1/theta[4, 4, g[i]]) x5[i] ~ dnorm(mu[i, 5], 1/theta[5, 5, g
+g388 n=18 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=u mg= 
+  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) }
+g390 n=2 [.d_dbern] L=marg S=marginalize sr= mg=z 
+  { for (i in 1:N) { z[i] ~ dcat(pr[1:2]) for (j in 1:J) { y[i, j] ~ dbern(p[z[i], j]) } } pr[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) { for (j in 1:J) { p[k, j] ~ dunif(0, 1) } } }
+g392 n=1 [.d_dnorm] L= S=row_loop sr= mg= 
+  { for (i in 1:N) y[i] ~ dnorm(a + b * cos(2 * pi * t[i]/12), sd = s) }
+g395 n=1 [.d_dnorm] L=quad S=cdf sr=u mg= 
+  { for (i in 1:N) { u[i] ~ T(dnorm(0, 1), 0, ) y[i] ~ dnorm(mu + s * u[i], sd = se) } mu ~ dnorm(0, sd = 10) s ~ dnorm(0, sd = 10) se ~ dunif(0, 10) }
+g396 n=1 [.d_dnorm] L=laplace S=ok sr= mg= torch 建物件或求值出錯： transforms of latent variables (log) are not supported
+  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]], sd = s) }
+g397 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * t[i] + b2 * t[i]^2, sd = s) }
+g398 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) }
+g399 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) b0 ~ dnorm(0, sd = 10) b1 ~ dunif(-1, 1) s ~ dunif(0, 10) }
+g404 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=u mg= 
+  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]])) }
+g407 n=1 [.d_dmnorm_rows .d_dnorm] L=quad S=mvn sr=b mg= 
+  { for (j in 1:J) b[j, 1:2] ~ dmnorm(mu[1:2], prec = Om[1:2, 1:2]) for (i in 1:N) y[i] ~ dnorm(b[g[i], 1] + b[g[i], 2] * x[i], sd = s) Om[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) mu[1:2] ~ dmnorm(z0[1:2], prec = P0[1:2, 1:2]) Sig[1:2, 1:2] <- inverse(Om[1:2, 1:2]) }
+g417 n=1 [.d_dmnorm_rows .d_dnorm] L=quad S=mvn sr=z mg= 
+  { S[1, 1] <- 1 S[2, 2] <- 1 S[1, 2] <- r S[2, 1] <- r for (i in 1:N) { z[i, 1:2] ~ dmnorm(mu0[1:2], cov = S[1:2, 1:2]) for (j in 1:3) y[i, j] ~ dnorm(lam[j] * z[i, 1], sd = s[j]) for (j in 4:6) y[i, j] ~ dnorm(lam[j] * z[i, 2], sd = s[j]) } }
+g418 n=1 [.d_dnorm] L=quad S=ok sr=u mg= 
+  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i] + u[g[i]], sd = sigma) }
+g421 n=1 [.d_dnorm] L= S=ok sr= mg= 
+  { for (i in 1:N) y[i] ~ dnorm(mu, sd = s) }
+g422 n=2 [.d_dnorm] L=quad S=ok sr=u v mg= 
+  { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i], sd = sigma) }
+g423 n=3 [.d_dnorm] L=quad S=ok sr=v mg= 
+  { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + v[grp[i]], sd = s) } for (k in 1:G) { v[k] ~ dnorm(0, sd = tau) } }
+g426 n=1 [.d_dbern_logit .d_dnorm] L=quad S=ok sr=u v mg= 
+  { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i] - y_cut[i])) }
+x001 n=1 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { for (r in 1:N) { y[r] ~ dbern(ilogit(a * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } a ~ dlnorm(0, sdlog = 1) for (i in 1:n_item) { b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(0, 5) }
+x002 n=8 [.d_dbern_logit .d_dnorm] L=laplace+quad S=ok sr=theta mg= 
+  { for (r in 1:N) { y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } for (i in 1:n_item) { a[i] ~ dlnorm(0, sdlog = 1) b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(
