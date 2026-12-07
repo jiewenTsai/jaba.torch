@@ -705,3 +705,12 @@
   - s 在 0.1 和 0.3 之間時只報告，不判定。
 - 發現（研究組，推論，還沒用程式驗證）：jaba 的 cut() 會讓預試群在作業題上的作答回流到 η_op，JN 的設計不允許這樣。cut() 目前無法表達「同一組參數只用部分資料估」的切法，所以 P2 先拆成兩段手寫。這可能是 cut 介面要補的地方。
 - P2 用現在的 RTMB 就能跑，不必等 torch。
+
+### TD25 2026-12-07 討論 jaba 5028497：外層最後補一步 Newton
+- 來源：jaba 的使用者選了「最後補一步 Newton」，就是 TE15 我們給 jaba 的提議。
+- jaba 的做法：converge.R 新增 newton_polish()，用已經算好的 Hessian 走一步，Newton decrement 變小才接受，不看 fn。
+  - jaba_elgm 每次都補。
+  - jaba_ml 只在 nlminb 的 convergence 不是 0 時補。
+- 效果（jaba 回報，我們還沒驗證）：小 2PL 的 ELGM，decrement 從 2.45e-5 降到 2.27e-10。
+- jaba 重錄了 golden。改變的有：cut bayes 的 24 列（差在小數第五位以後），以及 heywood 自適應回合的 fn_start。heywood 最後的 -logLik 不變。
+- jaba 請我們比對 ELGM 眾數時以 5028497 為準。我們還沒跟進，要問使用者。
