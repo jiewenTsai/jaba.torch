@@ -1623,3 +1623,72 @@
   - Z1b 稽核 §4 判為模式本身不穩，不是 torch 目標函數算錯，kill 未觸發。
   - Z7 WIP 發現實質數值 bug（R 純量放左側造成 float32 截斷），待修後重驗 Z7-3。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE53 2026-12-08 03:24 實驗 Z7-3 修正驗證與 Z7-2 合成 N=10000 速度基準（Mac mini）
+- 問題：修完 R/torch_elgm.R 左純量 float32 截斷後 Z7-3 是否全過；以及 Z7-2 合成 N=10000 三模式（SEM 2 維、2PL、GRM K=5）的樣板加速是否達到 5 倍門檻。
+- 設定：Mac mini 單執行緒（OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒），1 批，預設內層 tol = 1e-8。腳本 lab/jaba_torch/z7_synth_time.R（結果存 z7_synth_time.csv），p0 + 1e-4 * i（i = 1..5）依序呼叫 fn+gr 取中位數。
+- 預期（eng_Z7 §3，事前寫定）：Z7-3 全部通過；Z7-2 三個合成模式加速各約 5 至 15 倍，任一 < 5 倍則 kill。
+- 結果：
+  - Z7-3：R/torch_elgm.R 改為張量放左側（off * sqrt(2)）與 tt(d / 2 * log(2))，且 test-torch-elgm.R:117 改在同 tol 1e-12 下比較 o1 與 q1（原測項無意間比較了 check=TRUE 暖啟動 1e-12 與冷啟動 1e-8，因 0.5 log det H 對 z 有一階導數而差 8.24e-10）。修完後 test-torch-elgm.R 19/19 全過（AGHQ Q=1、線性高斯 Q=7、2PL Q=30 對 stats::integrate() 差 < 1e-8、參數複製分數對數值微分差 < 1e-6）。
+  - Z7-2（合成 N=10000，Mac mini）：
+    - sem_10k：建置 D1 0.36 s、elgm 0.65 s；中位數 fn+gr D1 0.0390 s、elgm 0.0230 s；加速 1.70 倍；1e-12 精度 fn_rel 2.55e-14、gr_rel 1.33e-15。
+    - twopl_10k：建置 D1 0.25 s、elgm 0.36 s；中位數 fn+gr D1 0.0230 s、elgm 0.0140 s；加速 1.64 倍；fn_rel 1.13e-15、gr_rel 8.71e-14。
+    - grm_k5_10k：建置 D1 0.15 s、elgm 0.44 s；中位數 fn+gr D1 0.0840 s、elgm 0.0880 s；加速 0.95 倍；fn_rel 2.62e-15、gr_rel 1.11e-15。
+- 判定：
+  - Z7-3 成立，無 kill。
+  - Z7-2 合成 N=10000 門檻 kill 成立（三案皆遠低於 5 倍，連同先前 golden 小案中位數 1.50 倍，Z7-2 兩條門檻均觸發 kill）。
+  - 原因推論（未驗證拆解計時）：D1 在 Z1b 優化後於暖啟動下 10k 人只需 23 至 39 ms，已無 5 倍空間；GRM 在樣板中仍走 7 次巢套 autograd（內層 2 次、grad_closed d3 3 次、dcut 2 次），反而慢於 D1。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TD48 2026-12-08 03:35 討論 後驗物件全面採用 tidyverse snake_case 命名
+- 決定（使用者提醒並確認）：Phase 4 後驗物件（R/torch_post.R）全部建構函數與類別名改用純 tidyverse snake_case（jaba_posterior、jaba_laplace_normal、jaba_signed_mixture、jaba_outer_marginal、jaba_latent_marginal），與既有 jaba_fit、jaba_bayes、distr_normal 一致，不再混用大駝峰。只在內部透過 R/torch_internal.R 繼承 R torch 原生基底時對接 torch_Distribution 與 torch_MixtureSameFamily。
+- 狀態：已確認。
+
+### TL10 2026-12-08 03:43 文獻 研究組 Z4 四篇 2026 Laplace 論文閱讀與對照（reading_Z4_laplace2026.md）
+- 來源：Dropbox /02_reading/_clauding_pdf2md/ 四篇全文，arXiv 書目已核對（皆為預印本；2605.20345 PDF 頁腳標註 NeurIPS 2026，OpenReview 未獨立核對），對照 Dropbox jaba 外層引擎讀書筆記與 Notion C2N。
+  1. Lovick, Yallup & Handley (2026, arXiv:2603.26644, ALCS)：外層 Nested Sampling 為隨機法不納入主線。其 1PL 交叉 IRT 基準（400 人×100 題全放稠密 Laplace）累積 2.4 nats 偏差、ESS/K = 0.10、比 NUTS 慢 33 倍，直接佐證我方三層架構與 Z8 必要。可吸收附錄 G 事後 IS ESS/K 診斷至外層 AGHQ 節點。
+  2. Boudaoud et al. (2026, arXiv:2605.06392, ADELIA)：式 (6) 略去三階導數與隱函數伴隨僅對高斯線性觀測成立，非高斯心理計量模式不可誤套。表 II 顯示結構感知自訂反向比 AD-Loop 省 7.6 倍記憶體，指導 Z8 用二部圖分塊閉式二次型 q_r 避免對 Cholesky/Schur 建 autograd 圖。
+  3. Lai, Margossian & Sheldon (2026, arXiv:2605.20345, CILA)：QMC-ADLA 與我方 torch_elgm.R 的固定節點 AGHQ 加 implicit_s 同源；作者 §9 自承非對稱 Sobol 有限 n 有時輸給單點 Laplace，我方對稱 GH 天然避開。中高維 d=4 至 8 可測成對對稱化 Sobol（全正權重）加 Proposition 5 重加權後驗。
+  4. Chok (2026, arXiv:2611.40183, Spatial Extremes)：單點誤差 0.11 至 0.21 SD 在區域加總與達標率下放大為 CDF 落差 0.28 至 0.63，直擊心理計量群組平均、TCC、達標率與招牌菜 B+C。研究組推導（待數值驗證）：Chok 式 (15) 三階平均修正 δ_TMC = -0.5 H^-1 b 精確等於我方現行隱函數伴隨向量 v = H^-1 ∇_z(0.5 log det H) 取負號（δ_TMC = -v），後驗物件幾乎零成本即可支援 L-MQ-TMC。
+- 狀態：四篇原文已讀並核對 arXiv；δ_TMC = -v 推導與四條候選實驗提案（Z4-P1 至 Z4-P4）待數值驗證。
+
+### TE54 2026-12-08 03:43 實驗 研究組 Z8 結構盤點與 Z7-2 實測拆解（prep_Z8.md）
+- 問題：盤點 Z6 的 13 個交叉案與 16 個兩層巢套案之實際分層結構，並拆解驗證 Z7-2 雙 kill 的效能瓶頸。
+- 設定：Mac mini 單執行緒，唯讀腳本 lab/research/review/taskZ8/inspect_z8.R（29 案）與 profile_z7.R（N=10000，R=60000，暖啟動 1 步 Newton）。
+- 結果（已驗證）：
+  - Z8 13 交叉案：僅 2 案為原生純 Laplace 交叉（g338 VerbAgg 316×24、g330 VerbAgg 316×24×2），其餘 11 案為三層混合（sr + laplace，中層為 5×5 或 6×6 稠密塊）。g330 含非線性參數負荷，不符合 probe_linear()，Z8 須用一般可微求值器算 G_r(φ)。
+  - Z8b 16 兩層巢套案：僅 1 案（g223）原生純 Laplace、2 案純求積（g157、g158）、13 案三層混合。
+  - Z7-2 拆解（單執行緒獨占）：sem_10k D1 fn 28ms + gr 18ms = 46ms vs ELGM 16ms + 11ms = 26ms（1.77 倍）；twopl_10k D1 17ms + 9ms = 26ms vs ELGM 10ms + 6ms = 16ms（1.63 倍）；grm_k5_10k D1 53ms + 39ms = 92ms vs ELGM 42ms + 56ms = 100ms（gr 倒退為 0.70 倍，總計 0.92 倍）。
+  - GRM 倒退主因：grad_closed() 對序位重複建兩次三階 autograd 圖（關掉改走 autograd gr 反降至 43ms）。記憶體內微基準實測閉式累積 logit（誤差 ≤ 1.42e-14）僅需 7ms（快 2.9 至 3.7 倍）。另發現 torch_elgm.R newton() 未做 active set 子批，冷啟動多步會吃虧。
+- 判定：Z8 須以「原生 2 案＋另 11 案純 Laplace 版＋大合成案」定明口徑，事前 kill 門檻已鎖定於 prep_Z8.md §0.2。ELGM 樣板應放棄 5 倍單點加速主張，改定位為 AGHQ、參數複製分數與未來批次化載體，僅補 ~25 行閉式 GRM 導數消除倒退。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE55 2026-12-08 03:45 實驗 工程組 Phase 0 收尾：Z7-4 回歸與 Z1b-fix F1/F2 實測（Mac mini）
+- 問題：驗證 Z7-4 不退步、Z1b-fix F1 浮點底雙門檻保護、以及 F2 依分配族記憶體公式在 Mac mini 的實測表現與 pcm K=5 偏高原因。
+- 設定：Mac mini 單執行緒（OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒），報告寫入 lab/jaba_torch/eng_Z7.md §5 與 eng_Z1b_fix.md §4。
+- 結果（已驗證）：
+  - Z7-4 核心測試：5 檔（laplace、elgm、newton、louis-fixed、tensor-copy）78/78 PASS。
+  - D1 R1 87 案（z7_d1_r1_mac.R）：87/87 全過 TD37 門檻（max c1 = 3.95e-11 g023，對 Linux z1b_r1.csv 差 ≤ 3.41e-15），新浮點底警告 0 誤報。
+  - golden（run_golden.R rtmb 對 Linux 凍結檔 ref_fork_b338c92，tol = 1e-10）：Mac mini 422/435；13 案全為 replay = fit、rel_start ≤ 4.22e-12、rel_moved 1.36e-10 至 2.12e-9、torch_used = FALSE 且未動任何 RTMB/TMB 程式，推論為 Linux x86_64 vs macOS arm64 nlminb 跨平台停點漂移。
+  - Z1b-fix F1（z1b_fix_f1_inject_mac.R）：複現 audit_Z1b §1b 4 種子注入，觸發停滯的 3 組皆發出警告；可控雙門檻驗證 gmax > sqrt(tol) 回傳 NaN（0 靜默收斂），1e3 * tol < gmax <= sqrt(tol)（2.000e-07）正確發出警告。F1 kill 未觸發。
+  - Z1b-fix F2：純 dpcm_cols 60,000 列 × K=5 峰值增量僅 59.0 MB，排除 torch 0.16.3 或 dpcm_cols 吃 428 MB；先前 428 MB 為 macOS 無 clear_refs 下 2.2 GB 基線的跨行程 ru_maxrss 雜訊。然無論獨立行程 M1-M0 或同行程 peak-rss0，Mac mini 8 組皆有多組超出 [0.65, 1.6]，且 Linux grm K=4 為 1.51。F2 kill 成立。
+- 判定：Phase 0 全部收尾。Z7-1、Z7-3、F1 過關；Z7-2（5 倍門檻）與 F2（靜態記憶體公式）kill 成立。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TD49 2026-12-08 03:45 討論 EGM Goldfish 雙審查（egm-design 與 egm-inventive-catalyst）架構收斂建議
+- 來源：啟用 EGM plugin，以零包袱新鮮視角對 design.md、libtorch-depth.md、leads.md、development_plan.md 與 TE53 進行架構批判與 TRIZ 矛盾分析。
+- 核心共識（待使用者確認是否調整路線）：
+  1. 停止維持四套重疊引擎（D1、Z7、Z8、torch_louis），改水平切分為「下層混合區塊求值器（線性分配族走解析 Local Jet 含閉式 GRM，非線性退回 D1 區塊）× 上層單一驅動與可抽換線代策略（block_diag 與 schur_arrow）」。
+  2. 放棄靜態記憶體經驗公式（與 TE55 F2 kill 匯流），改採首次小批探針自調加 with_no_grad() 串流微批次。
+  3. 重新評估關鍵路徑：招牌菜 B+C（測量—結構模式為 C1 區塊對角）不依賴 Z8（交叉）或 N=50000，可先跑最小可行 B+C PoC（含 Z4 發現的免費 δ_TMC = -v 三階修正與 G 軸批次／切空間暖啟動）驗證統計與吞吐成立，再補 Z8 與大 N。
+  4. 後驗物件 PO 直接採獨立 R6 加 duck typing，不硬繼承未匯出的 torch_Distribution，避開跨版本（0.16.3 / 0.17.0）脆裂風險。
+- 狀態：Goldfish 審查完成，待使用者拍板後更新開發計畫。
+
+### TE56 2026-12-08 03:46 實驗 工程組新功能線：R/torch_internal.R 與 R/torch_densities.R（eng_T3a_internal.md）
+- 問題：建立集中化 R torch 內部存取層（TD46 與 P-K-4）及 7 個 T3a 純 float64 密度原語，驗證數值精度與一二階 autograd。
+- 設定：Mac mini 單執行緒（R 4.5.3、torch 0.16.3、RTMB 2.0），設計與 5 項 kill 門檻先寫於 lab/jaba_torch/eng_T3a_internal.md §1–§3，結果寫於 §4。
+- 結果（已驗證）：
+  - test-torch-internal.R：44/44 PASS（0 FAIL、0 WARN、0 SKIP）。torch_internal_check(test_inherit = TRUE) 通過；t_log_ndtr(-40) 值相對誤差 0.000e+00、一階 1.367e-14、二階 2.185e-11（≤ 1e-10）；t_ldl_* 與 t_lu_* 對 base::solve() 最大誤差 1.332e-15（≤ 1e-12）。
+  - test-torch-densities.R：240/240 PASS（0 FAIL、0 WARN、0 SKIP）。7 個密度原語（td_bern_probit、td_bern_cloglog、td_pois_log、td_nbinom_log、td_norm_trunc、td_norm_cens、td_mnorm_rows）全為 Double，值最大相對誤差 1.644e-14（≤ 1e-12），19 組情境一階與二階 autograd 對中央差分最大相對誤差為 2.225e-09 與 5.416e-08（≤ 1e-7），且設限／截斷雙重遮罩反傳無 NaN。
+- 判定：5 項 kill 門檻（T3a-I1 至 I3、T3a-D1 至 D2）全未觸發，全部過關。尚未接線進 R/torch_core.R 或 R/torch_elgm.R，待研究組覆核。
+- 狀態：已驗證（Mac mini 實際跑過）。

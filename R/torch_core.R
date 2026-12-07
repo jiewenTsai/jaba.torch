@@ -192,47 +192,69 @@ t_fun <- list(
 # 稠密 Louis（k_dense = Laplace 元素數）：dd 是 [單位 × k, n_t]，約 3 份；bb 是 k²，約 4 份，不隨批數變小。
 # 每批的預算：options(jaba.torch_chunk_bytes)；沒寫時是可用記憶體的 1/4（MemAvailable 與 ulimit -v 剩下的較小值，
 # 下限 2.5e8；讀不到 /proc 時 4e9）
-# 任務 Z1b 實測後修正（eng_Z1b §5.2，z1b_mem_rows.log、z1b_mem_rows_k.log）：類別型每列的增量約和 K² 成正比
-# （GRM K = 3、5、7：每列約 3.2、8.4、15.4 KB），一般密度每列約 1 KB。每列 = max(1000, 330 × W²) B。
-# 這是用全部實測資料配出來的，不是事前的估計；事前的 1200 × W 在 SEM（1.34 倍）與 GRM K = 7（0.55 倍）超出 ±30%
-torch_bytes_per_row <- function(w) pmax(1000, 330 * w^2)
-torch_line_width <- function(dens) {
-  w <- 1
+# 任務 Z1b-fix（eng_Z1b_fix §1.2；研究組 audit_Z1b §2）：依分配族與潛在維度 d 估計每列峰值記憶體增量。
+# - dordlogit_cols（GRM）：中間類別逐類算 log(-expm1) - softplus - softplus，隨類別數 K 線性成長：max(1400, 2100 * (K - 1))
+# - dpcm_cols、dtppcm_cols、dcatlogit_cols：每類單次累加加 logsumexp：max(1400, 700 * K)（各自依簽章正確算 K）
+# - 一般密度（dnorm、dbern_logit、dbin_logit 等）：Hessian 反傳次數隨 d 增加：700 + 350 * d
+torch_line_bpr <- function(dens, d = 1L) {
+  bpr <- 700 + 350 * max(1, as.numeric(d))
   walk <- function(e) {
     if (!is.call(e)) return(invisible())
     fn <- e[[1]]
-    if (is.name(fn) && grepl("^\\.d_.*_cols$", as.character(fn))) w <<- max(w, length(e) - 2)
+    if (is.name(fn)) {
+      nm <- as.character(fn)
+      n_arg <- length(e) - 1L
+      if (nm == ".d_dordlogit_cols") {
+        k_cat <- max(2, n_arg - 1)
+        bpr <<- max(bpr, 1400, 2100 * (k_cat - 1))
+      } else if (nm == ".d_dpcm_cols") {
+        k_cat <- max(2, n_arg - 2)
+        bpr <<- max(bpr, 1400, 700 * k_cat)
+      } else if (nm == ".d_dtppcm_cols") {
+        k_cat <- max(2, (n_arg - 2) / 2 + 1)
+        bpr <<- max(bpr, 1400, 700 * k_cat)
+      } else if (nm == ".d_dcatlogit_cols") {
+        k_cat <- max(2, n_arg - 1)
+        bpr <<- max(bpr, 1400, 700 * k_cat)
+      }
+    }
     for (a in as.list(e)[-1]) if (!missing(a)) walk(a)
     invisible()
   }
   walk(dens)
-  w
+  bpr
 }
 torch_mem_budget <- function() {
   opt <- getOption("jaba.torch_chunk_bytes")
   if (!is.null(opt)) return(as.numeric(opt))
   avail <- tryCatch({
-    mi <- readLines("/proc/meminfo")
-    kb <- function(lines, key) {
-      v <- grep(paste0("^", key, ":"), lines, value = TRUE)
-      if (length(v) == 0) NA_real_ else as.numeric(gsub("[^0-9]", "", v)) * 1024
+    if (file.exists("/proc/meminfo")) {
+      mi <- readLines("/proc/meminfo")
+      kb <- function(lines, key) {
+        v <- grep(paste0("^", key, ":"), lines, value = TRUE)
+        if (length(v) == 0) NA_real_ else as.numeric(gsub("[^0-9]", "", v)) * 1024
+      }
+      mem <- kb(mi, "MemAvailable")
+      lim <- grep("^Max address space", readLines("/proc/self/limits"), value = TRUE)
+      lim_b <- suppressWarnings(as.numeric(strsplit(trimws(sub("^Max address space", "", lim)), "[[:space:]]+")[[1]][1]))
+      vm <- kb(readLines("/proc/self/status"), "VmSize")
+      as_left <- if (is.finite(lim_b)) lim_b - vm else Inf
+      min(mem, as_left, na.rm = TRUE)
+    } else if (identical(Sys.info()[["sysname"]], "Darwin")) {
+      as.numeric(system2("sysctl", c("-n", "hw.memsize"), stdout = TRUE, stderr = FALSE))
+    } else {
+      NA_real_
     }
-    mem <- kb(mi, "MemAvailable")
-    lim <- grep("^Max address space", readLines("/proc/self/limits"), value = TRUE)
-    lim_b <- suppressWarnings(as.numeric(strsplit(trimws(sub("^Max address space", "", lim)), "[[:space:]]+")[[1]][1]))
-    vm <- kb(readLines("/proc/self/status"), "VmSize")
-    as_left <- if (is.finite(lim_b)) lim_b - vm else Inf
-    min(mem, as_left, na.rm = TRUE)
   }, error = function(e) NA_real_, warning = function(w) NA_real_)
   if (!is.finite(avail)) return(4e9)
   max(2.5e8, 0.25 * avail)
 }
-torch_mem_estimate <- function(prep, n_t = 1L, k_dense = 0) {
-  bytes <- sum(vapply(prep$lines, \(l) as.numeric(l$n) * torch_bytes_per_row(torch_line_width(l$dens)), numeric(1)))
+torch_mem_estimate <- function(prep, n_t = 1L, k_dense = 0, d = 1L) {
+  bytes <- sum(vapply(prep$lines, \(l) as.numeric(l$n) * torch_line_bpr(l$dens, d), numeric(1)))
   list(per_unit = bytes * n_t + 24 * prep$n_unit * k_dense * n_t, fixed = 32 * k_dense^2)
 }
-torch_auto_chunks <- function(prep, n_t = 1L, k_dense = 0) {
-  est <- torch_mem_estimate(prep, n_t, k_dense)
+torch_auto_chunks <- function(prep, n_t = 1L, k_dense = 0, d = 1L) {
+  est <- torch_mem_estimate(prep, n_t, k_dense, d)
   total <- torch_mem_budget()
   budget <- max(total - est$fixed, 0.1 * total)
   as.integer(max(1, min(prep$n_unit, ceiling(est$per_unit / budget))))
@@ -476,10 +498,10 @@ torch_chunk_build <- function(prep, lay, shared, units) {
 # 按單位切批：每一批是連續的單位，單位行只留那些單位的資料列；全域行另成一個求值器。
 # 一行裡有些列不屬於任何單位（單位編號 n_unit + 1，例如不連到任何 Laplace 元素的觀測）時，那些列放進全域求值器
 # （D1 之前這些列被漏掉；求積模式的 golden 沒有這種行，所以結果不變）
-torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L, k_dense = 0) {
+torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L, k_dense = 0, d = 1L) {
   n_unit <- prep$n_unit
   lines <- prep$lines
-  if (is.null(n_chunk)) n_chunk <- torch_auto_chunks(prep, n_t, k_dense)
+  if (is.null(n_chunk)) n_chunk <- torch_auto_chunks(prep, n_t, k_dense, d)
   has_unit <- vapply(lines, \(l) !l$glob, logical(1))
   has_glob <- vapply(lines, \(l) l$glob || any(l$unit == n_unit + 1L), logical(1))
   unit_ids <- which(has_unit)

@@ -1,0 +1,33 @@
+=== Mac mini 8 cases: M1 - M0 vs (peak - rss0) vs (rss1 - rss0) ===
+sem 10k    | est 112.0 MB | M0 1298.8 M1 1373.8 (M1-M0  75.1, r=1.49) | rss0 1212.8 rss1 1356.4 (peak-rss0 161.1, r=0.70; rss1-rss0 143.6) | newt=2 hess=6 sub=0
+sem 30k    | est 336.0 MB | M0 2257.3 M1 2428.5 (M1-M0 171.1, r=1.96) | rss0 2124.0 rss1 2411.0 (peak-rss0 304.5, r=1.10; rss1-rss0 287.0) | newt=2 hess=6 sub=0
+twopl 10k  | est  73.5 MB | M0 885.7 M1 984.2 (M1-M0  98.5, r=0.75) | rss0 847.2 rss1 966.8 (peak-rss0 136.9, r=0.54; rss1-rss0 119.6) | newt=4 hess=8 sub=0
+mirt2 10k  | est 112.0 MB | M0 1287.3 M1 1353.3 (M1-M0  66.0, r=1.70) | rss0 1244.0 rss1 1336.0 (peak-rss0 109.3, r=1.02; rss1-rss0  92.0) | newt=4 hess=8 sub=0
+pcm K5 10k | est 220.5 MB | M0 2225.0 M1 2192.9 (M1-M0 -32.0, r=-6.88) | rss0 2043.0 rss1 1978.4 (peak-rss0 150.0, r=1.47; rss1-rss0 -64.6) | newt=4 hess=8 sub=0
+grm K5 10k | est 514.5 MB | M0 1080.4 M1 1110.2 (M1-M0  29.8, r=17.28) | rss0 943.4 rss1 1066.3 (peak-rss0 166.8, r=3.09; rss1-rss0 122.9) | newt=4 hess=8 sub=0
+grm K6 10k | est 640.5 MB | M0 1049.6 M1 1539.1 (M1-M0 489.5, r=1.31) | rss0 1038.8 rss1 1521.5 (peak-rss0 500.3, r=1.28; rss1-rss0 482.8) | newt=4 hess=8 sub=0
+grm K9 10k | est 1018.5 MB | M0 1198.4 M1 1728.3 (M1-M0 529.9, r=1.92) | rss0 1158.9 rss1 1710.9 (peak-rss0 569.4, r=1.79; rss1-rss0 552.0) | newt=4 hess=8 sub=0
+
+=== PCM K=5 N=10000 stage-by-stage peak RSS diagnosis ===
+stage0    | max_rss 2216.8 MB | MODE=stage0 RSS_PRE_MB=536.8 RSS_POST_JABA_MB=2156.9 RSS0_MB=2156.9
+stage1    | max_rss 2202.3 MB | MODE=stage1 RSS0_MB=2142.4 RSS_BUILD_MB=2144.9
+stage2    | max_rss 2247.1 MB | MODE=stage2 RSS0_MB=2187.3 RSS_FN1_MB=2222.5 N_NEWTON=2 N_HESS=3 N_SUB=0
+stage3    | max_rss 2250.1 MB | MODE=stage3 RSS0_MB=2159.9 RSS_GR1_MB=2232.7 N_NEWTON=2 N_HESS=4 N_SUB=0
+stage4    | max_rss 2326.1 MB | MODE=stage4 RSS0_MB=2156.0 RSS_BUILD_MB=2165.5 RSS_FN1_MB=2176.0 RSS_GR1_MB=2184.6 RSS_END_MB=2308.7 RSS_END_GC_MB=2308.7 N_NEWTON=4 N_HESS=8 N_SUB=0
+pure_dpcm | max_rss  608.5 MB | MODE=pure_dpcm RSS0_MB=407.4 RSS_DATA_MB=549.5 RSS_FWD_MB=561.8 RSS_G1_MB=569.7 RSS_H1_MB=574.8 RSS_END_MB=590.5
+
+=== Linux 10+ historical measured points under new formula ===
+sem 10k (eng_Z1b)        | measured    70 MB | new_est 112.0 MB | ratio 1.60
+sem 30k (audit_Z1b)      | measured   353 MB | new_est 336.0 MB | ratio 0.95
+sem 50k (audit_Z1b)      | measured   599 MB | new_est 560.0 MB | ratio 0.93
+twopl 10k (eng_Z1b)      | measured    70 MB | new_est  73.5 MB | ratio 1.05
+mirt2 10k (audit_Z1b)    | measured   104 MB | new_est 112.0 MB | ratio 1.08
+mirt2 30k (audit_Z1b)    | measured   291 MB | new_est 336.0 MB | ratio 1.15
+pcm K5 10k (audit_Z1b)   | measured   213 MB | new_est 220.5 MB | ratio 1.04
+grm K3 10k (eng_Z1b)     | measured   209 MB | new_est 262.5 MB | ratio 1.26
+grm K4 10k (eng_Z1b)     | measured   258 MB | new_est 388.5 MB | ratio 1.51
+grm K5 10k (eng_Z1b)     | measured   505 MB | new_est 514.5 MB | ratio 1.02
+grm K6 10k (audit_Z1b)   | measured   827 MB | new_est 640.5 MB | ratio 0.77
+grm K7 10k (eng_Z1b)     | measured   923 MB | new_est 766.5 MB | ratio 0.83
+grm K9 5k (audit_Z1b)    | measured   528 MB | new_est 509.2 MB | ratio 0.96
+MEMRUNNERDONE

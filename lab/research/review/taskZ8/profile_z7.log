@@ -1,0 +1,8 @@
+sem_10k    | D1  fn=0.0280 gr=0.0180 tot=0.0460 (newt=1.0 sub=0.0) | ELGM fn=0.0160 gr=0.0110 tot=0.0260 (newt=1.0) | sp_fn=1.75x sp_gr=1.64x sp_tot=1.77x
+twopl_10k  | D1  fn=0.0170 gr=0.0090 tot=0.0260 (newt=1.0 sub=0.0) | ELGM fn=0.0100 gr=0.0060 tot=0.0160 (newt=1.0) | sp_fn=1.70x sp_gr=1.50x sp_tot=1.63x
+grm_k5_10k | D1  fn=0.0530 gr=0.0390 tot=0.0920 (newt=1.0 sub=0.0) | ELGM fn=0.0420 gr=0.0560 tot=0.1000 (newt=1.0) | sp_fn=1.26x sp_gr=0.70x sp_tot=0.92x
+  GRM ELGM(autograd gr): fn=0.0420 gr=0.0430 tot=0.0850 (vs closed gr=0.0560)
+
+Closed-form ordlogit check (R=60000, K=5):
+  max|dll|=0.00e+00 max|dd1|=1.42e-14 max|dd2|=1.53e-16 max|dd3|=1.51e-16
+  Timing (R=60000, K=5): autograd(d1+d2)=0.0200s, autograd(d1+d2+d3)=0.0260s, closed(ll+d1+d2+d3)=0.0070s (speedup 2.9x / 3.7x)

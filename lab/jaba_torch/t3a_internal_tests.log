@@ -1,0 +1,23 @@
+✔ | F W  S  OK | Context
+
+⠏ |          0 | torch-internal                                                 
+⠋ |          1 | torch-internal                                                 
+✔ |         44 | torch-internal
+
+══ Results ═════════════════════════════════════════════════════════════════════
+[ FAIL 0 | WARN 0 | SKIP 0 | PASS 44 ]
+                   file
+1 test-torch-internal.R
+2 test-torch-internal.R
+3 test-torch-internal.R
+4 test-torch-internal.R
+                                                                                     test
+1 torch_internal_check() passes including R6 inheritance and lock_objects = FALSE (P-K-4)
+2                   all 7 special function wrappers return float64 and match R references
+3       t_log_ndtr at extreme tail -40 has accurate float64 value and 1st/2nd derivatives
+4                     t_ldl_factor/solve and t_lu_factor/solve match R solve() in float64
+  nb failed skipped error warning  real passed
+1 12      0   FALSE FALSE       0 0.165     12
+2 14      0   FALSE FALSE       0 0.013     14
+3 10      0   FALSE FALSE       0 0.011     10
+4  8      0   FALSE FALSE       0 0.009      8

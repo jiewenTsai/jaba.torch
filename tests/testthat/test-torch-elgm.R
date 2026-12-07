@@ -114,7 +114,7 @@ test_that("AGHQ: one point is Laplace, a linear Gaussian model is exact, 2PL mat
   o1 <- torch_elgm_obj(m, p)
   q1 <- torch_elgm_obj(m, p, quad_points = 1L, check = FALSE)
   q30 <- torch_elgm_obj(m, p, quad_points = 30L, check = FALSE)
-  expect_lt(abs(o1$fn(p) - q1$fn(p)), 1e-12 * abs(o1$fn(p)))
+  expect_lt(abs(o1$with_tol(1e-12, o1$fn(p)) - q1$with_tol(1e-12, q1$fn(p))), 1e-12 * abs(o1$fn(p)))
   a <- p[names(p) == "a"]
   dd <- p[names(p) == "d"]
   ref <- vapply(seq_len(n), \(u) {

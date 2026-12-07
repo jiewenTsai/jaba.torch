@@ -105,3 +105,88 @@
 - D1 的 R1 87/87，數字和 z1b_r1.csv 相同，因為 D1 的程式碼沒動。
 - 測試全過，新增 `test-torch-elgm.R`。
 - kill：任何一項不成立。
+
+## 5. 結果（2026-12-08）
+
+Z7-1 與 Z7-2 的 golden 時間沿用交接前於 Linux 環境完成之實測；Z7-2 的合成 N = 10000 速度、Z7-3 與 Z7-4 回歸於 Mac mini（R 4.5.3、`torch 0.16.3`、`RTMB 2.0`、`TMB 1.9.23`，10 核、16 GB RAM，`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`、`torch_set_num_threads(1L)`）實測。
+
+### 5.1 Z7-1：範圍內案例對 TMB 過 R1（TD37）— **kill 未觸發（已驗證，Linux）**
+
+- 來源：`lab/jaba_torch/z7_r1.R`、`lab/jaba_torch/z7_r1.log`、`lab/jaba_torch/z7_r1.csv`、`lab/jaba_torch/z7_scope.csv`（交接前 Linux 實測）。
+- 範圍內覆蓋：D1 範圍 87 案（89 模組）全部通過 `torch_elgm_build()` §1.2 驗證（**87 / 87 案、89 / 89 模組**，0 案範圍外）。
+- R1 判定（內層 `1e-12`，TD37 門檻）：
+  - `c1 > 1e-10`：**0 案**；`c2 > 1e-6`：**0 案**。
+  - 最大 `c1`：`3.95e-11`（`g023`）；最大 `fn_rel`：`3.17e-12`（`g023`，優於預測 `<= 1e-10`）。
+- 判定：**Z7-1 kill 未觸發**。
+
+### 5.2 Z7-2：每次求值速度（D1 ÷ 樣板）— **kill 成立（兩條 5 倍門檻均觸發，已驗證）**
+
+- **golden 範圍內 89 模組（Linux）**：來源 `lab/jaba_torch/z7_time.csv`、`lab/jaba_torch/z7_r1.log`。
+  - `D1 / elgm`（`fn + gr`）中位數：**1.50x**（範圍 **1.16x 至 1.81x**，共 89 模組），低於 5 倍門檻。
+- **合成 N = 10000 三模式（Mac mini）**：來源 `lab/jaba_torch/z7_synth_time.R`、`lab/jaba_torch/z7_synth_time.csv`（5 次序列求值取中位數，1 批、預設內層 tol）。
+
+| 模式 | N | `build_d1` (s) | `build_elgm` (s) | `med_d1` (s) | `med_elgm` (s) | 加速倍數 (`med_d1 / med_elgm`) | `fn_rel` | `gr_rel` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `sem_10k` | 10000 | 0.362 | 0.654 | 0.0390 | 0.0230 | **1.70x** (`1.6957`) | `2.55e-14` | `1.33e-15` |
+| `twopl_10k` | 10000 | 0.249 | 0.363 | 0.0230 | 0.0140 | **1.64x** (`1.6429`) | `1.13e-15` | `8.71e-14` |
+| `grm_k5_10k` | 10000 | 0.151 | 0.443 | 0.0840 | 0.0880 | **0.95x** (`0.9545`) | `2.62e-15` | `1.11e-15` |
+
+- 原因簡析（推論）：L0 R torch 樣板仍透過 R 層迴圈呼叫 libtorch 算子，且序位區塊（GRM）的 `ll'`、`ll''` 仍走逐元素 autograd；小題數／多單位下無法突破 R 層派發與 autograd 開銷，因此遠達不到 5 倍加速。
+- 判定：**golden 中位數 1.50x < 5，且合成三模式（1.70x、1.64x、0.95x）全 < 5；Z7-2 兩條 kill 門檻皆觸發，kill 成立**。
+
+### 5.3 Z7-3：積分層（AGHQ）與每單位分數 — **kill 未觸發（已驗證，Mac mini）**
+
+- 修復項目（對應 TE52）：`R/torch_elgm.R` `unit_l()` 內 AGHQ 原寫 `sqrt(2) * off$transpose(2L, 3L)` 與 `d / 2 * log(2) - half_ld + ...`，在 R torch 中 R 純量位於二元運算左側會先轉為 float32 截斷精度；改為 `off$transpose(2L, 3L) * sqrt(2)` 與 `tt(d / 2 * log(2)) - half_ld + ...`，並於 `tests/testthat/test-torch-elgm.R` 將 Q = 1 對照測試的內層容忍度對齊至 `1e-12`。
+- 實測結果（`lab/jaba_torch/z7_tests_mac.log`）：`test-torch-elgm.R` **PASS=19 FAIL=0 WARN=0 SKIP=0**，涵蓋 AGHQ Q = 1 與 Laplace 一致、線性高斯（CFA）跨 Q 精確性、2PL Q = 30 與 `stats::integrate()` 比對，以及每單位分數（`Σ_u scores = gr` 與數值微分比對）。
+- 判定：**Z7-3 kill 未觸發**。
+
+### 5.4 Z7-4：回歸檢查（已驗證，Mac mini）
+
+- **核心測試檔（5 檔）**：來源 `lab/jaba_torch/z7_tests_mac.log`（單執行緒循序 `testthat::test_file()`）。
+  - `test-torch-laplace.R`：PASS=39 FAIL=0 WARN=0 SKIP=0
+  - `test-torch-elgm.R`：PASS=19 FAIL=0 WARN=0 SKIP=0
+  - `test-torch-newton.R`：PASS=12 FAIL=0 WARN=0 SKIP=0
+  - `test-torch-louis-fixed.R`：PASS=5 FAIL=0 WARN=0 SKIP=0
+  - `test-torch-tensor-copy.R`：PASS=3 FAIL=0 WARN=0 SKIP=0
+  - 合計：**PASS=78 FAIL=0 WARN=0 SKIP=0**。
+- **D1 R1 87 案回歸（Mac mini 可攜版）**：來源 `lab/jaba_torch/z7_d1_r1_mac.R`、`lab/jaba_torch/z7_d1_r1_mac.log`、`lab/jaba_torch/z7_d1_r1_mac.csv`、`lab/jaba_torch/z7_d1_r1_mac_time.csv`。
+  - 87 案（690 列）全過 TD37 門檻（內層 `1e-12`）：`c1 > 1e-10` **0 案**、`c2 > 1e-6` **0 案**；`max c1 = 3.95e-11 (g023)`、`max c2 = 3.95e-11 (g023)`；`g098` `c1 = 1.30e-13`、`c2 = 1.55e-11`。
+  - 內層 `1e-8`（僅記錄）：`max c1 = 1.44e-09 (g015)`、`max c2 = 1.13e-08 (g023)`；`c1 > 1e-10` 7 案、`c2 > 1e-6` 0 案。
+  - 對照 Linux `lab/jaba_torch/z1b_r1.csv`：`max |c1_12 diff| = 3.41e-15`、`max |c2_12 diff| = 3.03e-14`。
+  - `R/torch_laplace.R` 新加浮點底警告檢查：`warnings total: 0, floating-point floor warnings: 0`（正常 87 案 **0 誤報**）。
+  - 批數使用：`chunks used: 1:89`；`time fn+gr torch/tmb` 中位數 `3.0`（範圍 `0.5` 至 `30.0`）。
+- **golden 回歸（`checks/run_golden.R rtmb` 對 Linux 凍結 `ref_fork_b338c92`）**：來源 `lab/jaba_torch/z7_golden_mac.log`、`checks/golden/result_rtmb_reffork_20261208_033443.csv`。
+  - 執行指令：`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JT_ROOT="$PWD" JABA_SRC="$PWD" Rscript checks/run_golden.R rtmb`（透過 `JT_ROOT` 與 `JABA_SRC` 即可在 macOS 執行，無須修改原檔；`namespace jaba loaded: FALSE`）。
+  - 結果：**422 / 435 pass**（`tol = 1e-10`；`g159` 為 `numeric = FALSE` 不比較）。
+  - 未通過 `tol = 1e-10` 之 13 案（全部 `replay = "fit"`）：
+
+| `id` | `replay` | `rel_start` | `rel_moved` | 來源測試檔 |
+|---|---|---:|---:|---|
+| `g001` | `fit` | `7.34e-14` | `1.80e-10` | `test-l1-dsl.R` |
+| `g002` | `fit` | `1.32e-13` | `1.80e-10` | `test-l1-dsl.R` |
+| `g190` | `fit` | `4.22e-12` | `2.12e-09` | `test-l3-nested-moments.R` |
+| `g221` | `fit` | `1.47e-14` | `1.36e-10` | `test-l4-casewise.R` |
+| `g324` | `fit` | `7.13e-15` | `3.01e-10` | `test-l4-dsl-dissertation.R` |
+| `g326` | `fit` | `6.03e-15` | `7.81e-10` | `test-l4-dsl-dissertation.R` |
+| `g327` | `fit` | `1.93e-14` | `5.78e-10` | `test-l4-dsl-dissertation.R` |
+| `g329` | `fit` | `7.84e-15` | `1.73e-10` | `test-l4-dsl-dissertation.R` |
+| `g339` | `fit` | `3.62e-14` | `3.87e-10` | `test-l4-dsl-psychometric.R` |
+| `g340` | `fit` | `3.62e-14` | `3.87e-10` | `test-l4-dsl-psychometric.R` |
+| `g341` | `fit` | `1.30e-13` | `2.71e-10` | `test-l4-dsl-psychometric.R` |
+| `g343` | `fit` | `4.02e-14` | `2.69e-10` | `test-l4-dsl-psychometric.R` |
+| `g346` | `fit` | `1.40e-14` | `1.37e-10` | `test-l4-dsl-psychometric.R` |
+
+  - 差異歸因核對（已驗證）：
+    1. 13 案全為 `replay = "fit"`，在 `start` 點全數小於門檻（最大 `4.22e-12`），僅在非極小值點 `moved = 1.01 * p0 + 0.01` 超出 `1e-10`（最大 `2.12e-09`）。
+    2. 抽驗 `g001` 與 `g190` 均確認 `torch_used = FALSE`（完全未經 `torch` 路徑），`g001` 於 `moved` 處 `|gr| = 3.81`、`g190` 於 `moved` 處 `|gr| = 0.283`。
+    3. `git diff --stat 6d0eaec -- R/` 顯示自 Linux 上 golden 435/435 全過的 `6d0eaec`（Z1b）以來，`R/` 下僅變動 `R/torch_core.R`、`R/torch_elgm.R`、`R/torch_laplace.R`、`R/torch_louis.R`，未改動任何 RTMB/TMB 核心檔案。
+  - 推論與 Z7-4 判定：13 案之 `rel_moved` 差距屬於跨平台（Linux x86_64 凍結基準 `ref_fork_b338c92` vs macOS arm64 + RTMB 2.0 + TMB 1.9.23）的 `nlminb` 停點微小漂移，非 Z7 引入退步；然就「Mac mini 直接比對 Linux 凍結檔 `tol = 1e-10`」字面結果而言僅 422/435，無法在 Mac mini 單獨重現 435/435（其餘 D1 R1 87/87 與 5 個核心測試檔 78/78 皆不退步），此點如實列明待研究組覆核。
+
+### 5.5 總結判定
+
+| 項目 | 結果摘要 | kill 判定 |
+|---|---|---|
+| Z7-1（範圍內 R1） | 87/87 案全在範圍內，0 失敗，max `c1 = 3.95e-11`，max `fn_rel = 3.17e-12`（Linux） | **未觸發** |
+| Z7-2（5 倍加速） | golden 中位數 1.50x；合成 10k：SEM 1.70x、2PL 1.64x、GRM 0.95x | **kill 成立** |
+| Z7-3（AGHQ 與分數） | 修左純量 float32 截斷後 `test-torch-elgm.R` 19/19 全過（Mac mini） | **未觸發** |
+| Z7-4（不退步） | D1 R1 87/87（0 誤報警告）、測試 78/78；golden 對 Linux 凍結基準於 Mac mini 得 422/435（13 案全為 `replay=fit` 且 `torch_used=FALSE`，`rel_start <= 4.22e-12`、`rel_moved <= 2.12e-09`） | **無程式碼退步（跨平台 13 案待覆核）** |
