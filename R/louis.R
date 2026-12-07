@@ -19,8 +19,8 @@
 # laplace_engine 與 louis_max_block 的檢查。control 是 jaba_ml()／jaba_elgm() 的 control
 louis_control <- function(control) {
   engine <- control$laplace_engine %||% "auto"
-  if (!is.character(engine) || length(engine) != 1 || !engine %in% c("auto", "tmb", "louis")) {
-    stop("control$laplace_engine must be \"auto\", \"tmb\" or \"louis\"", call. = FALSE)
+  if (!is.character(engine) || length(engine) != 1 || !engine %in% c("auto", "tmb", "louis", "torch")) {
+    stop("control$laplace_engine must be \"auto\", \"tmb\", \"louis\" or \"torch\"", call. = FALSE)
   }
   max_block <- control$louis_max_block %||% 12
   if (!is.numeric(max_block) || length(max_block) != 1 || !is.finite(max_block) || max_block < 1) {
@@ -31,11 +31,12 @@ louis_control <- function(control) {
     stop("control$laplace_is must be a number of draws (0 = no correction)", call. = FALSE)
   }
   if (n_is > 0 && n_is < 20) stop("control$laplace_is: use at least 20 draws (400 is a usual choice)", call. = FALSE)
-  list(engine = engine, max_block = as.integer(max_block), n_is = 4L * as.integer(ceiling(n_is / 4)))
+  list(engine = engine, max_block = as.integer(max_block), n_is = 4L * as.integer(ceiling(n_is / 4)),
+    torch = torch_control(control$torch))
 }
 
 # jaba 自己的 control 選項：傳給 nlminb 之前拿掉
-jaba_control_names <- c("laplace_engine", "louis_max_block", "laplace_is")
+jaba_control_names <- c("laplace_engine", "louis_max_block", "laplace_is", "torch")
 strip_jaba_control <- function(control) control[setdiff(names(control), jaba_control_names)]
 
 # 結構檢查與列單位的配置。回傳 list(ok, why, ...)；ok = FALSE 時 why 說明原因
@@ -894,6 +895,8 @@ louis_warmup <- function(obj, p, lower = -Inf, upper = Inf, max_burst = 10L, ste
 louis_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
   engine <- model$laplace_engine %||% "auto"
   if (engine == "tmb") return(NULL)
+  # jaba.torch：只在明確指定時用 torch（R/torch_louis.R），auto 永遠不選它
+  if (engine == "torch") return(torch_dispatch(model, par, q, lap, lp, hess, start, pos, mode))
   forced <- engine == "louis"
   why_not <- function(why) {
     if (forced) stop("jaba: laplace_engine = \"louis\" cannot be used here: ", why, call. = FALSE)
@@ -945,7 +948,7 @@ louis_recentred <- function(model, lo) {
   is_corr <- function(x, eps_blk, eps_full) {
     tryCatch(at_centre(x, \() lo$is_corr(x, eps_blk, eps_full)), error = function(e) NULL)
   }
-  list(fn = fn, inner = "exact", louis = TRUE, is_corr = is_corr, k = lo$jaba_louis$k)
+  list(fn = fn, inner = "exact", louis = TRUE, is_corr = is_corr, k = lo$jaba_louis$k, caps = lo$caps)
 }
 
 # jaba_elgm(control = list(laplace_is = M))：ψ 層 Laplace 的 IS 修正 c(u) 加到每個格點的 log 後驗（E24、E25）。
@@ -958,6 +961,12 @@ laplace_is_correction <- function(model, u_mode, h_u, tr, n_draw, cores = 1L) {
   if (!isTRUE(rc$louis)) {
     stop("jaba_elgm: control = list(laplace_is = ) needs the structured Laplace layer; this model uses TMB's ",
       "(see laplace_engine in ?jaba_ml)", call. = FALSE)
+  }
+  # jaba.torch：後端沒有 IS 修正（torch 物件 caps$laplace_is = FALSE）就直接報錯；原本 is_corr 的錯誤會被
+  # louis_recentred() 的 tryCatch 吃掉，只剩一個「修正失敗」的 warning（工程組 TD05 第 2 條）
+  if (isFALSE(rc$caps$laplace_is)) {
+    stop("jaba_elgm: control = list(laplace_is = ) is not available with laplace_engine = \"torch\"; ",
+      "use laplace_engine = \"louis\"", call. = FALSE)
   }
   k <- rc$k
   local_seed(20261207)

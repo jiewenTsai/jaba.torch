@@ -11,6 +11,28 @@
 NULL
 
 dt64 <- function() torch_float64()
+
+# fork 之後的子行程：父行程 torch 執行緒 > 1 時，子行程一跑 torch 就卡死（工程組 TD05 第 5 條，fork_probe）。
+# torch_fork_safe(f) 讓 mclapply 的每個子行程先設 1 個執行緒；torch_state$child 讓 torch_threads() 不再調高。
+# 這個行程沒建過 torch 物件（torch_state$used = FALSE，例如 RTMB 路徑）時原樣回傳 f，什麼都不碰
+torch_state <- new.env(parent = emptyenv())
+torch_state$child <- FALSE
+torch_state$used <- FALSE
+torch_threads <- function(tc) {
+  if (!is.null(tc$threads) && !isTRUE(torch_state$child)) torch_set_num_threads(tc$threads)
+  invisible(NULL)
+}
+torch_fork_safe <- function(f) {
+  if (!isTRUE(torch_state$used)) return(f)
+  force(f)
+  function(...) {
+    if (!isTRUE(torch_state$child)) {
+      torch_state$child <- TRUE
+      try(torch_set_num_threads(1L), silent = TRUE)
+    }
+    f(...)
+  }
+}
 tt <- function(x) torch_tensor(x, dtype = dt64())
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())
 is_t <- function(v) inherits(v, "torch_tensor")

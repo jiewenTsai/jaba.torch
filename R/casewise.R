@@ -1156,6 +1156,8 @@ adaptive_ml <- function(model, start = NULL, control = list(), max_rounds = 10, 
   lc <- louis_control(control)
   if (!is.null(control$laplace_engine) || is.null(model$laplace_engine)) model$laplace_engine <- lc$engine
   if (!is.null(control$louis_max_block) || is.null(model$louis_max_block)) model$louis_max_block <- lc$max_block
+  # jaba.torch：control$torch（chunks、threads），規則同上
+  if (!is.null(control$torch) || is.null(model$torch_control)) model$torch_control <- lc$torch
   base <- model
   base$sr_adaptive <- NULL
   # 讓 jaba_ml() 跳過固定格點的檢查
@@ -1354,7 +1356,11 @@ adaptive_ml <- function(model, start = NULL, control = list(), max_rounds = 10, 
   fit$adaptive_path <- ll_path
   fit$quad_memory_gb <- mem_gb
   fit$quad_tape <- model$quad_tape
-  fit$laplace_engine <- if (length(model$layers$random) == 0) NULL else if (is_louis(fit$model$obj)) "louis" else "tmb"
+  fit$laplace_engine <- if (length(model$layers$random) == 0) NULL else if (is_louis(fit$model$obj)) {
+    if (identical(fit$model$obj$jaba_louis$backend, "torch")) "torch" else "louis"
+  } else {
+    "tmb"
+  }
   fit$sec_fit <- proc.time()[["elapsed"]] - t0
   fit
 }
@@ -1393,6 +1399,12 @@ unit_loglik_tape <- function(model, par, q = 7, max_points = 2000, caller = "uni
 # 輸出個數 × p 次反向掃描，600 人 × 7 個參數要 25 秒，加總成 30 校後約 1 秒
 # rows：只要 Hessian 的這些列（例如只要第二步參數的列），其他列留 NA，成本按比例降低
 unit_score_hessian <- function(model, par, group = NULL, rows = NULL, q = 7, max_points = 2000) {
+  # jaba.torch：逐單位的分數與 Hessian 用 RTMB 的磁帶算。估計用 torch 時不能混用（研究組 P-M2：不能回一半 torch、
+  # 一半 RTMB 的數字）；torch 版的逐單位分數排在 T4
+  if (identical(model$laplace_engine, "torch")) {
+    stop("unit_score_hessian: per-unit scores are not available with laplace_engine = \"torch\" yet; ",
+      "use laplace_engine = \"tmb\" or \"louis\"", call. = FALSE)
+  }
   ut <- unit_loglik_tape(model, par, q, max_points)
   n_unit <- ut$n_unit
   if (is.null(group)) group <- seq_len(n_unit)
