@@ -19,8 +19,14 @@ dt64 <- function() torch_float64()
 # 之後，要 fork 的地方一律改成 1 核，並警告。沒建過（RTMB 路徑）時 cores 原樣回傳，什麼都不碰
 torch_state <- new.env(parent = emptyenv())
 torch_state$used <- FALSE
-torch_threads <- function(tc) {
-  if (!is.null(tc$threads)) torch_set_num_threads(tc$threads)
+# control$torch$threads：在呼叫者的函數裡設 torch 的執行緒數，離開時用 on.exit 還原（不改全域設定；研究組 TE15）。
+# n 是 NULL 或已經是 n 時什麼都不做，所以巢狀呼叫（with_moments → moment_centre → fn）只在最外層設、最外層還原
+torch_local_threads <- function(n, envir = parent.frame()) {
+  if (is.null(n)) return(invisible(NULL))
+  old <- torch_get_num_threads()
+  if (old == n) return(invisible(NULL))
+  torch_set_num_threads(n)
+  do.call(on.exit, list(call("torch_set_num_threads", old), add = TRUE), envir = envir)
   invisible(NULL)
 }
 torch_cores <- function(cores, caller) {
