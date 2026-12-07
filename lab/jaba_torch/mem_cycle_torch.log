@@ -1,0 +1,6 @@
+torch round 0: RSS 0.613 GB
+torch round 1: RSS 1.045 GB  (fn 5058.428513)
+torch round 2: RSS 1.061 GB  (fn 5058.428513)
+torch round 3: RSS 1.105 GB  (fn 5058.428513)
+torch round 4: RSS 1.181 GB  (fn 5058.428513)
+torch round 5: RSS 1.140 GB  (fn 5058.428513)
