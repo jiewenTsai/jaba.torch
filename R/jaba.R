@@ -728,12 +728,13 @@ warn_identical_classes <- function(fit) {
 
 # 一次估計（jaba_ml 的本體）
 ml_one <- function(model, start, control, check_grid, weights) {
+  # jaba.torch：torch 的檢查放最前面，下面提早 return 的分支（weights、blavaan 的兩步起點）也要先過（TE18 B 點）
+  torch_needs_quadrature(model, control, "jaba_ml", weights)
   if (!is.null(weights)) return(weighted_ml(model, weights, start = start, control = control))
   if (identical(model$source$type, "blavaan") && length(model$source$rho_tab) > 0 && is.null(start)) {
     return(blavaan_two_stage(model, control = control))
   }
   if (!is.null(model$sr_adaptive)) return(adaptive_ml(model, start = start, control = control))
-  torch_needs_quadrature(model, control, "jaba_ml")
   obj <- model$obj
   par0 <- if (is.null(start)) obj$par else start
   check_start_objective(model, par0, "jaba_ml")
