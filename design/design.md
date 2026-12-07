@@ -31,7 +31,15 @@
 - 用途：
   1. 使用者可以直接拿來畫圖、算區間、抽樣做後續分析。
   2. 招牌菜 B 的前置工作：確定性 cut 後驗的第一步，要從模組 1 的後驗抽 ψ。
-- 介面還沒定，包括 S3 類別、方法名稱、和 posterior、coda 怎麼接。研究組先比較 INLA 的 inla.dmarginal、inla.pmarginal、inla.qmarginal、inla.rmarginal 等現成做法，再請使用者決定。
+- 介面（使用者採用研究組的 torch 風格草案，TD18；細節見 lab/research/review/distributions.md §4）：
+  - 繼承 R torch 的 Distribution（R6，torch_Distribution）。基底類別沒有匯出，要用 getFromNamespace() 取。如果 torch 改版後繼承壞掉（P-K-4），就改成不繼承，自己寫同名方法。
+  - 方法：post$sample()、rsample()、log_prob()、cdf()、icdf()、mean、variance、stddev、marginal()、conditional(phi)。
+  - 預設回 float64 張量，另外提供 as_array、as_draws_df、as_draws_rvars、as.mcmc。
+  - ψ 可以 rsample（在眾數上多做一步帶梯度的 Newton）。φ 用 SIR 抽，不能 rsample，用 has_rsample 和 reparam 標示。
+  - 另加四個一行的 S3 包裝（jaba_dpost、jaba_ppost、jaba_qpost、jaba_rpost）。
+  - 稀疏格點有負權重，要另寫 jaba_SignedMixture。R torch 的 MixtureSameFamily 會默默把負權重夾掉。
+  - 驗收門檻：P-J1-1 到 P-J1-6、P-K-1 到 P-K-4。
+  - 實作排在 T2a-2 之後、招牌菜 B 之前。
 - 模式裡的分配（先驗、概似）照舊寫成 log 密度函數，不用 torch 的 distr_* 物件。要擴充的是 jaba.torch 自己的密度與 CDF 函數庫（R/torch_densities.R），排在 T3a。
 
 所以第 7 節的階段順序和 T4 的涵蓋門檻，要依這個定位重新檢查。研究組正在審查，結果記在 lab-log。
