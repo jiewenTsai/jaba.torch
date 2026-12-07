@@ -399,3 +399,13 @@
   - 研究組建議：cut 的第一個模組有缺失時給 message，不擋，因為 MCAR 下沒有偏誤。文件建議共變項模式不要加 cut()。
 - 順帶找到：BUGS 碼裡被 cut 的參數沒寫先驗時，cut_modules() 報的是 R 內部錯誤「missing value where TRUE/FALSE needed」。分叉版和 jaba 都有。
 - 狀態：已驗證（研究組跑過）。工程組還沒核對。
+
+### TD15 2026-12-07 討論 分配：模式裡的分配和後驗分配物件
+- 使用者問：R torch 的分配（distr_*）比 PyTorch 少，要不要擴充？Claude 在本機查到 R torch 0.17 只有 8 個：bernoulli、categorical、chi2、gamma、mixture_same_family、multivariate_normal、normal、poisson。
+- Claude 的回答：
+  - 模式裡的分配（先驗、概似）在 jaba 和 jaba.torch 都寫成 log 密度函數，不需要 distr_* 物件。distr_* 是 R6 物件，每次建立都有開銷。
+  - 要擴充的是 jaba.torch 自己的密度與 CDF 函數庫，排在 T3a。缺口主要在 CDF 和特殊函數，PyTorch 也沒有全部補齊。
+- 使用者接著問：既然是貝氏計算，為什麼結果沒有分配？
+  - Claude 說明：ELGM 的後驗本身就是分配，但 jaba 只輸出摘要數字，沒有包成可以用的物件。
+  - 使用者決定要記進設計：把後驗包成物件，提供 d/p/q/r 四個方法。這也是招牌菜 B 的前置工作，因為 B 要從模組 1 的後驗抽 ψ。
+  - 已寫進 design.md 第 0 節。介面先請研究組比較 INLA 的 marginal 系列函數，再請使用者決定。
