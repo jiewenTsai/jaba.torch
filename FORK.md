@@ -25,12 +25,16 @@
     - R/casewise.R `adaptive_ml()`：`model$torch_control`（control 有給就換，同 louis_max_block 的規則）；
       `fit$laplace_engine` 多一個值 "torch"（`obj$jaba_louis$backend == "torch"`）。
     - R/casewise.R `unit_score_hessian()`：`model$laplace_engine == "torch"` 時報錯（研究組 P-M2，不混用 torch 與 RTMB 的數字）。
-    - R/jaba.R `ml_one()`、R/api.R `freeze_adaptive()`：沒有 quadrature 層的模式指定 "torch" 時報錯
-      （`torch_needs_quadrature()`），不默默用 TMB。D1 的建模掛鉤做好後拿掉。
+    - R/jaba.R `ml_one()`、R/api.R `freeze_adaptive()`：沒有適應性 quadrature 層的模式指定 "torch" 時報錯
+      （`torch_needs_quadrature()`），不默默用 TMB。adaptive_ml() 內部每輪的固定格點估計（skip_grid_check）不算。
+      D1 的建模掛鉤做好後改寫。
     - R/api.R `jaba_mcmc(method = "stan")`：laplace_engine "torch" 也報錯（同 "louis"）。
     - R/jaba.R `print.jaba_fit()`：torch 印 "Laplace layer: torch (dense Laplace, k = …, … chunks)"；`?jaba_ml` 的 control 說明加一段。
     - R/torch_core.R：`torch_state`（used、child）、`torch_threads()`（套用 control$torch$threads；fork 子行程裡不調高）、
       `torch_fork_safe()`（commit 4 接到 mclapply）。
+  - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
+    test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
+    fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。
 
 ## jaba 在分叉之後的改動（要不要跟進）
 

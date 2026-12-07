@@ -44,7 +44,7 @@ test_that("\"torch\" without a quadrature layer is an error, not a silent TMB fi
     u ~ normal(0, tau, dim = n_g) |> laplace()
     y ~ normal(mu + u[g], sigma)
   }), dat)
-  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "needs a quadrature")
+  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "needs an adaptive quadrature")
 })
 
 test_that("laplace_is with a torch layer is an error before any draw", {

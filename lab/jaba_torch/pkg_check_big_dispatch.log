@@ -1,0 +1,5 @@
+namespace: jaba.torch 
+backend: torch  chunks: 8 
+p0 fn 46500.538722218145 fn_rel 9.39e-16 gr_abs_max 5.88e-11
+p1 fn 46495.538793585394 fn_rel 4.23e-15 gr_abs_max 2.564e-09
+n_newton 19 n_hess 12 n_stall_stop 0
