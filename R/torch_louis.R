@@ -492,8 +492,57 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
     is_corr = function(...) stop("jaba.torch: laplace_is is not supported"), hyper_fit = hyper_fit,
     moment_centre = moment_centre, with_moments = with_moments, q_req = q_req,
     centre = function() cur_centre, set_centre = set_centre, torch_stats = stats,
+    caps = list(laplace_is = FALSE, shared = FALSE, casewise = FALSE),
     jaba_louis = list(n_block = 1L, block_size = k, k = k, n_outer_in_blocks = 0L, n_row_units = n_unit,
       n_tape_rows = NA_integer_, shared_q = NULL, backend = "torch", n_chunk = length(chunks)))
   obj$fn(par)
   obj
+}
+
+# control = list(torch = list(chunks = , threads = ))：torch 引擎的設定（使用者決定放在 control，不用 options，
+# 這樣 ELGM、cut 會跟著模式傳下去）。chunks：按單位分幾批（預設 8，批數越多尖峰記憶體越小）；
+# threads：torch 的執行緒數（NULL = 不動）
+torch_control <- function(x) {
+  if (is.null(x)) x <- list()
+  if (!is.list(x) || (length(x) > 0 && is.null(names(x)))) {
+    stop("control$torch must be a named list, e.g. list(chunks = 8, threads = 1)", call. = FALSE)
+  }
+  bad <- setdiff(names(x), c("chunks", "threads"))
+  if (length(bad) > 0) {
+    stop("control$torch: unknown element ", paste(bad, collapse = ", "), " (use chunks and threads)", call. = FALSE)
+  }
+  is_count <- function(v) is.numeric(v) && length(v) == 1 && is.finite(v) && v >= 1 && v == round(v)
+  for (nm in c("chunks", "threads")) {
+    if (!is.null(x[[nm]]) && !is_count(x[[nm]])) stop("control$torch$", nm, " must be a positive integer", call. = FALSE)
+  }
+  list(chunks = as.integer(x$chunks %||% 8L), threads = if (!is.null(x$threads)) as.integer(x$threads))
+}
+
+# louis_dispatch() 在 laplace_engine = "torch" 時呼叫。明確指定就不退回 TMB：做不到就報錯並說明原因
+torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
+  fail <- function(why) stop("jaba: laplace_engine = \"torch\" cannot be used here: ", why, call. = FALSE)
+  if (length(model$layers$random) == 0) fail("there is no Laplace layer")
+  if (isTRUE(getOption("jaba.louis_shared"))) fail("options(jaba.louis_shared = TRUE) is not supported")
+  if (!torch::torch_is_installed()) fail("libtorch is not installed (see torch::install_torch())")
+  # ψ 的 Hessian 積掉 θ 之後不稠密（C1：每人一塊）：稠密的 torch 版比 TMB 的稀疏 Laplace 慢 6 倍以上，
+  # N 1000 時 12 分鐘沒跑完、TMB 18 秒（工程組 TD05 第 3 條）。等 T1b 的批次區塊版
+  idx <- setdiff(seq_len(nrow(hess)), pos)
+  if (length(idx) >= 10 && !eng_dense_block(hess, idx, pos)) {
+    fail(paste0("the Laplace layer is block-diagonal (about one block per unit); the dense torch engine is ",
+      "much slower than TMB here, use laplace_engine = \"tmb\""))
+  }
+  torch_state$used <- TRUE
+  torch_threads(model$torch_control)
+  tryCatch(torch_louis_obj(model, par, q, lap, lp, hess, start, pos, mode),
+    error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
+}
+
+# 純 Laplace 的模式（沒有 quadrature()）的 Laplace 層在 jaba() 建模時就交給 TMB，louis_dispatch() 碰不到。
+# 指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）
+torch_needs_quadrature <- function(control, caller) {
+  if (identical(control$laplace_engine, "torch")) {
+    stop(caller, ": laplace_engine = \"torch\" needs a quadrature() layer; for models with only a Laplace ",
+      "layer, use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)
+  }
+  invisible(TRUE)
 }

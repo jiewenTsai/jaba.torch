@@ -14,6 +14,23 @@
     - 原型的 options(jt.*) 改名 options(jaba.torch_*)：ridge、debug、debug_inner、inner_tol、trace、warm_h、memo_floor、v_noJ，
       只給比較與除錯用，不寫進文件。批數改由 `control = list(torch = list(chunks = ))` 給（預設 8）。
     - 原型的 jt_install()（assignInNamespace 換掉 louis_dispatch）不搬，改成 louis_dispatch 裡的正式分派（commit 2）。
+  - laplace_engine = "torch" 的接線（TD12 commit 2）：
+    - R/louis.R `louis_control()`：接受 "torch"；多回傳 `torch = torch_control(control$torch)`（chunks 預設 8、threads 預設 NULL；
+      未知元素、非正整數報錯）。`jaba_control_names` 加 "torch"（不傳給 nlminb）。
+    - R/louis.R `louis_dispatch()`：engine == "torch" 時交給 `torch_dispatch()`（R/torch_louis.R）。auto 永遠不選 torch。
+      torch_dispatch 明確指定就不退回 TMB：沒有 Laplace 層、`jaba.louis_shared`、沒裝 libtorch、ψ 不稠密（C1，ψ ≥ 10 且
+      `eng_dense_block()` 為 FALSE）、torch_prepare 不支援的模式，都 stop 並寫原因。
+    - R/louis.R `louis_recentred()`：回傳多帶 `caps = lo$caps`。`laplace_is_correction()`：`caps$laplace_is` 為 FALSE 時直接報錯
+      （jaba 的 louis 物件沒有 caps，行為不變）。torch 物件 `caps = list(laplace_is = FALSE, shared = FALSE, casewise = FALSE)`。
+    - R/casewise.R `adaptive_ml()`：`model$torch_control`（control 有給就換，同 louis_max_block 的規則）；
+      `fit$laplace_engine` 多一個值 "torch"（`obj$jaba_louis$backend == "torch"`）。
+    - R/casewise.R `unit_score_hessian()`：`model$laplace_engine == "torch"` 時報錯（研究組 P-M2，不混用 torch 與 RTMB 的數字）。
+    - R/jaba.R `ml_one()`、R/api.R `freeze_adaptive()`：沒有 quadrature 層的模式指定 "torch" 時報錯
+      （`torch_needs_quadrature()`），不默默用 TMB。D1 的建模掛鉤做好後拿掉。
+    - R/api.R `jaba_mcmc(method = "stan")`：laplace_engine "torch" 也報錯（同 "louis"）。
+    - R/jaba.R `print.jaba_fit()`：torch 印 "Laplace layer: torch (dense Laplace, k = …, … chunks)"；`?jaba_ml` 的 control 說明加一段。
+    - R/torch_core.R：`torch_state`（used、child）、`torch_threads()`（套用 control$torch$threads；fork 子行程裡不調高）、
+      `torch_fork_safe()`（commit 4 接到 mclapply）。
 
 ## jaba 在分叉之後的改動（要不要跟進）
 

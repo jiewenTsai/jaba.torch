@@ -526,6 +526,18 @@ default_bounds <- function(br, fixed, log_par, pd_par) {
 #'   `"auto"` uses it when the Laplace layer has at least 20 elements, is
 #'   dense after the quadrature variables are integrated out, and meets these
 #'   conditions; otherwise TMB. `jaba_mcmc(method = "stan")` always uses TMB.
+#'
+#'   jaba.torch adds `laplace_engine = "torch"`: the same structured Laplace
+#'   layer (dense Louis Hessian, adjoint gradient) evaluated with the torch
+#'   package, in chunks of quadrature units. `"auto"` never chooses it. It is
+#'   an error, not a silent fallback to TMB, when the model is not supported:
+#'   one quadrature variable with one-dimensional units, identity transforms,
+#'   no marginalized variables, a Laplace layer that is dense after the
+#'   quadrature variables are integrated out (models with one Laplace block
+#'   per unit should use `"tmb"`), and no `laplace_is`. Its settings go in
+#'   `control = list(torch = list(chunks = 8, threads = NULL))`: `chunks`
+#'   splits the units into that many batches (more chunks, less peak memory)
+#'   and `threads` sets `torch::torch_set_num_threads()` (`NULL` leaves it).
 #' @return An object of class `jaba_fit`, a list with, among others: `par`
 #'   (estimates on the estimation scale; `coef()` labels them), `nll`
 #'   (-logLik at the estimate), `convergence` (0 when `nlminb()` reported
@@ -722,6 +734,7 @@ ml_one <- function(model, start, control, check_grid, weights) {
     return(blavaan_two_stage(model, control = control))
   }
   if (!is.null(model$sr_adaptive)) return(adaptive_ml(model, start = start, control = control))
+  torch_needs_quadrature(control, "jaba_ml")
   obj <- model$obj
   par0 <- if (is.null(start)) obj$par else start
   check_start_objective(model, par0, "jaba_ml")
@@ -1550,6 +1563,11 @@ print.jaba_fit <- function(x, ...) {
   cat(sprintf("%s %.6f, convergence %d, max |gradient| %.2g, %.2f s\n", label, x$nll, x$convergence,
     x$max_grad, x$sec_fit))
   describe_layers(x$model)
+  if (identical(x$laplace_engine, "torch")) {
+    li <- x$model$obj$jaba_louis
+    cat(sprintf(paste0("  Laplace layer: torch (dense Laplace, k = %d, %d chunks); ",
+      "control = list(laplace_engine = \"tmb\") uses TMB\n"), li$k, li$n_chunk))
+  }
   if (identical(x$laplace_engine, "louis")) {
     li <- x$model$obj$jaba_louis
     cat(sprintf(paste0("  Laplace layer: structured (Louis Hessian, adjoint gradient), %d blocks of up to %d ",
