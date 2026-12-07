@@ -17,7 +17,8 @@
 # - x ~ 分配(...) |> quadrature(points =)／grid(nodes =)／laplace()／enumerate()／vi()：未知數，並指定怎麼積掉
 # - x ~ 分配(...) |> cut(se =)：模組化估計（cut.R）。x 只由測量模組決定，內部分兩步：先估 x，再固定 x 估其餘參數；
 #   method = "ml"：se = "auto"（預設，依獨立單位數選）、"corrected"（兩步修正 SE）、"sandwich"（堆疊三明治）、"md"（三明治加 Mancl–DeRouen 修正）或 "naive"；
-#   method = "bayes"：cut 後驗，cut(draws =, feedback =, seed =)
+#   method = "bayes"：cut 後驗，cut(draws =, feedback =, seed =)；
+#   cut(from = y[cond])（jaba.torch 加的，jaba 沒有）：模組 1 只用這些觀測與列，其餘用到 x 的觀測只進第二步
 # - x <- 式子：決定性
 # 不能寫 for 迴圈：每個敘述是向量化的。n 列的敘述翻成 for (i in 1:n)，
 # 式子裡長度 n 的名稱加上 [i]（a[item] 變成 a[item[i]]、lambda[item, 2] 變成 lambda[item[i], 2]），長度 1 的不動
@@ -96,6 +97,21 @@
 #'   slope bias of -0.012, about 0.70 SD; with missing completely at random
 #'   there was no bias). With `method = "bayes"`, the cut posterior, with
 #'   `cut(draws =, feedback =, seed =)`.
+#'
+#'   `cut(from = y)`, `cut(from = y[cond])` or `cut(from = c(y1, y2[cond]))`
+#'   (jaba.torch only; jaba has no `from`): the measurement module uses only
+#'   these observed variables, and of `y[cond]` only the values where `cond`
+#'   (evaluated in `data`) is `TRUE`. Every other observation that uses the cut
+#'   parameters enters stage 2 only, with the cut parameters fixed. Use it when
+#'   the cut parameters were calibrated in another sample, for example item
+#'   parameters from a calibration group, while a pilot group answered the same
+#'   items in the same variable: `a ~ lognormal(0, 1, dim = J) |>
+#'   cut(from = y[cohort == 1])`. Write `from` once (the other `cut()`s share
+#'   it). Selecting rows needs `y` to be a vector whose statement uses data and
+#'   parameters directly (no deterministic statement); data vectors with one
+#'   value per row of `y` (such as `person`, `item`) are subset with it.
+#'   Latent elements seen only in the other rows stay in the measurement module
+#'   with no data, which costs time but does not change the estimates.
 #' * `x <- expression`: deterministic.
 #'
 #' Distributions use the parameter names of PyMC and Stan (`normal(mu, sigma)`,

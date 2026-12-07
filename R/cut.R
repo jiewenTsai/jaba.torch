@@ -12,7 +12,8 @@
 # 和 lavaan::sam(se = "twostep") 相同。
 
 # cut() 的設定：se（method = "ml"）；draws、feedback、seed（method = "bayes"）
-cut_args <- c("se", "draws", "feedback", "seed")
+# from：模組 1 只用哪些觀測（jaba.torch 任務 2，TD28 語法 (b)；jaba 沒有。lab/jaba_torch/eng_U1_cut_from.md）
+cut_args <- c("se", "draws", "feedback", "seed", "from")
 
 # 模式裡有沒有 |> cut()
 dsl_has_cut <- function(model) {
@@ -284,6 +285,13 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     stop("jaba_model: cut(feedback =) is TRUE or FALSE", call. = FALSE)
   }
   seed <- setting("seed", 1)
+  # from 不求值：所有 cut() 寫的要是同一個式子，沒寫的沿用
+  from_expr <- unique(Filter(Negate(is.null), lapply(sp[is_cut], \(x) x$cut$from)))
+  if (length(unique(vapply(from_expr, deparse1, character(1)))) > 1) {
+    stop("jaba_model: cut(from =) must be the same for every variable (all cut parameters share one measurement module)",
+      call. = FALSE)
+  }
+  from_expr <- if (length(from_expr) > 0) from_expr[[1]] else NULL
   is_stoch <- vapply(stmts, \(s) identical(s[[1]], as.name("~")), logical(1))
   is_obs <- is_stoch & name_of %in% names(data)
   bad <- psi[psi %in% names(data)]
@@ -327,6 +335,12 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   }
   obs1 <- name_of[is_obs & vapply(rhs_of, uses_any, logical(1), names = tainted)]
   if (length(obs1) == 0) stop("jaba_model: no observed variable depends on the cut() parameters", call. = FALSE)
+  from <- NULL
+  if (!is.null(from_expr)) {
+    from <- cut_from_check(from_expr, psi, name_of, is_stoch, is_obs, rhs_of, data, model$env)
+    from$stage2_only <- setdiff(obs1, from$vars)
+    obs1 <- from$vars
+  }
   # 有結構部分的未知數：分配裡用到其他未知數或決定性變數（例如 theta ~ normal(u[school], sw)）。
   # 模組 1 用到它時換成飽和版本 normal(0, sd)，它的上游（u、sw、z 的係數）不進模組 1
   structural <- vapply(unknown, \(v) !v %in% psi && uses_any(peeled[[v]]$dist, setdiff(name_of, v)), logical(1))
@@ -407,6 +421,16 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     stmts[[v]] <- call("~", as.name(v), cut_wrap(d2, peeled[[v]]$wraps))
   }
   for (v in setdiff(keep, latent)) m1[[v]] <- stmts[[v]]
+  # cut(from = y[cond])：模組 1 裡 y 的敘述只留選到的列（新的資料名，逐列的資料一起切）
+  if (!is.null(from)) {
+    from$data1 <- list()
+    for (s in from$sources) {
+      if (is.null(s$cond)) next
+      r <- cut_from_rows(s, stmts[[s$var]], data, model$env, name_of[!is_stoch], fresh)
+      m1[[s$var]] <- r$stmt
+      from$data1 <- c(from$data1, r$data)
+    }
+  }
   body1 <- as.call(c(list(as.name("{")), unname(m1)))
   # 第二步：ψ 的敘述拿掉（ψ 在 data 裡），其餘照原模式（潛在變項加位置、尺度）
   body2 <- as.call(c(list(as.name("{")), unname(c(st2, stmts[!name_of %in% psi]))))
@@ -418,9 +442,169 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     if (bugs) return(structure(list(expr = bugs_cut_emit(as.list(b)[-1], meta)), class = "jaba_cut_bugs"))
     structure(list(expr = b, env = model$env), class = "jaba_dsl")
   }
-  list(m1 = mk(body1), m2 = mk(body2), joint = mk(body_joint), full = mk(body_full), psi = psi,
+  out <- list(m1 = mk(body1), m2 = mk(body2), joint = mk(body_joint), full = mk(body_full), psi = psi,
     se = se, draws = draws, feedback = feedback, seed = seed, latent = info,
     added = unlist(lapply(info, `[[`, "added")))
+  # 沒寫 from 時不加欄位（和改前的物件相同）
+  if (!is.null(from)) out$from <- from
+  out
+}
+
+# 模組 1 的資料：寫了 cut(from = y[cond]) 時加上切好的列（沒寫時原樣回傳 data，不經過 c()）
+cut_data1 <- function(mods, data) if (is.null(mods$from)) data else c(data, mods$from$data1)
+
+# cut(from =) 的式子 → 來源清單 list(var, cond)：y、y[cond]、c(y1, y2[cond])（list() 也可以）
+cut_from_sources <- function(e) {
+  bad <- function() {
+    stop(sprintf(paste0("jaba_model: cut(from = %s): write from = y, from = y[condition] or from = c(y1, y2[condition]) ",
+      "with observed variables y"), deparse1(e)), call. = FALSE)
+  }
+  one <- function(x) {
+    if (is.name(x)) return(list(var = as.character(x), cond = NULL))
+    if (is.call(x) && identical(x[[1]], as.name("[")) && length(x) == 3 && is.name(x[[2]])) {
+      return(list(var = as.character(x[[2]]), cond = x[[3]]))
+    }
+    bad()
+  }
+  if (is.call(e) && (identical(e[[1]], as.name("c")) || identical(e[[1]], as.name("list")))) {
+    if (length(e) < 2) bad()
+    return(lapply(as.list(e)[-1], one))
+  }
+  list(one(e))
+}
+
+# cut(from =) 的檢查：來源是觀測、用到 ψ，每個 ψ 至少被一個來源用到；選列的條件對 data 求值
+cut_from_check <- function(e, psi, name_of, is_stoch, is_obs, rhs_of, data, env) {
+  src <- cut_from_sources(e)
+  vars <- vapply(src, `[[`, character(1), "var")
+  txt <- deparse1(e)
+  if (anyDuplicated(vars)) {
+    stop(sprintf("jaba_model: cut(from = %s) names `%s` twice", txt, vars[duplicated(vars)][1]), call. = FALSE)
+  }
+  # ψ 經過決定性式子傳到哪些名稱
+  reach <- function(p) {
+    out <- p
+    repeat {
+      hit <- name_of[!is_stoch & vapply(rhs_of, uses_any, logical(1), names = out)]
+      new <- setdiff(hit, out)
+      if (length(new) == 0) return(out)
+      out <- c(out, new)
+    }
+  }
+  tainted <- reach(psi)
+  for (v in vars) {
+    if (!v %in% names(data)) {
+      stop(sprintf("jaba_model: cut(from = %s): `%s` is not in `data`; from names observed variables", txt, v),
+        call. = FALSE)
+    }
+    if (!v %in% name_of[is_obs]) {
+      stop(sprintf("jaba_model: cut(from = %s): `%s` is in `data` but the model has no `%s ~ ...` statement, so it is not observed",
+        txt, v, v), call. = FALSE)
+    }
+    if (!uses_any(rhs_of[[v]], tainted)) {
+      stop(sprintf("jaba_model: cut(from = %s): `%s` does not use the cut() parameters (%s), so it cannot estimate them",
+        txt, v, paste(psi, collapse = ", ")), call. = FALSE)
+    }
+  }
+  for (p in psi) {
+    tp <- reach(p)
+    if (!any(vapply(vars, \(v) uses_any(rhs_of[[v]], tp), logical(1)))) {
+      stop(sprintf(paste0("jaba_model: cut(from = %s): no variable in from uses `%s`, so the measurement module could ",
+        "not estimate it"), txt, p), call. = FALSE)
+    }
+  }
+  for (i in seq_along(src)) {
+    s <- src[[i]]
+    n_y <- length(data[[s$var]])
+    src[[i]]$n_all <- n_y
+    src[[i]]$n_rows <- n_y
+    if (is.null(s$cond)) next
+    rows <- tryCatch(eval(s$cond, data, env), error = function(err) {
+      stop(sprintf("jaba_model: cut(from = %s): cannot evaluate `%s` in `data`: %s", txt, deparse1(s$cond),
+        conditionMessage(err)), call. = FALSE)
+    })
+    if (!is.logical(rows) || length(rows) != n_y || anyNA(rows) || !any(rows)) {
+      stop(sprintf(paste0("jaba_model: cut(from = %s): `%s` must be TRUE or FALSE for each of the %d values of `%s`, ",
+        "with no NA and at least one TRUE"), txt, deparse1(s$cond), n_y, s$var), call. = FALSE)
+    }
+    src[[i]]$rows <- rows
+    src[[i]]$n_rows <- sum(rows)
+  }
+  list(text = txt, sources = src, vars = vars)
+}
+
+# 式子裡當成 x[...] 的底的名稱，與其他位置的名稱
+cut_name_roles <- function(e) {
+  base <- character()
+  bare <- character()
+  walk <- function(x) {
+    if (is.name(x)) {
+      bare <<- c(bare, as.character(x))
+      return(invisible())
+    }
+    if (!is.call(x)) return(invisible())
+    if (identical(x[[1]], as.name("[")) && is.name(x[[2]])) {
+      base <<- c(base, as.character(x[[2]]))
+      for (a in as.list(x)[-(1:2)]) walk(a)
+      return(invisible())
+    }
+    for (a in as.list(x)[-1]) walk(a)
+  }
+  walk(e)
+  list(base = unique(base), bare = unique(bare))
+}
+
+# 換名稱（不換 x[...] 的底，也不換函數名）
+cut_rename <- function(e, map) {
+  if (is.name(e)) {
+    nm <- as.character(e)
+    return(if (nm %in% names(map)) as.name(map[[nm]]) else e)
+  }
+  if (!is.call(e)) return(e)
+  start <- if (identical(e[[1]], as.name("[")) && is.name(e[[2]])) 3 else 2
+  if (length(e) >= start) {
+    for (i in start:length(e)) if (!is.null(e[[i]])) e[[i]] <- cut_rename(e[[i]], map)
+  }
+  e
+}
+
+# 一個 y[cond] 來源：模組 1 的敘述與切好的資料。逐列的資料 = 右邊出現在 data、長度等於 y、不是索引的底的名稱
+cut_from_rows <- function(s, stmt, data, env, determ, fresh) {
+  v <- s$var
+  y <- data[[v]]
+  rhs <- stmt[[3]]
+  where <- sprintf("cut(from = %s[%s])", v, deparse1(s$cond))
+  if (length(dim(y)) > 1) {
+    stop(sprintf("jaba_model: %s: selecting rows needs `%s` to be a vector; it has dimensions %s", where, v,
+      paste(dim(y), collapse = " x ")), call. = FALSE)
+  }
+  if (uses_any(rhs, determ)) {
+    stop(sprintf(paste0("jaba_model: %s: the statement of `%s` uses `%s`, a deterministic statement, whose rows ",
+      "cannot be selected; write its expression into the statement of `%s`"), where, v,
+      intersect(all.vars(rhs), determ)[1], v), call. = FALSE)
+  }
+  roles <- cut_name_roles(rhs)
+  if (v %in% c(roles$base, roles$bare)) {
+    stop(sprintf("jaba_model: %s: `%s` is used on the right side of its own statement", where, v), call. = FALSE)
+  }
+  n_y <- length(y)
+  cand <- intersect(roles$bare, names(data))
+  per_row <- cand[vapply(cand, \(x) length(data[[x]]) == n_y && length(dim(data[[x]])) <= 1, logical(1))]
+  clash <- intersect(per_row, roles$base)
+  if (length(clash) > 0) {
+    stop(sprintf(paste0("jaba_model: %s: `%s` has one value per row of `%s` but is also indexed (`%s[...]`); ",
+      "jaba cannot tell whether to select its rows"), where, clash[1], v, clash[1]), call. = FALSE)
+  }
+  map <- list()
+  out <- list()
+  y_new <- fresh(paste0(v, "_from"))
+  out[[y_new]] <- y[s$rows]
+  for (x in per_row) {
+    nm <- fresh(paste0(x, "_from"))
+    map[[x]] <- nm
+    out[[nm]] <- data[[x]][s$rows]
+  }
+  list(stmt = call("~", as.name(y_new), cut_rename(rhs, map)), data = out, map = map)
 }
 
 # jaba(model_with_cut, data, method = "ml")
@@ -459,7 +643,7 @@ jaba_cut <- function(model, data, constants, inits, method, est_args, silent, bu
   }
   if (method == "bayes") return(cut_bayes(mods, data, start_of, run))
   fit_step <- function(m, d) run(m, d, start_of(m), "ml")
-  fit1 <- fit_step(mods$m1, data)
+  fit1 <- fit_step(mods$m1, cut_data1(mods, data))
   vals1 <- jaba_values(fit1)
   data2 <- c(data, vals1[psi])
   fit2 <- fit_step(mods$m2, data2)
@@ -502,8 +686,31 @@ jaba_cut <- function(model, data, constants, inits, method, est_args, silent, bu
     cov_naive = cov_naive, cov_corrected = cov_corrected, sandwich = sandwich, cross_hessian = cross,
     added = mods$added, module1 = mods$m1, module2 = mods$m2,
     refit = list(mods = mods, data = data, run = run, start_of = start_of))
+  if (!is.null(mods$from)) fit2$modular$from <- cut_from_info(mods$from)
   class(fit2) <- c("jaba_cut", class(fit2))
   fit2
+}
+
+# 給 print 與使用者看的 from 摘要：每個來源的列數，與只進第二步的觀測
+cut_from_info <- function(from) {
+  src <- do.call(rbind, lapply(from$sources, \(s) data.frame(var = s$var,
+    rows = if (is.null(s$cond)) "" else deparse1(s$cond), n_rows = s$n_rows, n_all = s$n_all)))
+  list(text = from$text, sources = src, stage2_only = from$stage2_only)
+}
+
+cut_from_print <- function(info) {
+  if (is.null(info)) return(invisible())
+  s <- info$sources
+  txt <- ifelse(s$rows == "", sprintf("%s (%d values)", s$var, s$n_all),
+    sprintf("%s[%s] (%d of %d values)", s$var, s$rows, s$n_rows, s$n_all))
+  cat(sprintf("  module 1 uses only: %s\n", paste(txt, collapse = ", ")))
+  part <- s$var[s$n_rows < s$n_all]
+  later <- c(info$stage2_only, if (length(part)) sprintf("the other values of %s", paste(part, collapse = ", ")))
+  if (length(later) > 0) {
+    cat(sprintf("  used in stage 2 only (with the cut parameters fixed, not to estimate them): %s\n",
+      paste(later, collapse = ", ")))
+  }
+  invisible()
 }
 
 # cut(se = "auto")：依獨立單位數選 SE（D15，doc3 §3.2b 與 V3、V6b 的結果）。
@@ -547,6 +754,7 @@ print.jaba_cut <- function(x, ...) {
     "naive SEs (stage-1 uncertainty ignored)")
   cat(sprintf("jaba cut() fit: %s estimated from the measurement module only, then fixed; %s\n",
     paste(md$psi, collapse = ", "), se_txt))
+  cut_from_print(md$from)
   if (!is.null(md$se_auto)) cat(sprintf("  se = \"auto\": %s\n", md$se_auto$reason))
   if (length(md$added) > 0) {
     cat(sprintf("  added by jaba for the scale set in stage 1: %s\n", paste(md$added, collapse = ", ")))
@@ -775,7 +983,7 @@ jaba_pbmi <- function(fit, n_boot = 200, seed = 1, level = 0.95) {
     weights[b, ] <- w2
     w1 <- w2[um$map]
     one <- tryCatch({
-      f1 <- suppressMessages(rf$run(rf$mods$m1, rf$data, start1, "ml", list(weights = w1)))
+      f1 <- suppressMessages(rf$run(rf$mods$m1, cut_data1(rf$mods, rf$data), start1, "ml", list(weights = w1)))
       d2 <- c(rf$data, jaba_values(f1)[md$psi])
       f2 <- suppressMessages(rf$run(rf$mods$m2, d2, start2, "ml", list(weights = w2)))
       f2$par
@@ -818,7 +1026,7 @@ cut_bayes <- function(mods, data, start_of, run) {
   psi <- mods$psi
   n_draw <- as.integer(mods$draws)
   fit_b <- function(m, d, inits) run(m, d, inits, "bayes")
-  fit1 <- fit_b(mods$m1, data, start_of(mods$m1))
+  fit1 <- fit_b(mods$m1, cut_data1(mods, data), start_of(mods$m1))
   u1 <- jaba_draws(fit1, n = n_draw, seed = mods$seed)
   psi_list <- lapply(seq_len(n_draw), \(m) bayes_values(fit1, u1[m, ])[psi])
   psi_mat <- do.call(rbind, lapply(psi_list, flat_values))
@@ -869,6 +1077,7 @@ cut_bayes <- function(mods, data, start_of, run) {
     modular = list(method = "cut_elgm", psi = psi, stage1 = fit1, psi_draws = psi_mat, n_draw = sum(ok),
       n_within = n_within, between_share = share, stage2 = stage2[ok], added = mods$added, feedback = feedback,
       module1 = mods$m1, module2 = mods$m2))
+  if (!is.null(mods$from)) out$modular$from <- cut_from_info(mods$from)
   class(out) <- c("jaba_cut_bayes", "jaba_bayes")
   out$summary_orig <- orig_scale_summary(out)
   out
@@ -913,6 +1122,7 @@ print.jaba_cut_bayes <- function(x, digits = 4, ...) {
   md <- x$modular
   cat(sprintf("jaba cut() posterior: %s from the measurement module only (no feedback from the structural part)\n",
     paste(md$psi, collapse = ", ")))
+  cut_from_print(md$from)
   cat(sprintf("  %d stage-1 draws x %d stage-2 draws each\n", md$n_draw, md$n_within))
   if (length(md$added) > 0) {
     cat(sprintf("  added by jaba for the scale set in stage 1: %s\n", paste(md$added, collapse = ", ")))
