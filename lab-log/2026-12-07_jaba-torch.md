@@ -1545,3 +1545,17 @@
   - 其他沒包的東西我們用不到，或有替代方法：參數複製代替 vmap，補空加遮罩代替 nested。
   - 真正要自己開發的都是 libtorch 也沒有的：稀疏 Cholesky 加選擇性反矩陣、二元常態 CDF、betainc、igamma 對形狀的導數。
   - 可以考慮向 mlverse/torch 提 PR 匯出 special_* 和 ldl/lu。這是對外的動作，要使用者同意。
+
+### TD44 2026-12-08 討論 交叉隨機效果不一定要稀疏 Cholesky（使用者追問，Claude 修正說法）
+- 使用者問：交叉隨機效果不是有別的解法，不一定要走稀疏？
+- Claude 修正：先前在 TE49 和 libtorch-depth.md 把「交叉要靠稀疏 Cholesky」寫得太絕對。不用稀疏的解法有兩類：
+  1. 精確的 Schur 補數消去（推論，沒有跑過）：
+     - 交叉 人 × 題（或人 × 評分者）時，H = [[D_p, B], [Bᵀ, D_i]]。D_p 是每人一塊的區塊對角，可以批次反。
+     - 消去人之後得到 S = D_i − Σ_p B_pᵀ D_p⁻¹ B_p，大小是題數（或評分者數）乘上每個的維度，是稠密的。
+     - log det H = Σ_p log det D_p + log det S。梯度可以用 autograd 穿過批次 Cholesky 和稠密 Cholesky。
+     - 只要較小的那一邊不超過約幾千，就是精確解，可以過眾數閘門和 R1。
+     - torch-limits.md 第 2 節原本就寫了「箭頭結構可以另寫消去」，以及「θ 求積、題目 Laplace，成為 48 × 48 稠密塊」的三層寫法。
+  2. 迭代法（PCG 加 stochastic Lanczos 的 log det、Hutchinson 跡估計，GPyTorch BBMM、GPBoost）：只需要矩陣乘向量，但結果是隨機的，過不了眾數閘門和 R1。只留給兩邊都很大的情形。
+- 稀疏 Cholesky 只剩下「兩邊都很大」或三向以上交叉時才需要。
+- 候選 kill 實驗：在 Z6 判為「交叉」的 golden 13 案上，用 Schur 消去做精確 Laplace。要對 TMB 過 R1，記憶體 ≤ 1.5 倍。
+- 狀態：Claude 推論，等使用者決定要不要排進工作。
