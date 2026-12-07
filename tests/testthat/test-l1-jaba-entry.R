@@ -38,3 +38,19 @@ test_that("the internal BUGS path still builds (tests and golden)", {
   fit <- jaba(code_bugs, data = list(y = c(0.1, -0.4, 1.2, 0.3), n = 4), method = "ml")
   expect_equal(unname(coef(fit)[["mu"]]), mean(c(0.1, -0.4, 1.2, 0.3)), tolerance = 1e-3)
 })
+
+# 跟進 jaba cc9dffa（jaba 的版本在 test-l4-cut.R）：cut 的參數沒有自己的分配時，以前是 R 內部錯誤
+# 「missing value where TRUE/FALSE needed」（研究組 TE09 回報）。內嵌語法不會遇到：|> cut() 接在敘述上
+test_that("a cut parameter without a distribution is a clear error (internal BUGS path)", {
+  withr::local_options(jaba.internal_bugs = TRUE)
+  code_noprior <- quote({
+    for (i in 1:n_x) {
+      x[i] ~ dnorm(cut(mx), sd = cut(sx))
+      y[i] ~ dnorm(b0 + b1 * x[i], sd = s)
+    }
+  })
+  set.seed(3)
+  x <- rnorm(40)
+  dat_np <- list(x = x, y = 0.5 * x + rnorm(40), n_x = 40)
+  expect_error(jaba(code_noprior, data = dat_np, method = "ml"), "`mx` is wrapped in cut\\(\\) but has no distribution")
+})
