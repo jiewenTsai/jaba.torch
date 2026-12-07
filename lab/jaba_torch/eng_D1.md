@@ -249,6 +249,55 @@ J(φ) = −Σ_u [ℓ_u(b̂_u, φ) + (d_u/2) log 2π − ½ log det H_u] − ℓ_
 
 **以下任一條 kill，D1 就不合併**：R1、R2、R3、R4、R5。
 
+## 3.1 使用者定案與研究組反論點之後的修改（TD27，實作之前，另一個 commit）
+
+§0 到 §3 不改。以下各條取代 §1、§3 裡對應的內容；沒提到的照舊。研究組的反論點見 `lab/research/review/prep_D1.md` §4。
+
+**使用者的決定（TD27）**
+- 掛鉤放在估計入口 `ml_one()`，照 §1.1。torch 的檢查已經移到 `ml_one()` 最前面（commit 431559a，TE18 B 點），D1 的入口也接在那裡。
+- R6 就算 kill 也合併，前提是 R1 到 R5 都過。
+  - 純 Laplace 的 "torch" 只在明寫時才用，auto 不選。
+  - `?jaba_ml` 要寫明它比 TMB 慢（§0.2 的量級）。
+- 合併的理由改寫：**先在最簡單的情形驗證 T1b 和 T2a-2 共用的區塊批次 Laplace 核心，之後當 T2a-2 的對照。**
+  - §3 那段寫的「D1 是為了招牌菜 B」撤回。理由（TE18 A 點，我同意）：B 在 SEM 上的現行版本是 cut 貝氏（M 個 ψ₁ 抽樣 × 第二步的 ELGM），§1.5 把純 Laplace 的 ELGM 排除了，所以在 T2a-2 之前，D1 只開放 cut ML 的 corrected、naive SE。
+
+**SE 與 H₂₁：內層收緊（TE18 D 點）**
+- §1.3 說 SE「兩邊用同一個差分演算法」，研究組指出差分是對 gr 做的：內層停在 max|g| ≤ 1e-8 時，gr 的誤差經過差分步長放大，非常態模式的 SE 可能差到 1e-4。
+- 修改：`outer_hessian()`、`cut_corrected_cov()` 呼叫的 gr，內層停止條件收緊到 max|g| ≤ 1e-12。
+  - 做法：物件帶一個 `with_tol(tol, expr)`，`outer_hessian()` 在 torch 物件上用它包住差分。
+  - fn、gr 本身照舊用 1e-8，所以 ML 的路徑不變。
+- R3 的預測改成按模式類別分開報（類別依內層是不是二次式：常態一類，logit、ordinal 等一類），kill 不變（1e-4）：
+
+| 類別 | 案數（d1_cases.csv 的 torch_dens 欄） | 預測：SE 相對差 |
+|---|---|---|
+| 常態（內層二次式，一步 Newton 就精確） | 列在實作 commit | ≤ 1e-6 |
+| 非常態（bernoulli、binomial、ordinal） | 列在實作 commit | 收緊之後 ≤ 1e-6；不收緊（另跑一次 1e-8 當對照）時最大在 1e-6 到 1e-4 之間，同研究組的預測 |
+
+**R4 擴大：所有不經過 `ml_one()` 主路徑的入口（TE18 B、F 點）**
+- 原本的 R4 照舊。另外加下面這些案例，每一案都要報錯並寫出原因，不能默默用 TMB：
+  - `jaba_ml(m, weights = w, control = list(laplace_engine = "torch"))`，m 是純 Laplace（c1 型與 SEM 各一）；
+  - blavaan 來源的模式（有殘差共變，會走兩步起點），指定 torch；
+  - `jaba_elgm()`、`jaba_mcmc()`（freeze_adaptive 的路徑）用在純 Laplace 的模式；
+  - n_starts 的多起點（每個起點都經過 `ml_one()`）；
+  - cut 的 `jaba_pbmi()`（內部的 `run()`）。
+- 已驗證的部分（commit 431559a，test-torch-control.R）：weights 與 blavaan 現在報錯，c1 型加權配適不再默默用 TMB。
+
+**反論點 C：fit$model 拿去用 TMB 重估**
+- 設計：入口換上 torch 物件時，建模時的 TMB 物件存在 `model$laplace_obj`，和適應性路徑的做法相同。
+  - 入口一開始先換回 `laplace_obj`，再依 control 選引擎：control 給了就用 control 的；沒給就用模式上記的。
+  - torch 配適的過程完全不對 TMB 物件求值（起點檢查也用 torch 物件），所以 TMB 物件停在建模時的狀態。
+- 新檢核 R9：`jaba_ml(fit_torch$model, control = list(laplace_engine = "tmb"))` 不建任何 torch 物件，fit 標成 tmb。
+  - 預測：結果和 `jaba_ml(<同一個模式重建>, control = list(laplace_engine = "tmb"))` **逐位相同**，因為 TMB 物件沒被碰過。
+  - kill：建了 torch 物件，或標錯引擎。不逐位相同但差 ≤ 1e-8 時記成預測錯，不算 kill。
+  - 對照（已驗證，適應性路徑）：commit 431559a 的測試顯示 TPPCM 從 torch 的 fit$model 改用 tmb 重估不逐位相同（nll 差 1.4e-12）。原因是適應性路徑的 TMB Laplace 物件在 torch 配適時有被用來找每輪的中心，暖啟動狀態不同。D1 的路徑沒有這一步，所以預測逐位相同。
+
+**R2、R8 的條件寫清楚（TE18 E 點）**
+- R2 的 par 差：研究組預測至少 1 案在 1e-6 到 1e-5 之間，原因是外層停點不定。我同意，這不影響 kill（kill 看同一個眾數的 fn）。
+- R8 分兩種：
+  - 新建物件、同一個行程：兩次 nll 差 ≤ 1e-12；
+  - 兩個行程：兩次 nll 差 ≤ 1e-10。
+  - kill 都是 1e-8。
+
 ## 4. 這次一起修的檢核工具（已驗證）
 
 **`checks/run_golden.R`、`checks/golden/tools/ml_ref.R` 改用 `jaba_build_code()` 重播**
