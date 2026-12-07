@@ -1,0 +1,7 @@
+jaba_ml: with 20 quadrature points per dimension the estimate would move NA joint SEs (-logLik 196.8690 with 10, 203.0865 with 20); refitting with 20 (set sr_adaptive to choose)
+tmb q 20 nll 203.511380 gate FALSE 
+jaba_ml: the -logLik differs by 162.5 between 10 and 20 quadrature points per dimension (40.5584 and 203.0866; more than max(1, 1e-3 x 60 units) = 1), so the quadrature with 10 points is not reliable here; refitting with 20
+torch: ERROR
+ jaba_ml: laplace_engine = "torch": at the estimate with 10 quadrature points the -logLik is 40.5584, and 203.0866 with 20; after refitting with 20 points -logLik is -158.5202 with 20 points and 202.827 with 40 (difference above 1). torch does not return these numbers (a variance near 0 often does this); use laplace_engine = "tmb" 
+tmb q 10 nll 206.939953 gate TRUE 
+torch: returned nll 206.939032 diff to tmb -0.0009205227 
