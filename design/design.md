@@ -16,6 +16,15 @@
 - 做法（Claude 的建議，還沒做）：T1 內層 Newton 的問題修好以後，從 jaba commit a5f2cd6 複製 dsl.R、ir.R、codegen.R 和它們的相依檔到 jaba.torch，記下分叉點。之後兩邊的語法差異要記錄，方便以後合併。
 - 外層最佳化、SE、ELGM、cut、SMI、SAM 這幾層要不要也複製，還沒決定。
 
+招牌菜（使用者，2026-12-07，TD14）：
+- 主張放在統計層：測量—結構模式的確定性模組化貝氏。從 cut 一路到完整貝氏的 SMI 路徑都能算，不用巢狀 MCMC。
+- B：確定性 cut 後驗。ψ 抽樣、ELGM 格點、Laplace 塊三個軸一起批次。
+- C：把 SMI 的 η 路徑當成測量模式和結構模式衝突的診斷。
+- 批次分解只是讓它跑得動的工程手段。「格點批次化」本身不是新的，INLA 和 sTiles 已經這樣做。
+- 成立條件：P-T1b-1、P-H2-B、P-H2-C 三個預測都沒被推翻（lab/research/review/positioning.md）。
+- 排在 T2a-2 之後做。
+- 前人文獻：研究組沒找到「factored regression 或測量模式加上 cut、SMI」的做法，但搜尋有限。投稿前要再查。
+
 所以第 7 節的階段順序和 T4 的涵蓋門檻，要依這個定位重新檢查。研究組正在審查，結果記在 lab-log。
 
 目前的判斷：
