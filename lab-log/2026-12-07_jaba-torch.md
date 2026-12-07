@@ -714,3 +714,40 @@
 - 效果（jaba 回報，我們還沒驗證）：小 2PL 的 ELGM，decrement 從 2.45e-5 降到 2.27e-10。
 - jaba 重錄了 golden。改變的有：cut bayes 的 24 列（差在小數第五位以後），以及 heywood 自適應回合的 fn_start。heywood 最後的 -logLik 不變。
 - jaba 請我們比對 ELGM 眾數時以 5028497 為準。我們還沒跟進，要問使用者。
+
+### TD26 2026-12-07 討論 跟進 jaba 5028497，重新凍結參考值
+- 決定（使用者，採用 Claude 的建議）：
+  - 分叉版也套上 newton_polish。
+  - ELGM 參考值和受影響的 golden 案例（cut bayes、heywood）用 5028497 重新凍結一份。a5f2cd6 那份留著當歷史對照。
+  - 眾數閘門保留。
+  - 工程組排在 D1 實作之前做，研究組抽查。
+- 推翻 TD22 的「ELGM 參考值用 a5f2cd6」。
+
+### TE17 2026-12-07 實驗 工程組任務 P、Q 完成，任務 R（D1）只交設計和預測
+- 任務 P（5650123，已驗證）：
+  - control$torch$threads 離開時會還原，出錯也會還原。
+  - torch 配 laplace_is 時，在找眾數之前就報錯：從 78 秒變成 2 秒內。
+  - ?jaba_ml 補上一段：沒有 Laplace 層時照原路走，數字逐位相同。
+  - ml_ref.R、t2a1_layerC.R 修好。golden n:20 是 20/20。
+- 任務 Q（2f110ad、2666a1f、8a1706e，已驗證）：
+  - a54007f、c92881c、adc85fa 都乾淨套上，jaba 的測試 17/17 通過。
+  - adc85fa 不影響 golden 的 fn。ML 參考值的 SE 有影響：g238、g242、g304 改用 CUT_SE = corrected 後，和 a5f2cd6 逐位相同。
+  - g234 改不回來：BUGS 碼的 cut() 沒有 se 引數，30 校會選 MD，SE 差 27%。已列在 FORK.md。
+  - 記憶體：TPPCM 400 × 10 建模後刪除，重複 12 輪，torch 和 louis 物件都 12/12 被回收。RSS 停在 1.17 GB（libtorch 的快取），torch 版沒有 jaba 修掉的那種循環參考。
+- 附帶：golden 裡 jaba_cut() 的 60 個模組呼叫原本重播會報錯，修好後 61/61 通過。golden 全部重跑 426/436。沒過的 10 案用 a5f2cd6 快照本身重播也一樣沒過，不是分叉版造成的。
+- 任務 R（e9d4b89，lab/jaba_torch/eng_D1.md，只有設計和預測）：
+  - 盤點：golden 有 124 案是純 Laplace，93 案在 D1 範圍內，單位都是 1 或 2 維。範圍外 31 案主要是 log、pd 變換（24 案）。
+  - 設計：新寫逐單位區塊的批次 Laplace 物件（R/torch_laplace.R），等於把 T1b 的核心先放進 D1。
+  - 和使用者說的不同：掛鉤放在估計的入口 ml_one()，不在建模時。理由有三：建模函數沒有 control；TMB 物件還要給 golden 重播和單位標記用；只建模的呼叫不必建 torch 物件。代價是兩個物件同時在記憶體裡。
+  - 預測 R6 會 kill：合成 SEM N = 10000 時 torch 比 TMB 慢 2 到 6 倍。工程組建議 kill 了照樣合併，但只在明寫時才用 torch，不進 auto。精度相關的 R1–R5 任一條超過就不合併。
+
+### TE18 2026-12-07 實驗 研究組 S3：D1 的獨立預測和反論點（prep_D1.md）
+- 研究組承認原本的預測「0 案能跑」是錯的，前提是以為會沿用稠密版的 torch_louis。P-D1-1 作廢。
+- 反論點 A（讀碼推論）：D1 幫不到招牌菜 B。純 Laplace 的 ELGM 不在 D1 範圍內，所以 D1 只開放了 cut ML。B 要用在 SEM 上還是得等 T2a-2。用「為了 B」支持 R6 kill 時照樣合併，這個理由不成立。
+- 反論點 B（已驗證，taskN/weights_torch.log，Claude 看過）：加權 ML 指定 torch 時，會默默改用 TMB。
+  - 不加權時正確報錯。加權時回傳 nll 874，engine 是 NULL，torch_used 是 FALSE。
+  - 原因：ml_one() 先處理 weights 和 blavaan，處理完直接 return，torch 檢查沒跑到。
+  - 這個漏洞從任務 P 就有，研究組在 audit_T2a1 也漏掉了，已在 §7 更正。D1 的掛鉤放在同一個位置，會繼承這個漏洞。
+- 反論點 C：fit$model$obj 換成 torch 之後，用 control = tmb 從 fit$model 重估時，可能默默用到 torch。
+- 反論點 D：SE 和 H₂₁ 都是對 gr 做中央差分。非常態類模式的內層殘差約 1e-8，經步長 1e-5 放大，SE 可能差 1e-6 到 1e-4。建議算 SE 時把內層收緊到 1e-12，R3 按模式類別分開報。
+- 對 R1–R8 的獨立預測寫在 §4.2。重點：R4 照現有設計會被 weights 推翻；R6 同意會 kill，估 2 到 5 倍；R8 兩個行程只做得到 ≤ 1e-10。
