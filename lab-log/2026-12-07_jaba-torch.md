@@ -908,3 +908,24 @@
 - 正在跑：taskU/p2_run.R，兩個工人綁核 6、7。結果存在 taskU/p2_out/，種子固定，可以續跑。內容是 12 格 × 200 次，加上 JN 主格重現 4 格 × 1000 次。
 - 判定程式 taskU/p2_analyze.R 在開跑前寫好了。判定順序：先確認 MLC 實作能重現 JN 頁 26，再判 9a、9b，最後看 9c 的 L2s 對參照臂。
 - 狀態：研究組這一輪結束。跑完之後要有人執行 p2_analyze.R 並寫 P2 報告。
+
+### TE26 2026-12-07 實驗 工程組任務 V 的中間結果（還沒完成）
+- 已 commit（工程組回報，研究組還沒審）：
+  - e1aba04：D1 第一步，沒有求積的模式也能用 torch_core。固定中心時 TPPCM 的 fn 逐位相同。
+  - 0f8fbdc：任務 V。
+    - ML 不管 conv 都補步，結果記在 fit$opt$polish。
+    - bayes.R 補步被接受後重算 Hessian。
+    - 新增 mode_gate()、ml_polish()，每一次補步都記 trace。
+    - blavaan 指定 torch 時有專門的報錯分支。
+    - 新增凍結工具。
+    - cut 的閘門按模組判。
+  - 1b13564：加權 ML 原本完全不補步，現在也補。也修了 res$polish 被部分比對成 polish_calls 的 bug。
+- 和指示不同的地方：fit$model 重估的門檻用 ν_a + ν_b + 1e-6。字面的 ν_a + ν_b 在浮點的底會失敗（8e-10 > 6e-10）。
+- 已知問題：
+  - g288 補步後 ν = NA，照字面閘門不過。
+  - ml_ref 的 log 出現「Registered S3 methods overwritten by 'jaba'」，代表某案載入了另外安裝的 jaba。哪一案、會不會影響數值，還沒查。在查清之前，這些參考值都不能算數。
+- 正在跑：用 1b13564 重新凍結參考值，結果放在 checks/golden/ref_fork_1b13564/。
+- 違規（Claude 發現）：
+  - 這個專案同時有 8 個 R 在跑（freeze 4 個、ml_ref 2 個、P2 2 個），超過上限 6 個。jaba 那邊也在跑 golden，整台機器超賣。
+  - 已要求工程組把 freeze 降到 2 個，之後最多同時 4 個 R。這批的時間數字不能拿來當計時。
+- 還沒做：V3 收尾、TPPCM 的 ELGM 參考值、R2 重新預測、D1 第二和第三步的測試、R1–R9、cut(from =)。
