@@ -1,0 +1,194 @@
+namespace of jaba(): jaba from /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/jaba_5028497 
+g001   n_par  10 start 2658.805931053 moved 2658.876391762 conv 0 polish 0 (moved 0) nu NA -> NA   1.2 s
+g002   n_par  10 start 2658.805931053 moved 2658.876391762 conv 0 polish 0 (moved 0) nu NA -> NA   1.2 s
+g003   n_par   4 start 411.1678443332 moved 411.8942168958 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g004   n_par   4 start 411.1678443332 moved 411.8942168958 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g005   n_par  16 start 2048.930325689 moved 2048.972169251 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g006   n_par  16 start 2048.930325689 moved 2048.972169251 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g007   n_par   4 start 261.4838926725 moved 259.568109007 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g008   n_par  30 start 3890.222833835 moved 3874.055336695 conv 0 polish 0 (moved 0) nu NA -> NA   0.6 s
+g009   n_par   2 start 152.5890954221 moved 151.4600315905 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g010   n_par   2 start 152.5890954221 moved 151.4600315905 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g011   n_par   2 start 70.78021167195 moved 68.36716296332 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g013   n_par   3 start 561.9018531771 moved 550.9022663269 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g014   n_par   6 start 876.2963411137 moved 876.0874316557 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g015   n_par   5 start 66.68848320508 moved 66.86335030224 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g016   n_par   5 start 66.68848320508 moved 66.86335030224 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g017   n_par   3 start 258.1169404427 moved 248.1492417489 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g018   n_par   4 start 258.1169404427 moved 246.097718846 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g019   n_par   4 start 258.1169404427 moved 246.097718846 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g020   n_par   3 start 258.1169404427 moved 248.1492417489 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g021   n_par   3 start 1363.35778508 moved 1360.739927843 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g023   n_par   3 start 66.68848320508 moved 66.89702513024 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g159   n_par   8 start 394.2640140972 moved 394.8200102558 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g190   n_par   8 start 181.1244206298 moved 181.1303999077 conv 0 polish 0 (moved 0) nu NA -> NA   0.4 s
+g191   n_par  16 start 387.19911123 moved 387.2032243046 conv 0 polish 0 (moved 0) nu NA -> NA  19.2 s
+g192   n_par  12 start 79.58589726437 moved 79.54301895888 conv 0 polish 0 (moved 0) nu NA -> NA   2.5 s
+g193   n_par  12 start 67.7267021997 moved 67.72835093038 conv 0 polish 0 (moved 0) nu NA -> NA   1.3 s
+g194: $ operator is invalid for atomic vectors
+g194   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.4 s
+g210   n_par   4 start 593.4199501605 moved 593.3878353332 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g211   n_par   2 start 240.2415975683 moved 229.4648009086 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g219   n_par   3 start 290.8576770312 moved 289.8637425664 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g221   n_par   5 start 374.9756820793 moved 374.9854153467 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g231   n_par   7 start 2118.909638575 moved 2118.969988608 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g232   n_par   4 start 2086.81032416 moved 2086.88754654 conv 0 polish 0 (moved 0) nu NA -> NA   0.9 s
+g234   n_par   4 start 2086.81032416 moved 2086.88754654 conv 0 polish 0 (moved 0) nu NA -> NA  14.5 s
+g235   n_par  18 start 5743.065634046 moved 5668.693273384 conv 0 polish 0 (moved 0) nu NA -> NA   0.2 s
+g236   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g238   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA   3.3 s
+g239   n_par   7 start 2118.909638575 moved 2118.969988608 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g240   n_par   4 start 2086.81032416 moved 2086.88754654 conv 0 polish 0 (moved 0) nu NA -> NA   0.7 s
+g242   n_par   4 start 2086.81032416 moved 2086.88754654 conv 0 polish 0 (moved 0) nu NA -> NA  13.4 s
+g243: $ operator is invalid for atomic vectors
+g243   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.4 s
+g244: $ operator is invalid for atomic vectors
+g244   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g245: $ operator is invalid for atomic vectors
+g245   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g246: $ operator is invalid for atomic vectors
+g246   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g247: $ operator is invalid for atomic vectors
+g247   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g248: $ operator is invalid for atomic vectors
+g248   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g249: $ operator is invalid for atomic vectors
+g249   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g250: $ operator is invalid for atomic vectors
+g250   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g251: $ operator is invalid for atomic vectors
+g251   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g252: $ operator is invalid for atomic vectors
+g252   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g253: $ operator is invalid for atomic vectors
+g253   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g254: $ operator is invalid for atomic vectors
+g254   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g255: $ operator is invalid for atomic vectors
+g255   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g256: $ operator is invalid for atomic vectors
+g256   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g257: $ operator is invalid for atomic vectors
+g257   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g258: $ operator is invalid for atomic vectors
+g258   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g259: $ operator is invalid for atomic vectors
+g259   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g260: $ operator is invalid for atomic vectors
+g260   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g261: $ operator is invalid for atomic vectors
+g261   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g262: $ operator is invalid for atomic vectors
+g262   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g263: $ operator is invalid for atomic vectors
+g263   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g264: $ operator is invalid for atomic vectors
+g264   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g265: $ operator is invalid for atomic vectors
+g265   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g266: $ operator is invalid for atomic vectors
+g266   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g267: $ operator is invalid for atomic vectors
+g267   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g268: $ operator is invalid for atomic vectors
+g268   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g269: $ operator is invalid for atomic vectors
+g269   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g270: $ operator is invalid for atomic vectors
+g270   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g271: $ operator is invalid for atomic vectors
+g271   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g272: $ operator is invalid for atomic vectors
+g272   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g273: $ operator is invalid for atomic vectors
+g273   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g274: $ operator is invalid for atomic vectors
+g274   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g275: $ operator is invalid for atomic vectors
+g275   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g276: $ operator is invalid for atomic vectors
+g276   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g277: $ operator is invalid for atomic vectors
+g277   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g278: $ operator is invalid for atomic vectors
+g278   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g279: $ operator is invalid for atomic vectors
+g279   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g280: $ operator is invalid for atomic vectors
+g280   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g281: $ operator is invalid for atomic vectors
+g281   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g282: $ operator is invalid for atomic vectors
+g282   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g283: $ operator is invalid for atomic vectors
+g283   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g284: $ operator is invalid for atomic vectors
+g284   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.2 s
+g285: attempt to apply non-function
+g285   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   8.2 s
+g286   n_par  18 start 5743.065634046 moved 5668.693273384 conv 0 polish 0 (moved 0) nu NA -> NA   0.2 s
+g287   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g289   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA   3.1 s
+g290   n_par  18 start 5743.065634046 moved 5668.693273384 conv 0 polish 0 (moved 0) nu NA -> NA   0.2 s
+g291   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g293   n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 polish 0 (moved 0) nu NA -> NA  17.4 s
+g294   n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 polish 0 (moved 0) nu NA -> NA   4.7 s
+g295   n_par   3 start 2543.352158228 moved 2543.391353861 conv 0 polish 0 (moved 0) nu NA -> NA   1.3 s
+g296   n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 polish 0 (moved 0) nu NA -> NA   3.2 s
+g297   n_par   3 start 2529.439766835 moved 2530.033446862 conv 0 polish 0 (moved 0) nu NA -> NA   1.6 s
+g298   n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 polish 0 (moved 0) nu NA -> NA   3.2 s
+g299   n_par   3 start 2530.056702684 moved 2530.529224788 conv 0 polish 0 (moved 0) nu NA -> NA   1.4 s
+g300   n_par   9 start 2086.810290653 moved 2086.878182266 conv 0 polish 0 (moved 0) nu NA -> NA   1.4 s
+g301   n_par   5 start 371.0887271492 moved 370.921834474 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g302   n_par   2 start 322.6607249119 moved 322.4601235387 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g304   n_par   2 start 322.6607249119 moved 322.4601235387 conv 0 polish 0 (moved 0) nu NA -> NA   0.4 s
+g305   n_par   2 start 322.6607249119 moved 322.4601235387 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g306   n_par   2 start 322.6607251202 moved 322.460133747 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g307   n_par   2 start 322.6607251037 moved 322.4601137305 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g308   n_par   2 start 322.660725115 moved 322.4601337418 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g309   n_par   2 start 322.6607251089 moved 322.4601137357 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g310   n_par   2 start 322.6607251138 moved 322.4601337406 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g311   n_par   2 start 322.6607251101 moved 322.4601137369 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g312   n_par   2 start 322.6607251118 moved 322.4601337386 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g313   n_par   2 start 322.6607251121 moved 322.4601137389 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g314   n_par   3 start 129.9845472247 moved 127.2072915487 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g315   n_par  14 start 3074.636872304 moved 3072.232276405 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g316   n_par   3 start 803.357582269 moved 799.9702494952 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g317   n_par   4 start 842.4433309923 moved 840.8532911116 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g318   n_par   7 start 107.1388432472 moved 106.9114720873 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g319   n_par   6 start 4758.201755348 moved 4768.458651866 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g320   n_par   3 start 856.2616943309 moved 852.4206643915 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g321   n_par   3 start 989.7458361593 moved 981.7286456524 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g322   n_par   3 start 1032.270543094 moved 1030.77027172 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g323   n_par  42 start 5066.299124576 moved 5067.170781503 conv 0 polish 0 (moved 0) nu NA -> NA   5.6 s
+g324   n_par  31 start 1785.034946151 moved 1787.340945503 conv 0 polish 0 (moved 0) nu NA -> NA  10.1 s
+g325   n_par  38 start 1844.229889747 moved 1846.468614065 conv 0 polish 0 (moved 0) nu NA -> NA  30.6 s
+g326   n_par  37 start 1772.020205051 moved 1774.417693115 conv 0 polish 0 (moved 0) nu NA -> NA  12.2 s
+g327   n_par  26 start 1881.320889774 moved 1883.335014379 conv 0 polish 0 (moved 0) nu NA -> NA   7.8 s
+g328   n_par  23 start 6331.492087867 moved 6331.684591545 conv 0 polish 0 (moved 0) nu NA -> NA   2.9 s
+g329   n_par  26 start 1855.587328876 moved 1857.847212177 conv 0 polish 0 (moved 0) nu NA -> NA   7.2 s
+g330   n_par   7 start 4146.387270618 moved 4142.123131881 conv 0 polish 0 (moved 0) nu NA -> NA   3.0 s
+g331   n_par   3 start 1374.458545352 moved 1371.166155644 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g332   n_par  24 start 1608.452643946 moved 1608.484696648 conv 0 polish 0 (moved 0) nu NA -> NA   0.7 s
+g333   n_par   3 start 879.56433283 moved 869.6015749347 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g334   n_par  30 start 3875.345160148 moved 3860.133374366 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g335   n_par  17 start 1650.695831082 moved 1649.803461787 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g336   n_par  24 start 12032.73301452 moved 12027.90760746 conv 0 polish 0 (moved 0) nu NA -> NA   2.1 s
+g337   n_par   4 start 2880.358814391 moved 2832.494395956 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g338   n_par   5 start 4122.425654099 moved 4118.173427339 conv 0 polish 0 (moved 0) nu NA -> NA   1.5 s
+g339   n_par   9 start 2837.238916851 moved 2837.28956083 conv 0 polish 0 (moved 0) nu NA -> NA   1.8 s
+g340   n_par   9 start 2837.238916851 moved 2837.28956083 conv 0 polish 0 (moved 0) nu NA -> NA   1.8 s
+g341   n_par  16 start 1608.869628535 moved 1608.930330206 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g342   n_par  16 start 1612.681851493 moved 1612.814743991 conv 0 polish 0 (moved 0) nu NA -> NA   0.7 s
+g343   n_par  13 start 1619.274099834 moved 1619.318165698 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g344   n_par  23 start 423.6379270226 moved 426.1796492036 conv 0 polish 0 (moved 0) nu NA -> NA   0.0 s
+g345   n_par  10 start 2658.785113328 moved 2658.971628027 conv 0 polish 0 (moved 0) nu NA -> NA   0.6 s
+g346   n_par  10 start 2658.785113329 moved 2658.971628027 conv 0 polish 0 (moved 0) nu NA -> NA   0.6 s
+g347   n_par  59 start 5822.436316704 moved 5798.521316266 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g348   n_par  59 start 5822.436316704 moved 5798.521316266 conv 0 polish 0 (moved 0) nu NA -> NA   0.5 s
+g382: $ operator is invalid for atomic vectors
+g382   n_par  NA start NA moved NA conv NA polish 0 (moved 0) nu NA -> NA   0.1 s
+g383   n_par   7 start 81.53246071154 moved 81.55077700253 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+g423   n_par   4 start 87.47361622067 moved 87.65068711725 conv 0 polish 0 (moved 0) nu NA -> NA   0.3 s
+g425   n_par   4 start 87.47361622067 moved 87.65068711725 conv 0 polish 0 (moved 0) nu NA -> NA   0.1 s
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/freeze_5028497_nopolish.csv 

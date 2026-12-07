@@ -1,5 +1,8 @@
 # golden 檢核的 runner（草稿）：逐案重建模式，在兩個點算目標函數，和凍結的參考值比。
-# 用法：Rscript checks/run_golden.R <backend: rtmb|torch> [ids 或 n:<抽幾案>] [tol]
+# 用法：Rscript checks/run_golden.R <backend: rtmb|torch> [ids 或 n:<抽幾案>] [tol] [ref=<版本>]
+#   ref=：參考值的版本（TD26）。預設 a5f2cd6（registry.csv 的值），研究組抽查完之前不改預設。
+#     ref=5028497：用 checks/golden/golden_5028497.csv（只換了受 newton_polish 影響的案例，見 tools/build_ref.R），
+#     JABA_SRC 沒設時用 checks/golden/jaba_5028497 快照。印出每案的值來源與眾數閘門
 #   rtmb：和 golden.csv（jaba a5f2cd6）比。重建用 JABA_SRC 指向的 jaba；要重現 golden 值，JABA_SRC 要是 a5f2cd6。
 #   torch：golden 的值是 RTMB 建模物件（model$obj：SR 固定格點或 TMB Laplace）的值，torch 原型算的是 louis
 #          （適應求積、固定中心）的值，兩者是不同的近似，不能直接比（見 lab/research/review/golden_port.md §3）。
@@ -7,6 +10,9 @@
 # 門檻：相對差 |a - b| / max(1, |a|) ≤ tol（預設 1e-10，design.md §6），和 golden.R 的相對差同一個定義。
 # 規則：R 一律單執行緒 BLAS；由呼叫者用 taskset 綁核心、ulimit -v 限記憶體。
 args_cmd <- commandArgs(trailingOnly = TRUE)
+ref_arg <- grep("^ref=", args_cmd, value = TRUE)
+ref_tag <- if (length(ref_arg) > 0) sub("^ref=", "", ref_arg[1]) else "a5f2cd6"
+args_cmd <- args_cmd[!grepl("^ref=", args_cmd)]
 backend <- args_cmd[1]
 sel_arg <- if (length(args_cmd) >= 2) args_cmd[2] else "all"
 tol <- if (length(args_cmd) >= 3) as.numeric(args_cmd[3]) else 1e-10
@@ -14,7 +20,7 @@ if (is.na(backend) || !backend %in% c("rtmb", "torch")) stop("usage: Rscript run
 Sys.setenv(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", NOT_CRAN = "true")
 root <- Sys.getenv("JT_ROOT", "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch")
 gdir <- file.path(root, "checks", "golden")
-jaba_src <- Sys.getenv("JABA_SRC", file.path(root, "checks/golden/jaba_a5f2cd6"))
+jaba_src <- Sys.getenv("JABA_SRC", file.path(root, "checks/golden", paste0("jaba_", ref_tag)))
 suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
 cat("namespace of jaba():", environmentName(environment(jaba)), "from", jaba_src, "\n")
 # BUGS 前端移除之後（jaba 07d6907，分叉版 TD-O）：使用者端的 jaba() 只收 jaba_model()。golden 多數案是 BUGS 碼，
@@ -33,6 +39,17 @@ if (backend == "torch") {
 }
 
 reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
+reg$ref_source <- "a5f2cd6"
+reg$gate <- NA_character_
+if (ref_tag != "a5f2cd6") {
+  rv <- utils::read.csv(file.path(gdir, sprintf("golden_%s.csv", ref_tag)), stringsAsFactors = FALSE)
+  k <- match(reg$id, rv$id)
+  if (anyNA(k)) stop("golden_", ref_tag, ".csv does not cover every registry id")
+  reg[, c("n_par", "fn_start", "fn_moved")] <- rv[k, c("n_par", "fn_start", "fn_moved")]
+  reg$ref_source <- rv$source[k]
+  reg$gate <- rv$gate[k]
+}
+cat("reference values:", ref_tag, "\n")
 pick <- if (identical(sel_arg, "all")) {
   reg$id
 } else if (startsWith(sel_arg, "n:")) {
@@ -134,12 +151,14 @@ out <- do.call(rbind, lapply(seq_len(nrow(rows)), \(i) {
   res <- if (backend == "rtmb") one_rtmb(r) else one_torch(r)
   res$pass <- !is.na(res$rel_start) & !is.na(res$rel_moved) & res$rel_start <= tol & res$rel_moved <= tol
   if (backend == "rtmb") res$pass <- res$pass & identical(as.numeric(r$n_par), as.numeric(res$n_par_now))
-  cat(sprintf("%-6s %-5s start %.2e moved %.2e %6.1f s  %s\n", r$id, if (isTRUE(res$pass)) "ok" else "FAIL",
-    res$rel_start, res$rel_moved, res$sec, substr(r$test, 1, 70)))
+  note <- if (r$ref_source != "a5f2cd6") sprintf(" [ref %s, gate %s]", r$ref_source, r$gate) else ""
+  cat(sprintf("%-6s %-5s start %.2e moved %.2e %6.1f s  %s%s\n", r$id, if (isTRUE(res$pass)) "ok" else "FAIL",
+    res$rel_start, res$rel_moved, res$sec, substr(r$test, 1, 70), note))
   res
 }))
 cat(sprintf("%s: %d of %d pass (tol %.0e)\n", backend, sum(out$pass), nrow(out), tol))
-out_file <- file.path(gdir, sprintf("result_%s_%s.csv", backend, format(Sys.time(), "%Y%m%d_%H%M%S")))
+out_file <- file.path(gdir, sprintf("result_%s%s_%s.csv", backend, if (ref_tag != "a5f2cd6") paste0("_ref", ref_tag) else "",
+  format(Sys.time(), "%Y%m%d_%H%M%S")))
 utils::write.csv(out, out_file, row.names = FALSE)
 cat("written", out_file, "\n")
 cat("namespace jaba loaded:", "jaba" %in% loadedNamespaces(), "\n")
