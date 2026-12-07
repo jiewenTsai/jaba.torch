@@ -16,6 +16,13 @@ root <- Sys.getenv("JT_ROOT", "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-j
 gdir <- file.path(root, "checks", "golden")
 jaba_src <- Sys.getenv("JABA_SRC", file.path(root, "checks/golden/jaba_a5f2cd6"))
 suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
+cat("namespace of jaba():", environmentName(environment(jaba)), "from", jaba_src, "\n")
+# BUGS 前端移除之後（jaba 07d6907，分叉版 TD-O）：使用者端的 jaba() 只收 jaba_model()。golden 多數案是 BUGS 碼，
+# 照 jaba 測試的做法打開內部入口，並用 jaba_build_code() 的引數表（舊的 jaba() 引數）挑 build 用的引數。
+# a5f2cd6 快照沒有 jaba_build_code，就照舊用 jaba
+options(jaba.internal_bugs = TRUE)
+ns_jaba <- environment(jaba)
+build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
 if (backend == "torch") {
   source(file.path(root, "lab", "jaba_torch", "jt_load.R"))
   torch::torch_set_num_threads(1L)
@@ -52,8 +59,9 @@ replay <- function(case, mode) {
   a <- case$args
   if (!is.null(case$seed)) assign(".Random.seed", case$seed, envir = globalenv())
   if (mode == "build" && !is.null(a$method)) {
-    mm <- jaba:::match_method(a$method)
-    keep <- intersect(names(a), setdiff(names(formals(jaba)), c("method", "...")))
+    # 從已載入的套件取：JABA_SRC 是 jaba.torch 時命名空間叫 jaba.torch，`jaba:::` 會默默載入另外安裝的 jaba
+    mm <- get("match_method", envir = ns_jaba)(a$method)
+    keep <- intersect(names(a), setdiff(build_formals, c("method", "...")))
     nms <- if (is.null(names(a))) rep("", length(a)) else names(a)
     unnamed <- which(nms == "" | is.na(nms))
     a <- c(a[unnamed], a[keep])
@@ -130,3 +138,4 @@ cat(sprintf("%s: %d of %d pass (tol %.0e)\n", backend, sum(out$pass), nrow(out),
 out_file <- file.path(gdir, sprintf("result_%s_%s.csv", backend, format(Sys.time(), "%Y%m%d_%H%M%S")))
 utils::write.csv(out, out_file, row.names = FALSE)
 cat("written", out_file, "\n")
+cat("namespace jaba loaded:", "jaba" %in% loadedNamespaces(), "\n")
