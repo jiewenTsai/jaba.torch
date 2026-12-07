@@ -1349,3 +1349,20 @@
   - 替代品 torch.export、torch.compile 要靠 Python 前端，R 用不到。在 R 裡，TorchScript 是唯一的圖編譯路徑。
   - R torch 每一版綁定固定的 libtorch，所以短期還能用。等將來 libtorch 移除 TorchScript，R torch 的 jit 功能可能跟著失效。
 - 對 TE42 的修正：jit 只能當可選的加速層，eager 路徑一定要保持完整，並且當對照答案。不存 TorchScript 檔當作交付格式。長期比較穩的是 C++ 擴充，因為 ATen 的 C++ API 沒有棄用。
+
+### TD40 2026-12-08 討論 可以做需要編譯的套件；盤點要扎根 libtorch 到什麼程度
+- 使用者決定：
+  1. 如果真的要經營這一塊，做需要編譯的套件，或提供編譯好的版本，都可以。
+  2. 請盤點心理計量需要的模式和估計：哪些要從 libtorch 拿，哪些用 R torch 就夠。
+- 背景：Claude 先前提了四點，使用者沒有逐點表態，仍算「Claude 推論，未決定」：
+  - 模式分成四類，第 1 類用閉式 kernel。
+  - 神經網路的三種放法。
+  - torch 的優勢在批次（格點、η 路徑、模擬重複）。
+  - 模式寫成 nn_module 的層。
+  - 另外還有：AE 和 VAE 是對手不是零件；luz 只用在神經網路延伸；確定性的分批（IAG、增量 EM）是百萬人等級的選項。
+- 經過：
+  - Claude 原本說 R torch 的 jit 可以當加速（TE42）。使用者提醒 TorchScript 已棄用（TL09），所以 jit 降為可選，長期改走 C++ 擴充。
+- 產出：design/libtorch-depth.md（Claude 初稿）。
+  - 分四個深度：L0 R torch、L1 C++ 熱點迴圈、L2 自訂 autograd、L3 外部程式庫（CHOLMOD）。
+  - 依模式和估計法逐項指派深度，並寫了 kill 門檻。
+- 狀態：方向已由使用者決定。初稿內容是推論，等研究組審查。
