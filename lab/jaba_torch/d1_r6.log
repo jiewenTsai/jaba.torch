@@ -1,0 +1,34 @@
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534435 242.2  4534435 242.2
+Vcells 6346000  48.5   11614370  88.7 11609986  88.6
+engine tmb N 301 build 0.68 s ML 0.18 s SE 0.07 s fn+gr 0.0022 s peak 0.518 GB nll 2255.9147518662 conv 0 decrement 3.72e-12 n_eval 33/18
+gate TRUE nu 3.72e-12 moved TRUE; SE head 0.0623089087 0.0565549843 0.0563131415 0.0729173448
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534442 242.2  4534442 242.2
+Vcells 6346000  48.5   11614368  88.7 11609985  88.6
+engine torch N 301 build 0.68 s ML 48.07 s SE 8.84 s fn+gr 0.2448 s peak 0.541 GB nll 2255.9147518662 conv 0 decrement 1.66e-12 n_eval 32/17
+gate TRUE nu 1.66e-12 moved TRUE; SE head 0.0623089087 0.0565549843 0.0563131415 0.0729173448
+inner solves 174, steps mean NA max NA, floor stops NA
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534442 242.2  4534442 242.2
+Vcells 6369786  48.6   11614370  88.7 11609986  88.6
+engine tmb N 2000 build 1.09 s ML 0.82 s SE 0.27 s fn+gr 0.0110 s peak 0.568 GB nll 15118.4285987889 conv 0 decrement 3.41e-11 n_eval 19/5
+gate TRUE nu 3.41e-11 moved TRUE; SE head 0.0257832091 0.0234289503 0.0227465422 0.0274298761
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534435 242.2  4534435 242.2
+Vcells 6369786  48.6   11614368  88.7 11609985  88.6
+engine torch N 2000 build 1.06 s ML 48.67 s SE 9.66 s fn+gr 0.2484 s peak 0.621 GB nll 15118.4285987886 conv 0 decrement 2.16e-12 n_eval 27/11
+gate TRUE nu 2.16e-12 moved TRUE; SE head 0.0257832091 0.0234289503 0.0227465422 0.0274298761
+inner solves 175, steps mean NA max NA, floor stops NA
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534435 242.2  4534435 242.2
+Vcells 6481786  49.5   14017244 107.0 11609986  88.6
+engine tmb N 10000 build 3.40 s ML 4.91 s SE 2.08 s fn+gr 0.0444 s peak 0.873 GB nll 75565.4456658270 conv 0 decrement 1.32e-10 n_eval 19/4
+gate TRUE nu 1.32e-10 moved TRUE; SE head 0.0117295574 0.0106645583 0.0103105699 0.0122226614
+          used  (Mb) gc trigger  (Mb) max used  (Mb)
+Ncells 2731128 145.9    4534442 242.2  4534442 242.2
+Vcells 6481786  49.5   14017241 107.0 11609985  88.6
+engine torch N 10000 build 3.45 s ML 71.72 s SE 26.39 s fn+gr 0.3614 s peak 0.970 GB nll 75565.4456658196 conv 0 decrement 3.02e-13 n_eval 33/15
+gate TRUE nu 3.02e-13 moved TRUE; SE head 0.0117295574 0.0106645583 0.0103105699 0.0122226614
+inner solves 260, steps mean NA max NA, floor stops NA
+R6_DONE

@@ -1,0 +1,20 @@
+cases 93; torch errors 12 (g015 g016 g023 g289 g293 g294 g295 g296 g297 g298 g299 g319)
+R1: max fn rel 3.99e-12 (id g408), max gr abs 7.37e-05 (id g098); fn > 1e-12: 3, gr > 1e-8: 3
+R2 gate: tmb pass 77; torch pass 78; tmb pass & torch fail: ; tmb fail: g237 g288 g292 g303 (torch on those: FALSE FALSE FALSE TRUE)
+R2 same mode (both pass, n = 77): max fn rel 4.06e-12; nll rel max 4.18e-14; par abs max 6.39e-12 (excluding unidentified)
+     par abs in [1e-6, 1e-5]: 0; > 1e-5: 0
+     unidentified on torch: same fn 1.8e-15 1.8e-15 1.8e-15 0; gate torch FALSE FALSE FALSE TRUE; par abs 7.9e-08 6.7e-08 1e-07 5.9e-05
+R3 SE (both pass, finite SE): max rel 2.18e-07 (id g386); at inner 1e-8: max 3.28e-07; SE NA on both sides in 9 cases
+R5 inner: steps mean max 2.34, steps max 5; solves with floor stops: 0 cases; final solve with floor stop: 0
+R7 time: torch/tmb median 59.5, max extra 92.2 s (id g237); extra > 60 s: g237 g238 g288 g292
+     id    r1_fn    r1_gr  same_fn  par_abs   se_rel sec_tmb sec_torch
+13 g098 1.64e-12 7.37e-05 2.79e-13 1.70e-12 7.70e-12   0.124     15.80
+12 g097 1.64e-12 1.50e-08 3.95e-13 1.52e-12 1.45e-11   0.087      7.04
+93 g408 3.99e-12 1.37e-08 9.81e-13 8.95e-14 6.97e-12   0.049      5.66
+10 g043 9.08e-13 4.73e-09 4.06e-12 6.22e-15 1.01e-13   0.029      5.36
+89 g386 5.49e-16 1.05e-09 2.26e-16 6.39e-12 2.18e-07   0.062     29.48
+87 g318 5.57e-15 3.20e-10 2.26e-15 1.78e-15 1.16e-11   0.052     12.47
+8  g028 2.94e-13 1.62e-10 8.95e-16 0.00e+00 8.28e-14   0.024      1.95
+9  g029 2.94e-13 1.62e-10 8.95e-16 1.11e-16 5.82e-14   0.045      1.97
+R3 normal: n 65, SE rel max 2.18e-07 (inner 1e-12), 2.18e-07 (inner 1e-8)
+R3 non-normal: n 12, SE rel max 1.45e-11 (inner 1e-12), 3.28e-07 (inner 1e-8)

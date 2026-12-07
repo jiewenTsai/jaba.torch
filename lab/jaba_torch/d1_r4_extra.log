@@ -1,0 +1,2 @@
+g220 cut 0 | R1 fn 0.0e+00 gr 3.2e-14 | gate tmb TRUE torch TRUE (nu 9.7e-12 / 9.7e-12) | same 0.0e+00 nll 0.0e+00 par 4.4e-16 | SE 9.1e-14 (1e-8: 8.6e-14) | steps 0.96 max 1 floor 0/0 | 1.0 s vs 7.7 s 
+g243 cut 0 | R1 fn 3.1e-16 gr 2.1e-14 | gate tmb TRUE torch TRUE (nu 9.7e-11 / 9.7e-11) | same 1.1e-15 nll 8.8e-16 par 2.8e-17 | SE 6.7e-14 (1e-8: 7.0e-14) | steps 0.94 max 1 floor 0/0 | 0.0 s vs 4.3 s 
