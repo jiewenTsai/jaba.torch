@@ -173,6 +173,8 @@ torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
   - D1 是建模時的掛鉤，讓純 Laplace 的模式也能走 torch。
   - D1 提前的理由：cut、SAM 這類 SEM 都是純 Laplace，沒有 D1 就進不了 torch，招牌菜 B 也就沒辦法用在 SEM 上（TE15）。
   - T1b 對 TMB 的門檻不變：時間 ≤ 2 倍，記憶體 ≤ 1.5 倍。
+  - 推翻（使用者，2026-12-07，TD38）：T1b 的時間只記錄、不 kill，前提是先做依記憶體自動決定批數。記憶體 ≤ 1.5 倍保留。理由見 prep_T1b.md：CPU 上每次求值有固定開銷，chunks = 1 時合成 SEM 是 TMB 的 2.4 到 4.3 倍。
+  - g040 的求積退化解（torch 沒有像 TMB 那樣觸發重配）要在 T1b 之前修好（TD38）。
 - 引擎比較的參考值規則（使用者，TD22）：
   - 兩邊都要先過眾數品質閘門。TD29 起的條件：newton_polish 的補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷（原本是 conv = 0 而且 decrement ≤ 1e-5）。
   - 驗證引擎時在同一個眾數上比，門檻 1e-8。
