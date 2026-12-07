@@ -18,6 +18,11 @@ root <- Sys.getenv("JT_ROOT", "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-j
 gdir <- file.path(root, "checks", "golden")
 jaba_src <- Sys.getenv("JABA_SRC", file.path(gdir, "jaba_a5f2cd6"))
 suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
+# BUGS 前端移除之後（jaba 07d6907，TD-O、TD-P）：打開內部入口，build 引數從 jaba_build_code() 的引數表取，
+# match_method 從已載入的套件取（`jaba:::` 在分叉版會默默載入另外安裝的 jaba）。a5f2cd6 快照照舊用 jaba
+options(jaba.internal_bugs = TRUE)
+ns_jaba <- environment(jaba)
+build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
 out_dir <- file.path(gdir, "ml_ref", run_tag)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
@@ -41,7 +46,7 @@ status_kb <- function(key) {
 reset_hwm <- function() try(writeLines("5", "/proc/self/clear_refs"), silent = TRUE)
 
 build_args <- function(a) {
-  keep <- intersect(names(a), setdiff(names(formals(jaba)), c("method", "...")))
+  keep <- intersect(names(a), setdiff(build_formals, c("method", "...")))
   nms <- if (is.null(names(a))) rep("", length(a)) else names(a)
   unnamed <- which(nms == "" | is.na(nms))
   b <- c(a[unnamed], a[keep])
@@ -50,7 +55,7 @@ build_args <- function(a) {
 }
 ml_args <- function(case, id) {
   a <- case$args
-  m0 <- if (is.null(a$method)) NA_character_ else jaba:::match_method(a$method)
+  m0 <- if (is.null(a$method)) NA_character_ else get("match_method", envir = ns_jaba)(a$method)
   if (is.na(m0) || m0 != "ml") a <- build_args(a)
   a$method <- "ml"
   for (nm in names(extra[[id]])) a[[nm]] <- extra[[id]][[nm]]

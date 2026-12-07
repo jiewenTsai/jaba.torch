@@ -31,6 +31,12 @@ louis_control <- function(control) {
     stop("control$laplace_is must be a number of draws (0 = no correction)", call. = FALSE)
   }
   if (n_is > 0 && n_is < 20) stop("control$laplace_is: use at least 20 draws (400 is a usual choice)", call. = FALSE)
+  # jaba.torch：torch 物件沒有 IS 修正（caps$laplace_is = FALSE）。原本要等找完眾數（TPPCM 400 × 10 約 78 秒）
+  # 才在 laplace_is_correction() 報錯，改成這裡就停（研究組 TE15）
+  if (engine == "torch" && n_is > 0) {
+    stop("control = list(laplace_is = ) is not available with laplace_engine = \"torch\"; ",
+      "use laplace_engine = \"louis\"", call. = FALSE)
+  }
   list(engine = engine, max_block = as.integer(max_block), n_is = 4L * as.integer(ceiling(n_is / 4)),
     torch = torch_control(control$torch))
 }

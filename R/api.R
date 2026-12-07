@@ -256,6 +256,8 @@ jaba_elgm <- function(model, data = NULL, ..., k = NULL, grid = c("product", "sp
   auto_grid <- missing(grid) && is.null(k)
   grid <- match.arg(grid)
   quantiles <- match.arg(quantiles)
+  # jaba.torch：control 先檢查（例如 torch 配 laplace_is），在找眾數之前就停（研究組 TE15）
+  louis_control(control)
   ff <- from_fit(model, start, "jaba_elgm")
   model <- model_or_build(ff$model, data, list(...), "jaba_elgm", bayes = TRUE)
   model <- as_bayes(model, "jaba_elgm")

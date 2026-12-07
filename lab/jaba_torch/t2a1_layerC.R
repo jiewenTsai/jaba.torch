@@ -6,11 +6,15 @@ root <- "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch"
 snap <- file.path(root, "checks/golden/jaba_a5f2cd6")
 suppressMessages(pkgload::load_all(Sys.getenv("JABA_SRC"), quiet = TRUE))
 cat("namespace:", environmentName(environment(jaba)), "\n")
+# BUGS 前端移除之後（TD-O、TD-P）：golden 案多是 BUGS 碼，打開內部入口；build 引數從 jaba_build_code() 取
+options(jaba.internal_bugs = TRUE)
+ns_jaba <- environment(jaba)
+build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
 reg <- utils::read.csv(file.path(root, "checks/golden/registry.csv"), stringsAsFactors = FALSE)
 ref_dir <- file.path(root, "lab/research/review/prepG/elgm_ref")
 # 以下三個建模函數照抄研究組 prepG/elgm_ref.R 與 a5f2cd6 的 bench/elgm/common.R（common.R 會 load_all 快照，所以不 source）
 build_args <- function(a) {
-  keep <- intersect(names(a), setdiff(names(formals(jaba)), c("method", "...")))
+  keep <- intersect(names(a), setdiff(build_formals, c("method", "...")))
   nms <- if (is.null(names(a))) rep("", length(a)) else names(a)
   unnamed <- which(nms == "" | is.na(nms))
   b <- c(a[unnamed], a[keep])

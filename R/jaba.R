@@ -531,7 +531,11 @@ default_bounds <- function(br, fixed, log_par, pd_par) {
 #'   per unit should use `"tmb"`), and no `laplace_is`. Its settings go in
 #'   `control = list(torch = list(chunks = 8, threads = NULL))`: `chunks`
 #'   splits the units into that many batches (more chunks, less peak memory)
-#'   and `threads` sets `torch::torch_set_num_threads()` (`NULL` leaves it).
+#'   and `threads` is the number of torch threads while the torch layer
+#'   computes (`NULL` leaves it); the session's setting is restored afterwards.
+#'   A model with no Laplace layer (only quadrature, or neither) has nothing
+#'   for `"torch"` to do: it is fitted exactly as without it, with the same
+#'   numbers, and no error is raised.
 #' @return An object of class `jaba_fit`, a list with, among others: `par`
 #'   (estimates on the estimation scale; `coef()` labels them), `nll`
 #'   (-logLik at the estimate), `convergence` (0 when `nlminb()` reported

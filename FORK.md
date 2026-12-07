@@ -31,7 +31,11 @@
       D1 的建模掛鉤做好後改寫。
     - R/api.R `jaba_mcmc(method = "stan")`：laplace_engine "torch" 也報錯（同 "louis"）。
     - R/jaba.R `print.jaba_fit()`：torch 印 "Laplace layer: torch (dense Laplace, k = …, … chunks)"；`?jaba_ml` 的 control 說明加一段。
-    - R/torch_core.R：`torch_state$used`（這個行程建過 torch 物件）、`torch_threads()`（套用 control$torch$threads）。
+    - R/torch_core.R：`torch_state$used`（這個行程建過 torch 物件）、`torch_local_threads()`（TD-P：control$torch$threads 只在
+      torch 物件的 fn、gr、換中心等函數裡生效，離開時用 on.exit 還原，不改全域設定）。
+    - TD-P（研究組 TE15）：R/louis.R `louis_control()` 遇到 "torch" 配 laplace_is > 0 直接報錯；R/api.R `jaba_elgm()` 一開始就呼叫
+      `louis_control(control)`，所以在找眾數之前就停（原本 TPPCM 400 × 10 要 78 秒才報錯）。`?jaba_ml` 補上：沒有 Laplace 層時
+      "torch" 照原路走、數字相同、不報錯。
   - fork 保護（TD12 commit 4）：R/bayes.R 的 `is_sample()`、`grid_normalize()`（jaba_elgm 的兩個 mclapply）與
     R/latent.R 的 `jaba_latent()`，fork 之前先 `cores <- torch_cores(cores, caller)`：這個行程建過 torch 物件就改成 1 核並警告。
     原因（已驗證，lab/jaba_torch/fork_autograd.log、fork_pkg.log）：父行程跑過 torch 反傳之後，子行程再反傳就卡死，
