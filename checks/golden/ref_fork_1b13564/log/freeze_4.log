@@ -1,0 +1,132 @@
+namespace of jaba(): jaba.torch from /tmp/claude-1000/s/212431275679/scratchpad/wt_1b13564 
+g003   ml        n_par   4 start 411.1678443332 moved 411.8942168958 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.44e-13)   1.1 s 
+g007   ml        n_par   4 start 261.4838926725 moved 259.568109007 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 9.06e-13)   2.2 s 
+g011   ml        n_par   2 start 70.78021167195 moved 68.36716296332 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.67e-11)   0.1 s 
+g015   ml        n_par   5 start 66.68848320508 moved 66.86335030224 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.10e-11)   0.2 s 
+g019   ml        n_par   4 start 258.1169404427 moved 246.097718846 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 7.62e-15)   0.0 s 
+g023   ml        n_par   3 start 66.68848320508 moved 66.89702513024 conv 0 gate fail (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+g027   build     n_par   2 start 33.69604115315 moved 33.71018699557 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g031   build     n_par  10 start 3174.307451872 moved 3178.472655037 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.3 s 
+g035   build     n_par  14 start 75.92821706962 moved 75.91586895149 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+g039   build     n_par   3 start 220.3601817638 moved 220.8102040962 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g043   build     n_par   3 start 56.6762893082 moved 56.58898692112 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g047   build     n_par   3 start 102.4666760029 moved 102.5443394366 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g051   build     n_par   4 start 158.2218155996 moved 157.0042155996 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g055   build     n_par   1 start 4.353165410579 moved 4.34115361459 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g059   build     n_par   2 start 442.5067694011 moved 443.0012227299 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g063   build     n_par   9 start 498.4627404034 moved 498.0121121065 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g067   build     n_par  11 start 1577.462679945 moved 1571.542430657 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g071   build     n_par   2 start 182.5655817721 moved 179.6425368298 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g075   build     n_par  10 start 3162.445871433 moved 3166.386934193 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+g079   build     n_par   3 start 66.01880170976 moved 65.73220639629 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g083   build     n_par   2 start 45.35219750055 moved 45.38655584927 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g087   build     n_par   2 start 113.1382106095 moved 113.3518116401 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g091   build     n_par   2 start 114.8575665071 moved 114.6524093312 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g095   build     n_par   2 start 126.6240049476 moved 127.6359726656 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g099   build     n_par  10 start 3162.445871433 moved 3166.386934193 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+g103   build     n_par  10 start 161.5686448172 moved 161.1590247711 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g107   build     n_par   1 start 60.99129107855 moved 60.65319937185 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g111   build     n_par   3 start 84.00101651968 moved 83.87184066122 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g115   build     n_par   1 start 17.99630868963 moved 18.15835408771 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g119   build     n_par   1 start 58.12009344716 moved 57.22465088579 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g123   build     n_par   1 start 30.08938198866 moved 29.88162731098 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g127   build     n_par   1 start 12.24809758177 moved 12.262969712 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g131   build     n_par   1 start 17.25754339879 moved 17.28451696702 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g135   build     n_par   5 start 1610.433118714 moved 1588.131654232 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g139   build     n_par   3 start 291.8542481803 moved 281.6114088346 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g143   build     n_par   3 start 291.8542481803 moved 281.6114088346 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g147   build     n_par   1 start 60.99129107855 moved 60.65319937185 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g151   build     n_par   1 start 60.99129107855 moved 60.65319937185 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g155   build     n_par   1 start 9.579538828162 moved 9.569506145946 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g159   ml        n_par   8 start 393.674696113 moved 394.2534086752 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 7.07e-04)   1.1 s behaviour test: adaptive rounds are made to diverge and fall back to the fixed g
+g163   build     n_par  12 start 282.5644033553 moved 282.2248723177 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g167   build     n_par  10 start 3162.445871433 moved 3166.386934193 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+g171   build     n_par   2 start 39.34819332169 moved 39.36215404977 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g175   build     n_par   2 start 31.58628261595 moved 31.30190718987 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g179   build     n_par   2 start 32.81369389371 moved 32.52989506673 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g183   build     n_par   2 start 32.81369389371 moved 32.52989506673 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g187   build     n_par   3 start 31.58628261595 moved 31.33584950371 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g191   ml        n_par  16 start 387.19911123 moved 387.2032243046 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.92e-11)  36.1 s 
+g195   build     n_par   2 start 3344.982844531 moved 3394.144448267 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g199   build     n_par   2 start 3115.347308979 moved 3115.549919076 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g203   build     n_par   1 start 1.354394189073 moved 1.359287761412 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g207   build     n_par   7 start 1385.333534434 moved 1381.464068014 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g211   ml        n_par   2 start 240.2415975683 moved 229.4648009086 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.37e-12)   0.0 s 
+g215   build     n_par   1 start 10.86721133764 moved 10.9574613366 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g219   ml        n_par   3 start 290.8576770312 moved 289.8637425664 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 9.72e-12)   0.1 s 
+g223   build     n_par   4 start 171.8409532528 moved 172.6594119168 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g227   build     n_par   5 start 993.8132799398 moved 992.0560430322 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g231   ml        n_par   7 start 2118.909638575 moved 2118.969988608 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.66e-14)   1.1 s 
+g235   ml        n_par  18 start 5743.065634046 moved 5668.693273384 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.28e-11)   0.5 s 
+g239   ml        n_par   7 start 2118.909638575 moved 2118.969988608 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.66e-14)   0.5 s 
+g243   bayes     n_par   5 start 384.7006130066 moved 384.5539223314 conv 0 gate pass (m1 NA, m2 NA) polish 2 (moved 2, max nu 3.67e-13)   0.8 s 
+g247   bayes     n_par   2 start 324.706140512 moved 324.7524323492 conv 0 gate pass (m1 NA, m2 NA) polish 2 (moved 2, max nu 1.78e-16)   0.7 s 
+g251   bayes     n_par   2 start 325.4164140598 moved 325.5524080487 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 1.12e-16)   0.2 s 
+g255   bayes     n_par   2 start 324.2450185691 moved 324.3110874816 conv 0 gate pass (m1 NA, m2 NA) polish 2 (moved 2, max nu 2.86e-16)   0.2 s 
+g259   bayes     n_par   2 start 326.0175782659 moved 326.1028954324 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 3.29e-16)   0.2 s 
+g263   bayes     n_par   2 start 324.0841617117 moved 324.0742558923 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 2.59e-16)   0.2 s 
+g267   bayes     n_par   2 start 324.6859761379 moved 324.6609719067 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 1.59e-16)   0.2 s 
+g271   bayes     n_par   2 start 325.3750457828 moved 325.4931206958 conv 0 gate pass (m1 NA, m2 NA) polish 2 (moved 2, max nu 1.88e-16)   0.2 s 
+g275   bayes     n_par   2 start 326.829669531 moved 327.0299964218 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 1.72e-16)   0.2 s 
+g279   bayes     n_par   2 start 324.1964425394 moved 324.255730012 conv 0 gate fail (m1 NA, m2 NA) polish 2 (moved 1, max nu 1.70e-16)   0.2 s 
+g283   bayes     n_par   2 start 324.7867557861 moved 324.7355921676 conv 0 gate pass (m1 NA, m2 NA) polish 2 (moved 2, max nu 2.23e-16)   0.2 s 
+g287   ml        n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 6.73e-13)   0.3 s 
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g291   ml        n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 6.73e-13)   0.4 s 
+g295   ml        n_par   3 start 2543.352158228 moved 2543.391353861 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.57e-11)   4.2 s 
+g299   ml        n_par   3 start 2530.056702684 moved 2530.529224788 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.14e-11)   3.5 s 
+g303   build     n_par   6 start 371.0887271492 moved 370.7391657242 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g307   ml        n_par   2 start 322.6607251037 moved 322.4601137305 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.80e-16)   0.1 s 
+g311   ml        n_par   2 start 322.6607251101 moved 322.4601137369 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.43e-16)   0.1 s 
+g315   ml        n_par  14 start 3074.636872304 moved 3072.232276405 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.81e-12)   0.3 s 
+g319   ml        n_par   6 start 4758.201755348 moved 4768.458651866 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.06e-12)   1.1 s 
+g323   ml        n_par  42 start 5066.299124576 moved 5067.170781503 conv 0 gate fail (m1 NA, m2 NA) polish 1 (moved 0, max nu NA)  10.9 s 
+g327   ml        n_par  26 start 1881.320889774 moved 1883.335014379 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.72e-10)  17.4 s 
+g331   ml        n_par   3 start 1374.458545352 moved 1371.166155644 conv 0 gate fail (m1 NA, m2 NA) polish 1 (moved 0, max nu NA)   0.1 s 
+g335   ml        n_par  17 start 1650.695831082 moved 1649.803461787 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.12e-12)   0.1 s 
+g339   ml        n_par   9 start 2837.238916851 moved 2837.28956083 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.66e-11)   4.2 s 
+g343   ml        n_par  13 start 1619.274099834 moved 1619.318165698 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 6.08e-13)   1.1 s 
+g347   ml        n_par  59 start 5822.436316704 moved 5798.521316266 conv 0 gate fail (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.99e-04)   1.0 s 
+g351   build     n_par  12 start 1515.93350995 moved 1522.648892057 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g355   build     n_par   4 start 253.4590649088 moved 253.3243768051 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g359   build     n_par   5 start 171.945974016 moved 172.0095364722 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g363   build     n_par   4 start 253.4590649088 moved 253.3243768051 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g367   build     n_par   5 start 465.2313485005 moved 461.7408259353 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g371   build     n_par   6 start 845.4580109975 moved 834.419049229 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g375   build     n_par   5 start 663.1767351956 moved 658.0504253578 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g379   build     n_par   9 start 138.0184676988 moved 138.2750281477 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g383   ml        n_par   7 start 81.53246071154 moved 81.55077700253 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.78e-14)   0.2 s 
+g387   build     n_par   3 start 327.3828017929 moved 325.7399897812 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g391   build     n_par  13 start 2079.44154168 moved 2091.535373286 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g395   build     n_par   3 start 42.88904584059 moved 42.63437629171 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g399   build     n_par   3 start 229.3472977893 moved 228.2845225419 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g403   build     n_par   3 start 218.6178415132 moved 218.2875334885 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g407   build     n_par   6 start 757.4035101807 moved 760.1960952791 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g411   build     n_par   3 start 218.6178415132 moved 218.2875334885 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g415   build     n_par   3 start 218.6178415132 moved 218.2875334885 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.0 s 
+g419   build     n_par   3 start 218.6178415132 moved 218.2875334885 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+g423   ml        n_par   4 start 87.47361622067 moved 87.65068711725 conv 0 gate fail (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.5 s 
+g427   build     n_par   5 start 297.4398488531 moved 298.6098901631 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+x004   build     n_par   8 start 319.4276410513 moved 319.6149069653 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+x008   build     n_par   8 start 582.6362974817 moved 582.8248154565 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.2 s 
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/ref_fork_1b13564/golden_p4of4.csv 

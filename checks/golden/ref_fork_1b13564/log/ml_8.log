@@ -1,0 +1,69 @@
+g015 ok    nll 53.7695714554 conv 0 gate TRUE (m1 NA) nu 3.10e-11 fit 1.2 s se 0.0 s peak 0.49 GB 
+g023 ok    nll 63.5516577373 conv 0 gate TRUE (m1 NA) nu 1.09e-11 fit 1.9 s se 0.1 s peak 0.49 GB 
+g025 ok    nll 31.7550354316 conv 0 gate TRUE (m1 NA) nu 8.82e-17 fit 0.0 s se 0.0 s peak 0.49 GB 
+g027 ok    nll 31.7550354316 conv 0 gate TRUE (m1 NA) nu 8.82e-17 fit 0.0 s se 0.1 s peak 0.49 GB 
+g029 ok    nll 31.7550354316 conv 0 gate TRUE (m1 NA) nu 8.82e-17 fit 0.0 s se 0.0 s peak 0.49 GB 
+g065 ok    nll 415.8883083360 conv 0 gate FALSE (m1 NA) nu 0.00e+00 fit 0.0 s se 0.0 s peak 0.49 GB 
+g098 ok    nll 338.7600144991 conv 0 gate TRUE (m1 NA) nu 2.58e-11 fit 0.1 s se 0.1 s peak 0.49 GB 
+g235 ok    nll 2538.0421551354 conv 0 gate TRUE (m1 NA) nu 5.28e-11 fit 0.7 s se 0.1 s peak 0.53 GB 
+g237 ok    nll 2520.2517207640 conv 0 gate FALSE (m1 NA) nu NA fit 1.0 s se 0.1 s peak 0.53 GB 
+g244 ok    nll 319.4135468895 conv 0 gate FALSE (m1 NA) nu 1.89e-16 fit 0.1 s se 0.0 s peak 0.53 GB 
+g246 ok    nll 318.0355146222 conv 0 gate TRUE (m1 NA) nu 1.85e-16 fit 0.0 s se 0.0 s peak 0.50 GB 
+g248 ok    nll 319.6036756926 conv 0 gate TRUE (m1 NA) nu 1.22e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g250 ok    nll 318.5364914583 conv 0 gate TRUE (m1 NA) nu 1.76e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g252 ok    nll 317.9246658213 conv 0 gate TRUE (m1 NA) nu 2.21e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g254 ok    nll 319.6036756926 conv 0 gate TRUE (m1 NA) nu 3.34e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g256 ok    nll 319.5113346439 conv 0 gate TRUE (m1 NA) nu 2.14e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g258 ok    nll 319.4164885399 conv 0 gate TRUE (m1 NA) nu 3.68e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g260 ok    nll 323.5828241405 conv 0 gate TRUE (m1 NA) nu 3.60e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g262 ok    nll 317.7223005342 conv 0 gate TRUE (m1 NA) nu 3.47e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g264 ok    nll 318.1349144359 conv 0 gate TRUE (m1 NA) nu 1.52e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g266 ok    nll 317.7222781737 conv 0 gate TRUE (m1 NA) nu 4.70e-16 fit 0.0 s se 0.0 s peak 0.49 GB 
+g268 ok    nll 319.1064210775 conv 0 gate TRUE (m1 NA) nu 2.22e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g270 ok    nll 319.6583981024 conv 0 gate TRUE (m1 NA) nu 1.74e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g272 ok    nll 322.7487039928 conv 0 gate TRUE (m1 NA) nu 5.14e-16 fit 0.0 s se 0.0 s peak 0.49 GB 
+g274 ok    nll 319.1163440226 conv 0 gate TRUE (m1 NA) nu 2.35e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g276 ok    nll 318.6689212630 conv 0 gate TRUE (m1 NA) nu 3.40e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g278 ok    nll 318.8302109324 conv 0 gate TRUE (m1 NA) nu 1.69e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g280 ok    nll 319.1899119435 conv 0 gate TRUE (m1 NA) nu 2.69e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g282 ok    nll 318.0674225651 conv 0 gate TRUE (m1 NA) nu 2.05e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g284 ok    nll 317.3232392905 conv 0 gate TRUE (m1 NA) nu 5.84e-16 fit 0.1 s se 0.0 s peak 0.49 GB 
+g287 ok    nll 2524.1437674067 conv 0 gate TRUE (m1 NA) nu 6.73e-13 fit 0.2 s se 0.0 s peak 0.50 GB 
+g289 ok    nll 2524.1437825016 conv 0 gate TRUE (m1 TRUE) nu 3.32e-12 fit 8.3 s se 0.0 s peak 1.07 GB 
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g291 ok    nll 2524.1437674067 conv 0 gate TRUE (m1 NA) nu 6.73e-13 fit 0.3 s se 0.0 s peak 0.74 GB 
+g293 ok    nll 2524.1437825016 conv 0 gate TRUE (m1 TRUE) nu 3.32e-12 fit 46.7 s se 0.0 s peak 4.02 GB 
+g295 ok    nll 2546.5765207267 conv 0 gate TRUE (m1 NA) nu 3.57e-11 fit 2.4 s se 0.0 s peak 1.04 GB 
+g297 ok    nll 2527.5325974899 conv 0 gate TRUE (m1 NA) nu 1.92e-11 fit 2.5 s se 0.0 s peak 1.04 GB 
+g299 ok    nll 2712.2072249062 conv 0 gate TRUE (m1 NA) nu 5.14e-11 fit 2.4 s se 0.0 s peak 1.04 GB 
+g302 ok    nll 317.3232392906 conv 0 gate TRUE (m1 NA) nu 3.51e-16 fit 0.1 s se 0.0 s peak 1.04 GB 
+g304 ok    nll 317.3232392905 conv 0 gate TRUE (m1 TRUE) nu 1.73e-16 fit 0.2 s se 0.0 s peak 1.04 GB 
+g306 ok    nll 317.3232394831 conv 0 gate TRUE (m1 NA) nu 3.18e-16 fit 0.0 s se 0.0 s peak 1.04 GB 
+g308 ok    nll 317.3232394779 conv 0 gate TRUE (m1 NA) nu 2.96e-16 fit 0.0 s se 0.0 s peak 1.04 GB 
+g310 ok    nll 317.3232394767 conv 0 gate TRUE (m1 NA) nu 3.90e-16 fit 0.1 s se 0.0 s peak 1.04 GB 
+g312 ok    nll 317.3232394746 conv 0 gate TRUE (m1 NA) nu 5.27e-16 fit 0.0 s se 0.0 s peak 1.04 GB 
+g318 ok    nll 81.5654127765 conv 0 gate TRUE (m1 NA) nu 1.89e-12 fit 0.1 s se 0.0 s peak 1.04 GB 
+g386 ok    nll -2009.7439894056 conv 0 gate TRUE (m1 NA) nu 8.29e-16 fit 0.1 s se 0.2 s peak 1.04 GB 
+g393 ok    nll 199.2346479227 conv 0 gate TRUE (m1 NA) nu 1.05e-13 fit 0.0 s se 0.0 s peak 1.04 GB 
+g408 ok    nll 197.3271747248 conv 0 gate TRUE (m1 NA) nu 4.40e-13 fit 0.1 s se 0.0 s peak 1.04 GB 
+g189 ok    nll 181.1244206278 conv 0 gate TRUE (m1 NA) nu 8.32e-10 fit 0.5 s se 0.1 s peak 1.04 GB 

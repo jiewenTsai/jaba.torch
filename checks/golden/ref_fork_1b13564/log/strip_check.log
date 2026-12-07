@@ -1,0 +1,60 @@
+namespace of jaba(): jaba.torch from /tmp/claude-1000/s/212431275679/scratchpad/wt_1b13564 
+  stripped from the dsl env: fit_ll 
+g010   ml        n_par   2 start 152.5890954221 moved 151.4600315905 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 7.25e-17)   0.6 s 
+  stripped from the dsl env: fit 
+g193   ml        n_par  12 start 67.7267021997 moved 67.72835093038 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 4.94e-13)   2.6 s 
+  stripped from the dsl env: fit 
+g220   build     n_par   3 start 297.8111631875 moved 296.8194713732 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+  stripped from the dsl env: fit 
+g290   ml        n_par  18 start 5743.065634046 moved 5668.693273384 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.28e-11)   0.3 s 
+  stripped from the dsl env: fit 
+g291   ml        n_par   3 start 2557.918238232 moved 2560.349496214 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 6.73e-13)   0.1 s 
+  stripped from the dsl env: fit 
+g292   build     n_par  21 start 5108.432605338 moved 5054.161571134 conv NA gate NA (m1 NA, m2 NA) polish 0 (moved 0, max nu NA)   0.1 s 
+  stripped from the dsl env: fit 
+g293   cut_ml    n_par   3 start 2557.91826942 moved 2560.349526688 conv 0 gate pass (m1 pass, m2 pass) polish 2 (moved 2, max nu 5.28e-11)  21.1 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g294   ml        n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.21e-11)   6.0 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g295   ml        n_par   3 start 2543.352158228 moved 2543.391353861 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.57e-11)   1.8 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g296   ml        n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.33e-10)   4.1 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g297   ml        n_par   3 start 2529.439766835 moved 2530.033446862 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.92e-11)   1.7 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g298   ml        n_par  18 start 2538.042155135 moved 2539.919930463 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.13e-10)   4.3 s 
+  stripped from the dsl env: fit fit_hi fit_md 
+g299   ml        n_par   3 start 2530.056702684 moved 2530.529224788 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.14e-11)   1.5 s 
+  stripped from the dsl env: fit 
+g305   ml        n_par   2 start 322.6607249119 moved 322.4601235387 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.06e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g306   ml        n_par   2 start 322.6607251202 moved 322.460133747 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.18e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g307   ml        n_par   2 start 322.6607251037 moved 322.4601137305 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.80e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g308   ml        n_par   2 start 322.660725115 moved 322.4601337418 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.96e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g309   ml        n_par   2 start 322.6607251089 moved 322.4601137357 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 4.03e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g310   ml        n_par   2 start 322.6607251138 moved 322.4601337406 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.90e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g311   ml        n_par   2 start 322.6607251101 moved 322.4601137369 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.43e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g312   ml        n_par   2 start 322.6607251118 moved 322.4601337386 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 5.27e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g313   ml        n_par   2 start 322.6607251121 moved 322.4601137389 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 3.94e-16)   0.0 s 
+  stripped from the dsl env: fit 
+g317   ml        n_par   4 start 842.4433309923 moved 840.8532911116 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.93e-12)   0.1 s 
+  stripped from the dsl env: fit 
+g319   ml        n_par   6 start 4758.201755348 moved 4768.458651866 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.06e-12)   0.6 s 
+  stripped from the dsl env: fit 
+g321   ml        n_par   3 start 989.7458361593 moved 981.7286456524 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.31e-12)   0.0 s 
+  stripped from the dsl env: fit 
+g339   ml        n_par   9 start 2837.238916851 moved 2837.28956083 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 8.66e-11)   2.2 s 
+  stripped from the dsl env: fit 
+g342   ml        n_par  16 start 1612.681851493 moved 1612.814743991 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 2.33e-12)   0.8 s 
+  stripped from the dsl env: fit 
+g343   ml        n_par  13 start 1619.274099834 moved 1619.318165698 conv 0 gate pass (m1 NA, m2 NA) polish 1 (moved 1, max nu 6.08e-13)   0.8 s 
+  stripped from the dsl env: fit ref 
+g347   ml        n_par  59 start 5822.436316704 moved 5798.521316266 conv 0 gate fail (m1 NA, m2 NA) polish 1 (moved 1, max nu 1.99e-04)   0.6 s 
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/ref_fork_1b13564/strip_check/golden_sel.csv 

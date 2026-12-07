@@ -1,0 +1,12 @@
+g237 class jaba_fit n_par 21 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -3.72e-05 max 4.35e+03, n negative 1; max|g| free 3.79e-05
+  test: cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939 
+g288 class jaba_fit n_par 21 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -3.72e-05 max 4.35e+03, n negative 1; max|g| free 3.79e-05
+  test: cut(se = "sandwich") matches the bootstrap of the two-step estimator (HolzingerSwineford1939) 
+g292 class jaba_fit n_par 21 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -3.72e-05 max 4.35e+03, n negative 1; max|g| free 3.79e-05
+  test: cut(se = "sandwich") matches the bootstrap of the two-step estimator (HolzingerSwineford1939) 
+g303 class jaba_fit n_par 6 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -1.23e-12 max 50, n negative 1; max|g| free 4.6e-05
+  test: V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance 
