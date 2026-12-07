@@ -1464,3 +1464,25 @@
   - 實測中另外發現 tt() 的記憶體借用 bug（TE44）。
 - 處置：design/libtorch-depth.md 照審查改表，並加 §8。
 - 狀態：研究組數字，Claude 沒有另外重跑，TE44 除外。
+
+### TE47 2026-12-08 實驗 AOTI 熱點迴圈小測：批次內層 Newton（使用者同意）
+- 問題：在很多小運算的熱點迴圈上，AOTI 能不能比 R torch eager 快 3 倍以上（TE43 的門檻）。
+- 設定（腳本在 lab/jaba_torch/aoti_probe/）：
+  - 模式：二維 MIRT（2PL 型），每人 Laplace，固定 6 步 Newton。閉式梯度，Hessian 是 [N, 2, 2] 的 einsum，用 linalg_solve。最後算 Laplace 值，含 logdet。
+  - J = 20，float64，核 11 單執行緒，每個設定一個行程。
+  - 三種：eager（R torch 固定 6 步）、eager_check（每步在 R 檢查收斂）、aoti（torch 2.8 編譯，R 墊片載入）。
+- 結果（已驗證）：
+  - 編譯 13.1 s。警告：aten._linalg_slogdet 沒有 c-shim，改用 proxy executor。
+  - 數值：三者的 Laplace 值差在 1e-15 相對量級，theta 加總完全相同。
+  - 每次呼叫：
+    - N 10000：eager 57.6 ms，eager_check 59.2 ms，aoti 28.7 ms。aoti 是 eager 的 2.0 倍快。
+    - N 50000：eager 263.9 ms，eager_check 275.2 ms，aoti 159.3 ms。1.66 倍。
+  - 行程峰值：
+    - N 10000：eager 2.33 GB，eager_check 1.52 GB，aoti 0.20 GB。
+    - N 50000：eager 2.73 GB，eager_check 2.70 GB，aoti 0.25 GB。
+- 判定：
+  - 沒達到 3 倍門檻。單靠速度，L1 走 AOTI 不划算。
+  - 每步的運算量隨 N 變大，R 的開銷佔比本來就小。Z1 量到的 40% R 開銷來自 D1 一般路徑的 apply 和 Tensor_slice（逐批索引），不是來自閉式 kernel 的運算次數。所以寫好的 L0 閉式樣板就能拿回大部分。
+  - 記憶體差 7 到 12 倍，但 eager 的峰值可能被 R torch「等 R GC 才釋放張量」放大，比較不公平。要在 eager 端定期 gc() 或用 torch 的記憶體統計重量，才能下結論。
+  - slogdet 走 fallback，表示 AOTI 的 c-shim 覆蓋不完整，版本相依的風險高。
+- 狀態：已驗證。
