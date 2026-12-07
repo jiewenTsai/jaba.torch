@@ -1,0 +1,8 @@
+# 2026-12-07 17:07 終端輸出照抄（第二輪，迴圈放大 15 倍後）。lscpu：CPU 6/7 = CORE 3，8/9 = CORE 4
+alone6 chol 0.99 loop 4.41 mem 3.81 total 9.22
+alone7 chol 0.94 loop 4.47 mem 3.71 total 9.11
+pair7 chol 1.72 loop 8.07 mem 6.83 total 16.62
+pair6 chol 1.71 loop 8.07 mem 6.83 total 16.61
+alone6b chol 1.05 loop 4.53 mem 3.76 total 9.34
+pair7b chol 1.88 loop 8.24 mem 6.38 total 16.50
+pair6b chol 1.88 loop 8.24 mem 6.39 total 16.51

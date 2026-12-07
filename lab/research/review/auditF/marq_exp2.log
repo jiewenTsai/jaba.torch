@@ -1,0 +1,23 @@
+  scn   ridge fail steps_med steps_p90 grad_med grad_p90 worse_j
+1   E    diag    0      19.0      27.1     26.0     42.0       0
+2   E     max    0      13.0      16.0     17.0     27.0       0
+3   E max_abs    0      13.0      17.0     17.0     27.0       0
+4   F    diag    0      10.0      14.0     15.0     21.1       0
+5   F     max    0      11.0      14.0     17.0     25.0       0
+6   F max_abs    0      11.0      14.2     17.0     25.1       0
+7   G    diag    0      22.0      26.0     30.5     38.2       0
+8   G     max    0      33.0      57.0     48.0     77.1       0
+9   G max_abs    0      27.5      39.0     42.0     59.1       0
+# A tibble: 3 × 4
+  scn   n_diag_worse n_max_worse max_ratio_diag_over_max
+  <chr>        <int>       <int>                   <dbl>
+1 E               48           2                    3.19
+2 F                2          20                    1.63
+3 G                2          58                    1.84
+# A tibble: 4 × 3
+  scn   max_ratio_diag_over_max med_ratio
+  <chr>                   <dbl>     <dbl>
+1 A                       0.328     0.159
+2 B                       2.14      0.961
+3 C                       0.983     0.442
+4 D                       2.19      0.967
