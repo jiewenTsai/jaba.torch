@@ -1,0 +1,6 @@
+gh U=500 rep 0.008s loop 0.694 s | max|rep-loop| 0 | max|rep-fd| 9.51e-11 | max|colsum-total| 5.33e-15 | peakRSS+ 15.3 MB
+lap U=500 rep 0.031s loop 3.542 s | max|rep-loop| 6.66e-16 | max|rep-fd| 1.32e-10 | max|colsum-total| 5.77e-15 | peakRSS+ 1.8 MB
+gh U=2000 rep 0.018s loop 2.842 s | max|rep-loop| 0 | max|rep-fd| 8.59e-11 | max|colsum-total| 2.13e-14 | peakRSS+ 24.5 MB
+lap U=2000 rep 0.036s loop 15.989 s | max|rep-loop| 6.66e-16 | max|rep-fd| 1.38e-10 | max|colsum-total| 2.13e-14 | peakRSS+ 2.9 MB
+gh U=10000 rep 0.088s loop NA s | max|rep-loop| NA | max|rep-fd| 5.78e-11 | max|colsum-total| 4.26e-14 | peakRSS+ 143.8 MB
+lap U=10000 rep 0.066s loop NA s | max|rep-loop| NA | max|rep-fd| 1.11e-10 | max|colsum-total| 4.26e-14 | peakRSS+ 41.4 MB

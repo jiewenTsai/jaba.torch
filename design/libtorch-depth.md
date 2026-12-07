@@ -41,10 +41,10 @@
 | CFA、SEM、MIMIC、多群組、DIF | 常態指標 | 1 | L0 | 常態時有閉式邊際概似，不需要 Laplace。結構路徑放進 Σ(φ) |
 | MIRT、bifactor、testlet | d ≤ 8 | 1 | L0 求積，內層 L1 | bifactor 和 testlet 要降維求積（二層求積），張量形狀固定，L0 可以做 |
 | 潛在類別、CDM、混合 IRT、ZIP | LCA、DINA、G-DINA、混合 Rasch | 1 加離散潛在 | L0 | logsumexp 對類別加總，向量化 |
-| 作答時間 | 對數常態 RT、Weibull、設限 | 1 | L0；gamma 形狀和 beta 用 L2 | igamma 對形狀不能微分，沒有 betainc |
+| 作答時間 | 對數常態 RT、Weibull、設限 | 1 | L0 | gamma 和 beta 的密度對形狀可微到二階（Z5）。只有設限 RT 要用 CDF 時缺導數，用 R 的 autograd_function 自己寫 backward，仍是 L0 |
 | 有序類別多變量 probit（WLSMV 的多分格相關） | tetrachoric、polychoric | 有限資訊 | L2，或 L0 用 Gauss–Legendre 組 | 要二元常態 CDF 和導數，libtorch 沒有。Mplus 預設會用，涵蓋目標要有 |
 | 非線性潛在 | 潛在交互作用、二次項 | 2 每人非線性 | L0（D1 的 d 次反傳），內層 L1 | 每人一塊 d×d，autograd 可以 |
-| 兩層巢套 | 多層次 SEM、多層次 IRT | 3 箭頭形 | L1 | 每群人數不同（ragged），批次 Schur 補數在 R 要補空或逐群迴圈 |
+| 兩層巢套 | 多層次 SEM、多層次 IRT | 3 箭頭形 | L0 可以做，L1 是加速 | 每群人數不同（ragged），批次 Schur 補數在 R 要補空或逐群迴圈 |
 | 縱貫與狀態空間 | 潛在成長、AR、DSEM | 2 或 3 | 潛在成長 L0；遞迴型 L1 | Kalman 類遞迴是逐時間點迴圈，R 端開銷大 |
 | 交叉隨機效果 | 隨機題目、評分者、CCREM | 4 交叉 | L3，或留在 jaba（RTMB） | 要稀疏 Cholesky、log det 和選擇性反矩陣，libtorch 沒有 |
 | 神經網路延伸 | μ = g(x)、NN 反應函數、VAE 計分 | 1 或 2 | L0 | nn_module、luz 都在 R torch |
@@ -54,18 +54,18 @@
 | 估計法或工具 | 深度 | 理由 |
 |---|---|---|
 | 固定節點求積（GH） | L0 | [U, Q, J] 一次運算 |
-| 適應性求積（AGHQ，每人置中） | L1 | 每人要先找眾數，是迴圈加收斂判斷 |
-| 內層 Laplace Newton，含 active set（只算未收斂單位） | L1 | Z1 審查量到 R 端佔 40%，這是最大的熱點 |
+| 適應性求積（AGHQ，每人置中） | L0 可以做，L1 是加速 | 每人要先找眾數，是迴圈加收斂判斷 |
+| 內層 Laplace Newton，含 active set（只算未收斂單位） | L0 可以做，L1 是加速 | Z1 審查量到 R 端佔 40%，這是最大的熱點 |
 | log det 的隱函數梯度 w | 第 1 類 L0 閉式；一般情況 L0 的 d 次反傳，可移到 L1 | 第 1 類只需要 f 對 η 的三階導數，逐元素純量 |
 | 外層最佳化（nlminb）、眾數閘門 | R | 每次求值才呼叫一次，R 開銷可以忽略 |
 | ELGM 和 AGHQ 外層格點 | R 安排，求值 L0 加批次維度 | torch 的優勢在把 G 個格點當一個維度（TD40 第 3 點） |
 | SE（gr 數值微分）、Louis | L0 | 已在 R torch 做，k² 項向量化 |
-| case-wise score、sandwich、IPCR、分數檢定 | L0 | 把全域參數複製成每人一份 [U, k]，一次反傳就得到每人梯度，不需要 vmap（推論，要驗證） |
+| case-wise score、sandwich、IPCR、分數檢定 | L0 | 把全域參數複製成每人一份 [U, k]，一次反傳就得到每人梯度。Z5 已驗證：GH 和 Laplace 與逐人迴圈差 ≤ 7e-16，快 90–450 倍，N 10000 記憶體 41–144 MB |
 | cut、SMI、SAM、B+C、後驗物件 | R 加 L0 | 邏輯在 R，計算是格點求值 |
 | 變分估計 | L0 | 一階、向量化 |
 | HMC、NUTS | L1，或留在 jaba（tmbstan） | leapfrog 是很多小步的迴圈 |
 | 混合精度（f32 主體、f64 收尾） | L0 加 L1 | dtype 切換在 R；f64 累加放在 L1 的迴圈裡 |
-| 三階平均修正（TL 的 Chok 2026、Lai 等人 2026） | L0 或 L2 | 三階導數第 1 類有閉式；一般情況要 L2 |
+| 三階平均修正（TL 的 Chok 2026、Lai 等人 2026） | L0 | 第 1 類有閉式；一般情況用巢套 autograd 即可（Z5） |
 
 ## 4. 不用的東西
 
@@ -101,3 +101,24 @@
 - torch::autograd::Function 在 libtorch 2.8 C++ API 的用法和限制，含二階導數。
 - 對照 Mplus 的估計法清單（ML、MLR、WLSMV、Bayes、TWOLEVEL、MIXTURE、DSEM），檢查本表漏掉哪些。
 - 「參數複製得每人梯度」在 D1 現有程式上能不能直接用，記憶體多少。
+
+## 8. 研究組審查後的修正（2026-12-08，Z5，audit_Z5_libtorch_depth.md）
+
+kill 成立，初稿有三列標錯，上面的表已經改正：
+- gamma 形狀和 beta：密度可微到二階，改成 L0。
+- 三階修正：巢套 autograd 就能做，改成 L0。
+- 「缺導數才到 L2，要用 C++」不對。R torch 有 autograd_function，二階已實測正確。所以 C++ 的 L2 只是為了速度，不是為了能不能做。
+
+連帶修正：
+- AGHQ、內層 Newton、兩層巢套改成「L0 可以做，L1 是加速」。
+- 第 5 節的 CRAN 部分要照下面改寫。研究組查到的做法：
+  - CRAN 上已經有連結 torch 的套件，例如 torchvisionlib、causalOT。
+  - 套件分成兩半：
+    - src/ 只用 C 介面，用 void* 傳張量，在 CRAN 上編。
+    - csrc/ 用 CMake 連結 libtorch，預編檔放在 GitHub Releases，.onLoad 時下載。
+  - 預編檔依 套件版本 × cpu/cu128 × 作業系統 分成 6 個 zip。檔名不含 R torch 版本，也沒有 ABI 檢查，這是我們要補強的地方。
+  - lantern 和 torchexport 都用 extern "C"，例外轉成 last_error 字串。至於這是為了 MSVC 和 MinGW 不相容，沒有文件明說，是推論。
+  - r-universe 只會建 src/ 那一半。csrc/ 要自己用 CI 加 Releases 發行。
+- L3：Matrix 經由 LinkingTo 開放 55 個 cholmod 函數，可以用，但沒有選擇性反矩陣。TMB 是自己寫 SupernodalInverseSubset，而且只到一階，授權是 GPL-2，要注意。
+- 初稿漏掉的 Mplus 功能：MLM、MLMV、MLF、WLS 家族本身、COMPLEX 加權、THREELEVEL、CROSSCLASSIFIED、ESEM、alignment、多重插補和 PV、MONTECARLO 積分、bootstrap、BSEM。
+- AOTInductor 實測（TE45）：在 L0 型 kernel 上只快約 1.5 倍，沒達到 3 倍門檻。熱點迴圈還沒測。

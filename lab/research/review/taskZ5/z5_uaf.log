@@ -1,0 +1,6 @@
+mat_rg    bad    0 / 2000 (max err 0)
+mat       bad    0 / 2000 (max err 0)
+vec_view  bad    0 / 2000 (max err 0)
+mat_f32   bad    0 / 2000 (max err 1.37e-07)
+mat_U     bad    0 / 2000 (max err 0)
+torch 0.17.0 

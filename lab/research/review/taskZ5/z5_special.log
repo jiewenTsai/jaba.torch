@@ -1,0 +1,7 @@
+d/da gamma logpdf: -0.1874841 -0.006493603  analytic: -0.1874841 -0.006493603 
+d2/da2: -1.134253 -0.3949341  analytic: -1.134253 -0.3949341 
+beta logpdf grad ok: 0.6365039 1.055841 
+igamma d/da: could not find function "torch_igamma" 
+betainc exists: FALSE 
+R autograd_function g: 0.75 6.75 12  h: 3 9 -12 
+torch 0.17.0 
