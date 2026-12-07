@@ -1366,3 +1366,23 @@
   - 分四個深度：L0 R torch、L1 C++ 熱點迴圈、L2 自訂 autograd、L3 外部程式庫（CHOLMOD）。
   - 依模式和估計法逐項指派深度，並寫了 kill 門檻。
 - 狀態：方向已由使用者決定。初稿內容是推論，等研究組審查。
+
+### TE43 2026-12-08 實驗 能不能用 PyTorch 編譯出 R torch 能用的東西（使用者問）
+- 問題：能不能在 Python 端用 PyTorch 寫、編譯，產物交給 R 用。
+- 結果（已驗證，本機）：
+  - R torch 附的 libtorch 2.8.0 帶有 AOTInductor 的執行期：include/torch/csrc/inductor/ 下有 aoti_package、aoti_runner（cpu、cuda、mps 都有），libtorch_cpu.so 匯出 torch::inductor::AOTIModelPackageLoader::run。
+  - R torch 有 jit_load（TorchScript 載入）。
+  - 本機 Python 有 torch 2.12.0+cpu，跟 R 的 libtorch 2.8.0 版本不同。
+- 推論（沒有跑過）：
+  - 路線 A，AOTInductor：
+    - 在 Python 用 torch.func（vmap、jacfwd、hessian）寫 fn、gr、內層 Newton 步，torch.export 成純運算圖，AOTInductor 編成 .so 或 .pt2。
+    - R 端寫一個小 C++ 墊片呼叫 AOTIModelPackageLoader 載入。執行時不需要 Python。
+    - 限制：
+      - 編譯用的 PyTorch 版本要對上 R 的 libtorch（2.8）。
+      - 產物依作業系統和 CPU/GPU 而不同。
+      - 每個模式結構要編一次，所以只適合預先編好的第 1 類 kernel 庫，使用者自訂的模式退回 L0。
+      - 收斂迴圈要用 while_loop 或固定步數。
+      - Windows 支援程度未知。
+  - 路線 B，TorchScript（Python 寫、R 用 jit_load 載入）：可行，但已棄用（TL09），而且新版存的檔案舊版不一定讀得了。不建議。
+- 候選實驗：用 venv 裝 torch 2.8.0 CPU，把 2PL 的 fn+gr 用 AOTI 編好，從 R 載入。比較：結果對 R1；每次求值的時間跟 L0、L1 比。
+- 狀態：零件存在已驗證，整條路線沒有跑過。
