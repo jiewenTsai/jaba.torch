@@ -165,3 +165,13 @@
 - 研究組另外預測修好後 400 × 10 在 25 到 45 秒。機器負載太高，這個預測無法判定。
 - 記憶體門檻的基準：Claude 判定用同一輪、同一任務的 RTMB（整個 ML 的 11.73 GB），torch 是它的 46%，過。E49 的 7.9 GB 量的是固定中心的 fn + gr，不是整個 ML，兩者不能直接比。這是 Claude 的判斷，等使用者確認。
 - 要轉給 jaba：阻尼 max|H_ii| 的問題可能也出現在 jaba louis.R:443，屬於推論，在 RTMB 上沒有重現。
+
+### TD08 2026-12-07 討論 記憶體基準、套件骨架與分叉、轉給 jaba
+- 記憶體基準：使用者確認用同一輪整個 ML 的 RTMB（11.73 GB）。torch 是它的 46%，所以 T1a 的記憶體門檻過。T1a 的四個門檻（步數、精度、速度、記憶體）都過了，研究組還沒核對。
+- 套件骨架與 git：使用者同意做成 R 套件，在本機 git init，不推 GitHub。
+  - b66d5d8：交接包加上今天的工作。
+  - 54453ff：原樣分叉 jaba a5f2cd6 的 R/、NAMESPACE、inst/。diff -rq 確認和快照相同。
+  - DESCRIPTION 的套件名改成 jaba.torch，Imports 加 torch。和 jaba 的差異記在 FORK.md。
+  - .gitignore 排除 checks/golden/capture/raw/（和 cases/ 重複）。.git 約 88 MB，大部分是 golden 案例的 rds。
+  - load_all 還沒測。當時 6 個 R 都在跑，沒有空位。
+- 轉給 jaba：louis.R 阻尼尺度的問題已經用 SendMessage 轉給 ubuntu-jaba。對方回覆確認 newton_step() 用的是 max(abs(diag(h_psi)), 1)（louis.R:454），會在 RTMB 上用 sigma_b = 1e-8 重現，比較兩種阻尼尺度，結果記在 jaba 的 lab-log。
