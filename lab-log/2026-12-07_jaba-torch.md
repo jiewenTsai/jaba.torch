@@ -273,3 +273,36 @@
   - Claude 的候選：(a) 按人小批次的隨機近似三層 Laplace，目標是大 N、高維、GPU；(b) ELGM 格點批次加上模組化。
   - 交給研究組 H2，評估文獻、可行性和 kill 門檻。
   - 使用者提到的 sTile，Claude 不確定指的是什麼，已問使用者。
+
+### TE07 2026-12-07 實驗 工程組回應 TD05、補阻尼退路、修暖啟動、TD10 重測、分叉版載入
+- 設定：commit 82c1bcc。文件是 lab/jaba_torch/eng_response_TD05.md 和 plan_R_migration.md，eng_report_T1_newton.md 加了 §9 勘誤。
+- 結果（工程組報告，Claude 抽查了 C1 與 golden 的 log）：
+  - v 含 ∂ψJ：
+    - ψ 擾動到 |g| ≈ 1e-8 跑 10 次，原型寫法離真值 1e-9 到 6e-9，jaba 寫法 9e-9 到 2e-8，10 次都是原型較準。
+    - 工程組反駁研究組「正好抵銷」的說法：log det 那一項還留著一階誤差。
+    - 建議 jaba 在 louis.R:666 的 v 加上 ev$g（推論，沒有動 jaba）。
+  - louis_shared、is_corr：原型改成遇到就報錯。jaba 原本會發 warning，但內容是「IS 修正失敗」，容易誤導使用者。
+  - C1（每人一塊）：
+    - 工程組反駁研究組的前提：jaba 的 louis 對 ψ 也是稠密 k × k，強制 louis 時 jaba 直接拒收 C1。
+    - 原型的 jt_install 跳過了這道檢查，已補上，現在 C1 會交給 TMB。
+    - 稠密 torch 跑 C1：N 200 要 34.0 秒，TMB 5.5 秒。N 1000 跑了 12 分 48 秒沒跑完，手動停掉，TMB 要 18.4 秒。研究組的 kill 條件成立。
+    - Claude 注意到 N 200 的 nll：torch 1163.67675812053，TMB 1163.67676077883，差 2.7e-6，原因還沒查。
+  - 門檻：
+    - fn 1e-10 對 louis 不算嚴，實測 ≤ 5e-15。
+    - gr 改成兩層：torch inner_tol 收到 1e-12 時對 RTMB ≤ 1e-8，兩邊都用預設時 ≤ 5e-8。
+  - fork 會卡住，已驗證：父行程的 torch 執行緒 > 1 時，5 次都 60 秒逾時。父行程用 1 執行緒，或子行程先設成 1 執行緒，就不會卡。
+  - 阻尼退路（TD09）：test_ridge_fallback 5 條全過。固定中心重跑，fn 逐位不變，步數也不變。
+  - 暖啟動 bug（TE06）：停在浮點極限時的 ψ 不再寫進暖啟動。重播 24 個外層點，停止之後那一點從 19 步降到 6 步，總步數 159 → 116。
+  - 研究組的反論點：
+    - 真實 2000 × 20 的邊界點上，max 尺度 19 步，逐元素 18 步，差不多。
+    - 主體記憶體：舊版 61%，最終版 59%。
+  - TD10 重測（torch 用核 8，RTMB 用核 10）：
+    - torch 322 秒，RTMB 1136 秒。
+    - nll 差 1.0e-10，參數差 1.7e-7，SE 差 3.7e-8。
+    - 核 11 上一直有別的對話的 R 在跑，RTMB 被拖慢，比值落在 0.28 到 0.51。
+  - 分叉版：
+    - load_all 可以載入，golden 抽 20 案全過（golden_fork_n20.log，20 of 20 pass）。
+    - run_golden.R 的 jaba::: 會去載入安裝版的 jaba，工程組另存了 run_golden_fork.R。
+    - 有 29 案的 rds 帶著指向安裝版 jaba 的閉包。
+- 判定：T1a 收尾。速度依 TD11 不再另外比。C1 用稠密 torch 不可行，要做 T1b 的批次區塊版，或者 C1 永遠交給 TMB。
+- 狀態：已驗證（工程組跑過，Claude 抽查過 log）。研究組還沒核對 TD05 的反駁。
