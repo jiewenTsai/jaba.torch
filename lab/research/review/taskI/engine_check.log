@@ -1,0 +1,12 @@
+Tracing function "louis_dispatch" in package "namespace:jaba"
+[1] "louis_dispatch"
+sr_adaptive after build: 10 
+model$laplace_engine after build: NULL 
+[auto] freeze_adaptive: is_louis(obj) = TRUE; class(obj$jaba_louis) = list; laplace_engine = auto
+[auto] louis_dispatch calls: 2; returns: louis object
+[auto] jaba_louis elements: n_block, block_size, k, n_outer_in_blocks, n_row_units, n_tape_rows, shared_q
+[auto] jaba_elgm(k = 1): is_louis(out$model$obj) = TRUE; log_ml = -4844.710551613; dispatch calls 2 (louis object)
+[louis] freeze_adaptive: is_louis(obj) = TRUE; class(obj$jaba_louis) = list; laplace_engine = louis
+[louis] louis_dispatch calls: 2; returns: louis object
+[louis] jaba_louis elements: n_block, block_size, k, n_outer_in_blocks, n_row_units, n_tape_rows, shared_q
+[louis] jaba_elgm(k = 1): is_louis(out$model$obj) = TRUE; log_ml = -4844.710551550; dispatch calls 2 (louis object)

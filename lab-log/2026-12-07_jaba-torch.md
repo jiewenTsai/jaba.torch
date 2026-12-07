@@ -383,3 +383,19 @@
   - 和 jaba.torch 不重疊。jaba.torch 做的是三層巢狀（求積加 Laplace 加 ELGM）、louis Hessian、精確分批、float64 和模組化估計。
   - 它用 float32，和本專案的 E47 對比：float32 達不到內層 Newton 1e-8 的門檻。寫論文時可以當作「為什麼要 float64」的對照。
 - 對應：TD13、TD14（前人文獻的定位）。未傳給研究組。
+
+### TE09 2026-12-07 實驗 研究組：ELGM 參考值的引擎確認，與 cut 缺失陷阱的模擬（P-H1-1）
+- 設定：taskI/ 底下的 engine_check.R、sim_lib.R、sim_run.R、sim_summary.R、sim_n5000.R。用 jaba 快照 a5f2cd6 的 RTMB 版，核 6、7，不計時。報告寫在 positioning.md §3、prep_T1b_T2a.md §2.2，預測先寫才跑。
+- 結果：
+  - 引擎：TPPCM ELGM 參考值在 auto 和強制 louis 兩種設定下，louis_dispatch 都回傳 louis 物件。T2a-1 可以直接對 −4844.580964330649。k = 1 時兩種設定差 6.3e-8，729 點時逐位相同，原因沒追。
+  - jaba 不會擋共變項模式的 cut：x 有 NA 照樣估，結果和手做兩步相同到 1e-7。
+  - 模擬（n = 1000，200 次）：
+    - 共變項 cut、缺失依賴 y：mx 偏誤 −0.091，和手算的 −0.089 相符，預測成立。
+    - b1 偏誤 −0.009（3.7 MCSE），研究組預測 ≥ 0.02，被推翻。但偏誤是真的，n = 5000 時是 −0.012，等於 0.70 個 SD，不隨 n 縮小。
+    - 完整 ML 和 MCAR 下的 cut 都沒有偏誤（< 0.004）。
+    - SAM、x1 依 y 缺時：ν1 偏誤 −0.021，β −0.002。研究組預測 β 會偏，被推翻。
+- 判定：
+  - 陷阱成立，但條件比原先窄：被 cut 的模組有缺失、缺失依賴模組外的變項，而且模組內沒有其他變項能補回資訊。SAM 因為還有其他完整指標，大多沒事。
+  - 研究組建議：cut 的第一個模組有缺失時給 message，不擋，因為 MCAR 下沒有偏誤。文件建議共變項模式不要加 cut()。
+- 順帶找到：BUGS 碼裡被 cut 的參數沒寫先驗時，cut_modules() 報的是 R 內部錯誤「missing value where TRUE/FALSE needed」。分叉版和 jaba 都有。
+- 狀態：已驗證（研究組跑過）。工程組還沒核對。
