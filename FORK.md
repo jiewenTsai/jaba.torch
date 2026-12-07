@@ -47,3 +47,6 @@
 |---|---|---|
 | 58f9b7d（louis-engine，已 push） | louis.R newton_step() 的阻尼尺度從 max(abs(diag), 1) 改成逐元素 pmax(abs(diag), 1)。jaba lab-log E63。 | 已跟進（和 beb9112 一起套用）。原型 jt_louis.R 本來就是逐元素。 |
 | beb9112（louis-engine，已 push） | 逐元素 12 次都失敗時，退回 max 共同尺度再試一輪，針對 H 不正定、對角小、非對角大的情況。jaba 第二輪測試 301 區塊 0 失敗，p_bad 仍是 13 步。 | 已跟進：只套用 jaba 58f9b7d~1..beb9112 對 R/louis.R 的 diff，git apply 乾淨，沒有衝突。原型已請工程組補上。 |
+| 467eb7c（louis-engine，已 push） | aghq_summary()：只有上界的參數，q025 和 q975 不再對調。加了 tests/testthat/test-l2-aghq-quantiles.R。這是研究組 TE10 找到、轉給 jaba 的。 | 已跟進：git apply 套用 bayes.R 和測試，沒有衝突。 |
+| （待定） | cut_modules() 被 cut 的參數沒有先驗時，改成明確的錯誤訊息。 | 等 jaba 給 hash。 |
+| （待定） | jaba 移除使用者端的 BUGS 前端，改交給 jabaBugs，BUGS 讀取器只留給內部測試。 | 使用者決定跟著移除，只留內嵌語法（TD17）。等 jaba 的移除 commit 出來再跟。 |

@@ -448,3 +448,15 @@
   - aghq_summary() 在只有上界的參數上，把 q025 和 q975 對調。
   - 被 cut 的參數沒寫先驗時，cut_modules() 報 R 內部錯誤。
   - 一起附上 TE09 的 cut 缺失偏誤當參考。分叉版等 jaba 修好再跟進。
+
+### TD17 2026-12-07 討論 jaba 修正上界分位數，移除 BUGS 前端
+- jaba 回覆（ubuntu-jaba 的訊息）：
+  - 上界分位數對調已修，commit 467eb7c（已 push），加了 test-l2-aghq-quantiles.R。
+  - cut_modules() 的錯誤訊息還在改。
+  - jaba 已決定移除使用者端的 BUGS 前端，改交給 jabaBugs，BUGS 讀取器只留給內部測試。
+  - 共變項模式加 cut 的偏誤，jaba 只在文件加一句提醒，執行時先不加 message。
+- 使用者決定：
+  - 跟進 467eb7c。已用 git apply 套用到分叉版，沒有衝突。
+  - jaba.torch 也移除使用者端的 BUGS 前端，只留內嵌語法。等 jaba 的移除 commit 出來再跟。
+  - 研究組的 golden 案例很多是 BUGS 碼寫的，BUGS 讀取器要留給內部測試，跟 jaba 一樣。
+- FORK.md 已更新。
