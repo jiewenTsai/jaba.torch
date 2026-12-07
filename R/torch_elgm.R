@@ -517,7 +517,9 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       if (!is.finite(as.numeric(ev$f_u$sum()))) return(NULL)
       gmax <- ev$g$abs()$amax(dim = 2L)
       active <- (gmax > tol) & t_not(done)
-      if (!t_any(active)) return(list(z = z, ev = ev, steps = it - 1L))
+      if (!t_any(active)) {
+        return(list(z = z, ev = ev, steps = it - 1L, gmax = as.numeric(gmax$max()$item())))
+      }
       ch <- linalg_cholesky_ex(ev$h)
       if (t_any((ch[[2]] != 0L) & active)) {
         # 不正定的單位加阻尼（這些分配族都是對數凹，正常不會發生）
@@ -537,6 +539,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       n_stall <- torch::torch_where(stalled, n_stall + 1, torch_zeros_like(n_stall))
       newly <- active & (n_stall >= 2)
       if (t_any(newly)) {
+        if (t_any(newly & (gmax > sqrt(tol)))) return(NULL)
         stats$n_stall_stop <- stats$n_stall_stop + as.integer(newly$sum()$item())
         done <- done | newly
         active <- active & t_not(newly)
@@ -587,16 +590,16 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     if (quad_points == 1) {
       l_u <- ev$f_u + half_ld - dims_t * (0.5 * log(2 * pi))
     } else {
-      # AGHQ：z_n = ẑ + √2 L⁻ᵀ ξ_n
+      # AGHQ：z_n = ẑ + √2 L⁻ᵀ ξ_n（常數不能放張量運算左側，否則 R torch 先轉 float32；TE52）
       off <- torch::linalg_solve_triangular(lt$transpose(2L, 3L), xi_t$unsqueeze(1L)$expand(c(n_unit, -1L, -1L)),
         upper = TRUE)
-      zn <- z_t$unsqueeze(2L) + sqrt(2) * off$transpose(2L, 3L)
+      zn <- z_t$unsqueeze(2L) + off$transpose(2L, 3L) * sqrt(2)
       f_un <- torch_zeros(c(n_unit, xi_t$shape[2]), dtype = dt64())
       for (b in seq_along(tbs)) {
         tb <- tbs[[b]]
         f_un <- f_un$index_add(1L, tb$unit, -elgm_block_ll(tb, pbs[[b]], elgm_block_s(tb, pbs[[b]], zn), 0L)$ll)
       }
-      l_u <- -(d / 2 * log(2) - half_ld + torch_logsumexp(log_w_t$unsqueeze(1L) - f_un, dim = 2L))
+      l_u <- -(tt(d / 2 * log(2)) - half_ld + torch_logsumexp(log_w_t$unsqueeze(1L) - f_un, dim = 2L))
     }
     list(l_u = l_u, lt = lt)
   }
@@ -616,10 +619,14 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
         list(ok = FALSE)
       } else {
         ul <- unit_l(pbs, r$z, r$ev)
-        list(ok = TRUE, z = r$z, steps = r$steps, val = as.numeric(torch_sum(ul$l_u)), ev = r$ev, pbs = pbs,
-          lt = ul$lt)
+        list(ok = TRUE, z = r$z, steps = r$steps, gmax = r$gmax, val = as.numeric(torch_sum(ul$l_u)), ev = r$ev,
+          pbs = pbs, lt = ul$lt)
       }
     })
+    if (st$ok && st$gmax > 1e3 * tol) {
+      warning(sprintf("jaba.torch elgm: inner Newton stopped at floating-point floor with max |g| = %.3e (tol = %.1e)",
+        st$gmax, tol), call. = FALSE)
+    }
     if (!st$ok) stats$n_fail <- stats$n_fail + 1L else memo$z <- st$z
     memo$key <- key
     memo$st <- st

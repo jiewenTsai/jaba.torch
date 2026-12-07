@@ -96,7 +96,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
   psi_full <- function(b) if (is.null(tail_t)) b else torch_cat(list(b, tail_t))
 
   shared <- new.env()
-  ch_all <- torch_chunks(prep, lay, shared, n_chunk)
+  ch_all <- torch_chunks(prep, lay, shared, n_chunk, d = max(dims))
   chunks <- ch_all$chunks
   gl <- ch_all$glob
   # 每一批的單位依維度分組：e_d 是 [n_d, d] 的元素位置（ψ 裡的 1-based 位置），u_d 是批內的單位位置
@@ -270,6 +270,10 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       n_stall[map] <- ifelse(stalled, n_stall[map] + 1L, 0L)
       newly <- active & n_stall[map] >= 2L
       if (any(newly)) {
+        # 任務 Z1b-fix（audit_Z1b §1）：浮點底停止不能繞過大梯度；gmax > sqrt(tol) 直接拒收，不靜默回傳未收斂眾數
+        if (any(gmax[newly] > sqrt(tol))) {
+          return(list(ok = FALSE, why = "stalled at floating-point floor with large gradient"))
+        }
         floor_u[map[newly]] <- TRUE
         stats$n_stall_stop <- stats$n_stall_stop + sum(newly)
         active <- active & !newly
@@ -367,6 +371,10 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     }
     stats$itrace[[length(stats$itrace) + 1L]] <- c(steps = st$steps %||% NA, n_floor = st$n_floor %||% NA,
       gmax = st$gmax %||% NA, ok = st$ok, tol = tol)
+    if (st$ok && st$gmax > 1e3 * tol) {
+      warning(sprintf("jaba.torch: inner Newton stopped at floating-point floor with max |g| = %.3e (tol = %.1e)",
+        st$gmax, tol), call. = FALSE)
+    }
     if (st$ok && st$n_floor == 0) memo$b <- st$b
     memo$key <- key
     memo$st <- st

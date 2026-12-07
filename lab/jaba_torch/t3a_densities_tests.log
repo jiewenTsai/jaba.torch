@@ -1,0 +1,36 @@
+✔ | F W  S  OK | Context
+
+⠏ |          0 | torch-densities                                                
+⠦ |          7 | torch-densities                                                
+⠸ |         64 | torch-densities                                                
+⠙ |        132 | torch-densities                                                
+⠇ |        179 | torch-densities                                                
+⠹ |        223 | torch-densities                                                
+✔ |        240 | torch-densities
+
+══ Results ═════════════════════════════════════════════════════════════════════
+[ FAIL 0 | WARN 0 | SKIP 0 | PASS 240 ]
+                    file
+1 test-torch-densities.R
+2 test-torch-densities.R
+3 test-torch-densities.R
+4 test-torch-densities.R
+5 test-torch-densities.R
+6 test-torch-densities.R
+7 test-torch-densities.R
+                                                                                              test
+1                             1. td_bern_probit: values at normal/tail points and 1st/2nd autograd
+2                            2. td_bern_cloglog: values at normal/tail points and 1st/2nd autograd
+3                                3. td_pois_log: values at normal/tail points and 1st/2nd autograd
+4                              4. td_nbinom_log: values at normal/tail points and 1st/2nd autograd
+5 5. td_norm_trunc: values across unbounded/one-sided/two-sided/extreme tails and 1st/2nd autograd
+6      6. td_norm_cens: values for status -1/0/1/2 (incl. NA & extreme tails) and 1st/2nd autograd
+7                 7. td_mnorm_rows: shared and batched Cholesky [R, m] values and 1st/2nd autograd
+  nb failed skipped error warning  real passed
+1 33      0   FALSE FALSE       0 0.166     33
+2 44      0   FALSE FALSE       0 0.068     44
+3 34      0   FALSE FALSE       0 0.038     34
+4 29      0   FALSE FALSE       0 0.060     29
+5 35      0   FALSE FALSE       0 0.078     35
+6 26      0   FALSE FALSE       0 0.075     26
+7 39      0   FALSE FALSE       0 0.089     39

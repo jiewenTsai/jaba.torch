@@ -1,0 +1,53 @@
+=== Environment ===
+R: R version 4.5.3 (2026-03-11) 
+torch: 0.16.3 
+RTMB: 2.0 
+torch_threads: 1 
+
+=== T3a-I1: torch_internal_check() ===
+ok: TRUE 
+missing_fns: 0 
+dist_ok: TRUE msf_ok: TRUE inherit_ok: TRUE 
+lock_objects_error: cannot add bindings to a locked environment 
+
+=== T3a-I2: t_log_ndtr(-40) ===
+val = -8.0460844201375380e+02  ref = -8.0460844201375380e+02  rel = 0.000e+00  dtype = Double
+g1  = 4.0024968847207809e+01  ref_cf = 4.0024968847207262e+01  ref_log = 4.0024968847206338e+01  rel_cf = 1.367e-14  rel_log = 3.675e-14  dtype = Double
+g2  = -9.9937733164324527e-01  ref_cf = -9.9937733162140852e-01  rel_cf = 2.185e-11  dtype = Double
+
+=== T3a-I3: t_ldl_* and t_lu_* vs base::solve() ===
+LDL SPD      max_abs_err = 3.331e-16  dtype = Double
+LDL indef    max_abs_err = 2.220e-16  dtype = Double
+LU general   max_abs_err = 1.332e-15  dtype = Double
+LU batched   max_abs_err = 1.110e-16  dtype = Double
+
+=== T3a-D1: 7 density primitives value relative error ===
+1. td_bern_probit  max_rel = 2.785e-16  dtype = Double
+2. td_bern_cloglog max_rel = 0.000e+00  dtype = Double
+3. td_pois_log     max_rel = 1.469e-16  dtype = Double
+4. td_nbinom_log   max_rel = 1.644e-14  dtype = Double
+5. td_norm_trunc   max_rel = 4.020e-15  dtype = Double
+6. td_norm_cens    max_rel = 6.630e-16  dtype = Double
+7a. td_mnorm_rows(shared)  max_rel = 0.000e+00  dtype = Double
+7b. td_mnorm_rows(batched) max_rel = 1.606e-16  dtype = Double
+
+=== T3a-D2: 1st & 2nd autograd vs central FD ===
+1a. probit normal              rel_g1 = 5.385e-10  rel_h = 4.722e-11
+1b. probit tail (-30)          rel_g1 = 7.524e-11  rel_h = 3.889e-09
+1c. probit tail (+30)          rel_g1 = 7.524e-11  rel_h = 3.889e-09
+2a. cloglog normal             rel_g1 = 7.385e-10  rel_h = 3.434e-10
+2b. cloglog left (-12)         rel_g1 = 3.365e-11  rel_h = 2.864e-08
+2c. cloglog boundary (-9)      rel_g1 = 2.497e-11  rel_h = 9.794e-10
+2d. cloglog right (+3)         rel_g1 = 2.206e-11  rel_h = 2.206e-11
+3a. pois_log normal            rel_g1 = 2.649e-10  rel_h = 2.607e-11
+3b. pois_log tail (-30)        rel_g1 = 2.207e-12  rel_h = 0.000e+00
+3c. pois_log tail (+4)         rel_g1 = 5.364e-13  rel_h = 1.573e-12
+4a. nbinom_log normal          rel_g1 = 2.106e-09  rel_h = 4.418e-09
+4b. nbinom_log tail (6,2.5)    rel_g1 = 2.576e-11  rel_h = 1.357e-10
+5a. norm_trunc mixed           rel_g1 = 2.062e-11  rel_h = 1.072e-10
+5b. norm_trunc [-11,-10]       rel_g1 = 2.225e-09  rel_h = 5.416e-08
+5c. norm_trunc [10,11]         rel_g1 = 1.571e-09  rel_h = 7.909e-09
+6a. norm_cens mixed NA         rel_g1 = 3.011e-10  rel_h = 2.325e-10
+6b. norm_cens tail             rel_g1 = 2.872e-10  rel_h = 6.575e-09
+7a. mnorm_rows shared          rel_g1 = 2.499e-10  rel_h = 7.700e-11
+7b. mnorm_rows batched         rel_g1 = 1.158e-10  rel_h = 1.343e-10

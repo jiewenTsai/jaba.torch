@@ -1,0 +1,19 @@
+=== Part 1: Replicate audit_Z1b §1b injection (2PL N=3000, tol=1e-12) ===
+seed 3 tiny | ok=15/15 nan=0 | warns=0 | stall_stops=0 | max_gmax_ok=9.99e-13 | max_f_rel=2.20e-16 | max_g_rel=2.30e-14
+seed 3 rand | ok=15/15 nan=0 | warns=1 | stall_stops=103 | max_gmax_ok=7.11e-07 | max_f_rel=1.71e-11 | max_g_rel=1.02e-09
+  sample warn: jaba.torch: inner Newton stopped at floating-point floor with max |g| = 7.115e-07 (tol = 1.0e-12) 
+seed 5 tiny | ok=15/15 nan=0 | warns=0 | stall_stops=0 | max_gmax_ok=9.99e-13 | max_f_rel=0.00e+00 | max_g_rel=2.30e-14
+seed 5 rand | ok=15/15 nan=0 | warns=0 | stall_stops=0 | max_gmax_ok=9.99e-13 | max_f_rel=4.40e-16 | max_g_rel=2.30e-14
+seed 7 tiny | ok=15/15 nan=0 | warns=0 | stall_stops=0 | max_gmax_ok=9.99e-13 | max_f_rel=6.60e-16 | max_g_rel=3.43e-14
+seed 7 rand | ok=15/15 nan=0 | warns=0 | stall_stops=0 | max_gmax_ok=1.00e-12 | max_f_rel=4.39e-16 | max_g_rel=1.80e-14
+seed 9 tiny | ok=15/15 nan=0 | warns=1 | stall_stops=1538 | max_gmax_ok=6.66e-07 | max_f_rel=6.58e-11 | max_g_rel=1.39e-08
+  sample warn: jaba.torch: inner Newton stopped at floating-point floor with max |g| = 6.664e-07 (tol = 1.0e-12) 
+seed 9 rand | ok=15/15 nan=0 | warns=2 | stall_stops=439 | max_gmax_ok=7.23e-07 | max_f_rel=1.50e-11 | max_g_rel=4.63e-09
+  sample warn: jaba.torch: inner Newton stopped at floating-point floor with max |g| = 7.229e-07 (tol = 1.0e-12) 
+
+=== Part 2: Controlled unit tests for both thresholds (tol = 1e-12) ===
+Scenario A (gmax > sqrt(tol)): fn=NaN all_gr_nan=TRUE warns=0 inner_chunk_ok=FALSE why='stalled at floating-point floor with large gradient'
+Scenario B setup: perturbed unit 1 |g| = 2.000e-07 (target in (1e-9, 1e-6])
+Scenario B (1e3*tol < gmax <= sqrt(tol)): fn=412.095159 finite=TRUE ok=TRUE n_floor=1 gmax=2.000e-07 warns=1
+  warn msg: jaba.torch: inner Newton stopped at floating-point floor with max |g| = 2.000e-07 (tol = 1.0e-12) 
+F1INJECTDONE

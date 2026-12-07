@@ -1,0 +1,1257 @@
+=== g039 [m] (crossed) test-l1-model-structure.R :: persons crossed with items: two level-1 groups, flagged as crossed
+  n_par=3 n_obs=300 dens=[]
+  ir$layer: 
+  layers: sr=[theta[60]] rnd=[b[5]] marg=[]
+  unit_labels(rnd): n_unit=5 max_d=1
+  spHess(sym): nrow=65 nnz=665 n_comp=5 max_comp=61 dens=0.0486
+  blocks: b(n=5, nblk=5, blksz=1, dens=0.200) | theta(n=60, nblk=60, blksz=1, dens=0.017) | b x theta: nnz=300 (dens=1.000)
+  code:
+{
+    mu ~ normal(0, 5)
+    sb ~ half_normal(2)
+    s ~ half_normal(2)
+    b ~ laplace(normal(0, sb, dim = J))
+    theta ~ quadrature(normal(0, s, dim = n))
+    y ~ bernoulli(logit = mu + theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+    mu   psi   outer      1      none       300
+    sb   psi   outer      1      none       300
+     s   psi   outer      1      none       300
+     b theta laplace      5      none       300
+ theta theta      sr     60      none       300
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       5   1        60           60   <NA>  crossed
+     1 theta          sr      60   1         5            5   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+     b dnorm    fixed  free
+  outer dimension d = 3; lowest sr level: 60 units, 5 to 5 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0192, m / n_min^r = 0.096
+
+
+=== g100 [m] (crossed) test-l1-structure.R :: sr memory estimate counts data per unit and random elements touched
+  n_par=1 n_obs=100 dens=[]
+  ir$layer: 
+  layers: sr=[theta[20]] rnd=[b[5]] marg=[]
+  unit_labels(rnd): n_unit=5 max_d=1
+  spHess(sym): nrow=5 nnz=25 n_comp=1 max_comp=5 dens=1
+  blocks: b(n=5, nblk=1, blksz=5, dens=1.000)
+  code:
+{
+    mu ~ dnorm(0, sd = 10)
+    for (j in 1:J) b[j] ~ dnorm(mu, sd = 1)
+    for (p in 1:P) {
+        theta[p] ~ dnorm(0, sd = 1)
+        for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j]))
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+    mu   psi   outer      1      none       100
+     b theta laplace      5      none       100
+ theta theta      sr     20      none       100
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       5   1        20           20   <NA>  crossed
+     1 theta          sr      20   1         5            5   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free fixed
+  outer dimension d = 1; lowest sr level: 20 units, 5 to 5 observations each
+
+
+=== g330 [m] (crossed) test-l4-dsl-extensions.R :: a random item slope in a CCREM matches glmer (VerbAgg)
+  n_par=7 n_obs=7584 dens=[]
+  ir$layer: 
+  layers: sr=[] rnd=[theta[316]; z[48]] marg=[]
+  unit_labels(rnd): n_unit=1 max_d=364
+  spHess(sym): nrow=364 nnz=30748 n_comp=316 max_comp=49 dens=0.0804
+  blocks: theta(n=316, nblk=316, blksz=1, dens=0.003) | z(n=48, nblk=24, blksz=2, dens=0.042) | theta x z: nnz=15168 (dens=1.000)
+  code:
+{
+    mu ~ normal(0, 5)
+    b_anger ~ normal(0, 5)
+    b_male ~ normal(0, 5)
+    sigma_p ~ half_normal(2)
+    s_int ~ half_normal(2)
+    s_slope ~ half_normal(2)
+    r ~ uniform(-1, 1)
+    theta ~ laplace(normal(0, sigma_p, dim = n))
+    z ~ laplace(normal(0, 1, dim = c(n_item, 2)))
+    u_int <- s_int * z[item, 1]
+    u_slope <- s_slope * (r * z[item, 1] + sqrt(1 - r^2) * z[item, 2])
+    y ~ bernoulli(logit = mu + (b_anger + u_slope) * anger + b_male * male + theta[person] + u_int)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+      mu   psi   outer      1      none      7584
+ b_anger   psi   outer      1      none      7584
+  b_male   psi   outer      1      none      7584
+ sigma_p   psi   outer      1      none      7584
+   s_int   psi   outer      1      none      7584
+ s_slope   psi   outer      1      none      7584
+       r   psi   outer      1      none      7584
+   theta theta laplace    316      none      7584
+       z theta laplace     48      none      7584
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta     laplace     316   1        24           24   <NA>  crossed
+     1     z     laplace      24   2       316          316   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+     z dnorm    fixed fixed
+  outer dimension d = 7
+
+
+=== g338 [m] (crossed) test-l4-dsl-psychometric.R :: crossed random persons and items with DIF match glmer; school-level IRT equals BUGS
+  n_par=5 n_obs=7584 dens=[]
+  ir$layer: 
+  layers: sr=[] rnd=[theta[316]; b[24]] marg=[]
+  unit_labels(rnd): n_unit=1 max_d=340
+  spHess(sym): nrow=340 nnz=15508 n_comp=316 max_comp=25 dens=0.1168
+  blocks: theta(n=316, nblk=316, blksz=1, dens=0.003) | b(n=24, nblk=24, blksz=1, dens=0.042) | theta x b: nnz=7584 (dens=1.000)
+  code:
+{
+    mu ~ normal(0, 5)
+    b_anger ~ normal(0, 5)
+    b_male ~ normal(0, 5)
+    sigma_p ~ half_normal(2)
+    sigma_i ~ half_normal(2)
+    theta ~ laplace(normal(0, sigma_p, dim = n))
+    b ~ laplace(normal(0, sigma_i, dim = n_item))
+    y ~ bernoulli(logit = mu + b_anger * anger + b_male * male + theta[person] + b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+      mu   psi   outer      1      none      7584
+ b_anger   psi   outer      1      none      7584
+  b_male   psi   outer      1      none      7584
+ sigma_p   psi   outer      1      none      7584
+ sigma_i   psi   outer      1      none      7584
+   theta theta laplace    316      none      7584
+       b theta laplace     24      none      7584
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace      24   1       316          316   <NA>  crossed
+     1 theta     laplace     316   1        24           24   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+     b dnorm    fixed  free
+  outer dimension d = 5
+
+
+=== x001 [m] (crossed) test-l3-louis.R :: a slope shared by all blocks is not supported by louis
+  n_par=3 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    a ~ dlnorm(0, sdlog = 1)
+    for (i in 1:n_item) {
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      1       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 3; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== x002 [m] (crossed) test-l3-louis.R :: control checks laplace_engine and louis_max_block and keeps them from nlminb
+  n_par=8 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      6       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== x003 [m] (crossed) test-l3-louis.R :: jaba_ml gives the same fit with louis and TMB
+  n_par=8 n_obs=900 dens=[]
+  ir$layer: 
+  layers: sr=[theta[150]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=156 nnz=1956 n_comp=6 max_comp=151 dens=0.0198
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=150, nblk=150, blksz=1, dens=0.007) | b x theta: nnz=900 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr    150      none       900
+       a   psi   outer      6       log       900
+       b theta laplace      6      none       900
+    mu_b   psi   outer      1      none       900
+ sigma_b   psi   outer      1      none       900
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1       150          150   <NA>  crossed
+     1 theta          sr     150   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 150 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0193, m / n_min^r = 0.116
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== x004 [m] (crossed) test-l3-louis.R :: louis changes the quadrature centre without retaping
+  n_par=8 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      6       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== x005 [m] (crossed) test-l3-louis.R :: louis gives TMB's objective and gradient (item slopes inside the blocks)
+  n_par=8 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      6       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== x006 [m] (crossed) test-l3-louis.R :: louis re-centred values equal TMB's re-centred tape with exact centres
+  n_par=8 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      6       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== x007 [m] (crossed) test-l3-louis.R :: louis re-centres each outer value at the posterior moments, closer to a fine grid
+  n_par=8 n_obs=900 dens=[]
+  ir$layer: 
+  layers: sr=[theta[150]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=156 nnz=1956 n_comp=6 max_comp=151 dens=0.0198
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=150, nblk=150, blksz=1, dens=0.007) | b x theta: nnz=900 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr    150      none       900
+       a   psi   outer      6       log       900
+       b theta laplace      6      none       900
+    mu_b   psi   outer      1      none       900
+ sigma_b   psi   outer      1      none       900
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1       150          150   <NA>  crossed
+     1 theta          sr     150   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 150 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0193, m / n_min^r = 0.116
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== x008 [m] (crossed) test-l3-louis.R :: moment centring brings a coarse grid closer to a fine one than the joint mode does
+  n_par=8 n_obs=900 dens=[]
+  ir$layer: 
+  layers: sr=[theta[150]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=156 nnz=1956 n_comp=6 max_comp=151 dens=0.0198
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=150, nblk=150, blksz=1, dens=0.007) | b x theta: nnz=900 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr    150      none       900
+       a   psi   outer      6       log       900
+       b theta laplace      6      none       900
+    mu_b   psi   outer      1      none       900
+ sigma_b   psi   outer      1      none       900
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1       150          150   <NA>  crossed
+     1 theta          sr     150   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 150 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0193, m / n_min^r = 0.116
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== x009 [m] (crossed) test-l3-louis.R :: the importance-sampling correction of the Laplace layer matches TMB's joint density
+  n_par=8 n_obs=480 dens=[]
+  ir$layer: 
+  layers: sr=[theta[80]] rnd=[b[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=86 nnz=1046 n_comp=6 max_comp=81 dens=0.0367
+  blocks: b(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=80, nblk=80, blksz=1, dens=0.013) | b x theta: nnz=480 (dens=1.000)
+  code:
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    for (i in 1:n_item) {
+        a[i] ~ dlnorm(0, sdlog = 1)
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+    name  role   layer n_elem transform n_support
+   theta theta      sr     80      none       480
+       a   psi   outer      6       log       480
+       b theta laplace      6      none       480
+    mu_b   psi   outer      1      none       480
+ sigma_b   psi   outer      1      none       480
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1     b     laplace       6   1        80           80   <NA>  crossed
+     1 theta          sr      80   1         6            6   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed fixed
+     b dnorm     free  free
+  outer dimension d = 8; lowest sr level: 80 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0103, m / n_min^r = 0.0617
+
+
+=== g040 [m] (nested) test-l1-model-structure.R :: three-level model: students nested in schools
+  n_par=8 n_obs=300 dens=[]
+  ir$layer: 
+  layers: sr=[theta[60]] rnd=[u[6]] marg=[]
+  unit_labels(rnd): n_unit=6 max_d=1
+  spHess(sym): nrow=66 nnz=186 n_comp=6 max_comp=11 dens=0.2562
+  blocks: u(n=6, nblk=6, blksz=1, dens=0.167) | theta(n=60, nblk=60, blksz=1, dens=0.017) | u x theta: nnz=60 (dens=0.167)
+  code:
+{
+    b ~ normal(0, 5, dim = J)
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sw, dim = n))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      5      none       300
+ gamma   psi   outer      1      none       300
+   tau   psi   outer      1      none       300
+    sw   psi   outer      1      none       300
+     u theta laplace      6      none       300
+ theta theta      sr     60      none       300
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      60   1         5            5      u   nested
+     2     u     laplace       6   1        50           50   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent  free
+     u dnorm     free  free
+  outer dimension d = 8; lowest sr level: 60 units, 5 to 5 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0192, m / n_min^r = 0.096
+
+
+=== g157 [m] (nested) test-l3-grid-fixes.R :: two SR layers integrate together whatever their order
+  n_par=3 n_obs=120 dens=[]
+  ir$layer: 
+  layers: sr=[u[10]; theta[40]] rnd=[] marg=[]
+  unit_labels(rnd): n_unit=NA max_d=NA
+  spHess(sym): nrow=NA nnz=NA n_comp=NA max_comp=NA dens=NA
+  blocks: 
+  code:
+{
+    mu ~ dnorm(0, sd = 5)
+    su ~ dunif(0, 5)
+    sv ~ dunif(0, 5)
+    for (s in 1:S) u[s] ~ dnorm(0, sd = su)
+    for (i in 1:N) theta[i] ~ dnorm(0, sd = sv)
+    for (r in 1:R) {
+        y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]]))
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role layer n_elem transform n_support
+    mu   psi outer      1      none       120
+    su   psi outer      1      none       120
+    sv   psi outer      1      none       120
+     u theta    sr     10      none       120
+ theta theta    sr     40      none       120
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      40   1         3            3   <NA>  crossed
+     1     u          sr      10   1        12           12   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+     u dnorm    fixed  free
+ theta dnorm    fixed  free
+  outer dimension d = 3; lowest sr level: 40 units, 3 to 3 observations each
+
+
+=== g158 [m] (nested) test-l3-grid-fixes.R :: two SR layers integrate together whatever their order
+  n_par=3 n_obs=120 dens=[]
+  ir$layer: 
+  layers: sr=[theta[40]; u[10]] rnd=[] marg=[]
+  unit_labels(rnd): n_unit=NA max_d=NA
+  spHess(sym): nrow=NA nnz=NA n_comp=NA max_comp=NA dens=NA
+  blocks: 
+  code:
+{
+    mu ~ dnorm(0, sd = 5)
+    su ~ dunif(0, 5)
+    sv ~ dunif(0, 5)
+    for (s in 1:S) u[s] ~ dnorm(0, sd = su)
+    for (i in 1:N) theta[i] ~ dnorm(0, sd = sv)
+    for (r in 1:R) {
+        y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]]))
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role layer n_elem transform n_support
+    mu   psi outer      1      none       120
+    su   psi outer      1      none       120
+    sv   psi outer      1      none       120
+     u theta    sr     10      none       120
+ theta theta    sr     40      none       120
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      40   1         3            3   <NA>  crossed
+     1     u          sr      10   1        12           12   <NA>  crossed
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+     u dnorm    fixed  free
+  outer dimension d = 3; lowest sr level: 40 units, 3 to 3 observations each
+
+
+=== g189 [m] (nested) test-l3-nested-moments.R :: jaba_latent() uses nested quadrature for an ELGM fit of a three-layer model
+  n_par=8 n_obs=300 dens=[]
+  ir$layer: 
+  layers: sr=[theta[50]] rnd=[u[25]] marg=[]
+  unit_labels(rnd): n_unit=25 max_d=1
+  spHess(sym): nrow=75 nnz=175 n_comp=25 max_comp=3 dens=0.7778
+  blocks: u(n=25, nblk=25, blksz=1, dens=0.040) | theta(n=50, nblk=50, blksz=1, dens=0.020) | u x theta: nnz=50 (dens=0.040)
+  code:
+{
+    b ~ normal(0, 5, dim = n_item)
+    sigma ~ half_normal(3)
+    tau ~ half_normal(3)
+    u ~ laplace(normal(0, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sigma, dim = n))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      6      none       300
+ sigma   psi   outer      1      none       300
+   tau   psi   outer      1      none       300
+     u theta laplace     25      none       300
+ theta theta      sr     50      none       300
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      50   1         6            6      u   nested
+     2     u     laplace      25   1        12           12   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent  free
+     u dnorm    fixed  free
+  outer dimension d = 8; lowest sr level: 50 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.00643, m / n_min^r = 0.0386
+
+
+=== g190 [m] (nested) test-l3-nested-moments.R :: nested jaba_casewise() gives the EAP, posterior SD and Kass-Steffey term of the product grid
+  n_par=8 n_obs=300 dens=[]
+  ir$layer: 
+  layers: sr=[theta[50]] rnd=[u[25]] marg=[]
+  unit_labels(rnd): n_unit=25 max_d=1
+  spHess(sym): nrow=75 nnz=175 n_comp=25 max_comp=3 dens=0.7778
+  blocks: u(n=25, nblk=25, blksz=1, dens=0.040) | theta(n=50, nblk=50, blksz=1, dens=0.020) | u x theta: nnz=50 (dens=0.040)
+  code:
+{
+    b ~ normal(0, 5, dim = n_item)
+    sigma ~ half_normal(3)
+    tau ~ half_normal(3)
+    u ~ laplace(normal(0, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sigma, dim = n))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      6      none       300
+ sigma   psi   outer      1      none       300
+   tau   psi   outer      1      none       300
+     u theta laplace     25      none       300
+ theta theta      sr     50      none       300
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      50   1         6            6      u   nested
+     2     u     laplace      25   1        12           12   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent  free
+     u dnorm    fixed  free
+  outer dimension d = 8; lowest sr level: 50 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.00643, m / n_min^r = 0.0386
+
+
+=== g223 [m] (nested) test-l4-casewise.R :: nested latent variables: the units are the upper level
+  n_par=4 n_obs=120 dens=[]
+  ir$layer: 
+  layers: sr=[] rnd=[u[20]; t[60]] marg=[]
+  unit_labels(rnd): n_unit=20 max_d=4
+  spHess(sym): nrow=80 nnz=200 n_comp=20 max_comp=4 dens=0.625
+  blocks: u(n=20, nblk=20, blksz=1, dens=0.050) | t(n=60, nblk=60, blksz=1, dens=0.017) | u x t: nnz=60 (dens=0.050)
+  code:
+{
+    for (s in 1:S) {
+        u[s] ~ dnorm(mu, sd = su)
+    }
+    for (i in 1:N) {
+        t[i] ~ dnorm(u[sch[i]], sd = st)
+        for (k in 1:2) {
+            y[i, k] ~ dnorm(t[i], sd = se)
+        }
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+ name  role   layer n_elem transform n_support
+    u theta laplace     20      none       120
+    t theta laplace     60      none       120
+  levels:
+ level vars integration n_units dim n_obs_min n_obs_median parent relation
+     1    t     laplace      60   1         2            2      u   nested
+     2    u     laplace      20   1         6            6   <NA>      top
+  latent priors (location / scale fixed or free):
+ name  dist location scale
+    u dnorm     free  free
+    t dnorm   latent  free
+  outer dimension d = 4
+
+
+=== g232 [m] (nested) test-l4-cut.R :: cut() in BUGS code gives the same fit as the embedded syntax
+  n_par=4 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    cut_loc_theta ~ dnorm(0, sd = 5)
+    gamma ~ dnorm(0, sd = 5)
+    tau ~ T(dnorm(0, sd = 2), 0, Inf)
+    sw ~ T(dnorm(0, sd = 2), 0, Inf)
+    for (s in 1:n_school) {
+        u[s] ~ dnorm(gamma * z[s], sd = tau)
+    }
+    for (i in 1:n_person) {
+        theta[i] ~ dnorm(cut_loc_theta + u[school[i]], sd = sw)
+    }
+    for (k in 1:n_obs) {
+        logit(p[k]) <- theta[person[k]] - b[item[k]]
+    }
+    for (k in 1:n_obs) {
+        y[k] ~ dbern(p[k])
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 4; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g233 [m] (nested) test-l4-cut.R :: cut() in BUGS code gives the same fit as the embedded syntax
+  n_par=10 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    cut_loc_theta ~ dnorm(0, sd = 5)
+    for (j in 1:n_item) {
+        b[j] ~ dnorm(0, sd = 5)
+    }
+    gamma ~ dnorm(0, sd = 5)
+    tau ~ T(dnorm(0, sd = 2), 0, Inf)
+    sw ~ T(dnorm(0, sd = 2), 0, Inf)
+    for (s in 1:n_school) {
+        u[s] ~ dnorm(gamma * z[s], sd = tau)
+    }
+    for (i in 1:n_person) {
+        theta[i] ~ dnorm(cut_loc_theta + u[school[i]], sd = sw)
+    }
+    for (k in 1:n_obs) {
+        logit(p[k]) <- theta[person[k]] - b[item[k]]
+    }
+    for (k in 1:n_obs) {
+        y[k] ~ dbern(p[k])
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+             b   psi   outer      6      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 10; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g234 [stage1] (nested) test-l4-cut.R :: cut() in BUGS code gives the same fit as the embedded syntax
+  n_par=7 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[] marg=[]
+  unit_labels(rnd): n_unit=NA max_d=NA
+  spHess(sym): nrow=NA nnz=NA n_comp=NA max_comp=NA dens=NA
+  blocks: 
+  code:
+{
+    for (j in 1:n_item) {
+        b[j] ~ dnorm(0, sd = 5)
+    }
+    gamma ~ dnorm(0, sd = 5)
+    tau ~ T(dnorm(0, sd = 2), 0, Inf)
+    sw ~ T(dnorm(0, sd = 2), 0, Inf)
+    for (s in 1:n_school) {
+        u[s] ~ dnorm(gamma * z[s], sd = tau)
+    }
+    for (i in 1:n_person) {
+        theta[i] ~ dnorm(u[school[i]], sd = sw)
+    }
+    for (k in 1:n_obs) {
+        logit(p[k]) <- theta[person[k]] - cut(b[item[k]])
+        y[k] ~ dbern(p[k])
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+         name  role layer n_elem transform n_support
+ cut_sd_theta   psi outer      1      none      3600
+        theta theta    sr    600      none      3600
+            b   psi outer      6      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+  outer dimension d = 7; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+=== g234 [stage2] (nested) test-l4-cut.R :: cut() in BUGS code gives the same fit as the embedded syntax
+  n_par=4 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=30 nnz=30 n_comp=30 max_comp=1 dens=1
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033)
+  code:
+{
+    for (j in 1:n_item) {
+        b[j] ~ dnorm(0, sd = 5)
+    }
+    gamma ~ dnorm(0, sd = 5)
+    tau ~ T(dnorm(0, sd = 2), 0, Inf)
+    sw ~ T(dnorm(0, sd = 2), 0, Inf)
+    for (s in 1:n_school) {
+        u[s] ~ dnorm(gamma * z[s], sd = tau)
+    }
+    for (i in 1:n_person) {
+        theta[i] ~ dnorm(u[school[i]], sd = sw)
+    }
+    for (k in 1:n_obs) {
+        logit(p[k]) <- theta[person[k]] - cut(b[item[k]])
+        y[k] ~ dbern(p[k])
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 4; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g240 [m] (nested) test-l4-cut.R :: cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs
+  n_par=4 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    cut_loc_theta ~ normal(0, 5)
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(mu = cut_loc_theta + u[school], sigma = sw, dim = n_person))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 4; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g241 [m] (nested) test-l4-cut.R :: cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs
+  n_par=10 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    cut_loc_theta ~ normal(0, 5)
+    b ~ normal(0, 5, dim = n_item)
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(mu = cut_loc_theta + u[school], sigma = sw, dim = n_person))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+             b   psi   outer      6      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 10; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g242 [stage1] (nested) test-l4-cut.R :: cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs
+  n_par=7 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[] marg=[]
+  unit_labels(rnd): n_unit=NA max_d=NA
+  spHess(sym): nrow=NA nnz=NA n_comp=NA max_comp=NA dens=NA
+  blocks: 
+  code:
+{
+    b ~ cut(normal(0, 5, dim = n_item))
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sw, dim = n_person))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+         name  role layer n_elem transform n_support
+ cut_sd_theta   psi outer      1      none      3600
+        theta theta    sr    600      none      3600
+            b   psi outer      6      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm    fixed  free
+  outer dimension d = 7; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+=== g242 [stage2] (nested) test-l4-cut.R :: cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs
+  n_par=4 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=30 nnz=30 n_comp=30 max_comp=1 dens=1
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033)
+  code:
+{
+    b ~ cut(normal(0, 5, dim = n_item))
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sw, dim = n_person))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+          name  role   layer n_elem transform n_support
+ cut_loc_theta   psi   outer      1      none      3600
+         gamma   psi   outer      1      none      3600
+           tau   psi   outer      1      none      3600
+            sw   psi   outer      1      none      3600
+             u theta laplace     30      none      3600
+         theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm     free  free
+     u dnorm     free  free
+  outer dimension d = 4; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g300 [m] (nested) test-l4-cut.R :: nested quadrature gives the per-school log-likelihoods of a three-layer model
+  n_par=9 n_obs=3600 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    b ~ normal(0, 5, dim = n_item)
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sw, dim = n_person))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      6      none      3600
+ gamma   psi   outer      1      none      3600
+   tau   psi   outer      1      none      3600
+    sw   psi   outer      1      none      3600
+     u theta laplace     30      none      3600
+ theta theta      sr    600      none      3600
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         6            6      u   nested
+     2     u     laplace      30   1       120          120   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent  free
+     u dnorm     free  free
+  outer dimension d = 9; lowest sr level: 600 units, 6 to 6 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0772, m / n_min^r = 0.463
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g339 [m] (nested) test-l4-dsl-psychometric.R :: crossed random persons and items with DIF match glmer; school-level IRT equals BUGS
+  n_par=9 n_obs=4800 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    b ~ normal(0, 5, dim = n_item)
+    tau ~ half_normal(2)
+    u ~ laplace(normal(0, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], 1, dim = n))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      8      none      4800
+   tau   psi   outer      1      none      4800
+     u theta laplace     30      none      4800
+ theta theta      sr    600      none      4800
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         8            8      u   nested
+     2     u     laplace      30   1       160          160   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent fixed
+     u dnorm    fixed  free
+  outer dimension d = 9; lowest sr level: 600 units, 8 to 8 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0183, m / n_min^r = 0.146
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g340 [m] (nested) test-l4-dsl-psychometric.R :: crossed random persons and items with DIF match glmer; school-level IRT equals BUGS
+  n_par=9 n_obs=4800 dens=[]
+  ir$layer: 
+  layers: sr=[theta[600]] rnd=[u[30]] marg=[]
+  unit_labels(rnd): n_unit=30 max_d=1
+  spHess(sym): nrow=630 nnz=1830 n_comp=30 max_comp=21 dens=0.1383
+  blocks: u(n=30, nblk=30, blksz=1, dens=0.033) | theta(n=600, nblk=600, blksz=1, dens=0.002) | u x theta: nnz=600 (dens=0.033)
+  code:
+{
+    for (j in 1:J) {
+        b[j] ~ dnorm(0, sd = 5)
+    }
+    tau ~ T(dnorm(0, sd = 2), 0, Inf)
+    for (s in 1:S) {
+        u[s] ~ dnorm(0, sd = tau)
+    }
+    for (p in 1:N) {
+        theta[p] ~ dnorm(u[school[p]], sd = 1)
+        for (j in 1:J) {
+            y[p, j] ~ dbern(ilogit(theta[p] - b[j]))
+        }
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     b   psi   outer      8      none      4800
+   tau   psi   outer      1      none      4800
+     u theta laplace     30      none      4800
+ theta theta      sr    600      none      4800
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr     600   1         8            8      u   nested
+     2     u     laplace      30   1       160          160   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent fixed
+     u dnorm    fixed  free
+  outer dimension d = 9; lowest sr level: 600 units, 8 to 8 observations each; q = 10 (rate class r = 4), m / n_min^(r+1) = 0.0183, m / n_min^r = 0.146
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
+=== g359 [m] (nested) test-l4-inference.R :: the atomic tape is not used under a Laplace layer
+  n_par=5 n_obs=NA dens=[]
+  ir$layer: 
+  layers: sr=[theta[60]] rnd=[v[10]] marg=[]
+  unit_labels(rnd): n_unit=10 max_d=1
+  spHess(sym): nrow=70 nnz=190 n_comp=10 max_comp=7 dens=0.3878
+  blocks: v(n=10, nblk=10, blksz=1, dens=0.100) | theta(n=60, nblk=60, blksz=1, dens=0.017) | v x theta: nnz=60 (dens=0.100)
+  code:
+{
+    for (k in 1:S) {
+        v[k] ~ dnorm(0, sd = sv)
+    }
+    for (i in 1:N) {
+        theta[i] ~ dnorm(v[school[i]], sd = 1)
+        for (j in 1:J) {
+            y[i, j] ~ dbern(ilogit(theta[i] - b[j]))
+        }
+    }
+}
+  model_structure:
+jaba model structure
+  parameters and latent variables:
+  name  role   layer n_elem transform n_support
+     v theta laplace     10      none       240
+ theta theta      sr     60      none       240
+    sv   psi   outer      1       log       240
+     b   psi   outer      4      none       240
+  levels:
+ level  vars integration n_units dim n_obs_min n_obs_median parent relation
+     1 theta          sr      60   1         4            4      v   nested
+     2     v     laplace      10   1        24           24   <NA>      top
+  latent priors (location / scale fixed or free):
+  name  dist location scale
+ theta dnorm   latent fixed
+     v dnorm    fixed  free
+  outer dimension d = 5; lowest sr level: 60 units, 4 to 4 observations each; q = 5 (rate class r = 2), m / n_min^(r+1) = 0.938, m / n_min^r = 3.75
+  many units for the observations per unit: the quadrature error may be of the order of the sampling error (Bilodeau, Stringer and Tang, 2026, Corollary 2; 0.1 is a rule of thumb, the constant is unknown). jaba_ml() compares q with 2q points ($quad_check); refit with more points if the estimate moves.
+
+
