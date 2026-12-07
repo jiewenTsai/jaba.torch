@@ -1448,3 +1448,19 @@
   - 正確：在這些案例上過 R1。
   - 速度：每次求值比 D1 一般路徑快 5 倍以上。
 - 狀態：使用者提議，Claude 贊成，等使用者確認要不要排進工作。
+
+### TE46 2026-12-08 實驗 研究組審查 libtorch 深度盤點（任務 Z5）
+- 問題：design/libtorch-depth.md 初稿的深度指派對不對。kill 門檻：任何一列指派錯誤就列出來。
+- 結果（研究組，audit_Z5_libtorch_depth.md）：
+  - kill 成立，三列標錯：
+    - gamma 形狀和 beta 應為 L0，密度可微到二階。
+    - 三階修正應為 L0。
+    - 「缺導數要用 C++」不對，R torch 有 autograd_function，二階已實測。
+  - AGHQ、內層 Newton、兩層巢套應寫成「L0 可以做，L1 是加速」。
+  - CRAN 的做法、Releases 預編檔、r-universe 的情形，細節寫進 design §8。
+  - CHOLMOD 可以經由 Matrix 使用，但沒有選擇性反矩陣。TMB 的版本是 GPL-2。
+  - 列出初稿漏掉的 Mplus 功能。
+  - 參數複製得每人梯度（已驗證）：與逐人迴圈差 ≤ 7e-16，與數值微分差 ≤ 1.4e-10，快 90–450 倍，N 10000 記憶體 41–144 MB。
+  - 實測中另外發現 tt() 的記憶體借用 bug（TE44）。
+- 處置：design/libtorch-depth.md 照審查改表，並加 §8。
+- 狀態：研究組數字，Claude 沒有另外重跑，TE44 除外。

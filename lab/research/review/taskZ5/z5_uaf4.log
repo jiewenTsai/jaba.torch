@@ -1,0 +1,10 @@
+1x20 f64 bad 10 / 1500 | f32 bad 0
+3x20 f64 bad 0 / 1500 | f32 bad 0
+50x4 f64 bad 0 / 1500 | f32 bad 0
+200x3 f64 bad 0 / 1500 | f32 bad 0
+5x5 f64 bad 0 / 1500 | f32 bad 0
+whole 1x20 f64 bad 7 / 1500
+whole 20x1 f64 bad 19 / 1500
+whole 1x1 f64 bad 0 / 1500
+whole 1x3 f64 bad 0 / 1500
+plain vector f64 bad 0 / 1500
