@@ -12,7 +12,7 @@
     - `registerS3method("[", ...)` 三行改成 NAMESPACE 的 `S3method("[", jpsi)`、`jnode`、`jphi`。
     - NAMESPACE 加 `importFrom(torch, ...)` 22 個函數（codetools 掃出，加 torch_sigmoid、torch_get/set_num_threads）；不用 `import(torch)`。
     - 原型的 options(jt.*) 改名 options(jaba.torch_*)：ridge、debug、debug_inner、inner_tol、trace、warm_h、memo_floor、v_noJ，
-      只給比較與除錯用，不寫進文件。批數改由 `control = list(torch = list(chunks = ))` 給（預設 8）。
+      只給比較與除錯用，不寫進文件。批數改由 `control = list(torch = list(chunks = ))` 給（預設 8；任務 Z1 起預設依記憶體估計）。
     - 原型的 jt_install()（assignInNamespace 換掉 louis_dispatch）不搬，改成 louis_dispatch 裡的正式分派（commit 2）。
   - laplace_engine = "torch" 的接線（TD12 commit 2）：
     - R/louis.R `louis_control()`：接受 "torch"；多回傳 `torch = torch_control(control$torch)`（chunks 預設 8、threads 預設 NULL；
@@ -91,6 +91,18 @@
       - torch_prepare() 檢查每個密度都有 torch 版，沒有的話在建物件時報錯。
     - R/torch_laplace.R `torch_laplace_engage()`：建好物件後在 φ₀ 求一次 fn，出錯時照實報原因。
     - R/jaba.R `check_start_objective()`：torch 物件求值出錯時報引擎的原因，不報「起點是 NaN」。TMB 的路徑不變。
+  - 任務 Z1、Z1b（eng_Z1、eng_Z1b；研究組 audit_Z1）：
+    - R/casewise.R `adaptive_ml()` 一維求積點數檢查，只有 torch 走這些規則，TMB 不變：
+      - |nll_2q − nll| > max(1, 1e-3 × 單位數)（`torch_quad_tol()`）時也重配 2q。
+      - 2q 求不出值時報錯（TMB 照樣回 q 點的結果）。
+      - 重配出錯時報錯（TMB 退回 q 點）。
+      - `torch_quad_recheck()` 對**所有** torch 的 2q 重配都會跑，包括 shift_se 觸發的正常重配。重配結果過不了眾數閘門，或 2q 與 4q 的差超過同一個門檻時報錯。這比 TMB 嚴格：同一個案例 TMB 回數字，torch 可能報錯。
+      - 門檻的校準：golden 一維檢查的 |Δ| 分布（研究組 z1a_qcheck），以及「每單位 1e-3」的推論。大 N 的真實案例沒有驗過。
+    - 批數：`control$torch$chunks` 沒寫時由 `torch_auto_chunks()` 決定。
+      - 估計 = 列數 × 類別數 × 節點數 × 1200 B，稠密 Louis 另加 k 項。
+      - 預算是可用記憶體（MemAvailable 與 ulimit -v）的 1/4，或 `options(jaba.torch_chunk_bytes)`。
+      - 批數因此會隨機器狀態改變，加總順序也跟著變；大問題的結果在捨入誤差內可能不同。
+    - R/torch_laplace.R `inner_chunk()`：內層 Newton 只算還沒收斂的單位（子批，`torch_chunk_build()`）。
   - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
     test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
     fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。

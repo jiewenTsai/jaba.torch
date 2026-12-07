@@ -101,20 +101,26 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
   gl <- ch_all$glob
   # 每一批的單位依維度分組：e_d 是 [n_d, d] 的元素位置（ψ 裡的 1-based 位置），u_d 是批內的單位位置
   elem_of_unit <- split(seq_len(k), eu)
-  for (cc in seq_along(chunks)) {
-    u <- chunks[[cc]]$units
-    groups <- lapply(sort(unique(dims[u])), \(d) {
+  add_groups <- function(ch) {
+    u <- ch$units
+    ch$groups <- lapply(sort(unique(dims[u])), \(d) {
       ud <- which(dims[u] == d)
       e <- matrix(unlist(elem_of_unit[as.character(u[ud])], use.names = FALSE), ncol = d, byrow = TRUE)
       list(d = d, u_loc = ud, e = e, e_t = tl(as.vector(t(e))), cols = lapply(seq_len(d), \(j) tl(e[, j])))
     })
-    chunks[[cc]]$groups <- groups
-    chunks[[cc]]$elems <- sort(unlist(elem_of_unit[as.character(u)], use.names = FALSE))
-    chunks[[cc]]$d_max <- max(dims[u])
+    ch$elems <- sort(unlist(elem_of_unit[as.character(u)], use.names = FALSE))
+    ch$d_max <- max(dims[u])
+    # 每個元素在這一批裡的單位位置（回溯用）
+    ch$unit_of_elem <- integer(k)
+    for (grp in ch$groups) ch$unit_of_elem[as.vector(grp$e)] <- rep(grp$u_loc, grp$d)
+    ch
   }
+  for (cc in seq_along(chunks)) chunks[[cc]] <- add_groups(chunks[[cc]])
+  # 任務 Z1b（eng_Z1b §1.1，研究組 audit_Z1 §3.2）：內層只算還沒收斂的單位。子批 = 這些單位另建的求值器
+  sub_chunk <- function(ch, loc) add_groups(torch_chunk_build(prep, lay, shared, ch$units[loc]))
 
   stats <- new.env()
-  for (nm in c("n_fn", "n_gr", "n_inner", "n_newton", "n_hess", "n_stall_stop", "n_fail")) stats[[nm]] <- 0L
+  for (nm in c("n_fn", "n_gr", "n_inner", "n_newton", "n_hess", "n_stall_stop", "n_fail", "n_sub")) stats[[nm]] <- 0L
   stats$sec_fn <- 0
   stats$sec_gr <- 0
   stats$itrace <- list()
@@ -168,18 +174,17 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
   newton_dir_batch <- function(h, g_mat, tau0) {
     n_d <- nrow(g_mat)
     d <- ncol(g_mat)
-    absdiag <- as.matrix(torch_diagonal(h, dim1 = 2L, dim2 = 3L)$abs())
-    if (n_d == 1 || d == 1) absdiag <- matrix(absdiag, n_d, d)
+    absdiag <- matrix(as.array(torch_diagonal(h, dim1 = 2L, dim2 = 3L)$abs()), n_d, d)
     step <- matrix(NA_real_, n_d, d)
     tau_out <- rep(NA_real_, n_d)
     eye <- torch_eye(d, dtype = dt64())
     for (scale_kind in c("diag", "max")) {
-      sc <- if (scale_kind == "diag") pmax(absdiag, 1) else matrix(pmax(apply(absdiag, 1, max), 1), n_d, d)
+      sc <- if (scale_kind == "diag") pmax(absdiag, 1) else matrix(pmax(row_max(absdiag), 1), n_d, d)
       todo <- which(is.na(step[, 1]))
       tau <- tau0[todo]
       for (attempt in seq_len(12)) {
         if (length(todo) == 0) break
-        h_t <- h[todo, , , drop = FALSE]
+        h_t <- if (length(todo) == n_d) h else h$index_select(1L, tl(todo))
         damp <- tt(tau * sc[todo, , drop = FALSE])
         h_try <- h_t + torch_diag_embed_(damp, eye)
         ch <- linalg_cholesky_ex(h_try)
@@ -188,7 +193,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
         gg <- tt(g_mat[todo, , drop = FALSE])$unsqueeze(3L)
         st <- as.array(torch::torch_cholesky_solve(gg, l))
         st <- matrix(st, length(todo), d)
-        good <- info == 0 & apply(is.finite(st), 1, all) & rowSums(st * g_mat[todo, , drop = FALSE]) > 0
+        good <- info == 0 & rowSums(!is.finite(st)) == 0 & rowSums(st * g_mat[todo, , drop = FALSE]) > 0
         if (any(good)) {
           step[todo[good], ] <- st[good, , drop = FALSE]
           tau_out[todo[good]] <- tau[good]
@@ -201,44 +206,59 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     list(step = step, tau = tau_out, ok = !is.na(step[, 1]))
   }
   # 一批的內層 Newton。b：長度 k 的 R 向量（只動這一批的元素）。回傳 list(ok, b, f_u, logdet（每個單位）, steps, n_floor)
+  # 任務 Z1b：工作批 cur 從整批開始；活動單位 ≤ 工作批的一半（且工作批 > 32 個單位）時改在只含活動單位的子批上算。
+  # 已收斂的單位 b 不再動，f_u 與 logdet 是它判成收斂那一輪的值（每個單位的式子只含自己的列，和整批算的相同）
   inner_chunk <- function(ch, b, ph, tol) {
     n_loc <- ch$n_p
     tau_u <- numeric(n_loc)
     g_prev <- rep(Inf, n_loc)
     n_stall <- integer(n_loc)
     floor_u <- logical(n_loc)
+    f_all <- rep(NA_real_, n_loc)
+    ld_all <- rep(NA_real_, n_loc)
+    gmax_all <- numeric(n_loc)
     steps <- 0L
+    cur <- ch
+    map <- seq_len(n_loc)
     for (it in seq_len(200)) {
-      ev <- chunk_fgh(ch, b, ph)
+      ev <- chunk_fgh(cur, b, ph)
       if (!all(is.finite(ev$f_u)) || !all(is.finite(ev$g))) return(list(ok = FALSE, why = "not finite"))
-      gmax <- numeric(n_loc)
-      for (gi in seq_along(ch$groups)) {
-        grp <- ch$groups[[gi]]
-        gmax[grp$u_loc] <- apply(matrix(abs(ev$g[grp$e]), ncol = grp$d), 1, max)
+      n_cur <- cur$n_p
+      gmax <- numeric(n_cur)
+      for (grp in cur$groups) gmax[grp$u_loc] <- row_max(abs(matrix(ev$g[grp$e], ncol = grp$d)))
+      f_all[map] <- ev$f_u
+      gmax_all[map] <- gmax
+      active <- gmax > tol & !floor_u[map]
+      # 這一輪不再移動的單位：logdet 用這一輪的 Hessian（之後若又被判成活動，會再覆寫）
+      for (gi in seq_along(cur$groups)) {
+        grp <- cur$groups[[gi]]
+        done <- which(!active[grp$u_loc])
+        if (length(done) == 0) next
+        h_d <- if (length(done) == length(grp$u_loc)) ev$hs[[gi]] else ev$hs[[gi]]$index_select(1L, tl(done))
+        lc <- linalg_cholesky_ex(h_d)
+        dg <- matrix(as.array(torch_diagonal(lc[[1]], dim1 = 2L, dim2 = 3L)), ncol = grp$d)
+        ld <- 2 * rowSums(log(dg))
+        ld[as.integer(lc[[2]]) != 0] <- NaN
+        ld_all[map[grp$u_loc[done]]] <- ld
       }
-      active <- gmax > tol & !floor_u
       if (!any(active)) {
-        ld <- numeric(n_loc)
-        for (gi in seq_along(ch$groups)) {
-          grp <- ch$groups[[gi]]
-          lc <- linalg_cholesky_ex(ev$hs[[gi]])
-          if (any(as.integer(lc[[2]]) != 0)) return(list(ok = FALSE, why = "the inner Hessian is not positive definite"))
-          ld[grp$u_loc] <- 2 * rowSums(log(matrix(as.array(torch_diagonal(lc[[1]], dim1 = 2L, dim2 = 3L)),
-            ncol = grp$d)))
+        if (anyNA(ld_all) || any(is.nan(ld_all))) {
+          return(list(ok = FALSE, why = "the inner Hessian is not positive definite"))
         }
-        return(list(ok = TRUE, b = b, f_u = ev$f_u, logdet = ld, steps = steps, n_floor = sum(floor_u),
-          gmax = max(gmax)))
+        return(list(ok = TRUE, b = b, f_u = f_all, logdet = ld_all, steps = steps, n_floor = sum(floor_u),
+          gmax = max(gmax_all)))
       }
       # 每個活動單位的 Newton 方向
       step_full <- numeric(k)
-      dec_u <- numeric(n_loc)
-      tau_used <- numeric(n_loc)
-      for (gi in seq_along(ch$groups)) {
-        grp <- ch$groups[[gi]]
+      dec_u <- numeric(n_cur)
+      tau_used <- numeric(n_cur)
+      for (gi in seq_along(cur$groups)) {
+        grp <- cur$groups[[gi]]
         act <- which(active[grp$u_loc])
         if (length(act) == 0) next
         g_mat <- matrix(ev$g[grp$e[act, , drop = FALSE]], ncol = grp$d)
-        nd <- newton_dir_batch(ev$hs[[gi]][act, , , drop = FALSE], g_mat, tau_u[grp$u_loc[act]])
+        h_a <- if (length(act) == length(grp$u_loc)) ev$hs[[gi]] else ev$hs[[gi]]$index_select(1L, tl(act))
+        nd <- newton_dir_batch(h_a, g_mat, tau_u[map[grp$u_loc[act]]])
         if (!all(nd$ok)) return(list(ok = FALSE, why = "no descent step"))
         step_full[as.vector(grp$e[act, , drop = FALSE])] <- as.vector(nd$step)
         dec_u[grp$u_loc[act]] <- rowSums(nd$step * g_mat)
@@ -246,37 +266,35 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       }
       # 浮點極限停止（同 torch_louis，逐單位）：減量的一半小於 f_u 的浮點解析度、|g| 沒降到一半，連續兩次
       stalled <- active & tau_used == 0 & dec_u / 2 < 64 * .Machine$double.eps * pmax(1, abs(ev$f_u)) &
-        gmax > 0.5 * g_prev
-      n_stall <- ifelse(stalled, n_stall + 1L, 0L)
-      newly <- active & n_stall >= 2L
+        gmax > 0.5 * g_prev[map]
+      n_stall[map] <- ifelse(stalled, n_stall[map] + 1L, 0L)
+      newly <- active & n_stall[map] >= 2L
       if (any(newly)) {
-        floor_u[newly] <- TRUE
+        floor_u[map[newly]] <- TRUE
         stats$n_stall_stop <- stats$n_stall_stop + sum(newly)
         active <- active & !newly
-        for (gi in seq_along(ch$groups)) {
-          grp <- ch$groups[[gi]]
+        for (grp in cur$groups) {
           off <- grp$u_loc %in% which(newly)
           step_full[as.vector(grp$e[off, , drop = FALSE])] <- 0
         }
         if (!any(active)) next
       }
       # 逐單位回溯：試 b − a·step，f_u 沒變大的單位接受，其餘 a 減半（最多 30 次）
-      a_u <- rep(1, n_loc)
+      a_u <- rep(1, n_cur)
       acc <- !active
-      unit_of_elem <- integer(k)
-      for (grp in ch$groups) unit_of_elem[as.vector(grp$e)] <- rep(grp$u_loc, grp$d)
+      uoe <- cur$unit_of_elem
       b_new <- b
       for (h in seq_len(30)) {
         pend <- which(!acc)
         if (length(pend) == 0) break
-        el <- ch$elems[unit_of_elem[ch$elems] %in% pend]
+        el <- cur$elems[uoe[cur$elems] %in% pend]
         b_try <- b_new
-        b_try[el] <- b[el] - a_u[unit_of_elem[el]] * step_full[el]
-        f_try <- chunk_f(ch, b_try, ph)
+        b_try[el] <- b[el] - a_u[uoe[el]] * step_full[el]
+        f_try <- chunk_f(cur, b_try, ph)
         ok_u <- is.finite(f_try) & f_try <= ev$f_u + 1e-10 * abs(ev$f_u)
         newly_ok <- pend[ok_u[pend]]
         if (length(newly_ok) > 0) {
-          el_ok <- ch$elems[unit_of_elem[ch$elems] %in% newly_ok]
+          el_ok <- cur$elems[uoe[cur$elems] %in% newly_ok]
           b_new[el_ok] <- b_try[el_ok]
           acc[newly_ok] <- TRUE
         }
@@ -286,14 +304,22 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       steps <- steps + 1L
       # 回溯失敗的單位：阻尼放大（下一輪重算 Hessian）
       bad <- which(!acc)
-      tau_u <- ifelse(tau_used > 0, tau_used / 100, 0)
-      tau_u[tau_u < 1e-8] <- 0
+      tau_new <- ifelse(tau_used > 0, tau_used / 100, 0)
+      tau_new[tau_new < 1e-8] <- 0
       if (length(bad) > 0) {
-        tau_u[bad] <- ifelse(tau_used[bad] == 0, 1e-4, tau_used[bad] * 100)
-        if (any(tau_u[bad] > 1e8)) return(list(ok = FALSE, why = "the line search failed"))
+        tau_new[bad] <- ifelse(tau_used[bad] == 0, 1e-4, tau_used[bad] * 100)
+        if (any(tau_new[bad] > 1e8)) return(list(ok = FALSE, why = "the line search failed"))
       }
-      g_prev <- ifelse(acc & active, gmax, g_prev)
+      tau_u[map] <- tau_new
+      g_prev[map] <- ifelse(acc & active, gmax, g_prev[map])
       b <- b_new
+      # 下一輪還要算的單位：這一輪移動過的，加上剛判成浮點底的（它們的 logdet 還沒存，下一輪判成不活動時才存）
+      keep <- active | newly
+      if (sum(keep) <= n_cur / 2 && n_cur > 32) {
+        cur <- sub_chunk(cur, which(keep))
+        map <- map[keep]
+        stats$n_sub <- stats$n_sub + 1L
+      }
     }
     list(ok = FALSE, why = "no convergence in 200 steps")
   }
@@ -422,6 +448,13 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       backend = "torch_laplace"))
   class(obj) <- "jaba_torch_laplace"
   obj
+}
+
+# 每列的最大值（d 很小，逐欄 pmax 比 apply 快）
+row_max <- function(m) {
+  out <- m[, 1]
+  if (ncol(m) > 1) for (j in 2:ncol(m)) out <- pmax(out, m[, j])
+  out
 }
 
 # diag_embed：[n, d] 的阻尼 → [n, d, d] 的對角矩陣

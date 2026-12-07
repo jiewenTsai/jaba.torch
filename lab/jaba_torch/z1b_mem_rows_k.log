@@ -1,0 +1,9 @@
+Z1b grm K=3 N 10000 | measured 202 MB, estimate 228 MB, ratio est/measured 1.13 | budget 3.63 GB, auto chunks 1
+Z1b grm K=7 N 10000 | measured 933 MB, estimate 516 MB, ratio est/measured 0.55 | budget 3.52 GB, auto chunks 1
+# revised estimate (max(1000, 330 W^2)); K=4 is out of sample
+Z1b grm K=4 N 10000 | measured 258 MB, estimate 327 MB, ratio est/measured 1.27 | budget 3.62 GB, auto chunks 1
+Z1b sem N 10000 | measured 70 MB, estimate 80 MB, ratio est/measured 1.15 | budget 3.63 GB, auto chunks 1
+Z1b twopl N 10000 | measured 70 MB, estimate 70 MB, ratio est/measured 1.00 | budget 3.67 GB, auto chunks 1
+Z1b grm K=3 N 10000 | measured 209 MB, estimate 188 MB, ratio est/measured 0.90 | budget 3.63 GB, auto chunks 1
+Z1b grm K=5 N 10000 | measured 505 MB, estimate 505 MB, ratio est/measured 1.00 | budget 3.58 GB, auto chunks 1
+Z1b grm K=7 N 10000 | measured 923 MB, estimate 980 MB, ratio est/measured 1.06 | budget 3.52 GB, auto chunks 1

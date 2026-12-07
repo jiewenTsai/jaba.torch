@@ -1,0 +1,3 @@
+src jaba.torch used_chunks 1 | N 10000 chunks auto | ML 32.1 s | n_fn 113 sec_fn 21.8 | n_gr 144 sec_gr 9.6 | n_inner 185 n_newton 1379 n_hess 1706 n_stall 58955 | evals 37/13 | nll 75565.4456658196 nu 6.86e-13
+src jaba.torch used_chunks 1 | N 50000 chunks auto | ML 97.5 s | n_fn 107 sec_fn 52.4 | n_gr 145 sec_gr 42.6 | n_inner 181 n_newton 1375 n_hess 1699 n_stall 293833 | evals 25/7 | nll 378141.3009461620 nu 5.45e-13
+src jaba.torch used_chunks 8 | N 50000 chunks 8 | ML 154.3 s | n_fn 105 sec_fn 68.9 | n_gr 143 sec_gr 82.6 | n_inner 179 n_newton 2574 n_hess 5134 n_stall 36747 | evals 23/5 | nll 378141.3009461619 nu 2.44e-12

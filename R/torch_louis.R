@@ -106,7 +106,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   stats$sec_gr <- 0
 
   shared <- new.env()
-  ch_all <- torch_chunks(prep, lay, shared, n_chunk, n_t = q)
+  ch_all <- torch_chunks(prep, lay, shared, n_chunk, n_t = q, k_dense = k)
   chunks <- ch_all$chunks
   gl <- ch_all$glob
   scat <- new.env()
