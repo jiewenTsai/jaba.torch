@@ -581,10 +581,10 @@ torch_needs_quadrature <- function(model, control, caller, weights = NULL) {
       "(their two-stage start and fit evaluate the model with TMB); use laplace_engine = \"tmb\"", call. = FALSE)
   }
   if (is.null(model$sr_adaptive) && !isTRUE(model$skip_grid_check)) {
-    # D1：純 Laplace 的模式只在 jaba_ml() 走 torch（R/torch_laplace.R）。ELGM、MCMC 用在它上面排在 T2a-2
-    if (caller != "jaba_ml") {
+    # D1 / T2a-2：純 Laplace 的模式於 jaba_ml() 與 jaba_elgm() 走 torch；MCMC 尚不支援
+    if (!(caller %in% c("jaba_ml", "jaba_elgm"))) {
       stop(caller, ": laplace_engine = \"torch\" on a model without adaptive quadrature() is available in ",
-        "jaba_ml() only for now (ELGM and MCMC on it come later); use laplace_engine = \"tmb\"", call. = FALSE)
+        "jaba_ml() and jaba_elgm() only for now (MCMC on it comes later); use laplace_engine = \"tmb\"", call. = FALSE)
     }
     if (length(model$layers$sr) > 0) {
       stop(caller, ": laplace_engine = \"torch\" does not support a fixed quadrature grid next to a Laplace layer; ",

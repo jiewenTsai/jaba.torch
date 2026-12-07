@@ -1748,3 +1748,22 @@
     - **記憶體（TD38 部分超標）**：`torch_d1` 於 `twopl 10k/20k/50k`（`1.411x–1.500x`）與 `sem 20k`（`1.433x`）過關，但 `grm_k5`（`1.976x–2.048x`）與 `torch_elgm` 全組（`2.120x–3.008x`，目前未做單位分批）超過 `1.5x` TMB 門檻，列為後續 `torch_elgm` 加入單位分批之優化依據。
 - 判定：精度、線性擴展與 `P-T1b-1` 速度全面過關（`torch_elgm` 單點顯著快於 TMB）；記憶體於未分批組別呈部分超標，誠實記錄後推進 Phase 3（T2a-2）。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE61 2026-12-08 05:10 實驗 Phase 3 T2a-2：cut ML 與純 Laplace C1 / Schur 之 `jaba_elgm()` 接線驗證（eng_T2a2.md）
+- 問題：將純 Laplace（D1、`torch_elgm` 樣板、與 Z8 `torch_schur`）正式接進 `jaba_elgm()`，並驗證 `cut(se = "naive"/"corrected")` 與 `cut(se = "sandwich")` / `jaba_mcmc()` 拒絕閘門。
+- 設定：修改 `R/api.R`（`freeze_adaptive(..., caller = ...)` 於 `caller == "jaba_elgm"` 呼叫 `torch_laplace_engage()`）與 `R/torch_louis.R:585`（許可 `caller %in% c("jaba_ml", "jaba_elgm")`）；更新 `test-torch-dispatch.R` 與 `test-torch-laplace.R` 舊錯誤訊息斷言為 `jaba_mcmc()`。
+- 結果（已驗證）：
+  - `t2a2_verify_mac.R`（`t2a2_verify_mac.log` / `.csv`）：
+    - `jaba_elgm()` 對 TMB：`g015`（`k=1`）、`g023`（`k=3`）、`g235`（`k=1`）、`g319`（`k=1`）於 `torch_d1` 與 `torch_elgm` 全部 PASS（`max |Δmean| <= 2.79e-09`、`max |Δsd| <= 8.92e-09`、`max |Δlog p(y)| <= 6.00e-08`）；交叉 `g338`（`torch_schur`, `k=1`）亦 PASS（`d_mean = 2.25e-12, d_sd = 3.44e-10, d_lml = 3.62e-10`）。`g043, g097` 於 `bayes = TRUE` 因導入 `dunif` 先驗依契約誠實拒絕。
+    - 合成雙模組純 Laplace `cut()`：`naive` 與 `corrected` 皆 PASS（`max |Δpar| = 1.19e-10`、`max SE 相對差 <= 3.51e-12`）。
+    - 拒絕閘門：`g289`（`cut(se = "sandwich")`）、`g238/g242/g234`（預設 `se = "auto"` 需 T4 per-unit scores）與 `jaba_mcmc()` 皆明確報錯拒絕，不混用 TMB。
+  - 測試套件：`test-torch-t2a2.R`（22/22）、`test-torch-dispatch.R`（26/26）、`test-torch-laplace.R`（39/39）、`test-torch-elgm.R`（19/19）、`test-torch-schur.R`（27/27），共 **133 / 133 PASS**；`test-torch-control.R` 於本機 macOS `torch 0.16.3` 有既有的 `torch_set_num_threads(2L)` `ParallelNative.cpp:232` 限制（非本次修改造成）。
+- 判定：T2a-2 全面通過；純 Laplace C1 與 Schur 正式打通至 `jaba_elgm()` 與 `cut(se = "naive"/"corrected")`，已具備推進 Phase 4（PO 後驗物件正式整合）條件。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TD50 2026-12-08 05:10 決策 三層獨立架構定位（IR 層 × R torch 深度包裝層 × 底層推論引擎）
+- 決策者：使用者指示。
+- 內容：確立長期架構三層切分與獨立性規劃：
+  1. **第一層（模式介面與 IR 層）**：統一承接 DSL／BUGS／blavaan 前端、分層／圖結構／參數變換契約，完善至可同時輸出 **`to-rtmb`**（`jaba`）與 **`to-torch`**（`jaba.torch`）兩種後端形式，具高度獨立性。
+  2. **第二層（`torch` 與 `libtorch` 深度包裝層，R `torch` 延伸版）**：將 [torch_internal.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_internal.R)、[torch_densities.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_densities.R)、[torch_post.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_post.R)（R6 後驗物件＋免費三階修正＋`jaba_signed_mixture`）與二階批次線代／Schur 消去整合為可獨立成套件之科學計算底座，供其他 R `torch` 使用者採用。
+  3. **第三層（底層 `torch` 推論引擎）**：`jaba.torch` 專注消費第一層 IR 與第二層原語，執行 ML／ELGM／確定性 cut 與 SMI $\eta$ 路徑推論。

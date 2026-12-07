@@ -52,7 +52,7 @@ test_that("\"torch\" without a quadrature layer: block Laplace in jaba_ml(), an 
   fr <- jaba_ml(m, control = list(laplace_engine = "tmb"))
   expect_identical(ft$laplace_engine, "torch")
   expect_lt(abs(ft$nll - fr$nll), 1e-8)
-  expect_error(suppressMessages(jaba_elgm(m, control = list(laplace_engine = "torch"))), "jaba_ml\\(\\) only")
+  expect_error(suppressMessages(jaba_mcmc(m, control = list(laplace_engine = "torch"))), "jaba_ml\\(\\) and jaba_elgm\\(\\) only")
 })
 
 test_that("laplace_is with a torch layer is an error before any draw", {
