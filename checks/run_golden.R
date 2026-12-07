@@ -31,6 +31,17 @@ cat("namespace of jaba():", environmentName(environment(jaba)), "from", jaba_src
 # a5f2cd6 快照沒有 jaba_build_code，就照舊用 jaba
 options(jaba.internal_bugs = TRUE)
 ns_jaba <- environment(jaba)
+# TE28：readRDS 會載入已安裝的 jaba、蓋掉分叉版的 S3 方法；每讀一案就登記回去（只在分叉版上做）
+if (exists("mode_gate", envir = ns_jaba)) {
+  source(file.path(root, "checks/golden/tools/guard_jaba_ns.R"))
+  read_golden_case <- function(path, id) {
+    case <- read_case(path, id, ns_jaba)
+    if (!fork_s3_intact(ns_jaba)) stop("run_golden: the fork's S3 methods were not restored after reading ", id)
+    case
+  }
+} else {
+  read_golden_case <- function(path, id) readRDS(path)
+}
 build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
 # golden 裡有 jaba_cut() 內部的模組呼叫（jaba(<jaba_model>, constants = list(), ...)，g235 到 g303 等 60 案）。
 # jaba 07d6907 之後 jaba() 拒收內嵌語法配 constants 等建模引數，jaba_cut() 自己改呼叫 jaba_build_code()；
@@ -105,7 +116,7 @@ replay <- function(case, mode) {
 }
 
 one_rtmb <- function(r) {
-  case <- readRDS(file.path(gdir, r$path))
+  case <- read_golden_case(file.path(gdir, r$path), r$id)
   t0 <- proc.time()[["elapsed"]]
   out <- tryCatch({
     mod <- suppressWarnings(suppressMessages(replay(case, r$replay)))
@@ -123,7 +134,7 @@ one_rtmb <- function(r) {
 # torch（草稿，只支援原型能接的模式：一個求積變數、一維單位、identity 變換、有 Laplace 層）：
 # 在建模時的外層起點，RTMB louis 物件與 torch 物件用同一個中心（聯合眾數）比 fn 與 gr
 one_torch <- function(r) {
-  case <- readRDS(file.path(gdir, r$path))
+  case <- read_golden_case(file.path(gdir, r$path), r$id)
   t0 <- proc.time()[["elapsed"]]
   res <- tryCatch({
     mod <- suppressWarnings(suppressMessages(replay(case, "build")))
