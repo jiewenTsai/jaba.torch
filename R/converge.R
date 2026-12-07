@@ -67,6 +67,7 @@ newton_check <- function(obj, par, objective, free, max_steps = 3) {
   # 接受之後再補一步 Newton（見 newton_polish()）：用這一點已算好的 Hessian，只多一次 fn 與 gr
   if (is.finite(cur$nu) && cur$nu > 0 && !is.null(cur$h)) {
     pol <- newton_polish(obj$fn, \(p) as.numeric(obj$gr(p))[free], out$par, cur$h, free)
+    out$polish <- pol
     if (pol$moved) {
       out$par <- pol$par
       out$objective <- pol$objective
@@ -88,11 +89,15 @@ newton_check <- function(obj, par, objective, free, max_steps = 3) {
 # fn：要最小化的目標；gr(p)：free 部分的梯度；h：free 部分的 Hessian（正定）
 # 回傳 list(par, objective, nu, moved)
 newton_polish <- function(fn, gr, par, h, free = rep(TRUE, length(par))) {
-  out <- list(par = par, objective = NA_real_, nu = NA_real_, moved = FALSE)
+  out <- list(par = par, objective = NA_real_, nu = NA_real_, moved = FALSE, nu_before = NA_real_,
+    grad_finite = FALSE)
+  on.exit(polish_trace_add(out), add = TRUE)
   g <- tryCatch(gr(par), error = function(e) NULL)
   if (is.null(g)) return(out)
   nu_old <- newton_decrement(g, h)
   out$nu <- nu_old
+  out$nu_before <- nu_old
+  out$grad_finite <- all(is.finite(g))
   step <- tryCatch(as.numeric(solve(h, g)), error = function(e) NULL)
   if (!is.finite(nu_old) || is.null(step) || !all(is.finite(step))) return(out)
   p_new <- par
@@ -106,8 +111,53 @@ newton_polish <- function(fn, gr, par, h, free = rep(TRUE, length(par))) {
     out$objective <- f_new
     out$nu <- nu_new
     out$moved <- TRUE
+    out$grad_finite <- all(is.finite(g_new))
   }
   out
+}
+
+# jaba.torch（TD30 V4）：options(jaba.polish_trace = TRUE) 時記下每一次補步（不只最後一次），給凍結與檢核的 log 用。
+# polish_trace_take() 取出並清空
+polish_state <- new.env(parent = emptyenv())
+polish_state$rows <- list()
+polish_trace_add <- function(out) {
+  if (!isTRUE(getOption("jaba.polish_trace"))) return(invisible())
+  polish_state$rows[[length(polish_state$rows) + 1L]] <- c(nu_before = out$nu_before, nu_after = out$nu,
+    moved = as.numeric(out$moved), grad_finite = as.numeric(out$grad_finite))
+  invisible()
+}
+polish_trace_take <- function() {
+  rows <- polish_state$rows
+  polish_state$rows <- list()
+  if (length(rows) == 0) return(data.frame(nu_before = numeric(), nu_after = numeric(), moved = logical(),
+    grad_finite = logical()))
+  m <- unname(do.call(rbind, rows))
+  data.frame(nu_before = m[, 1], nu_after = m[, 2], moved = m[, 3] == 1, grad_finite = m[, 4] == 1)
+}
+
+# 眾數閘門（使用者 TD29）：補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷。
+# pol 是 newton_polish() 的結果（或 fit$opt$polish）
+mode_gate <- function(pol, tol = 1e-5) {
+  if (is.null(pol)) return(FALSE)
+  isTRUE(pol$moved) && is.finite(pol$nu) && pol$nu <= tol && isTRUE(pol$grad_finite)
+}
+
+# jaba.torch（TD30 V1）：ML 的估計值不管 nlminb 的收斂碼，都在 free 的參數上補一步 Newton（jaba 只在 conv ≠ 0 時，
+# 經 newton_check() 補）。Hessian 用 outer_hessian()（有 Laplace 層時是梯度的差分，要 2p 次梯度）。
+# 回傳 newton_polish() 的結果，多帶 h（補步前那一點的 Hessian）
+ml_polish <- function(obj, par, free) {
+  out <- list(par = par, objective = NA_real_, nu = NA_real_, moved = FALSE, nu_before = NA_real_,
+    grad_finite = FALSE, h = NULL)
+  if (!any(free)) return(out)
+  h <- tryCatch(outer_hessian(obj, par, which(free)), error = function(e) NULL)
+  if (is.null(h) || !all(is.finite(h))) {
+    polish_trace_add(out)
+    return(out)
+  }
+  pol <- newton_polish(obj$fn, \(p) as.numeric(obj$gr(p))[free], par, h, free)
+  invisible(obj$fn(pol$par))
+  pol$h <- h
+  pol
 }
 
 # 共變異 H⁻¹ 的因子 A（A Aᵀ = H⁻¹），用 chol(H) 一次加上 backsolve，不先求逆（E43；NR 第 2.9 節：

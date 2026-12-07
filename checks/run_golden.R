@@ -12,6 +12,8 @@
 args_cmd <- commandArgs(trailingOnly = TRUE)
 ref_arg <- grep("^ref=", args_cmd, value = TRUE)
 ref_tag <- if (length(ref_arg) > 0) sub("^ref=", "", ref_arg[1]) else "a5f2cd6"
+# ref=fork（TD30 V3）：分叉版自己的 RTMB 引擎凍結的參考值，資料夾寫在 checks/golden/ref_fork_current.txt
+# （tools/freeze_fork.R、tools/merge_fork.R）。JABA_SRC 沒設時用分叉版本身。numeric = FALSE 的案（g159）不比數值
 args_cmd <- args_cmd[!grepl("^ref=", args_cmd)]
 backend <- args_cmd[1]
 sel_arg <- if (length(args_cmd) >= 2) args_cmd[2] else "all"
@@ -20,7 +22,7 @@ if (is.na(backend) || !backend %in% c("rtmb", "torch")) stop("usage: Rscript run
 Sys.setenv(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", NOT_CRAN = "true")
 root <- Sys.getenv("JT_ROOT", "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch")
 gdir <- file.path(root, "checks", "golden")
-jaba_src <- Sys.getenv("JABA_SRC", file.path(root, "checks/golden", paste0("jaba_", ref_tag)))
+jaba_src <- Sys.getenv("JABA_SRC", if (ref_tag == "fork") root else file.path(root, "checks/golden", paste0("jaba_", ref_tag)))
 suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
 cat("namespace of jaba():", environmentName(environment(jaba)), "from", jaba_src, "\n")
 # BUGS 前端移除之後（jaba 07d6907，分叉版 TD-O）：使用者端的 jaba() 只收 jaba_model()。golden 多數案是 BUGS 碼，
@@ -41,7 +43,17 @@ if (backend == "torch") {
 reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
 reg$ref_source <- "a5f2cd6"
 reg$gate <- NA_character_
-if (ref_tag != "a5f2cd6") {
+reg$numeric <- TRUE
+if (ref_tag == "fork") {
+  fork_dir <- file.path(gdir, readLines(file.path(gdir, "ref_fork_current.txt"))[1])
+  rv <- utils::read.csv(file.path(fork_dir, "golden.csv"), stringsAsFactors = FALSE)
+  k <- match(reg$id, rv$id)
+  if (anyNA(k)) stop(fork_dir, "/golden.csv does not cover every registry id")
+  reg[, c("n_par", "fn_start", "fn_moved")] <- rv[k, c("n_par", "fn_start", "fn_moved")]
+  reg$ref_source <- basename(fork_dir)
+  reg$gate <- rv$gate[k]
+  reg$numeric <- rv$numeric[k]
+} else if (ref_tag != "a5f2cd6") {
   rv <- utils::read.csv(file.path(gdir, sprintf("golden_%s.csv", ref_tag)), stringsAsFactors = FALSE)
   k <- match(reg$id, rv$id)
   if (anyNA(k)) stop("golden_", ref_tag, ".csv does not cover every registry id")
@@ -151,12 +163,18 @@ out <- do.call(rbind, lapply(seq_len(nrow(rows)), \(i) {
   res <- if (backend == "rtmb") one_rtmb(r) else one_torch(r)
   res$pass <- !is.na(res$rel_start) & !is.na(res$rel_moved) & res$rel_start <= tol & res$rel_moved <= tol
   if (backend == "rtmb") res$pass <- res$pass & identical(as.numeric(r$n_par), as.numeric(res$n_par_now))
+  # 參考值本身是 NA（重播報錯）而現在也報錯：照樣算過（行為相同），另記
+  res$numeric <- isTRUE(r$numeric)
+  if (!res$numeric) res$pass <- NA
   note <- if (r$ref_source != "a5f2cd6") sprintf(" [ref %s, gate %s]", r$ref_source, r$gate) else ""
-  cat(sprintf("%-6s %-5s start %.2e moved %.2e %6.1f s  %s%s\n", r$id, if (isTRUE(res$pass)) "ok" else "FAIL",
+  cat(sprintf("%-6s %-5s start %.2e moved %.2e %6.1f s  %s%s\n", r$id,
+    if (is.na(res$pass)) "skip" else if (isTRUE(res$pass)) "ok" else "FAIL",
     res$rel_start, res$rel_moved, res$sec, substr(r$test, 1, 70), note))
   res
 }))
-cat(sprintf("%s: %d of %d pass (tol %.0e)\n", backend, sum(out$pass), nrow(out), tol))
+cat(sprintf("%s: %d of %d pass (tol %.0e)%s\n", backend, sum(out$pass, na.rm = TRUE), sum(!is.na(out$pass)), tol,
+  if (any(is.na(out$pass))) sprintf("; %d not compared (numeric = FALSE: %s)", sum(is.na(out$pass)),
+    paste(out$id[is.na(out$pass)], collapse = ", ")) else ""))
 out_file <- file.path(gdir, sprintf("result_%s%s_%s.csv", backend, if (ref_tag != "a5f2cd6") paste0("_ref", ref_tag) else "",
   format(Sys.time(), "%Y%m%d_%H%M%S")))
 utils::write.csv(out, out_file, row.names = FALSE)

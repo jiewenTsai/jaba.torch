@@ -823,7 +823,7 @@ cut_bayes <- function(mods, data, start_of, run) {
     dr <- jaba_draws(f2, n = n_within, seed = mods$seed + m)
     pieces[[m]] <- dr
     cond_mean[[m]] <- colMeans(dr)
-    stage2[[m]] <- f2[c("summary", "log_ml", "method", "sec")]
+    stage2[[m]] <- f2[c("summary", "log_ml", "method", "sec", "polish")]
   }
   ok <- !vapply(pieces, is.null, logical(1))
   if (sum(ok) < 2) {

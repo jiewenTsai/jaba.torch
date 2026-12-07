@@ -41,6 +41,19 @@
     原因（已驗證，lab/jaba_torch/fork_autograd.log、fork_pkg.log）：父行程跑過 torch 反傳之後，子行程再反傳就卡死，
     父行程 1 個執行緒、子行程先設 1 個執行緒都一樣（R torch 的反傳在自己的執行緒池跑，fork 後池子不在）。
     R/louis.R 的 laplace_is mclapply 不改：torch 物件在那之前就被 caps 擋掉。
+  - 眾數補步（使用者 TD30，任務 V；和 jaba 的行為分岔）：
+    - V1 R/jaba.R `ml_one()`：nlminb 回報收斂（conv = 0）時也補一步 Newton（R/converge.R `ml_polish()`：
+      `outer_hessian()` 加 `newton_polish()`）。jaba 只在 conv ≠ 0 時經 `newton_check()` 補。
+      `adaptive_ml()` 每一輪的估計（skip_grid_check）不補，最後一輪結束後補一次（用點數檢查已算好的 Hessian）。
+      `fit$opt$polish` 記補步前後的 decrement、是否接受、梯度是否有限。代價：每次 ML 多一個外層 Hessian
+      （有 Laplace 層時 2p 次梯度）。加權 ML、blavaan 的兩步沒有改。
+    - V2 R/bayes.R `jaba_elgm()`：補步被接受後在新眾數重算 Hessian（`hess_classify()`），格點尺度用它。
+      jaba 沿用補步前那一點的 Hessian。研究組 U3 §2：TPPCM 400 × 10 對參考值的差 2.1e-7 → 2.4e-9。
+      ELGM 的結果多一欄 `polish`；cut bayes 每個 ψ 抽樣的 `stage2[[m]]` 也留 `polish`。
+    - R/converge.R：`mode_gate()`（TD29 的眾數閘門）；`options(jaba.polish_trace = TRUE)` 記下每一次補步，
+      `polish_trace_take()` 取出（給凍結與檢核的 log）。
+    - R/torch_louis.R `torch_needs_quadrature()`：blavaan 來源、有殘差共變的模式指定 torch 時專門報錯（研究組 U3 §3.2）。
+    - 參考值：checks/golden/ref_fork_<hash>/（tools/freeze_fork.R、tools/ml_ref.R 的 ML_OUT_DIR），run_golden.R 的 ref=fork。
   - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
     test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
     fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。
