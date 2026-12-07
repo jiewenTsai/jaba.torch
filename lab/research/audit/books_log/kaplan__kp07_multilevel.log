@@ -1,0 +1,24 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.6 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            gamma00, gamma01, gamma10, gamma11, sigma_read, sigma_b0, sigma_b1
+  integrated out (quadrature, 10 pts): b0, b1
+    (b0 is latent because its distribution depends on unknown gamma00, gamma01, sigma_b0)
+    (b1 is latent because its distribution depends on unknown gamma10, gamma11, sigma_b1)
+  nodes 5166; vectorized lines 3; row loops 0
+  seconds: parse 0.15, generate 0.16, tape 0.05
+  outer parameters 7
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.9 s
+no-inits fit failed: audit: fit skipped 
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.2 s
+AUDIT expr 18 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 19 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 20 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+seconds (build + fit): 1.125 
+AUDIT expr 25 error: object 'sm' not found
+AUDIT expr 26 error: object 'jaba_tab' not found
+AUDIT expr 27 error: object 'out' not found
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ELGM: skipped (7 outer parameters > 6)
+AUDIT done kaplan__kp07_multilevel: 3 models, 3 s
+exit 0

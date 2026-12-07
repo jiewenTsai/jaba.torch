@@ -1,0 +1,8 @@
+^inst/examples/.*\.log$
+^tests/testthat/testdata/make_reference\.R$
+^bench$
+^\.gitignore$
+^\.git$
+^\.claude$
+^LICENSE\.md$
+^tutorials$

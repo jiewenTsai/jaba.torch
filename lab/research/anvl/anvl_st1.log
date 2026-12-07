@@ -1,0 +1,17 @@
+List of 13
+ $ tag                   : chr "st1"
+ $ anvl                  : chr "0.6.0.9000"
+ $ compile_plus_first_s  : num 3.75
+ $ compile_fn_only_s     : num 0.78
+ $ check_p0              : Named num [1:4] 4770 4770 226 226
+  ..- attr(*, "names")= chr [1:4] "j_anvl" "j_R" "ld_anvl" "ld_R"
+ $ val_p0                : Named num [1:4] 9.42e-16 6.23e-07 2.93e-10 0.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:4] 1.04e-14 1.78e-11 2.52e-10 3.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ fresh_fn_gr_s         : num [1:5] 0.102 0.117 0.103 0.108 0.106
+ $ fresh_fn_gr_median_s  : num 0.106
+ $ fresh_newton_it       : int [1:5] 3 3 3 3 3
+ $ fresh_fn_only_s       : num [1:5] 0.054 0.047 0.048 0.05 0.049
+ $ fresh_fn_only_median_s: num 0.049
+ $ t_newton_parts_ms     : num 9.15

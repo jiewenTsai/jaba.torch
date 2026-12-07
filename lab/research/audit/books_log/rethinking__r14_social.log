@@ -1,0 +1,24 @@
+AUDIT model 1: class C2, n_lap 50, max_block 50, build 0.6 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            r01_gr, r01_d, a, sigma_g, sigma_r, sigma_d
+  integrated out (quadrature, 10 pts): dd
+  integrated out (Laplace):          gr
+    (gr is latent because its distribution depends on unknown r01_gr, sigma_g, sigma_r)
+    (dd is latent because its distribution depends on unknown r01_d, sigma_d)
+  nodes 935; vectorized lines 14; row loops 0
+  seconds: parse 0.13, generate 0.18, tape 0.02
+  outer parameters 6
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+build seconds: 0.749 
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 20 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 21 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+ML seconds: 0 
+AUDIT expr 23 error: object 'fit' not found
+AUDIT expr 25 error: object 'sm' not found
+AUDIT expr 26 error: object 'vals' not found
+AUDIT expr 27 error: object 'vals' not found
+AUDIT expr 32 error: object 'jaba_tab' not found
+AUDIT expr 33 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done rethinking__r14_social: 1 models, 2 s
+exit 0

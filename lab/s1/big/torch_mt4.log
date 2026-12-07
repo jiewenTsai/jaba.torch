@@ -1,0 +1,39 @@
+List of 12
+ $ tag                   : chr "mt4"
+ $ torch                 : chr "0.17.0"
+ $ threads               : int 4
+ $ first_fn_only_s       : num 0.536
+ $ check_p0              : Named num [1:4] 46306 46306 609 609
+  ..- attr(*, "names")= chr [1:4] "j_torch" "j_R" "ld_torch" "ld_R"
+ $ val_p0                : Named num [1:4] 4.69e-16 5.04e-13 9.96e-11 0.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:4] 5.01e-15 2.50e-11 2.70e-09 3.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ fresh_fn_gr_s         : num [1:5] 2.02 1.96 2.1 2.1 2.05
+ $ fresh_fn_gr_median_s  : num 2.05
+ $ fresh_newton_it       : int [1:5] 3 3 3 3 3
+ $ fresh_fn_only_s       : num [1:5] 1.91 1.57 1.54 1.45 1.61
+ $ fresh_fn_only_median_s: num 1.57
+	Command being timed: "taskset -c 8-11 Rscript louis_torch_s1.R mt4 4"
+	User time (seconds): 79.88
+	System time (seconds): 7.93
+	Percent of CPU this job got: 348%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:25.17
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 9758148
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 4775491
+	Voluntary context switches: 95975
+	Involuntary context switches: 2042
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

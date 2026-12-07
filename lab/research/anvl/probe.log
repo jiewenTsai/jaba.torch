@@ -1,0 +1,18 @@
+Installing the "cpu" PJRT plugin.
+Downloading PJRT plugin from
+<https://github.com/r-xla/pjrt-builds/releases/download/pjrt-cpu-fc31477/pjrt-cpu_linux-amd64.tar.gz>
+trying URL 'https://github.com/r-xla/pjrt-builds/releases/download/pjrt-cpu-fc31477/pjrt-cpu_linux-amd64.tar.gz'
+Content type 'application/octet-stream' length 57937765 bytes (55.3 MB)
+==================================================
+downloaded 55.3 MB
+
+✔ Installed PJRT plugin: "cpu".
+dtype: f64 
+value diff: 0 
+grad max diff: 7.619715e-11 
+hess error: No pushforward rule for primitive dot_general.
+ℹ Cannot compute a tangent through this primitive. 
+logdet error: No pushforward rule for primitive dot_general.
+ℹ Cannot compute a tangent through this primitive. 
+third-order error: No pushforward rule for primitive dot_general.
+ℹ Cannot compute a tangent through this primitive. 

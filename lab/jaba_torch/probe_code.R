@@ -1,0 +1,21 @@
+if (Sys.getenv("JABA_SRC") == "") Sys.setenv(JABA_SRC = "/home/jw/Documents/ClaudePlayUbuntu/lab20260928_session03/jaba/.claude/worktrees/api-consolidate")
+Sys.setenv(NP = "50", NI = "4")
+source("/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/lab/research/jax/r_head.R")
+model <- jaba(tppcm_random, dat)
+ul <- sr_unit_info(model)$ul
+fu <- model$make_unit_f(ul$unit_gid, ul$n_unit)
+print(body(fu))
+ue <- environment(fu)
+for (nm in ls(ue, all.names = TRUE)) {
+  v <- get(nm, ue)
+  cat(nm, class(v)[1], length(v), "\n")
+}
+cat("transforms:\n")
+str(lapply(model$ir$layer$transform, \(x) x$kind))
+cat("layers:\n")
+str(model$layers)
+cat("par:\n")
+print(model$obj$par)
+print(model$lower)
+print(model$upper)
+str(model$idx)

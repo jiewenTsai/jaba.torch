@@ -1,0 +1,27 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.3 s
+AUDIT expr 12 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 13 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 14 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+ML wall time 0.38 s
+AUDIT expr 16 error: object 'fit' not found
+AUDIT expr 17 error: object 'vals' not found
+AUDIT expr 21 error: object 'fit' not found
+AUDIT expr 24 error: object 'jaba_est' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.7 s
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+ELGM wall time 0.68 s
+AUDIT expr 30 error: object 'fit_b' not found
+AUDIT expr 32 error: object 'fit_b' not found
+ELGM k = 5 wall time 0.00 s
+AUDIT expr 34 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b5' not found
+AUDIT expr 35 error: object 'fit_b5' not found
+AUDIT expr 36 error: error in evaluating the argument 'x' in selecting a method for function 'which': object 'fit_b' not found
+AUDIT expr 37 error: object 'fit_b' not found
+AUDIT expr 38 error: object 'fit_b' not found
+AUDIT expr 39 error: object 'm1' not found
+AUDIT expr 41 error: object 'fit_b' not found
+AUDIT expr 42 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm_cmp' not found
+AUDIT expr 43 error: object 'res' not found
+AUDIT expr 44 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done bugs__b10_seeds: 2 models, 1 s
+exit 0

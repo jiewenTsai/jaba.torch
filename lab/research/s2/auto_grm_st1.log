@@ -1,0 +1,24 @@
+List of 17
+ $ tag                   : chr "st1"
+ $ case                  : chr "grm"
+ $ torch                 : chr "0.17.0"
+ $ threads               : int 1
+ $ sec_build             : num 1.74
+ $ n_k                   : int 8
+ $ lines                 : chr [1:3] ".U5:unit:500" ".U4:glob:8" ".U6:unit:4000"
+ $ first_fn_only_s       : num 0.12
+ $ registry              : 'table' int [1:2, 1] 1 1
+  ..- attr(*, "dimnames")=List of 2
+  .. ..$ line: chr [1:2] "2" "3"
+  .. ..$ slot: chr "1"
+ $ check_p0              : Named num [1:4] 5458 5458 34 34
+  ..- attr(*, "names")= chr [1:4] "j_torch" "j_R" "ld_torch" "ld_R"
+ $ val_p0                : Named num [1:4] 3.33e-16 2.45e-14 7.18e-12 0.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:4] 7.65e-15 6.37e-12 1.86e-09 3.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ fresh_fn_gr_s         : num [1:5] 0.151 0.123 0.125 0.165 0.164
+ $ fresh_fn_gr_median_s  : num 0.151
+ $ fresh_newton_it       : int [1:5] 3 3 3 3 3
+ $ fresh_fn_only_s       : num [1:5] 0.124 0.089 0.097 0.093 0.095
+ $ fresh_fn_only_median_s: num 0.095

@@ -1,0 +1,632 @@
+1|test-l1-dsl.R|2PL in the embedded syntax gives the same fit as the wide BU|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:1000L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:5000L) eta[i] <- a[item[i]] * (theta[person[i]] - b[item[i]]) for (i in 1L:5000L) y[i] 
+2|test-l1-dsl.R|2PL in the embedded syntax gives the same fit as the wide BU|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+3|test-l1-dsl.R|Seeds in the embedded syntax gives the same fit as BUGS|C1|L{b}S{}M{}|P=FALSE
+   { alpha0 ~ dnorm(mean = 0, sd = 10) alpha1 ~ dnorm(mean = 0, sd = 10) alpha2 ~ dnorm(mean = 0, sd = 10) alpha12 ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:21L) b[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:21L) r[i] ~ 
+4|test-l1-dsl.R|Seeds in the embedded syntax gives the same fit as BUGS|C1|L{b}S{}M{}|P=FALSE
+   { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha1
+5|test-l1-dsl.R|a discrete latent class (categorical |> enumerate()) gives t|C0|L{}S{}M{z}|P=FALSE
+   { p[1L:2L] ~ ddirch(alpha = p_alpha[1L:2L]) for (i in 1L:2L) mu[i] ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) z[i] ~ dcat(prob = p[1L:2L]) for (i in 1L:200L) y[i] ~ dnorm(mean = mu[z[i]], sd = sigma) }
+6|test-l1-dsl.R|a discrete latent class (categorical |> enumerate()) gives t|C0|L{}S{}M{z}|P=FALSE
+   { p[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) mu[k] ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 5), 0, Inf) for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(mu[z[i]], sd = sigma) } }
+7|test-l1-dsl.R|a matrix of latent variables (dim = c(n, 2)) gives the same |C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:8L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:8L) d[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:400L) for (j in 1L:2L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:3200L) y[i] ~ dbern(prob = ilogit(a[item[i]] * theta[person[i], dime
+8|test-l1-dsl.R|a matrix of latent variables (dim = c(n, 2)) gives the same |C0|L{}S{theta}M{}|P=FALSE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 2) } for (p in 1:P) for (k in 1:2) theta[p, k] ~ dnorm(0, sd = 1) for (p in 1:P) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p, dimension[j]] + d[j])) }
+9|test-l1-dsl.R|multi_normal random intercepts and slopes match lme4 (sleeps|C1|L{u}S{}M{}|P=FALSE
+   { beta0 ~ dnorm(mean = 0, sd = 1000) beta1 ~ dnorm(mean = 0, sd = 1000) sigma ~ T(dnorm(mean = 0, sd = 100), 0, Inf) Sigma[1L:2L, 1L:2L] ~ dinvwish(df = 3, scale = Sigma_Sigma[1L:2L, 1L:2L]) for (i in 1L:18L) u[i, 1L:2L] ~ dmnorm(mean = u_mu[1L:2L], cov = Sigm
+10|test-l1-dsl.R|ar1() with measurement error matches arima's ARMA(1, 1)|C2s|L{x}S{}M{}|P=FALSE
+   { mu ~ dnorm(mean = 0, sd = 10) rho ~ dunif(min = -1, max = 1) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma_y ~ T(dnorm(mean = 0, sd = 5), 0, Inf) x[1L] ~ dnorm(mean = 0, sd = sigma/sqrt(1 - rho^2)) for (t in 2L:150L) x[t] ~ dnorm(mean = rho * x[t - 1L], s
+11|test-l1-dsl.R|method pipes carry their settings: quadrature(points =), gri|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:4L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:20L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) }
+12|test-l1-dsl.R|vi() runs jaba_vi() with its settings, as jaba(method = "vi"|C1|L{b}S{}M{}|P=FALSE
+   { alpha0 ~ dnorm(mean = 0, sd = 10) alpha1 ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:21L) b[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:21L) r[i] ~ dbin(prob = ilogit(alpha0 + alpha1 * x1[i] + b[i]), size = n[i]) }
+13|test-l1-dsl.R|vi() runs jaba_vi() with its settings, as jaba(method = "vi"|C1|L{b}S{}M{}|P=FALSE
+   { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + b[i]), n[i]) } }
+14|test-l1-dsl.R|loglik() gives the same fit as the built-in distribution (Po|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) for (i in 1L:80L) eta[i] <- b0 + b1 * x[i] for (i in 1L:80L) y[i] ~ dloglik(ll = y_value[i] * eta[i] - exp(eta[i]) - lgamma(y_value[i] + 1)) }
+15|test-l1-dsl.R|loglik() gives the same fit as the built-in distribution (Po|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) for (i in 1L:80L) y[i] ~ dpois(lambda = exp(b0 + b1 * x[i])) }
+16|test-l1-dsl.R|lower = truncates data and parameters|C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:60L) y[i] ~ T(dnorm(mean = mu, sd = sigma), 0, Inf) }
+17|test-l1-dsl.R|fix() and a three-factor CFA match lavaan (Holzinger-Swinefo|C1|L{eta}S{}M{}|P=TRUE
+   { for (i in 1L:9L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) Phi[1L:3L, 1L:3L] ~ dinvwish(df = 4, scale = Phi_Sigma[1L:3L, 1L:3L]) for (i in 1L:301L) e
+18|test-l1-dsl.R|statement order, design matrices, unused data and badly scal|C0|L{}S{}M{}|P=FALSE
+   { s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) b1 ~ dnorm(mean = 0, sd = 10) b0 ~ dnorm(mean = 0, sd = 10) for (i in 1L:120L) mu[i] <- b0 + b1 * x[i] for (i in 1L:120L) y[i] ~ dnorm(mean = mu[i], sd = s) }
+19|test-l1-dsl.R|statement order, design matrices, unused data and badly scal|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1L:3L) beta[i] ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = inprod(X[X_row[i], 1L:3L], beta[1L:3L]), sd = s) }
+20|test-l1-dsl.R|statement order, design matrices, unused data and badly scal|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1L:3L) beta[i] ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = inprod(X[obs[i], 1L:3L], beta[1L:3L]), sd = s) }
+21|test-l1-dsl.R|statement order, design matrices, unused data and badly scal|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = b0 + b1 * x[i], sd = s) }
+23|test-l1-dsl.R|min() and max() with two arguments are elementwise; pow() ou|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) y[i] ~ dnorm(mean = b0 + b1 * max(0, x[i]), sd = s) }
+24|test-l1-engine-tmb.R|parameter list, random index, map and full parameter vector|C1|L{u}S{}M{}|P=FALSE
+   { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } }
+28|test-l1-engine-tmb.R|jaba_elgm() leaves the objective in its state at the posteri|C1|L{u}S{}M{}|P=FALSE
+   { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } }
+30|test-l1-frontend.R|regression without inits or layers equals lm()|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dunif(0, 100) }
+31|test-l1-frontend.R|a per-person unknown with a known prior warns unless named i|C0|L{}S{}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+33|test-l1-frontend.R|a per-person unknown with a known prior warns unless named i|C1|L{theta}S{}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+35|test-l1-ir-layer.R|the rows of a marginalized variable get the role marginalize|C0|L{}S{}M{cls}|P=TRUE
+   { for (k in 1:K) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } for (g in 1:2) a_logit[g] ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit[1]) ea[2] <- exp(a_logit[2]) ea[3] <- 1 for (k in 1:K) alpha[k] <- ea[k]/(ea[1] + ea[2] + ea[3]) for (i in 1:N) { cls[i] ~ dcat(
+36|test-l1-ir.R|generated quantities get role gen and stay out of the object|C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 10) s ~ dexp(1) for (i in 1:N) { m[i] <- mu + x[i] y[i] ~ dnorm(m[i], sd = s) } m_new <- mu + 5 y_new ~ dnorm(m_new, sd = s) gap <- m_new - mu }
+37|test-l1-model-structure.R|2PL: one sr level of persons, items in the outer layer|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:60L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(a[item[i]] * (theta[person[i]] - b[item[i]]))) }
+38|test-l1-model-structure.R|three-level model: students nested in schools|C1|L{u}S{theta}M{}|P=TRUE
+   { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:6L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:60L) theta[i] ~ dnorm(m
+39|test-l1-model-structure.R|persons crossed with items: two level-1 groups, flagged as c|C1|L{b}S{theta}M{}|P=TRUE
+   { mu ~ dnorm(mean = 0, sd = 5) sb ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = sb) for (i in 1L:60L) theta[i] ~ dnorm(mean = 0, sd = s) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(mu
+40|test-l1-model-structure.R|two factors per person form one two-dimensional unit|C0|L{}S{z1;z2}M{}|P=TRUE
+   { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:5L) w[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:60L) z1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:60L) z2[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(z1[person[i]] + 
+41|test-l1-model-structure.R|latent classes are an enumerated level|C0|L{}S{}M{cls}|P=TRUE
+   { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) g0 ~ dnorm(mean = 0, sd = 2) for (i in 1L:60L) cls[i] ~ dcatlogit(z = k01[1L:2L] * g0) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(2 * cls[person[i]] - 3 - b[item[i]])) }
+42|test-l1-oracle.R|the oracle agrees with the generated objective (ML, Laplace |C1|L{u}S{}M{}|P=FALSE
+   { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) }
+43|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd |C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) } }
+44|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd |C0|L{}S{}M{}|P=FALSE
+   { W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2]) } }
+45|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd |C0|L{}S{}M{}|P=FALSE
+   { W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2]) } }
+46|test-l1-oracle.R|the oracle includes the log Jacobian of log, simplex and pd |C0|L{}S{}M{}|P=FALSE
+   { p[1:3] ~ ddirch(alpha[1:3]) s ~ dunif(0, 5) for (i in 1:N) { k[i] ~ dcat(p[1:3]) y[i] ~ dnorm(0, sd = s) } }
+47|test-l1-oracle.R|a point where the probability scale saturates is skipped, no|C0|L{}S{}M{}|P=FALSE
+   { b ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b * x[i])) }
+49|test-l1-priors.R|a random-intercept model without priors equals lmer and show|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { rt[i] ~ dnorm(b0 + u[subj[i]] + b1 * days[i], sd = sigma) } for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } b0 ~ dnorm(0, sd = 563) b1 ~ dnorm(0, sd = 563) sigma ~ dpc_sd(56.3, 0.01) tau ~ dpc_sd(56.3, 0.01) }
+50|test-l1-priors.R|a 2PL without item priors starts the slopes at 1 and matches|C0|L{}S{theta}M{}|P=TRUE
+   { for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (jaba_i1 in 1:5) { a[jaba_i1] ~ dnorm(0, sd = 30) } for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } }
+51|test-l1-review.R|a sum over two ranges of one array is the full sum, not the |C0|L{}S{}M{}|P=FALSE
+   { for (r in 1:2) { for (c in 1:2) { W[r, c] ~ dnorm(0, sd = 10) } } tot <- sum(W[1:2, 1:2]) for (i in 1:N) { y[i] ~ dnorm(tot, sd = 1) } }
+52|test-l1-review.R|the Gibbs prior of a discrete parameter is added (non-unifor|C0|L{}S{}M{}|P=FALSE
+   { for (t in 1:N) { y[t] ~ dnorm(m1 + (m2 - m1) * step(t - cp - 0.5), sd = 1) } cp ~ dcat(pi[1:K]) }
+53|test-l1-review.R|marginalize sums only the missing classes and refuses a full|C0|L{}S{}M{z}|P=FALSE
+   { for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(m[z[i]], sd = 1) } }
+54|test-l1-review.R|map: labels name the free elements and bounds follow them|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(mu[g[i]], sd = s[g[i]]) } for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) s[k] ~ dgamma(1, 1) } }
+55|test-l1-review.R|T() divides by F(U) - F(L), for data and for a half-t prior|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ T(dnorm(mu, sd = 1), 0, ) } mu ~ dnorm(0, sd = 10) }
+56|test-l1-review.R|T() divides by F(U) - F(L), for data and for a half-t prior|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(mu, sd = s) } mu ~ dnorm(0, sd = 10) s ~ T(dt(0, 1, 3), 0, ) }
+57|test-l1-review.R|missing data: scalar responses are skipped, other NA pattern|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i], sd = 1) } }
+62|test-l1-structure.R|dcat_sum_one gives the same objective when probabilities sum|C0|L{}S{}M{}|P=FALSE
+   { c1 ~ dnorm(0, sd = 10) gap ~ dexp(1) b ~ dnorm(0, sd = 10) for (i in 1:N) { eta[i] <- b * x[i] p[i, 1] <- phi(c1 - eta[i]) p[i, 2] <- phi(c1 + gap - eta[i]) - phi(c1 - eta[i]) p[i, 3] <- 1 - phi(c1 + gap - eta[i]) y[i] ~ dcat(p[i, 1:3]) } }
+68|test-l1-structure.R|model objects are garbage-collected (nothing keeps the build|C1|L{theta}S{}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } }
+69|test-l1-structure.R|summary names boundary estimates and keeps the other SEs|C0|L{}S{}M{}|P=FALSE
+   { for (g in 1:2) b[g] ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b[grp[i]])) }
+70|test-l1-structure.R|sr memory estimate counts data per unit and random elements |C1|L{b}S{theta}M{}|P=TRUE
+   { mu ~ dnorm(0, sd = 10) for (j in 1:J) b[j] ~ dnorm(mu, sd = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+71|test-l1-structure.R|an SD estimated at 0 gets NA SE and a boundary warning, not |C1|L{u}S{}M{}|P=FALSE
+   { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) }
+72|test-l1-structure.R|a coarse sr grid on a centered effect with a small SD is fla|C0|L{}S{u}M{}|P=FALSE
+   { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) }
+73|test-l1-structure.R|a likelihood ridge (one item: b and sigma) is reported as no|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) b[j] ~ dnorm(0, sd = 2) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } sigma ~ dunif(0, 10) }
+75|test-l1-structure.R|a large-scale covariate is not mistaken for a runaway estima|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) s ~ dunif(0, 10) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) }
+76|test-l1-structure.R|SEs with a Laplace layer do not depend on the scale of a cov|C1|L{u}S{}M{}|P=FALSE
+   { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) }
+78|test-l1-structure.R|separation in reference coding is reported for both coeffici|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * d[i])) }
+79|test-l1-structure.R|an sr grid range that is narrow for the estimated prior SD i|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+81|test-l1-structure.R|an sr grid range that the posterior outgrows is reported|C0|L{}S{z}M{}|P=TRUE
+   { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(sigma * z[p] - b[j])) } }
+84|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log sca|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { log(lam[p, j]) <- a[j] * theta[p] y[p, j] ~ dpois(lam[p, j]) } } }
+85|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log sca|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dpois(1 * exp(a[j] * theta[p])) } }
+86|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log sca|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/sum(e[p, j, 1:3]) y[p, j]
+87|test-l1-structure.R|dpois(exp(eta)) and softmax dcat are computed on the log sca|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/(e[p, j, 1] + e[p, j, 2] 
+88|test-l1-structure.R|a softmax class-probability vector works inside marginalize|C0|L{}S{}M{cls}|P=TRUE
+   { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/sum(ea[1:2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[cls[
+89|test-l1-structure.R|a softmax class-probability vector works inside marginalize|C0|L{}S{}M{cls}|P=TRUE
+   { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/(ea[1] + ea[2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[c
+90|test-l1-structure.R|dbern(ilogit(eta)) is computed on the logit scale and stays |C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p])) } }
+91|test-l1-structure.R|dbern(ilogit(eta)) is computed on the logit scale and stays |C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(1 * ilogit(a[j] * theta[p])) } }
+92|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+93|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(1 * phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+94|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+95|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(1 * icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+96|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(1/(1 + exp(-(b0 + b1 * x[i])))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+97|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(1 * ilogit(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+98|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dbern(exp(b0 + b1 * x[i])/(1 + exp(b0 + b1 * x[i]))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+100|test-l1-structure.R|probit, cloglog and hand-written logistic links are computed|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { p[i] <- icloglog(b0 + b1 * x[i]) y[i] ~ dbern(p[i]) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) }
+101|test-l1-structure.R|the outer Hessian is exact AD for sr-only models and matches|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) b[j] ~ dnorm(0, sd = 3) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } }
+102|test-l1-structure.R|BUGS/JAGS model text with T() truncation gives the same mode|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(mu, 1/pow(s, 2)) } mu ~ dnorm(0, 0.01) s ~ T(dt(0, 1, 3), 0, ) }
+110|test-l2-bayes.R|ELGM and MCMC rebuild a likelihood-only model with its prior|C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) } }
+113|test-l2-converge.R|jaba_elgm() names the parameters of a flat direction (a dist|C0|L{}S{}M{}|P=FALSE
+   { a ~ dflat() b ~ dflat() for (i in 1:N) { y[i] ~ dnorm(a + b, 1) } }
+114|test-l2-converge.R|jaba_elgm() reports the distance to the mode in joint SEs|C0|L{}S{}M{}|P=FALSE
+   { lambda ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lambda) } }
+115|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, s) }
+116|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, scale = s) }
+117|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, scale = s) }
+118|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, rate = s) }
+119|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dnorm(m, 4) }
+120|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dlnorm(m, 4) }
+121|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { s ~ dexp(1) for (i in 1:10) y[i] ~ dweib(1.7, s) }
+122|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dt(m, 2, 4) }
+123|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dlogis(m, 2) }
+124|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { p ~ dbeta(1, 1) for (i in 1:10) y[i] ~ dnegbin(p, 3) }
+125|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { r ~ dgamma(1, 1) for (i in 1:10) y[i] ~ dexp(r) }
+126|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { l ~ dunif(0, 10) for (i in 1:10) y[i] ~ dpois(l) }
+127|test-l2-densities.R|univariate densities match nimble's calculate()|C0|L{}S{}M{}|P=FALSE
+   { p ~ dbeta(2, 3) for (i in 1:10) y[i] ~ dbin(p, 5) }
+130|test-l2-log-edge.R|log_edge() still finds an SD whose MLE is 0 after the curvat|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:J) { u[j] ~ dnorm(0, sd = su) } for (i in 1:N) { y[i] ~ dnorm(b + u[cl[i]], sd = se) } }
+132|test-l2-mcse.R|tmbstan chains start apart (chain 1 at the mode)|C0|L{}S{}M{}|P=FALSE
+   { lambda ~ dgamma(2, 1) mu ~ dnorm(0, 1) for (i in 1:N) { y[i] ~ dpois(lambda * exp(mu * x[i])) } }
+133|test-l2-shash-ald.R|dshash matches gamlss.dist SHASHo (density, regression ML, c|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) } }
+134|test-l2-shash-ald.R|dshash matches gamlss.dist SHASHo (density, regression ML, c|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) cc[i] ~ dinterval(y[i], 2.5) } }
+135|test-l2-shash-ald.R|dald: ML location equals quantreg::rq, and the density integ|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dald(b0 + b1 * x[i], sigma, 0.9) } }
+136|test-l2-simplex.R|a ddirch probability vector in fixed is estimated on the sim|C0|L{}S{}M{}|P=FALSE
+   { p[1:3] ~ ddirch(a[1:3]) for (i in 1:N) { z[i] ~ dcat(p[1:3]) } }
+137|test-l2-simplex.R|a ddirch probability vector in fixed is estimated on the sim|C0|L{}S{}M{}|P=FALSE
+   { p[1:3] ~ ddirch(a[1:3]) for (i in 1:N) { z[i] ~ dcat(p[1:3]) } }
+138|test-l3-bayes-simple.R|ELGM reports positive parameters on the original scale by po|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dgamma(2, 0.5) }
+139|test-l3-bayes-simple.R|ELGM with many outer parameters switches to the sparse grid |C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(inprod(b[1:7], x[i, 1:7]), sd = 1) } for (k in 1:7) { b[k] ~ dnorm(0, sd = 10) } }
+147|test-l3-bayes.R|sparse-grid AGHQ is exact for a Gaussian posterior in 3 dime|C0|L{}S{}M{}|P=FALSE
+   { for (j in 1:3) { beta[j] ~ dnorm(0, sd = 10) } for (i in 1:N) { mu[i] <- beta[1] + beta[2] * x1[i] + beta[3] * x2[i] y[i] ~ dnorm(mu[i], sd = 1) } }
+152|test-l3-bayes.R|AGHQ is accurate on transformed scales (Poisson-gamma: log; |C0|L{}S{}M{}|P=FALSE
+   { p ~ dunif(0, 1) y ~ dbin(p, n) }
+153|test-l3-elgm-checks.R|eight schools: the tail probe flags log(tau) and not mu|C0|L{}S{theta}M{}|P=FALSE
+   { for (j in 1:J) { theta[j] ~ dnorm(mu, sd = tau) y[j] ~ dnorm(theta[j], sd = s[j]) } mu ~ dnorm(0, sd = 20) tau ~ dunif(0, 30) }
+154|test-l3-extensions.R|jaba_register adds a deterministic function and a density|C0|L{}S{}M{}|P=FALSE
+   { m <- sq_plus(b, 1) for (i in 1:N) { y[i] ~ dnorm(m, sd = 1) } }
+155|test-l3-extensions.R|jaba_register adds a deterministic function and a density|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dlogis(mu, scale = 2) } }
+156|test-l3-extensions.R|SIR draws from jaba_elgm reproduce a skewed conjugate poster|C0|L{}S{}M{}|P=FALSE
+   { lam ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lam) } }
+157|test-l3-grid-fixes.R|two SR layers integrate together whatever their order|C0|L{}S{u;theta}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 5) su ~ dunif(0, 5) sv ~ dunif(0, 5) for (s in 1:S) u[s] ~ dnorm(0, sd = su) for (i in 1:N) theta[i] ~ dnorm(0, sd = sv) for (r in 1:R) { y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]])) } }
+158|test-l3-grid-fixes.R|two SR layers integrate together whatever their order|C0|L{}S{theta;u}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 5) su ~ dunif(0, 5) sv ~ dunif(0, 5) for (s in 1:S) u[s] ~ dnorm(0, sd = su) for (i in 1:N) theta[i] ~ dnorm(0, sd = sv) for (r in 1:R) { y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]])) } }
+159|test-l3-heywood.R|diverging adaptive rounds fall back to the fixed grid and na|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:150L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:600L) y[i] ~ dbern(prob = ilogit(a[item[i]] * theta[person[i]] - b[item[i]])) }
+164|test-l3-integration.R|a mixture with an sr effect inside marginalize equals the an|C0|L{}S{u}M{z}|P=FALSE
+   { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) u[i] ~ dnorm(0, sd = 1) for (t in 1:T) { y[i, t] ~ dnorm(b0[z[i]] + tau * u[i] + b1[z[i]] * time[t], sd = sigma) } } }
+165|test-l3-integration.R|a mixture with an sr effect inside marginalize equals the an|C0|L{}S{}M{z}|P=FALSE
+   { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) for (t in 1:T) { m[k, t] <- b0[k] + b1[k] * time[t] } } for (t in 1:T) { for (s in 1:T) { V[t, s] <- tau * tau + sigma * sigma * (t == s) } } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) y
+166|test-l3-integration.R|joint marginalization of K dbern attributes equals the 2^K-p|C0|L{}S{}M{alpha}|P=TRUE
+   { for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(ilogit(lpa[k])) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(s1[j]) + (1 - eta[i, j]) * ilogit(g[j])) } } }
+167|test-l3-integration.R|joint marginalization of K dbern attributes equals the 2^K-p|C0|L{}S{}M{z}|P=TRUE
+   { for (l in 1:L) { pr[l] <- prod(pow(ilogit(lpa[1:K]), att[l, 1:K]) * pow(1 - ilogit(lpa[1:K]), 1 - att[l, 1:K])) for (j in 1:J) { eta[l, j] <- prod(pow(att[l, 1:K], Q[j, 1:K])) } } for (i in 1:N) { z[i] ~ dcat(pr[1:L]) for (j in 1:J) { y[i, j] ~ dbern(eta[z[i
+168|test-l3-latent-moments.R|2PL latent moments approach 0 and 1 as the points increase|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, 1) b[j] ~ dnorm(0, sd = 2) } for (i in 1:N) { theta[i] ~ dnorm(0, 1) for (j in 1:J) { logit(p[i, j]) <- a[j] * (theta[i] - b[j]) y[i, j] ~ dbern(p[i, j]) } } }
+175|test-l3-louis.R|louis gives TMB's objective and gradient (item slopes inside|C1|L{b}S{theta}M{}|P=TRUE
+   { for (r in 1:N) { y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } for (i in 1:n_item) { a[i] ~ dlnorm(0, sdlog = 1) b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(
+177|test-l3-louis.R|a slope shared by all blocks is not supported by louis|C1|L{b}S{theta}M{}|P=TRUE
+   { for (r in 1:N) { y[r] ~ dbern(ilogit(a * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } a ~ dlnorm(0, sdlog = 1) for (i in 1:n_item) { b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(0, 5) }
+185|test-l3-mcmc.R|Gibbs over a change point matches the closed-form posterior|C0|L{}S{}M{}|P=FALSE
+   { cp ~ dcat(pi[1:K]) l1 ~ dgamma(2, 1) l2 ~ dgamma(2, 1) for (t in 1:T) { lambda[t] <- l1 + (l2 - l1) * step(t - cp - 1) y[t] ~ dpois(lambda[t]) } }
+186|test-l3-mcmc.R|Gibbs over a change point matches the closed-form posterior|C0|L{}S{}M{}|P=FALSE
+   { cp ~ dcat(pi[1:K]) l1 ~ dgamma(2, 1) l2 ~ dgamma(2, 1) for (t in 1:T) { lambda[t] <- l1 + (l2 - l1) * step(t - cp - 1) y[t] ~ dpois(lambda[t]) } }
+198|test-l3-nested-moments.R|nested jaba_casewise() gives the EAP, posterior SD and Kass-|C1|L{u}S{theta}M{}|P=TRUE
+   { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) tau ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:25L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:50L) theta[i] ~ dnorm(mean = u[school[i]], sd = sigma) for (i 
+199|test-l3-nested-moments.R|jaba_latent() uses nested quadrature for an ELGM fit of a th|C1|L{u}S{theta}M{}|P=TRUE
+   { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) tau ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:25L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:50L) theta[i] ~ dnorm(mean = u[school[i]], sd = sigma) for (i 
+200|test-l3-quadrature-rules.R|options(jaba.inner_rule = "stroud7") beats the product rule |C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:16L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:40L) for (j in 1L:4L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:640L) y[i] ~ dbern(prob = ilogit(inprod(lmat[item[i], 1L:4L], theta[person[i], 1L:4L]) - b[item[i]])) }
+201|test-l3-quadrature-rules.R|summary() does not build the AD Hessian of a grid sum over 3|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:12L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:10L) for (j in 1L:3L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:120L) y[i] ~ dbern(prob = ilogit(inprod(lmat[item[i], 1L:3L], theta[person[i], 1L:3L]) - b[item[i]])) }
+203|test-l3-recentre.R|the Bayesian outer layer re-centres the inner quadrature at |C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:n) { u[i] ~ dlogis(0, 1) phi[i] <- ilogit(u[i]) Z[i] ~ dbin(phi[i], N[i]) Y[i] ~ dpois(T[i] * exp(th1 + th2 * phi[i])) } th1 ~ dnorm(0, sd = 100) th2 ~ dnorm(0, sd = 100) }
+205|test-l3-recentre.R|Seeds: the re-centred objective equals integrate() over each|C0|L{}S{b}M{}|P=FALSE
+   { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] +
+207|test-l3-simulate.R|simulate() redraws the data and the random effects at the es|C1|L{theta}S{}M{}|P=TRUE
+   { for (j in 1:J) { b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } sig ~ dexp(1) m ~ dnorm(0, sd = 10) l ~ dnorm(0, sd = 10) for (i in 1:N) { z[i] ~ dnorm(m, sd = sig) k[i] ~ dpois
+209|test-l3-simulate.R|jaba's own densities simulate: ordinal, SHASH, asymmetric La|C0|L{}S{}M{}|P=FALSE
+   { for (k in 1:2) { cut0[k] ~ dnorm(0, sd = 5) } for (i in 1:N) { y[i] ~ dordlogit(0, cut0[1:2]) } }
+210|test-l3-simulate.R|models simulate() cannot draw from give a clear error|C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(mean = 0, sd = 10) for (i in 1L:30L) y[i] ~ dloglik(ll = -(y_value[i] - mu)^2/2) }
+211|test-l3-simulate.R|simulate() draws grid-integrated latent variables (sr, adapt|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) { b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } sig ~ dexp(1) m ~ dnorm(0, sd = 10) l ~ dnorm(0, sd = 10) for (i in 1:N) { z[i] ~ dnorm(m, sd = sig) k[i] ~ dpois
+214|test-l3-simulate.R|latent classes that are summed out are drawn by the IR engin|C0|L{}S{}M{cls}|P=TRUE
+   { for (k in 1:2) { for (j in 1:J) { lp[k, j] ~ dnorm(0, sd = 3) } } a_logit ~ dnorm(0, sd = 3) alpha[1] <- ilogit(a_logit) alpha[2] <- 1 - alpha[1] for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) { y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } }
+215|test-l3-simulate.R|the IR engine draws multivariate normal rows with the model'|C0|L{}S{}M{}|P=FALSE
+   { for (k in 1:2) { mu[k] ~ dnorm(0, sd = 10) } S[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], cov = S[1:2, 1:2]) } }
+216|test-l3-simulate.R|RTMB returning the data unchanged is caught, not passed off |C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dreadonly(mu) } }
+217|test-l3-simulate.R|RTMB returning the data unchanged is caught, not passed off |C0|L{}S{}M{}|P=FALSE
+   { p ~ dunif(0, 1) y ~ dbin(p, n) }
+218|test-l3-simulate.R|simulate() draws at the fit's parameters even after the same|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dpois(exp(b0 + b1 * x[i])) } }
+219|test-l3-simulate.R|truncated data are drawn inside the bounds (IR engine; RTMB |C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) y[i] ~ T(dnorm(mean = mu, sd = sigma), 0, Inf) }
+220|test-l3-simulate.R|the IR engine uses the estimated default cut points (jaba_c1|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordlogit(b * x[i], cut[1:3]) } b ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:2) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } }
+224|test-l3-wald-check.R|an exactly quadratic -logLik gives ratio 1 and no flag|C0|L{}S{}M{}|P=FALSE
+   { a ~ dnorm(0, sd = 10) b ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = 1) } }
+225|test-l3-wald-check.R|a skewed binomial likelihood on the logit scale is flagged (|C0|L{}S{}M{}|P=FALSE
+   { eta ~ dnorm(0, sd = 10) p <- ilogit(eta) y ~ dbin(p, n) }
+226|test-l4-casewise.R|2PL (sr): case-wise scores and EAP equal mirt|C0|L{}S{th}M{}|P=TRUE
+   { for (i in 1:N) { th[i] ~ dnorm(0, sd = 1) for (k in 1:J) { y[i, k] ~ dbern(ilogit(a[k] * th[i] + d[k])) } } }
+227|test-l4-casewise.R|random intercept (random): per-cluster log-likelihoods and s|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:J) { u[j] ~ dnorm(0, sd = su) } for (i in 1:N) { y[i] ~ dnorm(b + u[cl[i]], sd = se) } }
+228|test-l4-casewise.R|latent classes (marginalize): per-person log-likelihoods and|C0|L{}S{}M{z}|P=TRUE
+   { pc[1] <- ilogit(lp) pc[2] <- 1 - ilogit(lp) for (i in 1:N) { z[i] ~ dcat(pc[1:2]) for (k in 1:4) { y[i, k] ~ dbern(ilogit(b[z[i], k])) } } }
+229|test-l4-casewise.R|nested latent variables: the units are the upper level|C1|L{u;t}S{}M{}|P=FALSE
+   { for (s in 1:S) { u[s] ~ dnorm(mu, sd = su) } for (i in 1:N) { t[i] ~ dnorm(u[sch[i]], sd = st) for (k in 1:2) { y[i, k] ~ dnorm(t[i], sd = se) } } }
+231|test-l4-casewise.R|sr_adaptive: adaptive Gauss-Hermite equals the fine fixed gr|C0|L{}S{z1;z2}M{}|P=FALSE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) for (t in 1:4) { u[i, t] ~ dpois(exp(mi + c11 * z1[i] + (ms + c21 * z1[i] + c22 * z2[i]) * (t - 1))) } } }
+234|test-l4-casewise.R|jaba_casewise() adds the Kass-Steffey term for the uncertain|C1|L{u}S{}M{}|P=FALSE
+   { beta ~ dnorm(mean = 0, sd = 10) tau ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:150L) y[i] ~ dnorm(mean = beta + u[grp[i]], sd = sigma) }
+235|test-l4-casewise.R|jaba_casewise() adds the Kass-Steffey term for the uncertain|C1|L{u}S{}M{}|P=FALSE
+   { beta ~ dnorm(mean = 0, sd = 10) tau ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:150L) y[i] ~ dnorm(mean = beta + u[grp[i]], sd = sigma) }
+236|test-l4-casewise.R|jaba_casewise() uses the points of an adaptive fit by defaul|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:150L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) }
+237|test-l4-censored.R|dinterval censoring (left, interval, right) matches survreg|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = s) cc[i] ~ dinterval(y[i], cuts[1:2]) } }
+238|test-l4-cox.R|Cox regression as a counting-process Poisson model equals co|C0|L{}S{}M{}|P=FALSE
+   { for (r in 1:R) { dn[r] ~ dpois(exp(b[1] * x[id[r]] + b[2] * w[id[r]] + lh[k[r]])) } }
+239|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the fu|C0|L{}S{theta}M{}|P=TRUE
+   { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:600L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:3600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) }
+240|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the fu|C1|L{u}S{theta}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = 
+241|test-l4-cut.R|cut() on a correctly specified multilevel Rasch gives the fu|C1|L{u}S{theta}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = 
+243|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blo|C1|L{eta2;eta1}S{}M{}|P=TRUE
+   { for (i in 1L:301L) eta2[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:301L) eta1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) sigma[i] ~ T(dnorm(mean = 0, sd
+244|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blo|C1|L{eta1;eta2}S{}M{}|P=TRUE
+   { cut_loc_eta2 ~ dnorm(mean = 0, sd = 5) cut_scale_eta2 ~ T(dnorm(mean = 0, sd = 1), 0, Inf) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:301L) eta1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:301L) eta2[i] ~ dnorm(mean = cut_loc_eta2 + beta * eta1[i], sd = cut_
+245|test-l4-cut.R|cut() matches lavaan::sam() (global SAM, two measurement blo|C1|L{eta1;eta2}S{}M{}|P=TRUE
+   { cut_loc_eta2 ~ dnorm(mean = 0, sd = 5) cut_scale_eta2 ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:6L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf)
+247|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of|C1|L{theta}S{}M{}|P=TRUE
+   { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:50L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+248|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of|C1|L{theta}S{}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(mean = 0, sd = 5) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+288|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of|C1|L{theta}S{}M{}|P=TRUE
+   { for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+289|test-l4-cut.R|cut() with method = "bayes" gives the exact cut posterior of|NA|L{NA}S{NA}M{NA}|P=FALSE
+   NA
+290|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|C0|L{}S{theta}M{}|P=TRUE
+   { cut_sd_theta ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:n_person) { theta[i] ~ dnorm(0, sd = cut_sd_theta) } for (k in 1:n_obs) { y[k] ~ dbern(p[k]) } for (k in 1:n_obs) { logit(p[k]) <- theta[person[k]] - b[item[k]] } for (j in 1:n_item) { b[j] ~ dnorm(0, sd
+291|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|C1|L{u}S{theta}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(0, sd = 5) gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) { theta[i] ~ dnorm(cut_loc_theta + u[school[i]],
+292|test-l4-cut.R|cut() in BUGS code gives the same fit as the embedded syntax|C1|L{u}S{theta}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(0, sd = 5) for (j in 1:n_item) { b[j] ~ dnorm(0, sd = 5) } gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) 
+294|test-l4-cut.R|nested quadrature gives the per-school log-likelihoods of a |C1|L{u}S{theta}M{}|P=TRUE
+   { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:600L) theta[i] ~ dnorm
+295|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2)|C1|L{theta}S{}M{}|P=TRUE
+   { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:50L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+296|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2)|C1|L{theta}S{}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(mean = 0, sd = 5) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+297|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2)|C1|L{theta}S{}M{}|P=TRUE
+   { cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + 
+299|test-l4-cut.R|V3: the Laplace cut (delta method through refits of stage 2)|C1|L{theta}S{}M{}|P=TRUE
+   { beta ~ dnorm(mean = 0, sd = 10) cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) }
+322|test-l4-dsl-counts-surviva|negative_binomial matches glm.nb and glmmTMB nbinom2|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) y[i] ~ dnegbin(prob = phi/(phi + exp(b0 + b1 * x[i])), size = phi) }
+323|test-l4-dsl-counts-surviva|negative_binomial matches glm.nb and glmmTMB nbinom2|C1|L{u}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:20L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:400L) y[i] ~ dnegbin(prob = phi/(phi + exp(b0 + b1 * x
+324|test-l4-dsl-counts-surviva|zero_inflated_poisson matches glmmTMB with ziformula = ~1|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) zi ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:400L) y[i] ~ dzipois(lambda = exp(b0 + b1 * x[i]), zi = zi) }
+325|test-l4-dsl-counts-surviva|weibull with censor() matches survreg; logistic matches opti|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) k ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) t[i] ~ dweib(shape = k, scale = exp(b0 + b1 * x[i])) for (i in 1L:400L) t_cens[i] ~ dinterval(t = t[i], c = t_limits[i, 1L:2L]) }
+326|test-l4-dsl-counts-surviva|weibull with censor() matches survreg; logistic matches opti|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) sc ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) y[i] ~ dlogis(location = b0 + b1 * x[i], scale = sc) }
+327|test-l4-dsl-counts-surviva|beta_proportion matches glmmTMB beta_family|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) y[i] ~ dbeta(shape1 = ilogit(b0 + b1 * x[i]) * phi, shape2 = (1 - ilogit(b0 + b1 * x[i])) * phi) }
+328|test-l4-dsl-counts-surviva|latent class regression with categorical(logit =) and enumer|C0|L{}S{}M{cls}|P=TRUE
+   { g0 ~ dnorm(mean = 0, sd = 5) g1 ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) for (j in 1L:2L) p[i, j] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:800L) cls[i] ~ dcatlogit(z = k01[1L:2L] * (g0 + g1 * z[i])) for (i in 1L:4800L) y[i] ~ dbern(prob = p[item[i], cl
+329|test-l4-dsl-counts-surviva|ordinal mixed model matches clmm; LLTM is at least as good a|C1|L{u}S{}M{}|P=FALSE
+   { b_temp ~ dnorm(mean = 0, sd = 5) b_contact ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) cut[i] ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:9L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:72L) y[i] ~ dordlogit(eta = b_temp 
+330|test-l4-dsl-counts-surviva|ordinal mixed model matches clmm; LLTM is at least as good a|C1|L{theta}S{}M{}|P=TRUE
+   { for (i in 1L:5L) eta[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:316L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:7584L) y[i] ~ dbern(prob = ilogit(theta[person[i]] + inprod(Q[item[i], 1L:5L], eta[1L:5L]))) }
+331|test-l4-dsl-dissertation.R|van der Linden RT-IRT with correlated ability and speed matc|C0|L{}S{z}M{}|P=TRUE
+   { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, In
+332|test-l4-dsl-dissertation.R|RT-IRT with cross-loadings of time on ability matches birt|C0|L{}S{ability;speed}M{}|P=TRUE
+   { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) rho[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 
+333|test-l4-dsl-dissertation.R|RT-IRT with the time SD moderated by ability matches birt|C0|L{}S{ability;speed}M{}|P=TRUE
+   { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) rho[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) psi[i] ~ dnorm(mean = 0, sd = 1) for
+334|test-l4-dsl-dissertation.R|RT-IRT with SHASH time residuals matches birt|C0|L{}S{z}M{}|P=TRUE
+   { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:6L) skew[i] ~ dnorm(mean = 0,
+335|test-l4-dsl-dissertation.R|RT-IRT with times right-censored at a time limit matches bir|C0|L{}S{z}M{}|P=TRUE
+   { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, In
+336|test-l4-dsl-dissertation.R|HGRM with discrimination, DIF and latent mean and SD moderat|C0|L{}S{SA}M{}|P=TRUE
+   { for (i in 1L:8L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:8L) for (j in 1L:3L) b[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:8L) beta_i[i] ~ dnorm(mean = 0, sd = 2) pa ~ dnorm(mean = 0, sd = 1) beta ~ dnorm(mean = 0, sd = 2) psi ~ dnorm(mean = 0
+337|test-l4-dsl-dissertation.R|two-class mixture Rasch with enumerate() and quadrature() ma|C0|L{}S{z}M{cls}|P=TRUE
+   { w[1L:2L] ~ ddirch(alpha = w_alpha[1L:2L]) for (i in 1L:10L) for (j in 1L:2L) b[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:2L) s[i] ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:1000L) cls[i] ~ dcat(prob = w[1L:2L]) for (i in 1L:1000L) z[i] ~ dnorm(mean
+338|test-l4-dsl-extensions.R|censor(upper =) on a log-normal time matches survreg|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) t[i] ~ dlnorm(meanlog = b0 + b1 * x[i], sdlog = s) for (i in 1L:400L) t_cens[i] ~ dinterval(t = t[i], c = t_limits[i, 1L:2L]) }
+339|test-l4-dsl-extensions.R|asymmetric_laplace() gives the rq quantile regression|C0|L{}S{}M{}|P=FALSE
+   { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) y[i] ~ dald(mu = b0 + b1 * x[i], sigma = s, tau = 0.9) }
+340|test-l4-dsl-extensions.R|shash() matches a direct optim of the SHASH density|C0|L{}S{}M{}|P=FALSE
+   { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) skew ~ dnorm(mean = 0, sd = 5) tail ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:400L) y[i] ~ dshash(mu = mu, sigma = sigma, nu = skew, tau = tail) }
+341|test-l4-dsl-extensions.R|ordered_probit(scale =) is the HETOP model of ordinal::clm w|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1L:8L) mu[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:8L) s[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:3L) cut[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:1200L) y[i] ~ dordprobit(eta = mu[g[i]]/s[g[i]], cut = cut[1L:3L]/s[g[i]]) }
+342|test-l4-dsl-extensions.R|categorical(logit =) is the nominal response model of mirt (|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) for (j in 1L:4L) a[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) for (j in 1L:4L) c[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dcatlogit(z = a[item[i], 1L:4L] * theta[p
+343|test-l4-dsl-extensions.R|partial_credit(disc = a[item, ]) is the TPPCM (CDM::data.Stu|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) for (j in 1L:3L) a[i, j] ~ dnorm(mean = 1, sd = 2) for (i in 1L:4L) for (j in 1L:3L) b[i, j] ~ dnorm(mean = 0, sd = 3) for (i in 1L:2400L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:9371L) y[i] ~ dtppcm(eta = theta[person[i]], cut = b[i
+344|test-l4-dsl-extensions.R|lkj_corr() fixes factor variances at 1 (HS CFA equals lavaan|C1|L{eta}S{}M{}|P=TRUE
+   { for (i in 1L:9L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) for (m in 1L:3L) R_cpc[m] ~ dbeta(shape1 = R_shape[m], shape2 = R_shape[m]) R_L[1L, 1L] <-
+345|test-l4-dsl-extensions.R|a random item slope in a CCREM matches glmer (VerbAgg)|C2s|L{theta;z}S{}M{}|P=TRUE
+   { mu ~ dnorm(mean = 0, sd = 5) b_anger ~ dnorm(mean = 0, sd = 5) b_male ~ dnorm(mean = 0, sd = 5) sigma_p ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_int ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_slope ~ T(dnorm(mean = 0, sd = 2), 0, Inf) r ~ dunif(min = -1, max = 1) 
+346|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) for (j in 1L:3L) kappa[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dordlogit(eta = a[item[i]] * theta[person[i]], cut
+347|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) for (j in 1L:3L) delta[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dpcm(eta = theta[person[i]], cut = delta[item[i], 
+348|test-l4-dsl-psychometric.R|GRM, GPCM and PCM in the embedded syntax match mirt (Science|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:4L) for (j in 1L:3L) delta[i, j] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:1568L) y[i] ~ dpcm(eta = theta[person[i]], cut = delta[item[i], 1L:3L], 
+349|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the B|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:1000L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:5000L) y[i] ~ dbern(prob = phi(a[item[i]] * theta[person[i]] + d[item[i]])) }
+350|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the B|C0|L{}S{theta}M{}|P=TRUE
+   { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 5) } for (p in 1:N) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(phi(a[j] * theta[p] + d[j])) } } }
+351|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the B|C0|L{}S{}M{alpha}|P=TRUE
+   { for (i in 1L:3L) pk[i] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:300L) for (j in 1L:3L) alpha[i, j] ~ dbern(prob = pk[j]) for (i in 1L:28L) guess[i] ~ dnorm(mean = 0, sd = 3) for (i in 1L:28L) one_minus_slip[i] ~ dnorm(mean = 0, sd = 3) for (i in 1L:8400L
+352|test-l4-dsl-psychometric.R|normal-ogive 2PL and DINA in the embedded syntax equal the B|C0|L{}S{}M{alpha}|P=TRUE
+   { for (k in 1:K) { pk[k] ~ dbeta(1, 1) } for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(pk[k]) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(one_minus_slip[j]) + (1 - eta[i, j]) * ilogit(guess[j])
+353|test-l4-dsl-psychometric.R|LCA in the embedded syntax matches poLCA (carcinoma, 3 class|C0|L{}S{}M{cls}|P=TRUE
+   { w[1L:3L] ~ ddirch(alpha = w_alpha[1L:3L]) for (i in 1L:7L) for (j in 1L:3L) p[i, j] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:118L) cls[i] ~ dcat(prob = w[1L:3L]) for (i in 1L:826L) y[i] ~ dbern(prob = p[item[i], cls[person[i]]]) }
+354|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; schoo|C2s|L{theta;b}S{}M{}|P=TRUE
+   { mu ~ dnorm(mean = 0, sd = 5) b_anger ~ dnorm(mean = 0, sd = 5) b_male ~ dnorm(mean = 0, sd = 5) sigma_p ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sigma_i ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:316L) theta[i] ~ dnorm(mean = 0, sd = sigma_p) for (i in 1L
+355|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; schoo|C1|L{u}S{theta}M{}|P=TRUE
+   { for (i in 1L:8L) b[i] ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = u[school[i]], sd = 1) for (i in 1L:4800L) y[i] ~ dbern(prob = ilogit(theta[
+356|test-l4-dsl-psychometric.R|crossed random persons and items with DIF match glmer; schoo|C1|L{u}S{theta}M{}|P=TRUE
+   { for (j in 1:J) { b[j] ~ dnorm(0, sd = 5) } tau ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } for (p in 1:N) { theta[p] ~ dnorm(u[school[p]], sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } }
+357|test-l4-efa.R|EFA: ML fit, geomin rotation and delta-method SEs match lava|C1|L{f}S{}M{}|P=TRUE
+   { lam[1, 2] <- 0 for (i in 1:N) { for (k in 1:2) { f[i, k] ~ dnorm(0, sd = 1) } for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j, 1] * f[i, 1] + lam[j, 2] * f[i, 2], sd = s[j]) } } }
+358|test-l4-fit-indices.R|fit indices match lavaan for a one-factor CFA, complete and |C1|L{z}S{}M{}|P=TRUE
+   { lam[1] <- 1 for (j in 2:4) { lam[j] <- l[j - 1] } for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) for (j in 1:4) { y[i, j] ~ dnorm(nu[j] + lam[j] * sf * z[i], sd = s[j]) } } }
+360|test-l4-fit-indices.R|fit indices with covariates use the conditional saturated mo|C1|L{y1}S{}M{}|P=FALSE
+   { for (i in 1:N) { y1[i] ~ dnorm(a[1] + b[1] * x[i, 1], sd = s[1]) y2[i] ~ dnorm(a[2] + b[2] * x[i, 2] + b[3] * y1[i], sd = s[2]) } }
+361|test-l4-inference.R|vcov() equals the covariance attached to summary()|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { y[i] ~ dnorm(b0 + b1 * x1[i] + b2 * x2[i], sd = s) } b0 ~ dnorm(0, sd = 11.7) b1 ~ dnorm(0, sd = 11.7) b2 ~ dnorm(0, sd = 11.7) s ~ dpc_sd(1.17, 0.01) }
+363|test-l4-inference.R|unit weights of 1 give the ML fit (lmer)|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + u[cl[i]], sd = s) } s_u ~ dpc_sd(1.23, 0.01) b0 ~ dnorm(0, sd = 12.3) b1 ~ dnorm(0, sd = 12.3) s ~ dpc_sd(1.23, 0.01) }
+365|test-l4-inference.R|integer unit weights equal duplicated clusters|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + u[cl[i]], sd = s) } s_u ~ dpc_sd(1.21, 0.01) b0 ~ dnorm(0, sd = 12.1) b1 ~ dnorm(0, sd = 12.1) s ~ dpc_sd(1.21, 0.01) }
+367|test-l4-inference.R|the quadrature memory estimate counts grid evaluations and w|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1:N) { theta[i] ~ dnorm(0, sd = s) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } s ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } }
+368|test-l4-inference.R|the memory-saving (atomic) quadrature tape gives the expande|C0|L{}S{z1;z2}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(r * z1[i], sd = 1) for (j in 1:3) { y[i, j] ~ dordlogit(a[j] * z1[i], cut[j, 1:2]) } for (j in 4:6) { y[i, j] ~ dordlogit(a[j] * z2[i], cut[j, 1:2]) } } r ~ dnorm(0, sd = 30) for (jaba_i1 in 1:6) { a[ja
+369|test-l4-inference.R|the atomic tape is not used under a Laplace layer|C1|L{v}S{theta}M{}|P=TRUE
+   { for (k in 1:S) { v[k] ~ dnorm(0, sd = sv) } for (i in 1:N) { theta[i] ~ dnorm(v[school[i]], sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } sv ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:4) { b[jaba_i1] ~ dnorm(0, sd = 30) } }
+370|test-l4-inference.R|weighted SEs include data that belong to no unit|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + u[cl[i]], sd = s) } for (k in 1:K) { z[k] ~ dnorm(m2, sd = s2) } s_u ~ dpc_sd(1.2, 0.01) b0 ~ dnorm(0, sd = 12) s ~ dpc_sd(1.2, 0.01) m2 ~ dnorm(0, sd = 20.3) s2 ~ dpc_sd(2.03, 0
+375|test-l4-inference.R|the memory estimate counts each element's own data (missing |C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1:N) { theta[i] ~ dnorm(0, sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } }
+376|test-l4-inference.R|jaba_casewise() works after a fit with the atomic tape|C0|L{}S{theta}M{}|P=TRUE
+   { for (i in 1:N) { theta[i] ~ dnorm(0, sd = s) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } s ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:4) { b[jaba_i1] ~ dnorm(0, sd = 30) } }
+377|test-l4-missing-discrete.R|a missing binary outcome with no dependents is skipped|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:n) { yb[i] ~ dbern(ilogit(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+378|test-l4-missing-discrete.R|a partly observed binary predictor is summed over its two va|C0|L{}S{}M{d}|P=FALSE
+   { for (i in 1:n) { d[i] ~ dbern(ilogit(a0 + a1 * x[i])) y[i] ~ dnorm(b0 + b1 * x[i] + b2 * d[i], sd = s) } a0 ~ dnorm(0, sd = 30) a1 ~ dnorm(0, sd = 30) b0 ~ dnorm(0, sd = 12.6) b1 ~ dnorm(0, sd = 12.6) b2 ~ dnorm(0, sd = 12.6) s ~ dpc_sd(1.26, 0.01) }
+379|test-l4-missing-discrete.R|a partly observed dcat predictor is summed over its classes|C0|L{}S{}M{g}|P=FALSE
+   { for (i in 1:n) { g[i] ~ dcat(pg[1:3]) y2[i] ~ dnorm(mu[g[i]] + b1 * x[i], sd = s) } pg[1:3] ~ ddirch(alpha[1:3]) for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) } b1 ~ dnorm(0, sd = 13.3) s ~ dpc_sd(1.33, 0.01) }
+380|test-l4-missing-discrete.R|latent variables of one cluster are not split between quadra|C1|L{w;u1;u0}S{}M{}|P=FALSE
+   { for (j in 1:J) { w[j] ~ dnorm(mu_w, sd = s_w) u0[j] ~ dnorm(mu0, sd = s0) u1[j] ~ dnorm(mu1 + k * (w[j] - mu_w), sd = s1) } for (i in 1:N) { y[i] ~ dnorm(u0[cl[i]] + u1[cl[i]] * m[i], sd = s_y) mm[i] ~ dnorm(w[cl[i]], sd = s_m) } mu_w ~ dnorm(0, sd = 12.3) s
+382|test-l4-missing.R|a partly missing covariate in random or sr is integrated out|C1|L{x}S{}M{}|P=FALSE
+   { for (i in 1:N) { x[i] ~ dnorm(mx, sd = sx) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } }
+383|test-l4-missing.R|a partly missing covariate in random or sr is integrated out|C0|L{}S{x}M{}|P=FALSE
+   { for (i in 1:N) { x[i] ~ dnorm(mx, sd = sx) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } }
+384|test-l4-missing.R|zero-inflated Poisson via marginalize on a single dbern node|C0|L{}S{}M{z0}|P=FALSE
+   { for (i in 1:N) { z0[i] ~ dbern(ilogit(g[1] + g[2] * x[i])) y[i] ~ dpois(exp(b[1] + b[2] * x[i]) * (1 - z0[i])) } }
+385|test-l4-missing.R|a vector with some elements fixed by a declaration and the r|C0|L{}S{}M{}|P=FALSE
+   { m[1] <- 0 for (i in 1:N) { y[i] ~ dnorm(m[g[i]], sd = 1) } }
+386|test-l4-mnlfa.R|MNLFA (moderated 2PL with anchor item) matches the mnlfa pac|C0|L{}S{z}M{}|P=TRUE
+   { a1[1] <- 0 b1[1] <- 0 b2[1] <- 0 for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) th[i] <- g[1] * female[i] + g[2] * age[i] + exp(d1 * female[i]) * z[i] for (j in 1:J) { y[i, j] ~ dbern(ilogit((a0[j] + a1[j] * female[i]) * th[i] + b0[j] + b1[j] * female[i] + b2[j] *
+387|test-l4-ordinal.R|dordlogit with fixed effects equals clm|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba
+388|test-l4-ordinal.R|cut points without priors get an ordered default and per-ite|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordlogit(b2 * contact[i], cut[g[i], 1:4]) } b2 ~ dnorm(0, sd = 30) for (jaba_j in 1:2) { jaba_c1_cut[jaba_j] ~ dnorm(0, sd = 30) cut[jaba_j, 1] <- jaba_c1_cut[jaba_j] for (jaba_k in 1:3) { jaba_gap_cut[jaba_j, jaba_k] ~ dexp(1) cut[j
+389|test-l4-ordinal.R|random judge intercepts by quadrature equal clmm with nAGQ =|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i] + u[judge[i]], cut[1:4]) } for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) {
+390|test-l4-ordinal.R|jaba(method = ) estimates in one step and checks its argumen|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba
+391|test-l4-ordinal.R|dordprobit with fixed effects equals clm with a probit link|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dordprobit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jab
+393|test-l4-reference.R|blavaan2bugs CFA matches lavaan (HolzingerSwineford1939)|C1|L{eta}S{}M{}|P=TRUE
+   { for (i in 1:N) { x1[i] ~ dnorm(mu[i, 1], 1/theta[1, 1, g[i]]) x2[i] ~ dnorm(mu[i, 2], 1/theta[2, 2, g[i]]) x3[i] ~ dnorm(mu[i, 3], 1/theta[3, 3, g[i]]) x4[i] ~ dnorm(mu[i, 4], 1/theta[4, 4, g[i]]) x5[i] ~ dnorm(mu[i, 5], 1/theta[5, 5, g[i]]) x6[i] ~ dnorm(mu
+394|test-l4-review-batch1.R|a truncated latent variable is not integrated outside its su|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { u[i] ~ T(dnorm(0, 1), 0, ) y[i] ~ dnorm(mu + s * u[i], sd = se) } mu ~ dnorm(0, sd = 10) s ~ dnorm(0, sd = 10) se ~ dunif(0, 10) }
+395|test-l4-review-batch1.R|a partly defined deterministic variable and an unindexed pi |C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) y[i] ~ dnorm(a + b * cos(2 * pi * t[i]/12), sd = s) a ~ dnorm(0, sd = 12.4) b ~ dnorm(0, sd = 12.4) s ~ dpc_sd(1.24, 0.01) }
+396|test-l4-review-batch1.R|named bounds apply to the named variable only, and prior bou|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) b0 ~ dnorm(0, sd = 10.9) b1 ~ dnorm(0, sd = 10.9) s ~ dpc_sd(1.09, 0.01) }
+397|test-l4-review-batch1.R|named bounds apply to the named variable only, and prior bou|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) b0 ~ dnorm(0, sd = 10) b1 ~ dunif(-1, 1) s ~ dunif(0, 10) }
+398|test-l4-review-batch1.R|a variance estimated at 0 on the log scale is reported, and |C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]], sd = s) tau ~ dpc_sd(0.916, 0.01) b0 ~ dnorm(0, sd = 9.16) s ~ dpc_sd(0.916, 0.01) }
+399|test-l4-review-batch1.R|a variance estimated at 0 on the log scale is reported, and |C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * t[i] + b2 * t[i]^2, sd = s) b0 ~ dnorm(0, sd = 11.2) b1 ~ dnorm(0, sd = 11.2) b2 ~ dnorm(0, sd = 11.2) s ~ dpc_sd(1.12, 0.01) }
+400|test-l4-review-batch1.R|a mixture stuck at the one-class saddle warns, and n_starts |C0|L{}S{}M{z}|P=TRUE
+   { for (i in 1:N) { z[i] ~ dcat(pr[1:2]) for (j in 1:J) { y[i, j] ~ dbern(p[z[i], j]) } } pr[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) { for (j in 1:J) { p[k, j] ~ dunif(0, 1) } } }
+402|test-l4-review-batch1.R|a posterior mode on a bound does not break jaba_elgm(), MH o|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) }
+403|test-l4-review-batch1.R|a posterior mode on a bound does not break jaba_elgm(), MH o|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) }
+404|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) }
+406|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+407|test-l4-review-batch1.R|a Laplace SE survives data on a tiny scale, and one adaptive|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+410|test-l4-review-batch3.R|anova gives the likelihood-ratio test of nested fits|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) }
+413|test-l4-review-batch3.R|a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+416|test-l4-review-batch3.R|explicit layers take starting values from the priors and loo|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) }
+417|test-l4-review-batch3.R|explicit layers take starting values from the priors and loo|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+423|test-l4-review-batch3.R|derived symmetric matrices list their lower triangle|C0|L{}S{b}M{}|P=FALSE
+   { for (j in 1:J) b[j, 1:2] ~ dmnorm(mu[1:2], prec = Om[1:2, 1:2]) for (i in 1:N) y[i] ~ dnorm(b[g[i], 1] + b[g[i], 2] * x[i], sd = s) Om[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) mu[1:2] ~ dmnorm(z0[1:2], prec = P0[1:2, 1:2]) Sig[1:2, 1:2] <- inverse(Om[1:2, 1:2]) s ~
+424|test-l4-review-batch3.R|original-scale table keeps SEs of other parameters when a SD|C1|L{u}S{}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+425|test-l4-vi.R|for a Gaussian model the ELBO, estimates and SEs equal ML|C0|L{}S{u}M{}|P=FALSE
+   { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i] + u[g[i]], sd = sigma) tau ~ dpc_sd(1.05, 0.01) b0 ~ dnorm(0, sd = 10.5) b1 ~ dnorm(0, sd = 10.5) sigma ~ dpc_sd(1.05, 0.01) }
+426|test-l4-vi.R|Newton, L-BFGS-B and nlminb reach the same ELBO and SEs|C0|L{}S{u;v}M{}|P=FALSE
+   { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i] - y_cut[i])) tau1 ~ dpc_sd(3, 0.01) tau2 ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) }
+427|test-l4-vi.R|two latent variables per unit use the within-unit covariance|C0|L{}S{u;v}M{}|P=FALSE
+   { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i], sd = sigma) tau1 ~ dpc_sd(1.26, 0.01) tau2 ~ dpc_sd(1.26, 0.01) b0 ~ dnorm(0, sd = 12.6) b1 ~ dnorm(0, sd = 12.6) sigma
+430|test-l4-vi.R|jaba_vi refuses models without continuous latent variables a|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) y[i] ~ dnorm(mu, sd = s) mu ~ dnorm(0, sd = 9.13) s ~ dpc_sd(0.913, 0.01) }
+432|test-l4-vi.R|between-item factors use 1-D marginal nodes and sigma points|C0|L{}S{z}M{}|P=TRUE
+   { S[1, 1] <- 1 S[2, 2] <- 1 S[1, 2] <- r S[2, 1] <- r for (i in 1:N) { z[i, 1:2] ~ dmnorm(mu0[1:2], cov = S[1:2, 1:2]) for (j in 1:3) y[i, j] ~ dnorm(lam[j] * z[i, 1], sd = s[j]) for (j in 4:6) y[i, j] ~ dnorm(lam[j] * z[i, 2], sd = s[j]) } r ~ dnorm(0, sd = 1
+433|test-l4-vi.R|jaba(method = "vi") equals jaba_vi()|C0|L{}S{v}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + v[grp[i]], sd = s) } for (k in 1:G) { v[k] ~ dnorm(0, sd = tau) } b0 ~ dnorm(0, sd = 11.1) b1 ~ dnorm(0, sd = 11.1) s ~ dpc_sd(1.11, 0.01) tau ~ dpc_sd(1.11, 0.01) }
+436|bugs__b06_ordinal|b06_ordinal#10: fit <- tryCatch(jaba_ml(code, dat), error = |C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { score[i] ~ dcat(p[i, 1:6]) p[i, 1] <- 1 - Q[i, 1] for (r in 2:5) { p[i, r] <- Q[i, r - 1] - Q[i, r] } p[i, 6] <- Q[i, 5] for (r in 1:5) { logit(Q[i, r]) <- b_apd * l_apd[i] + u[donor[i]] - cut[r] } } for (d in 1:D) { u[d] ~ dnorm(0, sd = sig
+437|bugs__b06_ordinal|b06_ordinal#26: fit_s <- jaba_ml(code_single, dat_single)|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { score[i] ~ dcat(p[i, 1:6]) p[i, 1] <- 1 - Q[i, 1] for (r in 2:5) { p[i, r] <- Q[i, r - 1] - Q[i, r] } p[i, 6] <- Q[i, 5] for (r in 1:5) { logit(Q[i, r]) <- b_apd * l_apd[i] - cut[r] } } cut[1] <- c1 for (r in 2:5) { cut[r] <- cut[r - 1] + dc
+439|bugs__b10_salm|b10_salm#11: fit <- try_ml()|C0|L{}S{lambda}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dpois(mu[i]) log(mu[i]) <- alpha + beta * log(dose[i] + 10) + gamma * dose[i] + lambda[i] lambda[i] ~ dnorm(0, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 100) alpha ~ dnorm(0, 1e-04) beta ~ dnorm(0, 1e-04) gamma ~ dn
+442|bugs__b10_salm|b10_salm#28: fit_b <- jaba_elgm(code, dat, inits = used_init|C0|L{}S{lambda}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dpois(mu[i]) log(mu[i]) <- alpha + beta * log(dose[i] + 10) + gamma * dose[i] + lambda[i] lambda[i] ~ dnorm(0, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 100) alpha ~ dnorm(0, 1e-04) beta ~ dnorm(0, 1e-04) gamma ~ dn
+443|bugs__b10_seeds|b10_seeds#10: fit <- jaba_ml(code, dat)|C0|L{}S{b}M{}|P=FALSE
+   { for (i in 1:N) { r[i] ~ dbin(p[i], n[i]) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i] b[i] ~ dnorm(0, tau) } alpha0 ~ dnorm(0, 1e-06) alpha1 ~ dnorm(0, 1e-06) alpha2 ~ dnorm(0, 1e-06) alpha12 ~ dnorm(0, 1e-06) tau 
+444|bugs__b10_seeds|b10_seeds#26: fit_b <- jaba_elgm(code, dat)|C0|L{}S{b}M{}|P=FALSE
+   { for (i in 1:N) { r[i] ~ dbin(p[i], n[i]) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i] b[i] ~ dnorm(0, tau) } alpha0 ~ dnorm(0, 1e-06) alpha1 ~ dnorm(0, 1e-06) alpha2 ~ dnorm(0, 1e-06) alpha12 ~ dnorm(0, 1e-06) tau 
+445|bugs__b10_surgical|b10_surgical#14: res <- select(bind_rows(lapply(c("full11", |C0|L{}S{logit_theta}M{}|P=FALSE
+   { for (i in 1:N) { r[i] ~ dbin(theta[i], n[i]) logit(theta[i]) <- logit_theta[i] logit_theta[i] ~ dnorm(mu, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 10) mu ~ dunif(-100, 100) }
+448|depaoli__d03_bsem_crossloa|d03_bsem_crossload_factorscores#17: fit_a <- jaba_ml(code, d|C1|L{cross}S{z1;z2}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) f[i, 1] <- z1[i] f[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j] * f[i, mf[j]] + cross[j] * f[i, 3 - mf[j]], sd = theta[j]) } } for (j in 1:J)
+449|depaoli__d03_bsem_crossloa|d03_bsem_crossload_factorscores#24: fit_b <- jaba_ml(code_b,|C1|L{cross}S{z1;z2}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) f[i, 1] <- z1[i] f[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j] * f[i, mf[j]] + cross[j] * f[i, 3 - mf[j]], sd = theta[j]) } } for (j in 1:J)
+450|depaoli__d03_bsem_crossloa|d03_bsem_crossload#22: fit_a <- jaba_ml(code_fixed, c(base, |C1|L{cross}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i, 1:J] ~ dmnorm(nu[1:J], cov = Sig[1:J, 1:J]) } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) L1[j] <- lam[j] * m1[j] + cross[j] * m2[j] L2[j] <- lam[j] * m2[j
+451|depaoli__d03_bsem_crossloa|d03_bsem_crossload#27: fit_b <- jaba_ml(code_est, base, init|C1|L{cross}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i, 1:J] ~ dmnorm(nu[1:J], cov = Sig[1:J, 1:J]) } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) L1[j] <- lam[j] * m1[j] + cross[j] * m2[j] L2[j] <- lam[j] * m2[j
+452|depaoli__d05_approx_mi|d05_approx_mi#19: fit_a <- jaba_ml(code_fixed, dat_fixed, la|C1|L{d;e}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i, 1:J] ~ dmnorm(mu[g[i], 1:J], cov = Sig[g[i], 1:J, 1:J]) } for (j in 1:J) { for (h in 1:2) { lam[j, h] <- lam_bar[j] + s[h] * d[j] nu[j, h] <- nu_bar[j] + s[h] * e[j] mu[h, j] <- nu[j, h] + lam[j, h] * kappa[h, f[j]] } d[j] ~ dnorm(0, sd
+453|depaoli__d05_approx_mi|d05_approx_mi#26: fit_b <- jaba_ml(code_est, base, inits = c|C1|L{d;e}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i, 1:J] ~ dmnorm(mu[g[i], 1:J], cov = Sig[g[i], 1:J, 1:J]) } for (j in 1:J) { for (h in 1:2) { lam[j, h] <- lam_bar[j] + s[h] * d[j] nu[j, h] <- nu_bar[j] + s[h] * e[j] mu[h, j] <- nu[j, h] + lam[j, h] * kappa[h, f[j]] } d[j] ~ dnorm(0, sd
+454|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat_ord#12: if (mode_run == "auto") {     mod|C1|L{s;rc;cc}S{z2;z1}M{}|P=FALSE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]]
+455|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- |NA|L{NA}S{NA}M{NA}|P=FALSE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]]
+456|depaoli__d07_cfa_3level_ca|d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- |C1|L{s;rc;cc}S{z2;z1}M{}|P=FALSE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]]
+457|depaoli__d10_lgmm|d10_lgmm#17: fit <- jaba_ml(code, dat, inits = inits)|C0|L{}S{}M{z}|P=FALSE
+   { for (i in 1:N) { z[i] ~ dcat(pi[1:2]) y[i, 1:4] ~ dmnorm(m[z[i], 1:4], cov = V[z[i], 1:4, 1:4]) } pi[1:2] ~ ddirch(d_prior[1:2]) aI[1] ~ dnorm(0, sd = 100) gap ~ dlnorm(0, sdlog = 3) aI[2] <- aI[1] - gap for (k in 1:2) { aS[k] ~ dnorm(0, sd = 100) sdI[k] ~ d
+458|inla_book__i02_iid_binary|i02_iid_binary#13: fit <- jaba_ml(code, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- mu + u[i] u[i] ~ dnorm(0, tau) } mu ~ dflat() tau ~ dgamma(1, 5e-05) }
+459|inla_book__i02_iid_binary|i02_iid_binary#31: fit_b <- jaba_elgm(code, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- mu + u[i] u[i] ~ dnorm(0, tau) } mu ~ dflat() tau ~ dgamma(1, 5e-05) }
+460|inla_book__i05_nitrofen|i05_nitrofen#11: fit <- jaba_ml(code, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { live[i] ~ dpois(lambda[i]) log(lambda[i]) <- b0 + b_conc * conc[i] + b_br[brood[i]] + b_cb[brood[i]] * conc[i] + u[flea[i]] } for (f in 1:F) { u[f] ~ dnorm(0, tau) } b_br[1] <- 0 b_cb[1] <- 0 for (k in 2:3) { b_br[k] ~ dnorm(0, 0.001) b_cb[k
+461|inla_book__i05_ohio_ar1|i05_ohio_ar1#16: fit_a <- tryCatch(jaba_ml(code, dat), error|C1|L{v}S{}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age[tt[i]] + b_smoke * smoke[i] + sigma * v[child[i], tt[i]] } for (c in 1:C) { v[c, 1] ~ dnorm(0, 1) for (t in 2:T) { v[c, t] ~ dnorm(rho * v[c, t - 1], sd = sqrt(1 - rho * rho)) } } b_age[1] <- 0 fo
+462|inla_book__i05_ohio_ar1|i05_ohio_ar1#21: fit_b <- tryCatch(jaba_ml(code, dat, latent|C0|L{}S{v}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age[tt[i]] + b_smoke * smoke[i] + sigma * v[child[i], tt[i]] } for (c in 1:C) { v[c, 1] ~ dnorm(0, 1) for (t in 2:T) { v[c, t] ~ dnorm(rho * v[c, t - 1], sd = sqrt(1 - rho * rho)) } } b_age[1] <- 0 fo
+465|inla_book__i05_ohio_quadch|i05_ohio_quadcheck#8: f1 <- jaba_ml(code, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + u[child[i]] } for (c in 1:C) { u[c] ~ dnorm(0, tau) } b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) }
+467|inla_book__i05_ohio_quadch|i05_ohio_quadcheck#13: f3 <- jaba_ml(code_nc, dat, latent = |C0|L{}S{z}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + sigma * z[child[i]] } for (c in 1:C) { z[c] ~ dnorm(0, 1) } sigma <- 1/sqrt(tau) b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-0
+469|inla_book__i05_ohio|i05_ohio#25: fit_b <- jaba_elgm(code, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + u[child[i]] } for (c in 1:C) { u[c] ~ dnorm(0, tau) } b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) }
+471|inla_book__i05_ohio|i05_ohio#34: fit_bnc <- jaba_elgm(code_nc, dat, latent = "z"|C0|L{}S{z}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + sigma * z[child[i]] } for (c in 1:C) { z[c] ~ dnorm(0, 1) } sigma <- 1/sqrt(tau) b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-0
+472|irt_extra__x01_verbagg_cro|x01_verbagg_crossed#22: mod <- jaba(code, dat, latent = "z")|C2|L{b;delta}S{z}M{}|P=TRUE
+   { for (n in 1:N) { y[n] ~ dbern(ilogit(fi[item[n]] + gamma * g[person[n]] + sigma_theta * z[person[n]] - b[item[n]] + delta[item[n]] * g[person[n]])) } for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) } for (i in 1:I) { fi[i] <- inprod(x[i, 1:B], beta[1:B]) b[i] ~ dno
+474|irt_extra__x02_2pl_item_sw|x02_2pl_item_sweep#11: fit_lsat <- jaba_ml(code, dat_lsat, l|C0|L{}S{theta}M{}|P=TRUE
+   { for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } }
+475|irt_extra__x02_2pl_item_sw|x02_2pl_item_sweep#14: fit_lsat_lap <- jaba_ml(code, dat_lsa|C1|L{theta}S{}M{}|P=TRUE
+   { for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } }
+477|irt_extra__x03_few_raters|x03_few_raters#22: fit_auto <- jaba_ml(code, dat, latent = "|C1|L{rho}S{z}M{}|P=FALSE
+   { for (n in 1:N) { eta[n] <- sigma_theta * z[person[n]] - beta[crit[n]] - rho[rater[n]] y[n] ~ dcat(pr[n, 1:4]) pr[n, 1] <- ilogit(cut[1] - eta[n]) pr[n, 2] <- ilogit(cut[2] - eta[n]) - ilogit(cut[1] - eta[n]) pr[n, 3] <- ilogit(cut[3] - eta[n]) - ilogit(cut[2
+479|irt_extra__x03_few_raters|x03_few_raters#32: fit_sim <- jaba_ml(code, dat_sim, latent |C1|L{rho}S{z}M{}|P=FALSE
+   { for (n in 1:N) { eta[n] <- sigma_theta * z[person[n]] - beta[crit[n]] - rho[rater[n]] y[n] ~ dcat(pr[n, 1:4]) pr[n, 1] <- ilogit(cut[1] - eta[n]) pr[n, 2] <- ilogit(cut[2] - eta[n]) - ilogit(cut[1] - eta[n]) pr[n, 3] <- ilogit(cut[3] - eta[n]) - ilogit(cut[2
+480|kaplan__kp07_multilevel|kp07_multilevel#11: mod <- jaba(code, dat)|C0|L{}S{b0;b1}M{}|P=FALSE
+   { for (i in 1:N) { read[i] ~ dnorm(b0[school[i]] + b1[school[i]] * escs[i], sd = sigma_read) } for (g in 1:G) { b0[g] ~ dnorm(gamma00 + gamma01 * staff[g], sd = sigma_b0) b1[g] ~ dnorm(gamma10 + gamma11 * staff[g], sd = sigma_b1) } gamma00 ~ dnorm(400, sd = 10
+483|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school_ord#15: mod <- jaba(code, dat, latent =|C1|L{u}S{z}M{}|P=TRUE
+   { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { y[i, j] ~ dordlogit(a[j] * theta[i], b[j, 1:3]) } } for (g in 1:G) { u[g] ~ dnorm(0, sd = sigma_u) } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1)
+484|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school_sr#15: mod <- jaba(code, dat, latent = |NA|L{NA}S{NA}M{NA}|P=TRUE
+   { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * theta[i] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j, 2] <- Q[i, j, 1] - Q[i, j, 2] p[i, j, 3] 
+485|kaplan__kp07_pisa_grm_scho|kp07_pisa_grm_school#15: mod <- jaba(code, dat, latent = "z"|C1|L{u}S{z}M{}|P=TRUE
+   { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * theta[i] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j, 2] <- Q[i, j, 1] - Q[i, j, 2] p[i, j, 3] 
+486|kaplan__kp08_cfa_grm_ord|kp08_cfa_grm_ord#17: fit_n <- jaba_ml(code_normal, dat_norma|C0|L{}S{z2;z1}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lambda[j] * th[i, f[j]], sd = psi[j]) } } for (j in 1:J) { nu[j] ~ dnorm(0, sd = 1
+487|kaplan__kp08_cfa_grm_ord|kp08_cfa_grm_ord#26: fit_g <- jaba_ml(code_grm, dat_grm, lat|C0|L{}S{z2;z1}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dordlogit(a[j] * th[i, f[j]], b[j, 1:3]) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1
+491|kaplan__kp08_cfa_grm|kp08_cfa_grm#26: fit_g <- jaba_ml(code_grm, dat_grm, latent |C0|L{}S{z2;z1}M{}|P=TRUE
+   { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * th[i, f[j]] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j,
+492|kaplan__kp08_lca|kp08_lca#16: fit <- jaba_ml(code, dat, inits = list(p = p_st|C0|L{}S{}M{z}|P=TRUE
+   { for (i in 1:N) { z[i] ~ dcat(alpha[1:K]) for (j in 1:J) { y[i, j] ~ dbern(p[z[i], j]) } } alpha[1:K] ~ ddirch(alpha_prior[1:K]) for (k in 1:K) { for (j in 1:J) { p[k, j] ~ dunif(0, 1) } } }
+493|kruschke__k09_baseball|k09_baseball#19: fit_auto <- jaba_ml(code, dat, latent = "z"|C1|L{u}S{z}M{}|P=FALSE
+   { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) y[i] ~ dbin(ilogit(b0 + u[pos[i]] + sigma_p[pos[i]] * z[i]), n[i]) } for (c in 1:C) { u[c] ~ dnorm(0, sd = sigma_u) sigma_p[c] ~ dlnorm(log(0.2), sdlog = 1) } b0 ~ dflat() sigma_u ~ dlnorm(log(0.5), sdlog = 1) }
+495|kruschke__k09_therapeutic_|k09_therapeutic_touch#11: fit <- jaba_ml(code, dat, latent =|C0|L{}S{z}M{}|P=FALSE
+   { for (s in 1:S) { z[s] ~ dnorm(0, sd = 1) y[s] ~ dbin(ilogit(b0 + sigma * z[s]), n[s]) } b0 ~ dflat() sigma ~ dgamma(1.64, 0.32) }
+496|kruschke__k09_therapeutic_|k09_therapeutic_touch#31: fit_b <- jaba_elgm(code, dat, late|C0|L{}S{z}M{}|P=FALSE
+   { for (s in 1:S) { z[s] ~ dnorm(0, sd = 1) y[s] ~ dbin(ilogit(b0 + sigma * z[s]), n[s]) } b0 ~ dflat() sigma ~ dgamma(1.64, 0.32) }
+497|kruschke__k17_hier_regress|k17_hier_regression#16: fit_n <- jaba_ml(code_n, dat)|C0|L{}S{b0;b1}M{}|P=FALSE
+   { for (i in 1:N) { zy[i] ~ dnorm(b0[subj[i]] + b1[subj[i]] * zx[i], sd = zsigma) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ dunif(0.0
+498|kruschke__k17_hier_regress|k17_hier_regression#21: fit_t <- jaba_ml(code_t, dat)|C0|L{}S{b0;b1}M{}|P=FALSE
+   { for (i in 1:N) { zy[i] ~ dt(b0[subj[i]] + b1[subj[i]] * zx[i], sigma = zsigma, df = nu) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ 
+500|kruschke__k17_hier_regress|k17_hier_regression#36: if (sec_t < 30) {     t0 <- proc.tim|C0|L{}S{b0;b1}M{}|P=FALSE
+   { for (i in 1:N) { zy[i] ~ dt(b0[subj[i]] + b1[subj[i]] * zx[i], sigma = zsigma, df = nu) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ 
+501|kruschke__k23_ordinal|k23_ordinal#19: mod_a <- jaba(code_a, dat)|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { mu[i] <- b0 + b_len * z_length[i] + b_year * z_year[i] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi((thresh[1] - mu[i])/sigma) for (k in 2:(K - 1)) { pr[i, k] <- phi((thresh[k] - mu[i])/sigma) - phi((thresh[k - 1] - mu[i])/sigma) } pr[i, K] <- 1 
+504|kruschke__k23_ordinal|k23_ordinal#31: fit_b0 <- try_fit(code_b, dat)|C0|L{}S{u}M{}|P=FALSE
+   { for (i in 1:N) { mu[i] <- b0 + b_len * z_length[i] + u[decade[i]] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi((thresh[1] - mu[i])/sigma) for (k in 2:(K - 1)) { pr[i, k] <- phi((thresh[k] - mu[i])/sigma) - phi((thresh[k - 1] - mu[i])/sigma) } pr[i, K] <- 1 - phi(
+506|kruschke__k23_ordinal|k23_ordinal#39: mod_std <- jaba(code_a_std, dat)|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { eta[i] <- b_len * z_length[i] + b_year * z_year[i] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi(cut[1] - eta[i]) for (k in 2:(K - 1)) { pr[i, k] <- phi(cut[k] - eta[i]) - phi(cut[k - 1] - eta[i]) } pr[i, K] <- 1 - phi(cut[K - 1] - eta[i]) } b_len
+509|kruschke__k24_poisson|k24_poisson#16: fit_he <- jaba_ml(code, dat_he)|C1|L{a1;a2}S{a12}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dpois(exp(a0 + a1[row[i]] + a2[col[i]] + a12[i])) a12[i] ~ dnorm(0, sd = s12) } for (r in 1:R) { a1[r] ~ dnorm(0, sd = s1) } for (c in 1:C) { a2[c] ~ dnorm(0, sd = s2) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, g_rate) 
+510|kruschke__k24_poisson|k24_poisson#22: fit_he_sr <- jaba_ml(code_nc, dat_he, latent|C1|L{v1;v2}S{z}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dpois(exp(a0 + s1 * v1[row[i]] + s2 * v2[col[i]] + s12 * z[i])) z[i] ~ dnorm(0, sd = 1) } for (r in 1:R) { v1[r] ~ dnorm(0, sd = 1) } for (c in 1:C) { v2[c] ~ dnorm(0, sd = 1) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, 
+513|kruschke__k24_poisson|k24_poisson#38: if (sec_he < 30) {     t0 <- proc.time()[["e|C1|L{a1;a2}S{a12}M{}|P=FALSE
+   { for (i in 1:N) { y[i] ~ dpois(exp(a0 + a1[row[i]] + a2[col[i]] + a12[i])) a12[i] ~ dnorm(0, sd = s12) } for (r in 1:R) { a1[r] ~ dnorm(0, sd = s1) } for (c in 1:C) { a2[c] ~ dnorm(0, sd = s2) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, g_rate) 
+514|rethinking__r12_trolley_or|r12_trolley_ord#8: mod <- jaba(code, dat)|C1|L{v}S{u}M{}|P=FALSE
+   { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + u[id[i]] + v[story[i]] R[i] ~ dordlogit(phi[i], cut[1:6]) } for (j in 1:n_id) { u[j] ~ dnorm(0, sd = sigma_id) } for (s in 1:n_story) { v[s] ~ dnorm(0, sd 
+515|rethinking__r12_trolley_sr|r12_trolley_sr#10: mod <- jaba(code_nc, dat, latent = list(s|C1|L{v}S{z}M{}|P=TRUE
+   { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + sigma_id * z[id[i]] + v[story[i]] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1
+516|rethinking__r12_trolley|r12_trolley#10: mod <- jaba(code, dat)|C1|L{v}S{u}M{}|P=FALSE
+   { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + u[id[i]] + v[story[i]] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1] } p[i, 7]
+517|rethinking__r12_trolley|r12_trolley#41: fit_125 <- jaba_ml(code_125, dat_125)|C0|L{}S{}M{}|P=FALSE
+   { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1] } p[i, 7] <- 1 - q[i, 6] R[i] ~ dc
+518|rethinking__r13_chimpanzee|r13_chimpanzees#9: fit_raw <- jaba_ml(code, dat)|C1|L{g}S{a}M{}|P=FALSE
+   { for (i in 1:N) { L[i] ~ dbern(ilogit(a[actor[i]] + g[block[i]] + b[treatment[i]])) } for (t in 1:4) { b[t] ~ dnorm(0, sd = 0.5) } for (j in 1:n_actor) { a[j] ~ dnorm(a_bar, sd = sigma_a) } for (k in 1:n_block) { g[k] ~ dnorm(0, sd = sigma_g) } a_bar ~ dnorm(
+520|rethinking__r13_reedfrogs|r13_reedfrogs#10: fit <- jaba_ml(code, dat)|C0|L{}S{a}M{}|P=FALSE
+   { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a[j]), N[j]) a[j] ~ dnorm(a_bar, sd = sigma) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) }
+521|rethinking__r13_reedfrogs|r13_reedfrogs#16: fit_nc <- jaba_ml(code_nc, dat, latent = "|C0|L{}S{z}M{}|P=FALSE
+   { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a_bar + sigma * z[j]), N[j]) z[j] ~ dnorm(0, sd = 1) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) }
+522|rethinking__r13_reedfrogs|r13_reedfrogs#28: fit_b <- jaba_elgm(code, dat)|C0|L{}S{a}M{}|P=FALSE
+   { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a[j]), N[j]) a[j] ~ dnorm(a_bar, sd = sigma) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) }
+523|rethinking__r13_reedfrogs|r13_reedfrogs#36: fit_b_nc <- jaba_elgm(code_nc, dat, latent|C0|L{}S{z}M{}|P=FALSE
+   { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a_bar + sigma * z[j]), N[j]) z[j] ~ dnorm(0, sd = 1) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) }
+525|rethinking__r14_social|r14_social#12: mod <- jaba(code, dat)|C2|L{gr}S{dd}M{}|P=FALSE
+   { for (h in 1:n_house) { gr[h, 1:2] ~ dmnorm(zero[1:2], cov = S_gr[1:2, 1:2]) } for (d in 1:n_dyad) { dd[d, 1:2] ~ dmnorm(zero[1:2], cov = S_d[1:2, 1:2]) yAB[d] ~ dpois(exp(a + gr[hA[d], 1] + gr[hB[d], 2] + dd[d, 1])) yBA[d] ~ dpois(exp(a + gr[hB[d], 1] + gr[h

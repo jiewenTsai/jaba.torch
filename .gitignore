@@ -1,0 +1,5 @@
+# capture 原始輸出與 cases/ 重複，可以用 tools/build_registry.R 從 capture csv 重建
+checks/golden/capture/raw/
+.Rhistory
+.RData
+.Rproj.user/

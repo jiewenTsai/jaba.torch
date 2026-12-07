@@ -1,0 +1,1042 @@
+### row 1 [tests] test-l1-dsl.R | 2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7) | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:1000L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:5000L) eta[i] <- a[item[i]] * (theta[person[i]] - b[item[i]]) for (i in 1L:5000L) y[i] ~ dbern(prob = ilogit(eta[i])) } 
+### row 2 [tests] test-l1-dsl.R | 2PL in the embedded syntax gives the same fit as the wide BUGS model (LSAT7) | call 2 | dup 14
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } } 
+### row 3 [tests] test-l1-dsl.R | Seeds in the embedded syntax gives the same fit as BUGS | call 1 | dup 1
+  class C1  lap {b} sr {} marg {} adapt NA bayes FALSE n_lap 21 n_sr 0 path laplace_only
+  blocks 1x21  nnz 21 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:21
+  code:  { alpha0 ~ dnorm(mean = 0, sd = 10) alpha1 ~ dnorm(mean = 0, sd = 10) alpha2 ~ dnorm(mean = 0, sd = 10) alpha12 ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:21L) b[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:21L) r[i] ~ dbin(prob = ilogit(alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i]), size = n[i]) } 
+### row 4 [tests] test-l1-dsl.R | Seeds in the embedded syntax gives the same fit as BUGS | call 2 | dup 1
+  class C1  lap {b} sr {} marg {} adapt NA bayes FALSE n_lap 21 n_sr 0 path laplace_only
+  blocks 1x21  nnz 21 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:21
+  code:  { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i]), n[i]) } } 
+### row 5 [tests] test-l1-dsl.R | a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS | call 1 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { p[1L:2L] ~ ddirch(alpha = p_alpha[1L:2L]) for (i in 1L:2L) mu[i] ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) z[i] ~ dcat(prob = p[1L:2L]) for (i in 1L:200L) y[i] ~ dnorm(mean = mu[z[i]], sd = sigma) } 
+### row 6 [tests] test-l1-dsl.R | a discrete latent class (categorical |> enumerate()) gives the same fit as BUGS | call 2 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { p[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) mu[k] ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 5), 0, Inf) for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(mu[z[i]], sd = sigma) } } 
+### row 7 [tests] test-l1-dsl.R | a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:8L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:8L) d[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:400L) for (j in 1L:2L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:3200L) y[i] ~ dbern(prob = ilogit(a[item[i]] * theta[person[i], dimension[item[i]]] + d[item[i]])) } 
+### row 8 [tests] test-l1-dsl.R | a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUGS and mirt | call 2 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 2) } for (p in 1:P) for (k in 1:2) theta[p, k] ~ dnorm(0, sd = 1) for (p in 1:P) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p, dimension[j]] + d[j])) } 
+### row 9 [tests] test-l1-dsl.R | multi_normal random intercepts and slopes match lme4 (sleepstudy) | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 36 n_sr 0 path laplace_only
+  blocks 2x18  nnz 72 dens_max 1.000  tril 54 L_amd 54 L_nat 54 n_sep 0 elems u:36
+  code:  { beta0 ~ dnorm(mean = 0, sd = 1000) beta1 ~ dnorm(mean = 0, sd = 1000) sigma ~ T(dnorm(mean = 0, sd = 100), 0, Inf) Sigma[1L:2L, 1L:2L] ~ dinvwish(df = 3, scale = Sigma_Sigma[1L:2L, 1L:2L]) for (i in 1L:18L) u[i, 1L:2L] ~ dmnorm(mean = u_mu[1L:2L], cov = Sigma[1L:2L, 1L:2L]) for (i in 1L:180L) y[i] ~ dnorm(mean = beta0 + u[subj[i], 1] + (beta1 + u[subj[i], 2]) * time[i], sd = sigma) } 
+### row 10 [tests] test-l1-dsl.R | ar1() with measurement error matches arima's ARMA(1, 1) | call 1 | dup 1
+  class C2s  lap {x} sr {} marg {} adapt NA bayes FALSE n_lap 150 n_sr 0 path laplace_only
+  blocks 150x1  nnz 448 dens_max 0.020  tril 299 L_amd 299 L_nat 299 n_sep 65 elems x:150
+  code:  { mu ~ dnorm(mean = 0, sd = 10) rho ~ dunif(min = -1, max = 1) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma_y ~ T(dnorm(mean = 0, sd = 5), 0, Inf) x[1L] ~ dnorm(mean = 0, sd = sigma/sqrt(1 - rho^2)) for (t in 2L:150L) x[t] ~ dnorm(mean = rho * x[t - 1L], sd = sigma) for (i in 1L:150L) y[i] ~ dnorm(mean = mu + x[i], sd = sigma_y) } 
+### row 11 [tests] test-l1-dsl.R | method pipes carry their settings: quadrature(points =), grid(nodes =), integrate() alias | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 15 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:4L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:20L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 12 [tests] test-l1-dsl.R | vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS | call 1 | dup 1
+  class C1  lap {b} sr {} marg {} adapt NA bayes FALSE n_lap 21 n_sr 0 path laplace_only
+  blocks 1x21  nnz 21 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:21
+  code:  { alpha0 ~ dnorm(mean = 0, sd = 10) alpha1 ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:21L) b[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:21L) r[i] ~ dbin(prob = ilogit(alpha0 + alpha1 * x1[i] + b[i]), size = n[i]) } 
+### row 13 [tests] test-l1-dsl.R | vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS | call 2 | dup 1
+  class C1  lap {b} sr {} marg {} adapt NA bayes FALSE n_lap 21 n_sr 0 path laplace_only
+  blocks 1x21  nnz 21 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:21
+  code:  { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + b[i]), n[i]) } } 
+### row 14 [tests] test-l1-dsl.R | loglik() gives the same fit as the built-in distribution (Poisson) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) for (i in 1L:80L) eta[i] <- b0 + b1 * x[i] for (i in 1L:80L) y[i] ~ dloglik(ll = y_value[i] * eta[i] - exp(eta[i]) - lgamma(y_value[i] + 1)) } 
+### row 15 [tests] test-l1-dsl.R | loglik() gives the same fit as the built-in distribution (Poisson) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) for (i in 1L:80L) y[i] ~ dpois(lambda = exp(b0 + b1 * x[i])) } 
+### row 16 [tests] test-l1-dsl.R | lower = truncates data and parameters | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:60L) y[i] ~ T(dnorm(mean = mu, sd = sigma), 0, Inf) } 
+### row 17 [tests] test-l1-dsl.R | fix() and a three-factor CFA match lavaan (Holzinger-Swineford) | call 1 | dup 1
+  class C1  lap {eta} sr {} marg {} adapt NA bayes FALSE n_lap 903 n_sr 0 path laplace_only
+  blocks 3x301  nnz 2709 dens_max 1.000  tril 1806 L_amd 1806 L_nat 1806 n_sep 0 elems eta:903
+  code:  { for (i in 1L:9L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) Phi[1L:3L, 1L:3L] ~ dinvwish(df = 4, scale = Phi_Sigma[1L:3L, 1L:3L]) for (i in 1L:301L) eta[i, 1L:3L] ~ dmnorm(mean = eta_mu[1L:3L], cov = Phi[1L:3L, 1L:3L]) for (i in 1L:2709L) y[i] ~ dnorm(mean = nu[ind[i]] + lambda[ind[i]] * eta[person[i], factor[ind[i]]], sd = sigma[ind[i]]) } 
+### row 18 [tests] test-l1-dsl.R | statement order, design matrices, unused data and badly scaled data (stress-test findings) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) b1 ~ dnorm(mean = 0, sd = 10) b0 ~ dnorm(mean = 0, sd = 10) for (i in 1L:120L) mu[i] <- b0 + b1 * x[i] for (i in 1L:120L) y[i] ~ dnorm(mean = mu[i], sd = s) } 
+### row 19 [tests] test-l1-dsl.R | statement order, design matrices, unused data and badly scaled data (stress-test findings) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:3L) beta[i] ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = inprod(X[X_row[i], 1L:3L], beta[1L:3L]), sd = s) } 
+### row 20 [tests] test-l1-dsl.R | statement order, design matrices, unused data and badly scaled data (stress-test findings) | call 3 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:3L) beta[i] ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = inprod(X[obs[i], 1L:3L], beta[1L:3L]), sd = s) } 
+### row 21 [tests] test-l1-dsl.R | statement order, design matrices, unused data and badly scaled data (stress-test findings) | call 4 | dup 2
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:120L) y[i] ~ dnorm(mean = b0 + b1 * x[i], sd = s) } 
+### row 23 [tests] test-l1-dsl.R | min() and max() with two arguments are elementwise; pow() outside a reducer is indexed (review findings) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) y[i] ~ dnorm(mean = b0 + b1 * max(0, x[i]), sd = s) } 
+### row 24 [tests] test-l1-engine-tmb.R | parameter list, random index, map and full parameter vector | call 1 | dup 5
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 6 n_sr 0 path laplace_only
+  blocks 1x6  nnz 6 dens_max 1.000  tril 6 L_amd 6 L_nat 6 n_sep 0 elems u:6
+  code:  { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+### row 28 [tests] test-l1-engine-tmb.R | jaba_elgm() leaves the objective in its state at the posterior mode | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes TRUE n_lap 6 n_sr 0 path laplace_only
+  blocks 1x6  nnz 6 dens_max 1.000  tril 6 L_amd 6 L_nat 6 n_sep 0 elems u:6
+  code:  { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+### row 30 [tests] test-l1-frontend.R | regression without inits or layers equals lm() | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dunif(0, 100) } 
+### row 31 [tests] test-l1-frontend.R | a per-person unknown with a known prior warns unless named in latent | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } } 
+### row 33 [tests] test-l1-frontend.R | a per-person unknown with a known prior warns unless named in latent | call 3 | dup 2
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 1000 n_sr 0 path laplace_only
+  blocks 1x1000  nnz 1000 dens_max 1.000  tril 1000 L_amd 1000 L_nat 1000 n_sep 0 elems theta:1000
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } } 
+### row 35 [tests] test-l1-ir-layer.R | the rows of a marginalized variable get the role marginalize | call 1 | dup 5
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:K) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } for (g in 1:2) a_logit[g] ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit[1]) ea[2] <- exp(a_logit[2]) ea[3] <- 1 for (k in 1:K) alpha[k] <- ea[k]/(ea[1] + ea[2] + ea[3]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:K]) for (j in 1:J) { y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } } 
+### row 36 [tests] test-l1-ir.R | generated quantities get role gen and stay out of the objective | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 10) s ~ dexp(1) for (i in 1:N) { m[i] <- mu + x[i] y[i] ~ dnorm(m[i], sd = s) } m_new <- mu + 5 y_new ~ dnorm(m_new, sd = s) gap <- m_new - mu } 
+### row 37 [tests] test-l1-model-structure.R | 2PL: one sr level of persons, items in the outer layer | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:60L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(a[item[i]] * (theta[person[i]] - b[item[i]]))) } 
+### row 38 [tests] test-l1-model-structure.R | three-level model: students nested in schools | call 1 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 6 n_sr 60 path schur_units
+  blocks 1x6  nnz 6 dens_max 1.000  tril 6 L_amd 6 L_nat 6 n_sep 0 elems u:6
+  code:  { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:6L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:60L) theta[i] ~ dnorm(mean = u[school[i]], sd = sw) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 39 [tests] test-l1-model-structure.R | persons crossed with items: two level-1 groups, flagged as crossed | call 1 | dup 1
+  class C1  lap {b} sr {theta} marg {} adapt 10 bayes FALSE n_lap 5 n_sr 60 path schur_units
+  blocks 5x1  nnz 25 dens_max 1.000  tril 15 L_amd 15 L_nat 15 n_sep 0 elems b:5
+  code:  { mu ~ dnorm(mean = 0, sd = 5) sb ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = sb) for (i in 1L:60L) theta[i] ~ dnorm(mean = 0, sd = s) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(mu + theta[person[i]] - b[item[i]])) } 
+### row 40 [tests] test-l1-model-structure.R | two factors per person form one two-dimensional unit | call 1 | dup 1
+  class C0  lap {} sr {z1;z2} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:5L) w[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:60L) z1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:60L) z2[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(z1[person[i]] + w[item[i]] * z2[person[i]] - b[item[i]])) } 
+### row 41 [tests] test-l1-model-structure.R | latent classes are an enumerated level | call 1 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) b[i] ~ dnorm(mean = 0, sd = 2) g0 ~ dnorm(mean = 0, sd = 2) for (i in 1L:60L) cls[i] ~ dcatlogit(z = k01[1L:2L] * g0) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(2 * cls[person[i]] - 3 - b[item[i]])) } 
+### row 42 [tests] test-l1-oracle.R | the oracle agrees with the generated objective (ML, Laplace layer) | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 10 n_sr 0 path laplace_only
+  blocks 1x10  nnz 10 dens_max 1.000  tril 10 L_amd 10 L_nat 10 n_sep 0 elems u:10
+  code:  { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) } 
+### row 43 [tests] test-l1-oracle.R | the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes) | call 1 | dup 10
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) } } 
+### row 44 [tests] test-l1-oracle.R | the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes) | call 2 | dup 3
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2]) } } 
+### row 45 [tests] test-l1-oracle.R | the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes) | call 3 | dup 2
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2]) } } 
+### row 46 [tests] test-l1-oracle.R | the oracle includes the log Jacobian of log, simplex and pd parameters (Bayes) | call 4 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { p[1:3] ~ ddirch(alpha[1:3]) s ~ dunif(0, 5) for (i in 1:N) { k[i] ~ dcat(p[1:3]) y[i] ~ dnorm(0, sd = s) } } 
+### row 47 [tests] test-l1-oracle.R | a point where the probability scale saturates is skipped, not reported as a difference | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b * x[i])) } 
+### row 49 [tests] test-l1-priors.R | a random-intercept model without priors equals lmer and shows the priors it added | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { rt[i] ~ dnorm(b0 + u[subj[i]] + b1 * days[i], sd = sigma) } for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } b0 ~ dnorm(0, sd = 563) b1 ~ dnorm(0, sd = 563) sigma ~ dpc_sd(56.3, 0.01) tau ~ dpc_sd(56.3, 0.01) } 
+### row 50 [tests] test-l1-priors.R | a 2PL without item priors starts the slopes at 1 and matches mirt | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (jaba_i1 in 1:5) { a[jaba_i1] ~ dnorm(0, sd = 30) } for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } } 
+### row 51 [tests] test-l1-review.R | a sum over two ranges of one array is the full sum, not the diagonal | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (r in 1:2) { for (c in 1:2) { W[r, c] ~ dnorm(0, sd = 10) } } tot <- sum(W[1:2, 1:2]) for (i in 1:N) { y[i] ~ dnorm(tot, sd = 1) } } 
+### row 52 [tests] test-l1-review.R | the Gibbs prior of a discrete parameter is added (non-uniform dcat) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (t in 1:N) { y[t] ~ dnorm(m1 + (m2 - m1) * step(t - cp - 0.5), sd = 1) } cp ~ dcat(pi[1:K]) } 
+### row 53 [tests] test-l1-review.R | marginalize sums only the missing classes and refuses a fully observed variable | call 1 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z[i] ~ dcat(p[1:2]) y[i] ~ dnorm(m[z[i]], sd = 1) } } 
+### row 54 [tests] test-l1-review.R | map: labels name the free elements and bounds follow them | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(mu[g[i]], sd = s[g[i]]) } for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) s[k] ~ dgamma(1, 1) } } 
+### row 55 [tests] test-l1-review.R | T() divides by F(U) - F(L), for data and for a half-t prior | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ T(dnorm(mu, sd = 1), 0, ) } mu ~ dnorm(0, sd = 10) } 
+### row 56 [tests] test-l1-review.R | T() divides by F(U) - F(L), for data and for a half-t prior | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(mu, sd = s) } mu ~ dnorm(0, sd = 10) s ~ T(dt(0, 1, 3), 0, ) } 
+### row 57 [tests] test-l1-review.R | missing data: scalar responses are skipped, other NA patterns stop with a message | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i], sd = 1) } } 
+### row 62 [tests] test-l1-structure.R | dcat_sum_one gives the same objective when probabilities sum to one | call 1 | dup 2
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { c1 ~ dnorm(0, sd = 10) gap ~ dexp(1) b ~ dnorm(0, sd = 10) for (i in 1:N) { eta[i] <- b * x[i] p[i, 1] <- phi(c1 - eta[i]) p[i, 2] <- phi(c1 + gap - eta[i]) - phi(c1 - eta[i]) p[i, 3] <- 1 - phi(c1 + gap - eta[i]) y[i] ~ dcat(p[i, 1:3]) } } 
+### row 68 [tests] test-l1-structure.R | model objects are garbage-collected (nothing keeps the build frame alive) | call 1 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 100 n_sr 0 path laplace_only
+  blocks 1x100  nnz 100 dens_max 1.000  tril 100 L_amd 100 L_nat 100 n_sep 0 elems theta:100
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } } 
+### row 69 [tests] test-l1-structure.R | summary names boundary estimates and keeps the other SEs | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (g in 1:2) b[g] ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b[grp[i]])) } 
+### row 70 [tests] test-l1-structure.R | sr memory estimate counts data per unit and random elements touched | call 1 | dup 1
+  class C1  lap {b} sr {theta} marg {} adapt NA bayes FALSE n_lap 5 n_sr 0 path tmb_sr_tape
+  blocks 5x1  nnz 25 dens_max 1.000  tril 15 L_amd 15 L_nat 15 n_sep 0 elems b:5
+  code:  { mu ~ dnorm(0, sd = 10) for (j in 1:J) b[j] ~ dnorm(mu, sd = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } 
+### row 71 [tests] test-l1-structure.R | an SD estimated at 0 gets NA SE and a boundary warning, not an error | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) } 
+### row 72 [tests] test-l1-structure.R | a coarse sr grid on a centered effect with a small SD is flagged | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) } 
+### row 73 [tests] test-l1-structure.R | a likelihood ridge (one item: b and sigma) is reported as not identified | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) b[j] ~ dnorm(0, sd = 2) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } sigma ~ dunif(0, 10) } 
+### row 75 [tests] test-l1-structure.R | a large-scale covariate is not mistaken for a runaway estimate | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) s ~ dunif(0, 10) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } 
+### row 76 [tests] test-l1-structure.R | SEs with a Laplace layer do not depend on the scale of a covariate | call 1 | dup 2
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) } 
+### row 78 [tests] test-l1-structure.R | separation in reference coding is reported for both coefficients | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * d[i])) } 
+### row 79 [tests] test-l1-structure.R | an sr grid range that is narrow for the estimated prior SD is reported | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { theta[p] ~ dnorm(0, sd = sigma) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } 
+### row 81 [tests] test-l1-structure.R | an sr grid range that the posterior outgrows is reported | call 1 | dup 3
+  class C0  lap {} sr {z} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) b[j] ~ dnorm(0, sd = 5) sigma ~ dunif(0, 20) for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(sigma * z[p] - b[j])) } } 
+### row 84 [tests] test-l1-structure.R | dpois(exp(eta)) and softmax dcat are computed on the log scale | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { log(lam[p, j]) <- a[j] * theta[p] y[p, j] ~ dpois(lam[p, j]) } } } 
+### row 85 [tests] test-l1-structure.R | dpois(exp(eta)) and softmax dcat are computed on the log scale | call 2 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dpois(1 * exp(a[j] * theta[p])) } } 
+### row 86 [tests] test-l1-structure.R | dpois(exp(eta)) and softmax dcat are computed on the log scale | call 3 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/sum(e[p, j, 1:3]) y[p, j] ~ dcat(pc[p, j, 1:3]) } } } 
+### row 87 [tests] test-l1-structure.R | dpois(exp(eta)) and softmax dcat are computed on the log scale | call 4 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { e[p, j, 1] <- exp(a[j] * theta[p]) e[p, j, 2] <- exp(-a[j] * theta[p]) e[p, j, 3] <- 1 for (k in 1:3) pc[p, j, k] <- e[p, j, k]/(e[p, j, 1] + e[p, j, 2] + e[p, j, 3]) y[p, j] ~ dcat(pc[p, j, 1:3]) } } } 
+### row 88 [tests] test-l1-structure.R | a softmax class-probability vector works inside marginalize | call 1 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/sum(ea[1:2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } 
+### row 89 [tests] test-l1-structure.R | a softmax class-probability vector works inside marginalize | call 2 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:2) { for (j in 1:J) lp[k, j] ~ dnorm(0, sd = 10) } a_logit ~ dnorm(0, sd = 10) ea[1] <- exp(a_logit) ea[2] <- 1 for (k in 1:2) alpha[k] <- ea[k]/(ea[1] + ea[2]) for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } 
+### row 90 [tests] test-l1-structure.R | dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(a[j] * theta[p])) } } 
+### row 91 [tests] test-l1-structure.R | dbern(ilogit(eta)) is computed on the logit scale and stays finite for large eta | call 2 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(1 * ilogit(a[j] * theta[p])) } } 
+### row 92 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 93 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(1 * phi(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 94 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 3 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 95 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 4 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(1 * icloglog(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 96 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 5 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(1/(1 + exp(-(b0 + b1 * x[i])))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 97 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 6 | dup 2
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(1 * ilogit(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 98 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 7 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dbern(exp(b0 + b1 * x[i])/(1 + exp(b0 + b1 * x[i]))) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 100 [tests] test-l1-structure.R | probit, cloglog and hand-written logistic links are computed on the eta scale | call 9 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { p[i] <- icloglog(b0 + b1 * x[i]) y[i] ~ dbern(p[i]) } b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) } 
+### row 101 [tests] test-l1-structure.R | the outer Hessian is exact AD for sr-only models and matches numerical differences | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) b[j] ~ dnorm(0, sd = 3) for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } 
+### row 102 [tests] test-l1-structure.R | BUGS/JAGS model text with T() truncation gives the same model as quote() | call 1 | dup 3
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(mu, 1/pow(s, 2)) } mu ~ dnorm(0, 0.01) s ~ T(dt(0, 1, 3), 0, ) } 
+### row 110 [tests] test-l2-bayes.R | ELGM and MCMC rebuild a likelihood-only model with its priors | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(mu, sd = 1) } } 
+### row 113 [tests] test-l2-converge.R | jaba_elgm() names the parameters of a flat direction (a distribution without arguments parses) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { a ~ dflat() b ~ dflat() for (i in 1:N) { y[i] ~ dnorm(a + b, 1) } } 
+### row 114 [tests] test-l2-converge.R | jaba_elgm() reports the distance to the mode in joint SEs | call 1 | dup 5
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { lambda ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lambda) } } 
+### row 115 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, s) } 
+### row 116 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { s ~ dexp(1) for (i in 1:10) y[i] ~ dgamma(2, scale = s) } 
+### row 117 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 3 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, scale = s) } 
+### row 118 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 4 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { s ~ dexp(1) for (i in 1:10) y[i] ~ dinvgamma(2, rate = s) } 
+### row 119 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 5 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dnorm(m, 4) } 
+### row 120 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 6 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { m ~ dnorm(0, 0.01) for (i in 1:10) y[i] ~ dlnorm(m, 4) } 
+### row 121 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 7 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { s ~ dexp(1) for (i in 1:10) y[i] ~ dweib(1.7, s) } 
+### row 122 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 8 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dt(m, 2, 4) } 
+### row 123 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 9 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { m ~ dnorm(0, 1) for (i in 1:10) y[i] ~ dlogis(m, 2) } 
+### row 124 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 10 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { p ~ dbeta(1, 1) for (i in 1:10) y[i] ~ dnegbin(p, 3) } 
+### row 125 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 11 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { r ~ dgamma(1, 1) for (i in 1:10) y[i] ~ dexp(r) } 
+### row 126 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 12 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { l ~ dunif(0, 10) for (i in 1:10) y[i] ~ dpois(l) } 
+### row 127 [tests] test-l2-densities.R | univariate densities match nimble's calculate() | call 13 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { p ~ dbeta(2, 3) for (i in 1:10) y[i] ~ dbin(p, 5) } 
+### row 130 [tests] test-l2-log-edge.R | log_edge() still finds an SD whose MLE is 0 after the curvature prescreen | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 15 n_sr 0 path laplace_only
+  blocks 1x15  nnz 15 dens_max 1.000  tril 15 L_amd 15 L_nat 15 n_sep 0 elems u:15
+  code:  { for (j in 1:J) { u[j] ~ dnorm(0, sd = su) } for (i in 1:N) { y[i] ~ dnorm(b + u[cl[i]], sd = se) } } 
+### row 132 [tests] test-l2-mcse.R | tmbstan chains start apart (chain 1 at the mode) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { lambda ~ dgamma(2, 1) mu ~ dnorm(0, 1) for (i in 1:N) { y[i] ~ dpois(lambda * exp(mu * x[i])) } } 
+### row 133 [tests] test-l2-shash-ald.R | dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) } } 
+### row 134 [tests] test-l2-shash-ald.R | dshash matches gamlss.dist SHASHo (density, regression ML, censoring CDF) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dshash(b0 + b1 * x[i], sigma, nu, tau) cc[i] ~ dinterval(y[i], 2.5) } } 
+### row 135 [tests] test-l2-shash-ald.R | dald: ML location equals quantreg::rq, and the density integrates to 1 | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dald(b0 + b1 * x[i], sigma, 0.9) } } 
+### row 136 [tests] test-l2-simplex.R | a ddirch probability vector in fixed is estimated on the simplex | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { p[1:3] ~ ddirch(a[1:3]) for (i in 1:N) { z[i] ~ dcat(p[1:3]) } } 
+### row 137 [tests] test-l2-simplex.R | a ddirch probability vector in fixed is estimated on the simplex | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { p[1:3] ~ ddirch(a[1:3]) for (i in 1:N) { z[i] ~ dcat(p[1:3]) } } 
+### row 138 [tests] test-l3-bayes-simple.R | ELGM reports positive parameters on the original scale by posterior moments | call 1 | dup 6
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { mpg[i] ~ dnorm(b0 + b1 * wt[i], sd = sigma) } b0 ~ dnorm(0, sd = 100) b1 ~ dnorm(0, sd = 100) sigma ~ dgamma(2, 0.5) } 
+### row 139 [tests] test-l3-bayes-simple.R | ELGM with many outer parameters switches to the sparse grid and fills quantiles | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(inprod(b[1:7], x[i, 1:7]), sd = 1) } for (k in 1:7) { b[k] ~ dnorm(0, sd = 10) } } 
+### row 147 [tests] test-l3-bayes.R | sparse-grid AGHQ is exact for a Gaussian posterior in 3 dimensions | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:3) { beta[j] ~ dnorm(0, sd = 10) } for (i in 1:N) { mu[i] <- beta[1] + beta[2] * x1[i] + beta[3] * x2[i] y[i] ~ dnorm(mu[i], sd = 1) } } 
+### row 152 [tests] test-l3-bayes.R | AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-uniform: logit) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { p ~ dunif(0, 1) y ~ dbin(p, n) } 
+### row 153 [tests] test-l3-elgm-checks.R | eight schools: the tail probe flags log(tau) and not mu | call 1 | dup 6
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { theta[j] ~ dnorm(mu, sd = tau) y[j] ~ dnorm(theta[j], sd = s[j]) } mu ~ dnorm(0, sd = 20) tau ~ dunif(0, 30) } 
+### row 154 [tests] test-l3-extensions.R | jaba_register adds a deterministic function and a density | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { m <- sq_plus(b, 1) for (i in 1:N) { y[i] ~ dnorm(m, sd = 1) } } 
+### row 155 [tests] test-l3-extensions.R | jaba_register adds a deterministic function and a density | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dlogis(mu, scale = 2) } } 
+### row 156 [tests] test-l3-extensions.R | SIR draws from jaba_elgm reproduce a skewed conjugate posterior | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { lam ~ dgamma(2, 1) for (i in 1:N) { y[i] ~ dpois(lam) } } 
+### row 157 [tests] test-l3-grid-fixes.R | two SR layers integrate together whatever their order | call 1 | dup 1
+  class C0  lap {} sr {u;theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 5) su ~ dunif(0, 5) sv ~ dunif(0, 5) for (s in 1:S) u[s] ~ dnorm(0, sd = su) for (i in 1:N) theta[i] ~ dnorm(0, sd = sv) for (r in 1:R) { y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]])) } } 
+### row 158 [tests] test-l3-grid-fixes.R | two SR layers integrate together whatever their order | call 2 | dup 1
+  class C0  lap {} sr {theta;u} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 5) su ~ dunif(0, 5) sv ~ dunif(0, 5) for (s in 1:S) u[s] ~ dnorm(0, sd = su) for (i in 1:N) theta[i] ~ dnorm(0, sd = sv) for (r in 1:R) { y[r] ~ dbern(ilogit(mu + u[school[r]] + theta[student[r]])) } } 
+### row 159 [tests] test-l3-heywood.R | diverging adaptive rounds fall back to the fixed grid and name the running parameters | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:150L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:600L) y[i] ~ dbern(prob = ilogit(a[item[i]] * theta[person[i]] - b[item[i]])) } 
+### row 164 [tests] test-l3-integration.R | a mixture with an sr effect inside marginalize equals the analytic dmnorm form | call 1 | dup 1
+  class C0  lap {} sr {u} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) u[i] ~ dnorm(0, sd = 1) for (t in 1:T) { y[i, t] ~ dnorm(b0[z[i]] + tau * u[i] + b1[z[i]] * time[t], sd = sigma) } } } 
+### row 165 [tests] test-l3-integration.R | a mixture with an sr effect inside marginalize equals the analytic dmnorm form | call 2 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { e[1] <- exp(0) e[2] <- exp(alpha) for (k in 1:2) { pr[k] <- e[k]/sum(e[1:2]) for (t in 1:T) { m[k, t] <- b0[k] + b1[k] * time[t] } } for (t in 1:T) { for (s in 1:T) { V[t, s] <- tau * tau + sigma * sigma * (t == s) } } for (i in 1:N) { z[i] ~ dcat(pr[1:2]) y[i, 1:T] ~ dmnorm(m[z[i], 1:T], cov = V[1:T, 1:T]) } } 
+### row 166 [tests] test-l3-integration.R | joint marginalization of K dbern attributes equals the 2^K-profile dcat form | call 1 | dup 1
+  class C0  lap {} sr {} marg {alpha} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(ilogit(lpa[k])) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(s1[j]) + (1 - eta[i, j]) * ilogit(g[j])) } } } 
+### row 167 [tests] test-l3-integration.R | joint marginalization of K dbern attributes equals the 2^K-profile dcat form | call 2 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (l in 1:L) { pr[l] <- prod(pow(ilogit(lpa[1:K]), att[l, 1:K]) * pow(1 - ilogit(lpa[1:K]), 1 - att[l, 1:K])) for (j in 1:J) { eta[l, j] <- prod(pow(att[l, 1:K], Q[j, 1:K])) } } for (i in 1:N) { z[i] ~ dcat(pr[1:L]) for (j in 1:J) { y[i, j] ~ dbern(eta[z[i], j] * ilogit(s1[j]) + (1 - eta[z[i], j]) * ilogit(g[j])) } } } 
+### row 168 [tests] test-l3-latent-moments.R | 2PL latent moments approach 0 and 1 as the points increase | call 1 | dup 4
+  class C0  lap {} sr {theta} marg {} adapt 2 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, 1) b[j] ~ dnorm(0, sd = 2) } for (i in 1:N) { theta[i] ~ dnorm(0, 1) for (j in 1:J) { logit(p[i, j]) <- a[j] * (theta[i] - b[j]) y[i, j] ~ dbern(p[i, j]) } } } 
+### row 175 [tests] test-l3-louis.R | louis gives TMB's objective and gradient (item slopes inside the blocks) | call 1 | dup 8
+  class C1  lap {b} sr {theta} marg {} adapt 10 bayes FALSE n_lap 6 n_sr 80 path schur_units
+  blocks 6x1  nnz 36 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:6
+  code:  { for (r in 1:N) { y[r] ~ dbern(ilogit(a[item[r]] * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } for (i in 1:n_item) { a[i] ~ dlnorm(0, sdlog = 1) b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(0, 5) } 
+### row 177 [tests] test-l3-louis.R | a slope shared by all blocks is not supported by louis | call 1 | dup 1
+  class C1  lap {b} sr {theta} marg {} adapt 10 bayes FALSE n_lap 6 n_sr 80 path schur_units
+  blocks 6x1  nnz 36 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems b:6
+  code:  { for (r in 1:N) { y[r] ~ dbern(ilogit(a * (theta[person[r]] - b[item[r]]))) } for (p in 1:n) { theta[p] ~ dnorm(0, sd = 1) } a ~ dlnorm(0, sdlog = 1) for (i in 1:n_item) { b[i] ~ dnorm(mu_b, sd = sigma_b) } mu_b ~ dnorm(0, sd = 3) sigma_b ~ dunif(0, 5) } 
+### row 185 [tests] test-l3-mcmc.R | Gibbs over a change point matches the closed-form posterior | call 1 | dup 2
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { cp ~ dcat(pi[1:K]) l1 ~ dgamma(2, 1) l2 ~ dgamma(2, 1) for (t in 1:T) { lambda[t] <- l1 + (l2 - l1) * step(t - cp - 1) y[t] ~ dpois(lambda[t]) } } 
+### row 186 [tests] test-l3-mcmc.R | Gibbs over a change point matches the closed-form posterior | call 2 | dup 11
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { cp ~ dcat(pi[1:K]) l1 ~ dgamma(2, 1) l2 ~ dgamma(2, 1) for (t in 1:T) { lambda[t] <- l1 + (l2 - l1) * step(t - cp - 1) y[t] ~ dpois(lambda[t]) } } 
+### row 198 [tests] test-l3-nested-moments.R | nested jaba_casewise() gives the EAP, posterior SD and Kass-Steffey term of the product grid | call 1 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 25 n_sr 0 path tmb_sr_tape
+  blocks 1x25  nnz 25 dens_max 1.000  tril 25 L_amd 25 L_nat 25 n_sep 0 elems u:25
+  code:  { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) tau ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:25L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:50L) theta[i] ~ dnorm(mean = u[school[i]], sd = sigma) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 199 [tests] test-l3-nested-moments.R | jaba_latent() uses nested quadrature for an ELGM fit of a three-layer model | call 1 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes TRUE n_lap 25 n_sr 50 path schur_units
+  blocks 1x25  nnz 25 dens_max 1.000  tril 25 L_amd 25 L_nat 25 n_sep 0 elems u:25
+  code:  { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) tau ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:25L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:50L) theta[i] ~ dnorm(mean = u[school[i]], sd = sigma) for (i in 1L:300L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 200 [tests] test-l3-quadrature-rules.R | options(jaba.inner_rule = "stroud7") beats the product rule with 3 points per dimension in 4 dimensions | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 7 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:16L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:40L) for (j in 1L:4L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:640L) y[i] ~ dbern(prob = ilogit(inprod(lmat[item[i], 1L:4L], theta[person[i], 1L:4L]) - b[item[i]])) } 
+### row 201 [tests] test-l3-quadrature-rules.R | summary() does not build the AD Hessian of a grid sum over 3-dimensional units | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:12L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:10L) for (j in 1L:3L) theta[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:120L) y[i] ~ dbern(prob = ilogit(inprod(lmat[item[i], 1L:3L], theta[person[i], 1L:3L]) - b[item[i]])) } 
+### row 203 [tests] test-l3-recentre.R | the Bayesian outer layer re-centres the inner quadrature at each value (HPV) | call 1 | dup 3
+  class C0  lap {} sr {u} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { u[i] ~ dlogis(0, 1) phi[i] <- ilogit(u[i]) Z[i] ~ dbin(phi[i], N[i]) Y[i] ~ dpois(T[i] * exp(th1 + th2 * phi[i])) } th1 ~ dnorm(0, sd = 100) th2 ~ dnorm(0, sd = 100) } 
+### row 205 [tests] test-l3-recentre.R | Seeds: the re-centred objective equals integrate() over each plate | call 1 | dup 1
+  class C0  lap {} sr {b} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i] r[i] ~ dbin(p[i], n[i]) } } 
+### row 207 [tests] test-l3-simulate.R | simulate() redraws the data and the random effects at the estimate | call 1 | dup 3
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 200 n_sr 0 path laplace_only
+  blocks 1x200  nnz 200 dens_max 1.000  tril 200 L_amd 200 L_nat 200 n_sep 0 elems theta:200
+  code:  { for (j in 1:J) { b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } sig ~ dexp(1) m ~ dnorm(0, sd = 10) l ~ dnorm(0, sd = 10) for (i in 1:N) { z[i] ~ dnorm(m, sd = sig) k[i] ~ dpois(exp(l)) } } 
+### row 209 [tests] test-l3-simulate.R | jaba's own densities simulate: ordinal, SHASH, asymmetric Laplace, probit | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:2) { cut0[k] ~ dnorm(0, sd = 5) } for (i in 1:N) { y[i] ~ dordlogit(0, cut0[1:2]) } } 
+### row 210 [tests] test-l3-simulate.R | models simulate() cannot draw from give a clear error | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(mean = 0, sd = 10) for (i in 1L:30L) y[i] ~ dloglik(ll = -(y_value[i] - mu)^2/2) } 
+### row 211 [tests] test-l3-simulate.R | simulate() draws grid-integrated latent variables (sr, adaptive) from their prior | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { b[j] ~ dnorm(0, sd = 2) } for (p in 1:P) { theta[p] ~ dnorm(0, 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } sig ~ dexp(1) m ~ dnorm(0, sd = 10) l ~ dnorm(0, sd = 10) for (i in 1:N) { z[i] ~ dnorm(m, sd = sig) k[i] ~ dpois(exp(l)) } } 
+### row 214 [tests] test-l3-simulate.R | latent classes that are summed out are drawn by the IR engine (LCA) | call 1 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:2) { for (j in 1:J) { lp[k, j] ~ dnorm(0, sd = 3) } } a_logit ~ dnorm(0, sd = 3) alpha[1] <- ilogit(a_logit) alpha[2] <- 1 - alpha[1] for (i in 1:N) { cls[i] ~ dcat(alpha[1:2]) for (j in 1:J) { y[i, j] ~ dbern(ilogit(lp[cls[i], j])) } } } 
+### row 215 [tests] test-l3-simulate.R | the IR engine draws multivariate normal rows with the model's covariance | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:2) { mu[k] ~ dnorm(0, sd = 10) } S[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) for (i in 1:N) { y[i, 1:2] ~ dmnorm(mu[1:2], cov = S[1:2, 1:2]) } } 
+### row 216 [tests] test-l3-simulate.R | RTMB returning the data unchanged is caught, not passed off as a draw | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dreadonly(mu) } } 
+### row 217 [tests] test-l3-simulate.R | RTMB returning the data unchanged is caught, not passed off as a draw | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { p ~ dunif(0, 1) y ~ dbin(p, n) } 
+### row 218 [tests] test-l3-simulate.R | simulate() draws at the fit's parameters even after the same obj was fitted elsewhere | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dpois(exp(b0 + b1 * x[i])) } } 
+### row 219 [tests] test-l3-simulate.R | truncated data are drawn inside the bounds (IR engine; RTMB would ignore them) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:200L) y[i] ~ T(dnorm(mean = mu, sd = sigma), 0, Inf) } 
+### row 220 [tests] test-l3-simulate.R | the IR engine uses the estimated default cut points (jaba_c1_cut, gaps) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordlogit(b * x[i], cut[1:3]) } b ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:2) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } } 
+### row 224 [tests] test-l3-wald-check.R | an exactly quadratic -logLik gives ratio 1 and no flag | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { a ~ dnorm(0, sd = 10) b ~ dnorm(0, sd = 10) for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = 1) } } 
+### row 225 [tests] test-l3-wald-check.R | a skewed binomial likelihood on the logit scale is flagged (Wald too narrow) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { eta ~ dnorm(0, sd = 10) p <- ilogit(eta) y ~ dbin(p, n) } 
+### row 226 [tests] test-l4-casewise.R | 2PL (sr): case-wise scores and EAP equal mirt | call 1 | dup 2
+  class C0  lap {} sr {th} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { th[i] ~ dnorm(0, sd = 1) for (k in 1:J) { y[i, k] ~ dbern(ilogit(a[k] * th[i] + d[k])) } } } 
+### row 227 [tests] test-l4-casewise.R | random intercept (random): per-cluster log-likelihoods and scores equal the closed form | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (j in 1:J) { u[j] ~ dnorm(0, sd = su) } for (i in 1:N) { y[i] ~ dnorm(b + u[cl[i]], sd = se) } } 
+### row 228 [tests] test-l4-casewise.R | latent classes (marginalize): per-person log-likelihoods and scores equal the closed form | call 1 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { pc[1] <- ilogit(lp) pc[2] <- 1 - ilogit(lp) for (i in 1:N) { z[i] ~ dcat(pc[1:2]) for (k in 1:4) { y[i, k] ~ dbern(ilogit(b[z[i], k])) } } } 
+### row 229 [tests] test-l4-casewise.R | nested latent variables: the units are the upper level | call 1 | dup 1
+  class C1  lap {u;t} sr {} marg {} adapt NA bayes FALSE n_lap 80 n_sr 0 path laplace_only
+  blocks 4x20  nnz 200 dens_max 0.625  tril 140 L_amd 140 L_nat 200 n_sep 0 elems t:60;u:20
+  code:  { for (s in 1:S) { u[s] ~ dnorm(mu, sd = su) } for (i in 1:N) { t[i] ~ dnorm(u[sch[i]], sd = st) for (k in 1:2) { y[i, k] ~ dnorm(t[i], sd = se) } } } 
+### row 231 [tests] test-l4-casewise.R | sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid | call 1 | dup 3
+  class C0  lap {} sr {z1;z2} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) for (t in 1:4) { u[i, t] ~ dpois(exp(mi + c11 * z1[i] + (ms + c21 * z1[i] + c22 * z2[i]) * (t - 1))) } } } 
+### row 234 [tests] test-l4-casewise.R | jaba_casewise() adds the Kass-Steffey term for the uncertainty of the estimates | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { beta ~ dnorm(mean = 0, sd = 10) tau ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:150L) y[i] ~ dnorm(mean = beta + u[grp[i]], sd = sigma) } 
+### row 235 [tests] test-l4-casewise.R | jaba_casewise() adds the Kass-Steffey term for the uncertainty of the estimates | call 2 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes TRUE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { beta ~ dnorm(mean = 0, sd = 10) tau ~ T(dnorm(mean = 0, sd = 5), 0, Inf) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:150L) y[i] ~ dnorm(mean = beta + u[grp[i]], sd = sigma) } 
+### row 236 [tests] test-l4-casewise.R | jaba_casewise() uses the points of an adaptive fit by default, so the scores sum to zero | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:150L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 237 [tests] test-l4-censored.R | dinterval censoring (left, interval, right) matches survreg | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(a + b * x[i], sd = s) cc[i] ~ dinterval(y[i], cuts[1:2]) } } 
+### row 238 [tests] test-l4-cox.R | Cox regression as a counting-process Poisson model equals coxph (Breslow ties) | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (r in 1:R) { dn[r] ~ dpois(exp(b[1] * x[id[r]] + b[2] * w[id[r]] + lh[k[r]])) } } 
+### row 239 [tests] test-l4-cut.R | cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:600L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:3600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 240 [tests] test-l4-cut.R | cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs | call 2 | dup 2
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 0 path tmb_sr_tape
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { cut_loc_theta ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = cut_loc_theta + u[school[i]], sd = sw) for (i in 1L:3600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 241 [tests] test-l4-cut.R | cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs | call 3 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 600 path schur_units
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = cut_loc_theta + u[school[i]], sd = sw) for (i in 1L:3600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 243 [tests] test-l4-cut.R | cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939 | call 1 | dup 6
+  class C1  lap {eta2;eta1} sr {} marg {} adapt NA bayes FALSE n_lap 602 n_sr 0 path laplace_only
+  blocks 1x602  nnz 602 dens_max 1.000  tril 602 L_amd 602 L_nat 602 n_sep 0 elems eta1:301;eta2:301
+  code:  { for (i in 1L:301L) eta2[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:301L) eta1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) for (i in 1L:1806L) y[i] ~ dnorm(mean = nu[ind[i]] + lambda[ind[i]] * (f1[ind[i]] * eta1[person[i]] + f2[ind[i]] * eta2[person[i]]), sd = sigma[ind[i]]) } 
+### row 244 [tests] test-l4-cut.R | cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939 | call 2 | dup 9
+  class C1  lap {eta1;eta2} sr {} marg {} adapt NA bayes FALSE n_lap 602 n_sr 0 path laplace_only
+  blocks 2x301  nnz 1204 dens_max 1.000  tril 903 L_amd 903 L_nat 903 n_sep 0 elems eta1:301;eta2:301
+  code:  { cut_loc_eta2 ~ dnorm(mean = 0, sd = 5) cut_scale_eta2 ~ T(dnorm(mean = 0, sd = 1), 0, Inf) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:301L) eta1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:301L) eta2[i] ~ dnorm(mean = cut_loc_eta2 + beta * eta1[i], sd = cut_scale_eta2 * 1) for (i in 1L:1806L) y[i] ~ dnorm(mean = nu[ind[i]] + lambda[ind[i]] * (f1[ind[i]] * eta1[person[i]] + f2[ind[i]] * eta2[person[i]]), sd = sigma[ind[i]]) } 
+### row 245 [tests] test-l4-cut.R | cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939 | call 3 | dup 3
+  class C1  lap {eta1;eta2} sr {} marg {} adapt NA bayes FALSE n_lap 602 n_sr 0 path laplace_only
+  blocks 2x301  nnz 1204 dens_max 1.000  tril 903 L_amd 903 L_nat 903 n_sep 0 elems eta1:301;eta2:301
+  code:  { cut_loc_eta2 ~ dnorm(mean = 0, sd = 5) cut_scale_eta2 ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:6L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:301L) eta1[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:301L) eta2[i] ~ dnorm(mean = cut_loc_eta2 + beta * eta1[i], sd = cut_scale_eta2 * 1) for (i in 1L:1806L) y[i] ~ dnorm(mean = nu[ind[i]] + lambda[ind[i]] * (f1[ind[i]] * eta1[person[i]] + f2[ind[i]] * eta2[person[i]]), sd = sigma[ind[i]]) } 
+### row 247 [tests] test-l4-cut.R | cut() with method = "bayes" gives the exact cut posterior of a normal model | call 1 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes TRUE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:50L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 248 [tests] test-l4-cut.R | cut() with method = "bayes" gives the exact cut posterior of a normal model | call 2 | dup 40
+  class C1  lap {theta} sr {} marg {} adapt NA bayes TRUE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { cut_loc_theta ~ dnorm(mean = 0, sd = 5) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 288 [tests] test-l4-cut.R | cut() with method = "bayes" gives the exact cut posterior of a normal model | call 42 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes TRUE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 289 [tests] test-l4-cut.R | cut() with method = "bayes" gives the exact cut posterior of a normal model | call 43 | dup 1
+  class NA  lap {NA} sr {NA} marg {NA} adapt NA bayes NA n_lap NA n_sr NA path NA
+  ERR  no model object (jaba_cut_bayes/jaba_bayes) 
+  code:  NA 
+### row 290 [tests] test-l4-cut.R | cut() in BUGS code gives the same fit as the embedded syntax | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { cut_sd_theta ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:n_person) { theta[i] ~ dnorm(0, sd = cut_sd_theta) } for (k in 1:n_obs) { y[k] ~ dbern(p[k]) } for (k in 1:n_obs) { logit(p[k]) <- theta[person[k]] - b[item[k]] } for (j in 1:n_item) { b[j] ~ dnorm(0, sd = 5) } } 
+### row 291 [tests] test-l4-cut.R | cut() in BUGS code gives the same fit as the embedded syntax | call 2 | dup 2
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 0 path tmb_sr_tape
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { cut_loc_theta ~ dnorm(0, sd = 5) gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) { theta[i] ~ dnorm(cut_loc_theta + u[school[i]], sd = sw) } for (k in 1:n_obs) { logit(p[k]) <- theta[person[k]] - b[item[k]] } for (k in 1:n_obs) { y[k] ~ dbern(p[k]) } } 
+### row 292 [tests] test-l4-cut.R | cut() in BUGS code gives the same fit as the embedded syntax | call 3 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 600 path schur_units
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { cut_loc_theta ~ dnorm(0, sd = 5) for (j in 1:n_item) { b[j] ~ dnorm(0, sd = 5) } gamma ~ dnorm(0, sd = 5) tau ~ T(dnorm(0, sd = 2), 0, Inf) sw ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:n_school) { u[s] ~ dnorm(gamma * z[s], sd = tau) } for (i in 1:n_person) { theta[i] ~ dnorm(cut_loc_theta + u[school[i]], sd = sw) } for (k in 1:n_obs) { logit(p[k]) <- theta[person[k]] - b[item[k]] } for (k in 1:n_obs) { y[k] ~ dbern(p[k]) } } 
+### row 294 [tests] test-l4-cut.R | nested quadrature gives the per-school log-likelihoods of a three-layer model | call 1 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 0 path tmb_sr_tape
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (i in 1L:6L) b[i] ~ dnorm(mean = 0, sd = 5) gamma ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sw ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = gamma * z[i], sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = u[school[i]], sd = sw) for (i in 1L:3600L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 295 [tests] test-l4-cut.R | V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance | call 1 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { cut_sd_theta ~ T(dnorm(mean = 0, sd = 1), 0, Inf) for (i in 1L:50L) theta[i] ~ dnorm(mean = 0, sd = cut_sd_theta) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 296 [tests] test-l4-cut.R | V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance | call 2 | dup 2
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { cut_loc_theta ~ dnorm(mean = 0, sd = 5) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 297 [tests] test-l4-cut.R | V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance | call 3 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) b[i] ~ dnorm(mean = 0, sd = 10) beta ~ dnorm(mean = 0, sd = 10) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 299 [tests] test-l4-cut.R | V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance | call 5 | dup 9
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems theta:50
+  code:  { beta ~ dnorm(mean = 0, sd = 10) cut_loc_theta ~ dnorm(mean = 0, sd = 5) for (i in 1L:50L) theta[i] ~ dnorm(mean = cut_loc_theta + beta * x[i], sd = 1) for (i in 1L:200L) y[i] ~ dnorm(mean = theta[person[i]] + b[item[i]], sd = 1) } 
+### row 322 [tests] test-l4-dsl-counts-survival.R | negative_binomial matches glm.nb and glmmTMB nbinom2 | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) y[i] ~ dnegbin(prob = phi/(phi + exp(b0 + b1 * x[i])), size = phi) } 
+### row 323 [tests] test-l4-dsl-counts-survival.R | negative_binomial matches glm.nb and glmmTMB nbinom2 | call 2 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 20 n_sr 0 path laplace_only
+  blocks 1x20  nnz 20 dens_max 1.000  tril 20 L_amd 20 L_nat 20 n_sep 0 elems u:20
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:20L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:400L) y[i] ~ dnegbin(prob = phi/(phi + exp(b0 + b1 * x[i] + u[g[i]])), size = phi) } 
+### row 324 [tests] test-l4-dsl-counts-survival.R | zero_inflated_poisson matches glmmTMB with ziformula = ~1 | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) zi ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:400L) y[i] ~ dzipois(lambda = exp(b0 + b1 * x[i]), zi = zi) } 
+### row 325 [tests] test-l4-dsl-counts-survival.R | weibull with censor() matches survreg; logistic matches optim | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) k ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) t[i] ~ dweib(shape = k, scale = exp(b0 + b1 * x[i])) for (i in 1L:400L) t_cens[i] ~ dinterval(t = t[i], c = t_limits[i, 1L:2L]) } 
+### row 326 [tests] test-l4-dsl-counts-survival.R | weibull with censor() matches survreg; logistic matches optim | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) sc ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) y[i] ~ dlogis(location = b0 + b1 * x[i], scale = sc) } 
+### row 327 [tests] test-l4-dsl-counts-survival.R | beta_proportion matches glmmTMB beta_family | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) phi ~ dgamma(shape = 1, scale = 1/0.1) for (i in 1L:400L) y[i] ~ dbeta(shape1 = ilogit(b0 + b1 * x[i]) * phi, shape2 = (1 - ilogit(b0 + b1 * x[i])) * phi) } 
+### row 328 [tests] test-l4-dsl-counts-survival.R | latent class regression with categorical(logit =) and enumerate() matches poLCA | call 1 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { g0 ~ dnorm(mean = 0, sd = 5) g1 ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) for (j in 1L:2L) p[i, j] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:800L) cls[i] ~ dcatlogit(z = k01[1L:2L] * (g0 + g1 * z[i])) for (i in 1L:4800L) y[i] ~ dbern(prob = p[item[i], cls[person[i]]]) } 
+### row 329 [tests] test-l4-dsl-counts-survival.R | ordinal mixed model matches clmm; LLTM is at least as good as glmer | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 9 n_sr 0 path laplace_only
+  blocks 1x9  nnz 9 dens_max 1.000  tril 9 L_amd 9 L_nat 9 n_sep 0 elems u:9
+  code:  { b_temp ~ dnorm(mean = 0, sd = 5) b_contact ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) cut[i] ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:9L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:72L) y[i] ~ dordlogit(eta = b_temp * temp[i] + b_contact * contact[i] + u[judge[i]], cut = cut[1L:4L]) } 
+### row 330 [tests] test-l4-dsl-counts-survival.R | ordinal mixed model matches clmm; LLTM is at least as good as glmer | call 2 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 316 n_sr 0 path laplace_only
+  blocks 1x316  nnz 316 dens_max 1.000  tril 316 L_amd 316 L_nat 316 n_sep 0 elems theta:316
+  code:  { for (i in 1L:5L) eta[i] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:316L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:7584L) y[i] ~ dbern(prob = ilogit(theta[person[i]] + inprod(Q[item[i], 1L:5L], eta[1L:5L]))) } 
+### row 331 [tests] test-l4-dsl-dissertation.R | van der Linden RT-IRT with correlated ability and speed matches birt | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, Inf) r ~ dunif(min = -1, max = 1) for (i in 1L:200L) for (j in 1L:2L) z[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1200L) y[i] ~ dbern(prob = ilogit(d[item[i]] + lam[item[i]] * z[person[i], 1])) for (i in 1L:1200L) t[i] ~ dnorm(mean = xi[item[i]] - s_speed * (r * z[person[i], 1] + sqrt(1 - r^2) * z[person[i], 2]), sd = sig[item[i]]) } 
+### row 332 [tests] test-l4-dsl-dissertation.R | RT-IRT with cross-loadings of time on ability matches birt | call 1 | dup 1
+  class C0  lap {} sr {ability;speed} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) rho[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:200L) ability[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:200L) speed[i] ~ dnorm(mean = 0, sd = s_speed) for (i in 1L:1200L) y[i] ~ dbern(prob = ilogit(d[item[i]] + lam[item[i]] * ability[person[i]])) for (i in 1L:1200L) t[i] ~ dnorm(mean = xi[item[i]] - speed[person[i]] + rho[item[i]] * ability[person[i]], sd = sig[item[i]]) } 
+### row 333 [tests] test-l4-dsl-dissertation.R | RT-IRT with the time SD moderated by ability matches birt | call 1 | dup 1
+  class C0  lap {} sr {ability;speed} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) rho[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) psi[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:200L) ability[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:200L) speed[i] ~ dnorm(mean = 0, sd = s_speed) for (i in 1L:1200L) y[i] ~ dbern(prob = ilogit(d[item[i]] + lam[item[i]] * ability[person[i]])) for (i in 1L:1200L) t[i] ~ dnorm(mean = xi[item[i]] - speed[person[i]] + rho[item[i]] * ability[person[i]], sd = sig[item[i]] 
+### row 334 [tests] test-l4-dsl-dissertation.R | RT-IRT with SHASH time residuals matches birt | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:6L) skew[i] ~ dnorm(mean = 0, sd = 2) for (i in 1L:6L) tail[i] ~ dlnorm(meanlog = 0, sdlog = 1) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, Inf) r ~ dunif(min = -1, max = 1) for (i in 1L:200L) for (j in 1L:2L) z[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1200L) y[i] ~ dbern(prob = ilogit(d[item[i]] + lam[item[i]] * z[person[i], 1])) for (i in 1L:1200L) t[i] ~ dshash(mu = xi[item[i]] - s_speed * (r * z[person[i], 1] + sqrt(1 - r^2) * z[person[i], 2]), sigma = sig[item 
+### row 335 [tests] test-l4-dsl-dissertation.R | RT-IRT with times right-censored at a time limit matches birt | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:6L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:6L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:6L) xi[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:6L) sig[i] ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_speed ~ T(dnorm(mean = 0, sd = 2), 0, Inf) r ~ dunif(min = -1, max = 1) for (i in 1L:200L) for (j in 1L:2L) z[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1200L) y[i] ~ dbern(prob = ilogit(d[item[i]] + lam[item[i]] * z[person[i], 1])) for (i in 1L:1200L) t[i] ~ dnorm(mean = xi[item[i]] - s_speed * (r * z[person[i], 1] + sqrt(1 - r^2) * z[person[i], 2]), sd = sig[item[i]]) for (i in 1L:1200L) t_cens[i] ~ dinterval(t = t[i], c = t_limits[i, 1L:2L]) } 
+### row 336 [tests] test-l4-dsl-dissertation.R | HGRM with discrimination, DIF and latent mean and SD moderated by log time matches birt | call 1 | dup 1
+  class C0  lap {} sr {SA} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:8L) lam[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:8L) for (j in 1L:3L) b[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:8L) beta_i[i] ~ dnorm(mean = 0, sd = 2) pa ~ dnorm(mean = 0, sd = 1) beta ~ dnorm(mean = 0, sd = 2) psi ~ dnorm(mean = 0, sd = 1) for (i in 1L:600L) SA[i] ~ dnorm(mean = beta * logT[i], sd = exp(psi * logT[i])) for (i in 1L:4800L) a_ij[i] <- lam[item[i]] * exp(pa * logT[person[i]]) for (i in 1L:4800L) y[i] ~ dordlogit(eta = a_ij[i] * (SA[person[i]] - dif[item[i]] * beta_i[item[i]] * logT[person[i]]), cut = a_ij[i] * b[item[i], 1L:3L]) } 
+### row 337 [tests] test-l4-dsl-dissertation.R | two-class mixture Rasch with enumerate() and quadrature() matches Gauss-Hermite | call 1 | dup 1
+  class C0  lap {} sr {z} marg {cls} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { w[1L:2L] ~ ddirch(alpha = w_alpha[1L:2L]) for (i in 1L:10L) for (j in 1L:2L) b[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:2L) s[i] ~ T(dnorm(mean = 0, sd = 3), 0, Inf) for (i in 1L:1000L) cls[i] ~ dcat(prob = w[1L:2L]) for (i in 1L:1000L) z[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:10000L) y[i] ~ dbern(prob = ilogit(s[cls[person[i]]] * z[person[i]] - b[item[i], cls[person[i]]])) } 
+### row 338 [tests] test-l4-dsl-extensions.R | censor(upper =) on a log-normal time matches survreg | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) t[i] ~ dlnorm(meanlog = b0 + b1 * x[i], sdlog = s) for (i in 1L:400L) t_cens[i] ~ dinterval(t = t[i], c = t_limits[i, 1L:2L]) } 
+### row 339 [tests] test-l4-dsl-extensions.R | asymmetric_laplace() gives the rq quantile regression | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { b0 ~ dnorm(mean = 0, sd = 10) b1 ~ dnorm(mean = 0, sd = 10) s ~ T(dnorm(mean = 0, sd = 5), 0, Inf) for (i in 1L:400L) y[i] ~ dald(mu = b0 + b1 * x[i], sigma = s, tau = 0.9) } 
+### row 340 [tests] test-l4-dsl-extensions.R | shash() matches a direct optim of the SHASH density | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { mu ~ dnorm(mean = 0, sd = 10) sigma ~ T(dnorm(mean = 0, sd = 5), 0, Inf) skew ~ dnorm(mean = 0, sd = 5) tail ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:400L) y[i] ~ dshash(mu = mu, sigma = sigma, nu = skew, tau = tail) } 
+### row 341 [tests] test-l4-dsl-extensions.R | ordered_probit(scale =) is the HETOP model of ordinal::clm with a scale part | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:8L) mu[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:8L) s[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:3L) cut[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:1200L) y[i] ~ dordprobit(eta = mu[g[i]]/s[g[i]], cut = cut[1L:3L]/s[g[i]]) } 
+### row 342 [tests] test-l4-dsl-extensions.R | categorical(logit =) is the nominal response model of mirt (Science) | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) for (j in 1L:4L) a[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:4L) for (j in 1L:4L) c[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dcatlogit(z = a[item[i], 1L:4L] * theta[person[i]] + c[item[i], 1L:4L]) } 
+### row 343 [tests] test-l4-dsl-extensions.R | partial_credit(disc = a[item, ]) is the TPPCM (CDM::data.Students) | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) for (j in 1L:3L) a[i, j] ~ dnorm(mean = 1, sd = 2) for (i in 1L:4L) for (j in 1L:3L) b[i, j] ~ dnorm(mean = 0, sd = 3) for (i in 1L:2400L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:9371L) y[i] ~ dtppcm(eta = theta[person[i]], cut = b[item[i], 1L:3L], disc = a[item[i], 1L:3L]) } 
+### row 344 [tests] test-l4-dsl-extensions.R | lkj_corr() fixes factor variances at 1 (HS CFA equals lavaan std.lv) | call 1 | dup 1
+  class C1  lap {eta} sr {} marg {} adapt NA bayes FALSE n_lap 903 n_sr 0 path laplace_only
+  blocks 3x301  nnz 2709 dens_max 1.000  tril 1806 L_amd 1806 L_nat 1806 n_sep 0 elems eta:903
+  code:  { for (i in 1L:9L) nu[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) lambda[i] ~ dnorm(mean = 0, sd = 10) for (i in 1L:9L) sigma[i] ~ T(dnorm(mean = 0, sd = 10), 0, Inf) for (m in 1L:3L) R_cpc[m] ~ dbeta(shape1 = R_shape[m], shape2 = R_shape[m]) R_L[1L, 1L] <- 1 R_L[1L, 2L] <- 0 R_L[1L, 3L] <- 0 R_L[2L, 1L] <- 2 * R_cpc[1L] - 1 R_L[2L, 2L] <- sqrt(1 - R_L[2L, 1L]^2L) R_L[2L, 3L] <- 0 R_L[3L, 1L] <- 2 * R_cpc[2L] - 1 R_L[3L, 2L] <- (2 * R_cpc[3L] - 1) * sqrt(1 - R_L[3L, 1L]^2L) R_L[3L, 3L] <- sqrt(1 - (R_L[3L, 1L]^2L + R_L[3L, 2L]^2L)) R[1L, 1L] <- 1 R[1L, 2L] <- R_L[1L, 1L] * R_L[2L, 1L] R[1L, 3L] <- R_L[1L, 1L] * R_L[3L, 1L] R[2L, 1L] <- R_L[2L, 1L] * R_L[1L, 1L] R[2L, 2L] <- 1 R[2L, 3L] <- 
+### row 345 [tests] test-l4-dsl-extensions.R | a random item slope in a CCREM matches glmer (VerbAgg) | call 1 | dup 1
+  class C2s  lap {theta;z} sr {} marg {} adapt NA bayes FALSE n_lap 364 n_sr 0 path laplace_only
+  blocks 364x1  nnz 30748 dens_max 0.232  tril 15556 L_amd 16660 L_nat 16660 n_sep 48 elems theta:316;z:48
+  code:  { mu ~ dnorm(mean = 0, sd = 5) b_anger ~ dnorm(mean = 0, sd = 5) b_male ~ dnorm(mean = 0, sd = 5) sigma_p ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_int ~ T(dnorm(mean = 0, sd = 2), 0, Inf) s_slope ~ T(dnorm(mean = 0, sd = 2), 0, Inf) r ~ dunif(min = -1, max = 1) for (i in 1L:316L) theta[i] ~ dnorm(mean = 0, sd = sigma_p) for (i in 1L:24L) for (j in 1L:2L) z[i, j] ~ dnorm(mean = 0, sd = 1) for (i in 1L:7584L) u_int[i] <- s_int * z[item[i], 1] for (i in 1L:7584L) u_slope[i] <- s_slope * (r * z[item[i], 1] + sqrt(1 - r^2) * z[item[i], 2]) for (i in 1L:7584L) y[i] ~ dbern(prob = ilogit(mu + (b_anger + u_slope[i]) * anger[i] + b_male * male[i] + theta[person[i]] + u_int[i])) } 
+### row 346 [tests] test-l4-dsl-psychometric.R | GRM, GPCM and PCM in the embedded syntax match mirt (Science) | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) for (j in 1L:3L) kappa[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dordlogit(eta = a[item[i]] * theta[person[i]], cut = kappa[item[i], 1L:3L]) } 
+### row 347 [tests] test-l4-dsl-psychometric.R | GRM, GPCM and PCM in the embedded syntax match mirt (Science) | call 2 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:4L) for (j in 1L:3L) delta[i, j] ~ dnorm(mean = 0, sd = 5) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:1568L) y[i] ~ dpcm(eta = theta[person[i]], cut = delta[item[i], 1L:3L], disc = a[item[i]]) } 
+### row 348 [tests] test-l4-dsl-psychometric.R | GRM, GPCM and PCM in the embedded syntax match mirt (Science) | call 3 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:4L) for (j in 1L:3L) delta[i, j] ~ dnorm(mean = 0, sd = 5) sigma ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:392L) theta[i] ~ dnorm(mean = 0, sd = sigma) for (i in 1L:1568L) y[i] ~ dpcm(eta = theta[person[i]], cut = delta[item[i], 1L:3L], disc = 1) } 
+### row 349 [tests] test-l4-dsl-psychometric.R | normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:5L) a[i] ~ dlnorm(meanlog = 0, sdlog = 1) for (i in 1L:5L) d[i] ~ dnorm(mean = 0, sd = 5) for (i in 1L:1000L) theta[i] ~ dnorm(mean = 0, sd = 1) for (i in 1L:5000L) y[i] ~ dbern(prob = phi(a[item[i]] * theta[person[i]] + d[item[i]])) } 
+### row 350 [tests] test-l4-dsl-psychometric.R | normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models | call 2 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) d[j] ~ dnorm(0, sd = 5) } for (p in 1:N) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(phi(a[j] * theta[p] + d[j])) } } } 
+### row 351 [tests] test-l4-dsl-psychometric.R | normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models | call 3 | dup 1
+  class C0  lap {} sr {} marg {alpha} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1L:3L) pk[i] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:300L) for (j in 1L:3L) alpha[i, j] ~ dbern(prob = pk[j]) for (i in 1L:28L) guess[i] ~ dnorm(mean = 0, sd = 3) for (i in 1L:28L) one_minus_slip[i] ~ dnorm(mean = 0, sd = 3) for (i in 1L:8400L) mastery[i] <- prod(pow(alpha[person[i], 1L:3L], Q[item[i], 1L:3L])) for (i in 1L:8400L) y[i] ~ dbern(prob = mastery[i] * ilogit(one_minus_slip[item[i]]) + (1 - mastery[i]) * ilogit(guess[item[i]])) } 
+### row 352 [tests] test-l4-dsl-psychometric.R | normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models | call 4 | dup 1
+  class C0  lap {} sr {} marg {alpha} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (k in 1:K) { pk[k] ~ dbeta(1, 1) } for (i in 1:N) { for (k in 1:K) { alpha[i, k] ~ dbern(pk[k]) } for (j in 1:J) { eta[i, j] <- prod(pow(alpha[i, 1:K], Q[j, 1:K])) y[i, j] ~ dbern(eta[i, j] * ilogit(one_minus_slip[j]) + (1 - eta[i, j]) * ilogit(guess[j])) } } for (j in 1:J) { guess[j] ~ dnorm(0, sd = 3) one_minus_slip[j] ~ dnorm(0, sd = 3) } } 
+### row 353 [tests] test-l4-dsl-psychometric.R | LCA in the embedded syntax matches poLCA (carcinoma, 3 classes) | call 1 | dup 1
+  class C0  lap {} sr {} marg {cls} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { w[1L:3L] ~ ddirch(alpha = w_alpha[1L:3L]) for (i in 1L:7L) for (j in 1L:3L) p[i, j] ~ dbeta(shape1 = 1, shape2 = 1) for (i in 1L:118L) cls[i] ~ dcat(prob = w[1L:3L]) for (i in 1L:826L) y[i] ~ dbern(prob = p[item[i], cls[person[i]]]) } 
+### row 354 [tests] test-l4-dsl-psychometric.R | crossed random persons and items with DIF match glmer; school-level IRT equals BUGS | call 1 | dup 1
+  class C2s  lap {theta;b} sr {} marg {} adapt NA bayes FALSE n_lap 340 n_sr 0 path laplace_only
+  blocks 340x1  nnz 15508 dens_max 0.134  tril 7924 L_amd 8200 L_nat 8200 n_sep 24 elems b:24;theta:316
+  code:  { mu ~ dnorm(mean = 0, sd = 5) b_anger ~ dnorm(mean = 0, sd = 5) b_male ~ dnorm(mean = 0, sd = 5) sigma_p ~ T(dnorm(mean = 0, sd = 2), 0, Inf) sigma_i ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:316L) theta[i] ~ dnorm(mean = 0, sd = sigma_p) for (i in 1L:24L) b[i] ~ dnorm(mean = 0, sd = sigma_i) for (i in 1L:7584L) y[i] ~ dbern(prob = ilogit(mu + b_anger * anger[i] + b_male * male[i] + theta[person[i]] + b[item[i]])) } 
+### row 355 [tests] test-l4-dsl-psychometric.R | crossed random persons and items with DIF match glmer; school-level IRT equals BUGS | call 2 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 0 path tmb_sr_tape
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (i in 1L:8L) b[i] ~ dnorm(mean = 0, sd = 5) tau ~ T(dnorm(mean = 0, sd = 2), 0, Inf) for (i in 1L:30L) u[i] ~ dnorm(mean = 0, sd = tau) for (i in 1L:600L) theta[i] ~ dnorm(mean = u[school[i]], sd = 1) for (i in 1L:4800L) y[i] ~ dbern(prob = ilogit(theta[person[i]] - b[item[i]])) } 
+### row 356 [tests] test-l4-dsl-psychometric.R | crossed random persons and items with DIF match glmer; school-level IRT equals BUGS | call 3 | dup 1
+  class C1  lap {u} sr {theta} marg {} adapt 10 bayes FALSE n_lap 30 n_sr 0 path tmb_sr_tape
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (j in 1:J) { b[j] ~ dnorm(0, sd = 5) } tau ~ T(dnorm(0, sd = 2), 0, Inf) for (s in 1:S) { u[s] ~ dnorm(0, sd = tau) } for (p in 1:N) { theta[p] ~ dnorm(u[school[p]], sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(theta[p] - b[j])) } } } 
+### row 357 [tests] test-l4-efa.R | EFA: ML fit, geomin rotation and delta-method SEs match lavaan::efa | call 1 | dup 1
+  class C1  lap {f} sr {} marg {} adapt NA bayes FALSE n_lap 602 n_sr 0 path laplace_only
+  blocks 2x301  nnz 1204 dens_max 1.000  tril 903 L_amd 903 L_nat 903 n_sep 0 elems f:602
+  code:  { lam[1, 2] <- 0 for (i in 1:N) { for (k in 1:2) { f[i, k] ~ dnorm(0, sd = 1) } for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j, 1] * f[i, 1] + lam[j, 2] * f[i, 2], sd = s[j]) } } } 
+### row 358 [tests] test-l4-fit-indices.R | fit indices match lavaan for a one-factor CFA, complete and with missing values (FIML) | call 1 | dup 2
+  class C1  lap {z} sr {} marg {} adapt NA bayes FALSE n_lap 300 n_sr 0 path laplace_only
+  blocks 1x300  nnz 300 dens_max 1.000  tril 300 L_amd 300 L_nat 300 n_sep 0 elems z:300
+  code:  { lam[1] <- 1 for (j in 2:4) { lam[j] <- l[j - 1] } for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) for (j in 1:4) { y[i, j] ~ dnorm(nu[j] + lam[j] * sf * z[i], sd = s[j]) } } } 
+### row 360 [tests] test-l4-fit-indices.R | fit indices with covariates use the conditional saturated model (lavaan fixed.x, FIML) | call 1 | dup 1
+  class C1  lap {y1} sr {} marg {} adapt NA bayes FALSE n_lap 50 n_sr 0 path laplace_only
+  blocks 1x50  nnz 50 dens_max 1.000  tril 50 L_amd 50 L_nat 50 n_sep 0 elems y1:50
+  code:  { for (i in 1:N) { y1[i] ~ dnorm(a[1] + b[1] * x[i, 1], sd = s[1]) y2[i] ~ dnorm(a[2] + b[2] * x[i, 2] + b[3] * y1[i], sd = s[2]) } } 
+### row 361 [tests] test-l4-inference.R | vcov() equals the covariance attached to summary() | call 1 | dup 3
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { y[i] ~ dnorm(b0 + b1 * x1[i] + b2 * x2[i], sd = s) } b0 ~ dnorm(0, sd = 11.7) b1 ~ dnorm(0, sd = 11.7) b2 ~ dnorm(0, sd = 11.7) s ~ dpc_sd(1.17, 0.01) } 
+### row 363 [tests] test-l4-inference.R | unit weights of 1 give the ML fit (lmer) | call 1 | dup 3
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + u[cl[i]], sd = s) } s_u ~ dpc_sd(1.23, 0.01) b0 ~ dnorm(0, sd = 12.3) b1 ~ dnorm(0, sd = 12.3) s ~ dpc_sd(1.23, 0.01) } 
+### row 365 [tests] test-l4-inference.R | integer unit weights equal duplicated clusters | call 2 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + u[cl[i]], sd = s) } s_u ~ dpc_sd(1.21, 0.01) b0 ~ dnorm(0, sd = 12.1) b1 ~ dnorm(0, sd = 12.1) s ~ dpc_sd(1.21, 0.01) } 
+### row 367 [tests] test-l4-inference.R | the quadrature memory estimate counts grid evaluations and warns when it is large | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { theta[i] ~ dnorm(0, sd = s) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } s ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } } 
+### row 368 [tests] test-l4-inference.R | the memory-saving (atomic) quadrature tape gives the expanded tape's fit | call 1 | dup 1
+  class C0  lap {} sr {z1;z2} marg {} adapt 5 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(r * z1[i], sd = 1) for (j in 1:3) { y[i, j] ~ dordlogit(a[j] * z1[i], cut[j, 1:2]) } for (j in 4:6) { y[i, j] ~ dordlogit(a[j] * z2[i], cut[j, 1:2]) } } r ~ dnorm(0, sd = 30) for (jaba_i1 in 1:6) { a[jaba_i1] ~ dnorm(0, sd = 30) } for (jaba_j in 1:6) { jaba_c1_cut[jaba_j] ~ dnorm(0, sd = 30) cut[jaba_j, 1] <- jaba_c1_cut[jaba_j] for (jaba_k in 1:1) { jaba_gap_cut[jaba_j, jaba_k] ~ dexp(1) cut[jaba_j, jaba_k + 1] <- cut[jaba_j, jaba_k] + jaba_gap_cut[jaba_j, jaba_k] } } } 
+### row 369 [tests] test-l4-inference.R | the atomic tape is not used under a Laplace layer | call 1 | dup 1
+  class C1  lap {v} sr {theta} marg {} adapt 5 bayes FALSE n_lap 10 n_sr 60 path schur_units
+  blocks 1x10  nnz 10 dens_max 1.000  tril 10 L_amd 10 L_nat 10 n_sep 0 elems v:10
+  code:  { for (k in 1:S) { v[k] ~ dnorm(0, sd = sv) } for (i in 1:N) { theta[i] ~ dnorm(v[school[i]], sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } sv ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:4) { b[jaba_i1] ~ dnorm(0, sd = 30) } } 
+### row 370 [tests] test-l4-inference.R | weighted SEs include data that belong to no unit | call 1 | dup 4
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } for (i in 1:N) { y[i] ~ dnorm(b0 + u[cl[i]], sd = s) } for (k in 1:K) { z[k] ~ dnorm(m2, sd = s2) } s_u ~ dpc_sd(1.2, 0.01) b0 ~ dnorm(0, sd = 12) s ~ dpc_sd(1.2, 0.01) m2 ~ dnorm(0, sd = 20.3) s2 ~ dpc_sd(2.03, 0.01) } 
+### row 375 [tests] test-l4-inference.R | the memory estimate counts each element's own data (missing responses excluded) | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { theta[i] ~ dnorm(0, sd = 1) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } for (jaba_i1 in 1:5) { b[jaba_i1] ~ dnorm(0, sd = 30) } } 
+### row 376 [tests] test-l4-inference.R | jaba_casewise() works after a fit with the atomic tape | call 1 | dup 1
+  class C0  lap {} sr {theta} marg {} adapt 7 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { theta[i] ~ dnorm(0, sd = s) for (j in 1:J) { y[i, j] ~ dbern(ilogit(theta[i] - b[j])) } } s ~ dpc_sd(3, 0.01) for (jaba_i1 in 1:4) { b[jaba_i1] ~ dnorm(0, sd = 30) } } 
+### row 377 [tests] test-l4-missing-discrete.R | a missing binary outcome with no dependents is skipped | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { yb[i] ~ dbern(ilogit(b0 + b1 * x[i])) } b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 378 [tests] test-l4-missing-discrete.R | a partly observed binary predictor is summed over its two values | call 1 | dup 1
+  class C0  lap {} sr {} marg {d} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { d[i] ~ dbern(ilogit(a0 + a1 * x[i])) y[i] ~ dnorm(b0 + b1 * x[i] + b2 * d[i], sd = s) } a0 ~ dnorm(0, sd = 30) a1 ~ dnorm(0, sd = 30) b0 ~ dnorm(0, sd = 12.6) b1 ~ dnorm(0, sd = 12.6) b2 ~ dnorm(0, sd = 12.6) s ~ dpc_sd(1.26, 0.01) } 
+### row 379 [tests] test-l4-missing-discrete.R | a partly observed dcat predictor is summed over its classes | call 1 | dup 1
+  class C0  lap {} sr {} marg {g} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:n) { g[i] ~ dcat(pg[1:3]) y2[i] ~ dnorm(mu[g[i]] + b1 * x[i], sd = s) } pg[1:3] ~ ddirch(alpha[1:3]) for (k in 1:3) { mu[k] ~ dnorm(0, sd = 10) } b1 ~ dnorm(0, sd = 13.3) s ~ dpc_sd(1.33, 0.01) } 
+### row 380 [tests] test-l4-missing-discrete.R | latent variables of one cluster are not split between quadrature and Laplace | call 1 | dup 1
+  class C1  lap {w;u1;u0} sr {} marg {} adapt NA bayes FALSE n_lap 90 n_sr 0 path laplace_only
+  blocks 3x30  nnz 210 dens_max 0.778  tril 150 L_amd 150 L_nat 150 n_sep 0 elems u0:30;u1:30;w:30
+  code:  { for (j in 1:J) { w[j] ~ dnorm(mu_w, sd = s_w) u0[j] ~ dnorm(mu0, sd = s0) u1[j] ~ dnorm(mu1 + k * (w[j] - mu_w), sd = s1) } for (i in 1:N) { y[i] ~ dnorm(u0[cl[i]] + u1[cl[i]] * m[i], sd = s_y) mm[i] ~ dnorm(w[cl[i]], sd = s_m) } mu_w ~ dnorm(0, sd = 12.3) s_w ~ dpc_sd(1.23, 0.01) mu0 ~ dnorm(0, sd = 13) s0 ~ dpc_sd(1.3, 0.01) mu1 ~ dnorm(0, sd = 13) k ~ dnorm(0, sd = 13) s1 ~ dpc_sd(1.3, 0.01) s_y ~ dpc_sd(1.3, 0.01) s_m ~ dpc_sd(1.16, 0.01) } 
+### row 382 [tests] test-l4-missing.R | a partly missing covariate in random or sr is integrated out (matches lavaan FIML) | call 1 | dup 1
+  class C1  lap {x} sr {} marg {} adapt NA bayes FALSE n_lap 10 n_sr 0 path laplace_only
+  blocks 1x10  nnz 10 dens_max 1.000  tril 10 L_amd 10 L_nat 10 n_sep 0 elems x:10
+  code:  { for (i in 1:N) { x[i] ~ dnorm(mx, sd = sx) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } } 
+### row 383 [tests] test-l4-missing.R | a partly missing covariate in random or sr is integrated out (matches lavaan FIML) | call 2 | dup 1
+  class C0  lap {} sr {x} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { x[i] ~ dnorm(mx, sd = sx) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) } } 
+### row 384 [tests] test-l4-missing.R | zero-inflated Poisson via marginalize on a single dbern node equals the closed form | call 1 | dup 1
+  class C0  lap {} sr {} marg {z0} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z0[i] ~ dbern(ilogit(g[1] + g[2] * x[i])) y[i] ~ dpois(exp(b[1] + b[2] * x[i]) * (1 - z0[i])) } } 
+### row 385 [tests] test-l4-missing.R | a vector with some elements fixed by a declaration and the rest estimated | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { m[1] <- 0 for (i in 1:N) { y[i] ~ dnorm(m[g[i]], sd = 1) } } 
+### row 386 [tests] test-l4-mnlfa.R | MNLFA (moderated 2PL with anchor item) matches the mnlfa package | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { a1[1] <- 0 b1[1] <- 0 b2[1] <- 0 for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) th[i] <- g[1] * female[i] + g[2] * age[i] + exp(d1 * female[i]) * z[i] for (j in 1:J) { y[i, j] ~ dbern(ilogit((a0[j] + a1[j] * female[i]) * th[i] + b0[j] + b1[j] * female[i] + b2[j] * age[i])) } } } 
+### row 387 [tests] test-l4-ordinal.R | dordlogit with fixed effects equals clm | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } } 
+### row 388 [tests] test-l4-ordinal.R | cut points without priors get an ordered default and per-item cuts vectorize | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordlogit(b2 * contact[i], cut[g[i], 1:4]) } b2 ~ dnorm(0, sd = 30) for (jaba_j in 1:2) { jaba_c1_cut[jaba_j] ~ dnorm(0, sd = 30) cut[jaba_j, 1] <- jaba_c1_cut[jaba_j] for (jaba_k in 1:3) { jaba_gap_cut[jaba_j, jaba_k] ~ dexp(1) cut[jaba_j, jaba_k + 1] <- cut[jaba_j, jaba_k] + jaba_gap_cut[jaba_j, jaba_k] } } } 
+### row 389 [tests] test-l4-ordinal.R | random judge intercepts by quadrature equal clmm with nAGQ = 20 | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i] + u[judge[i]], cut[1:4]) } for (j in 1:J) { u[j] ~ dnorm(0, sd = s_u) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } s_u ~ dpc_sd(3, 0.01) } 
+### row 390 [tests] test-l4-ordinal.R | jaba(method = ) estimates in one step and checks its arguments | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordlogit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } } 
+### row 391 [tests] test-l4-ordinal.R | dordprobit with fixed effects equals clm with a probit link | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dordprobit(b1 * temp[i] + b2 * contact[i], cut[1:4]) } b1 ~ dnorm(0, sd = 30) b2 ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:3) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } } 
+### row 393 [tests] test-l4-reference.R | blavaan2bugs CFA matches lavaan (HolzingerSwineford1939) | call 1 | dup 1
+  class C1  lap {eta} sr {} marg {} adapt NA bayes FALSE n_lap 903 n_sr 0 path laplace_only
+  blocks 3x301  nnz 2709 dens_max 1.000  tril 1806 L_amd 1806 L_nat 1806 n_sep 0 elems eta:903
+  code:  { for (i in 1:N) { x1[i] ~ dnorm(mu[i, 1], 1/theta[1, 1, g[i]]) x2[i] ~ dnorm(mu[i, 2], 1/theta[2, 2, g[i]]) x3[i] ~ dnorm(mu[i, 3], 1/theta[3, 3, g[i]]) x4[i] ~ dnorm(mu[i, 4], 1/theta[4, 4, g[i]]) x5[i] ~ dnorm(mu[i, 5], 1/theta[5, 5, g[i]]) x6[i] ~ dnorm(mu[i, 6], 1/theta[6, 6, g[i]]) x7[i] ~ dnorm(mu[i, 7], 1/theta[7, 7, g[i]]) x8[i] ~ dnorm(mu[i, 8], 1/theta[8, 8, g[i]]) x9[i] ~ dnorm(mu[i, 9], 1/theta[9, 9, g[i]]) eta[i, 1:3] ~ dmnorm(mu_eta[i, 1:3], ibpsi[1:3, 1:3, g[i]]) } for (i in 1:N) { mu[i, 1] <- nu[1, 1, g[i]] + lambda[1, 1, g[i]] * eta[i, 1] mu[i, 2] <- nu[2, 1, g[i]] + lambda[2, 1, g[i]] * eta[i, 1] mu[i, 3] <- nu[3, 1, g[i]] + lambda[3, 1, g[i]] * eta[i, 1] mu[i, 4] <- nu[4, 
+### row 394 [tests] test-l4-review-batch1.R | a truncated latent variable is not integrated outside its support | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { u[i] ~ T(dnorm(0, 1), 0, ) y[i] ~ dnorm(mu + s * u[i], sd = se) } mu ~ dnorm(0, sd = 10) s ~ dnorm(0, sd = 10) se ~ dunif(0, 10) } 
+### row 395 [tests] test-l4-review-batch1.R | a partly defined deterministic variable and an unindexed pi are handled | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) y[i] ~ dnorm(a + b * cos(2 * pi * t[i]/12), sd = s) a ~ dnorm(0, sd = 12.4) b ~ dnorm(0, sd = 12.4) s ~ dpc_sd(1.24, 0.01) } 
+### row 396 [tests] test-l4-review-batch1.R | named bounds apply to the named variable only, and prior bounds show in print() | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) b0 ~ dnorm(0, sd = 10.9) b1 ~ dnorm(0, sd = 10.9) s ~ dpc_sd(1.09, 0.01) } 
+### row 397 [tests] test-l4-review-batch1.R | named bounds apply to the named variable only, and prior bounds show in print() | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i], sd = s) b0 ~ dnorm(0, sd = 10) b1 ~ dunif(-1, 1) s ~ dunif(0, 10) } 
+### row 398 [tests] test-l4-review-batch1.R | a variance estimated at 0 on the log scale is reported, and collinear SEs are kept | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]], sd = s) tau ~ dpc_sd(0.916, 0.01) b0 ~ dnorm(0, sd = 9.16) s ~ dpc_sd(0.916, 0.01) } 
+### row 399 [tests] test-l4-review-batch1.R | a variance estimated at 0 on the log scale is reported, and collinear SEs are kept | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) y[i] ~ dnorm(b0 + b1 * t[i] + b2 * t[i]^2, sd = s) b0 ~ dnorm(0, sd = 11.2) b1 ~ dnorm(0, sd = 11.2) b2 ~ dnorm(0, sd = 11.2) s ~ dpc_sd(1.12, 0.01) } 
+### row 400 [tests] test-l4-review-batch1.R | a mixture stuck at the one-class saddle warns, and n_starts finds the two classes | call 1 | dup 2
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z[i] ~ dcat(pr[1:2]) for (j in 1:J) { y[i, j] ~ dbern(p[z[i], j]) } } pr[1:2] ~ ddirch(alpha[1:2]) for (k in 1:2) { for (j in 1:J) { p[k, j] ~ dunif(0, 1) } } } 
+### row 402 [tests] test-l4-review-batch1.R | a posterior mode on a bound does not break jaba_elgm(), MH or jaba_casewise() | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+### row 403 [tests] test-l4-review-batch1.R | a posterior mode on a bound does not break jaba_elgm(), MH or jaba_casewise() | call 2 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes TRUE n_lap 30 n_sr 0 path laplace_only
+  blocks 1x30  nnz 30 dens_max 1.000  tril 30 L_amd 30 L_nat 30 n_sep 0 elems u:30
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+### row 404 [tests] test-l4-review-batch1.R | a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace | call 1 | dup 2
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 40 n_sr 0 path laplace_only
+  blocks 1x40  nnz 40 dens_max 1.000  tril 40 L_amd 40 L_nat 40 n_sep 0 elems u:40
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+### row 406 [tests] test-l4-review-batch1.R | a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace | call 3 | dup 12
+  class C0  lap {} sr {u} marg {} adapt 1 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 407 [tests] test-l4-review-batch1.R | a Laplace SE survives data on a tiny scale, and one adaptive point means Laplace | call 4 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 150 n_sr 0 path laplace_only
+  blocks 1x150  nnz 150 dens_max 1.000  tril 150 L_amd 150 L_nat 150 n_sep 0 elems u:150
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 410 [tests] test-l4-review-batch3.R | anova gives the likelihood-ratio test of nested fits | call 2 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) } 
+### row 413 [tests] test-l4-review-batch3.R | a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc | call 2 | dup 2
+  class C0  lap {} sr {u} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 416 [tests] test-l4-review-batch3.R | explicit layers take starting values from the priors and loop sizes from data | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 40 n_sr 0 path laplace_only
+  blocks 1x40  nnz 40 dens_max 1.000  tril 40 L_amd 40 L_nat 40 n_sep 0 elems u:40
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) } 
+### row 417 [tests] test-l4-review-batch3.R | explicit layers take starting values from the priors and loop sizes from data | call 2 | dup 2
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 40 n_sr 0 path laplace_only
+  blocks 1x40  nnz 40 dens_max 1.000  tril 40 L_amd 40 L_nat 40 n_sep 0 elems u:40
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 423 [tests] test-l4-review-batch3.R | derived symmetric matrices list their lower triangle | call 1 | dup 1
+  class C0  lap {} sr {b} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:J) b[j, 1:2] ~ dmnorm(mu[1:2], prec = Om[1:2, 1:2]) for (i in 1:N) y[i] ~ dnorm(b[g[i], 1] + b[g[i], 2] * x[i], sd = s) Om[1:2, 1:2] ~ dwish(R[1:2, 1:2], 3) mu[1:2] ~ dmnorm(z0[1:2], prec = P0[1:2, 1:2]) Sig[1:2, 1:2] <- inverse(Om[1:2, 1:2]) s ~ dpc_sd(1.21, 0.01) } 
+### row 424 [tests] test-l4-review-batch3.R | original-scale table keeps SEs of other parameters when a SD is at 0 | call 1 | dup 1
+  class C1  lap {u} sr {} marg {} adapt NA bayes FALSE n_lap 200 n_sr 0 path laplace_only
+  blocks 1x200  nnz 200 dens_max 1.000  tril 200 L_amd 200 L_nat 200 n_sep 0 elems u:200
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) tau ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 425 [tests] test-l4-vi.R | for a Gaussian model the ELBO, estimates and SEs equal ML | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(b0 + b1 * x[i] + u[g[i]], sd = sigma) tau ~ dpc_sd(1.05, 0.01) b0 ~ dnorm(0, sd = 10.5) b1 ~ dnorm(0, sd = 10.5) sigma ~ dpc_sd(1.05, 0.01) } 
+### row 426 [tests] test-l4-vi.R | Newton, L-BFGS-B and nlminb reach the same ELBO and SEs | call 1 | dup 1
+  class C0  lap {} sr {u;v} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dbern(ilogit(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i] - y_cut[i])) tau1 ~ dpc_sd(3, 0.01) tau2 ~ dpc_sd(3, 0.01) b0 ~ dnorm(0, sd = 30) b1 ~ dnorm(0, sd = 30) } 
+### row 427 [tests] test-l4-vi.R | two latent variables per unit use the within-unit covariance of q | call 1 | dup 2
+  class C0  lap {} sr {u;v} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:G) { u[j] ~ dnorm(0, sd = tau1) v[j] ~ dnorm(0, sd = tau2) } for (i in 1:N) y[i] ~ dnorm(b0 + u[g[i]] + (b1 + v[g[i]]) * x[i], sd = sigma) tau1 ~ dpc_sd(1.26, 0.01) tau2 ~ dpc_sd(1.26, 0.01) b0 ~ dnorm(0, sd = 12.6) b1 ~ dnorm(0, sd = 12.6) sigma ~ dpc_sd(1.26, 0.01) } 
+### row 430 [tests] test-l4-vi.R | jaba_vi refuses models without continuous latent variables and too many nodes | call 1 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) y[i] ~ dnorm(mu, sd = s) mu ~ dnorm(0, sd = 9.13) s ~ dpc_sd(0.913, 0.01) } 
+### row 432 [tests] test-l4-vi.R | between-item factors use 1-D marginal nodes and sigma points for the dmnorm prior | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { S[1, 1] <- 1 S[2, 2] <- 1 S[1, 2] <- r S[2, 1] <- r for (i in 1:N) { z[i, 1:2] ~ dmnorm(mu0[1:2], cov = S[1:2, 1:2]) for (j in 1:3) y[i, j] ~ dnorm(lam[j] * z[i, 1], sd = s[j]) for (j in 4:6) y[i, j] ~ dnorm(lam[j] * z[i, 2], sd = s[j]) } r ~ dnorm(0, sd = 11.9) for (jaba_i1 in 1:6) { lam[jaba_i1] ~ dnorm(0, sd = 11.9) } for (jaba_i1 in 1:6) { s[jaba_i1] ~ dpc_sd(1.19, 0.01) } } 
+### row 433 [tests] test-l4-vi.R | jaba(method = "vi") equals jaba_vi() | call 1 | dup 3
+  class C0  lap {} sr {v} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dnorm(b0 + b1 * x[i] + v[grp[i]], sd = s) } for (k in 1:G) { v[k] ~ dnorm(0, sd = tau) } b0 ~ dnorm(0, sd = 11.1) b1 ~ dnorm(0, sd = 11.1) s ~ dpc_sd(1.11, 0.01) tau ~ dpc_sd(1.11, 0.01) } 
+### row 436 [books] bugs__b06_ordinal | b06_ordinal#10: fit <- tryCatch(jaba_ml(code, dat), error = function(e) {     cat("jaba_ml error:", conditionMessage | call 1 | dup 2
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { score[i] ~ dcat(p[i, 1:6]) p[i, 1] <- 1 - Q[i, 1] for (r in 2:5) { p[i, r] <- Q[i, r - 1] - Q[i, r] } p[i, 6] <- Q[i, 5] for (r in 1:5) { logit(Q[i, r]) <- b_apd * l_apd[i] + u[donor[i]] - cut[r] } } for (d in 1:D) { u[d] ~ dnorm(0, sd = sigma) } cut[1] <- c1 for (r in 2:5) { cut[r] <- cut[r - 1] + dc[r] dc[r] ~ dunif(0, 20) } c1 ~ dnorm(0, 0.001) b_apd ~ dnorm(0, 0.001) sigma ~ dunif(0, 10) } 
+### row 437 [books] bugs__b06_ordinal | b06_ordinal#26: fit_s <- jaba_ml(code_single, dat_single) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { score[i] ~ dcat(p[i, 1:6]) p[i, 1] <- 1 - Q[i, 1] for (r in 2:5) { p[i, r] <- Q[i, r - 1] - Q[i, r] } p[i, 6] <- Q[i, 5] for (r in 1:5) { logit(Q[i, r]) <- b_apd * l_apd[i] - cut[r] } } cut[1] <- c1 for (r in 2:5) { cut[r] <- cut[r - 1] + dc[r] dc[r] ~ dunif(0, 20) } c1 ~ dnorm(0, 0.001) b_apd ~ dnorm(0, 0.001) } 
+### row 439 [books] bugs__b10_salm | b10_salm#11: fit <- try_ml() | call 1 | dup 3
+  class C0  lap {} sr {lambda} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dpois(mu[i]) log(mu[i]) <- alpha + beta * log(dose[i] + 10) + gamma * dose[i] + lambda[i] lambda[i] ~ dnorm(0, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 100) alpha ~ dnorm(0, 1e-04) beta ~ dnorm(0, 1e-04) gamma ~ dnorm(0, 1e-04) } 
+### row 442 [books] bugs__b10_salm | b10_salm#28: fit_b <- jaba_elgm(code, dat, inits = used_inits) | call 4 | dup 1
+  class C0  lap {} sr {lambda} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dpois(mu[i]) log(mu[i]) <- alpha + beta * log(dose[i] + 10) + gamma * dose[i] + lambda[i] lambda[i] ~ dnorm(0, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 100) alpha ~ dnorm(0, 1e-04) beta ~ dnorm(0, 1e-04) gamma ~ dnorm(0, 1e-04) } 
+### row 443 [books] bugs__b10_seeds | b10_seeds#10: fit <- jaba_ml(code, dat) | call 1 | dup 1
+  class C0  lap {} sr {b} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { r[i] ~ dbin(p[i], n[i]) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i] b[i] ~ dnorm(0, tau) } alpha0 ~ dnorm(0, 1e-06) alpha1 ~ dnorm(0, 1e-06) alpha2 ~ dnorm(0, 1e-06) alpha12 ~ dnorm(0, 1e-06) tau ~ dgamma(0.001, 0.001) sigma <- 1/sqrt(tau) } 
+### row 444 [books] bugs__b10_seeds | b10_seeds#26: fit_b <- jaba_elgm(code, dat) | call 2 | dup 1
+  class C0  lap {} sr {b} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { r[i] ~ dbin(p[i], n[i]) logit(p[i]) <- alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i] b[i] ~ dnorm(0, tau) } alpha0 ~ dnorm(0, 1e-06) alpha1 ~ dnorm(0, 1e-06) alpha2 ~ dnorm(0, 1e-06) alpha12 ~ dnorm(0, 1e-06) tau ~ dgamma(0.001, 0.001) sigma <- 1/sqrt(tau) } 
+### row 445 [books] bugs__b10_surgical | b10_surgical#14: res <- select(bind_rows(lapply(c("full11", "full12", "tenth12"), one_set)), set, parameter, jaba_ml, | call 1 | dup 3
+  class C0  lap {} sr {logit_theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { r[i] ~ dbin(theta[i], n[i]) logit(theta[i]) <- logit_theta[i] logit_theta[i] ~ dnorm(mu, inv_omega2) } inv_omega2 <- 1/pow(omega, 2) omega ~ dunif(0, 10) mu ~ dunif(-100, 100) } 
+### row 448 [books] depaoli__d03_bsem_crossload_factorscores | d03_bsem_crossload_factorscores#17: fit_a <- jaba_ml(code, dat_fixed, latent = c("z1", "z2", "cross")) | call 1 | dup 1
+  class C1  lap {cross} sr {z1;z2} marg {} adapt 10 bayes FALSE n_lap 20 n_sr 10000 path schur_units
+  blocks 20x1  nnz 400 dens_max 1.000  tril 210 L_amd 210 L_nat 210 n_sep 0 elems cross:20
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) f[i, 1] <- z1[i] f[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j] * f[i, mf[j]] + cross[j] * f[i, 3 - mf[j]], sd = theta[j]) } } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) } rho ~ dunif(-1, 1) } 
+### row 449 [books] depaoli__d03_bsem_crossload_factorscores | d03_bsem_crossload_factorscores#24: fit_b <- jaba_ml(code_b, dat_est, latent = c("z1", "z2")) | call 2 | dup 1
+  class C1  lap {cross} sr {z1;z2} marg {} adapt 10 bayes FALSE n_lap 20 n_sr 10000 path schur_units
+  blocks 20x1  nnz 400 dens_max 1.000  tril 210 L_amd 210 L_nat 210 n_sep 0 elems cross:20
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) f[i, 1] <- z1[i] f[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lam[j] * f[i, mf[j]] + cross[j] * f[i, 3 - mf[j]], sd = theta[j]) } } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) } rho ~ dunif(-1, 1) sd_c ~ T(dnorm(0, sd = 0.5), 0, Inf) } 
+### row 450 [books] depaoli__d03_bsem_crossload | d03_bsem_crossload#22: fit_a <- jaba_ml(code_fixed, c(base, list(sd_c = sqrt(0.001))), latent = "cross", inits = inits) | call 1 | dup 1
+  class C1  lap {cross} sr {} marg {} adapt NA bayes FALSE n_lap 20 n_sr 0 path laplace_only
+  blocks 20x1  nnz 400 dens_max 1.000  tril 210 L_amd 210 L_nat 210 n_sep 0 elems cross:20
+  code:  { for (i in 1:N) { y[i, 1:J] ~ dmnorm(nu[1:J], cov = Sig[1:J, 1:J]) } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) L1[j] <- lam[j] * m1[j] + cross[j] * m2[j] L2[j] <- lam[j] * m2[j] + cross[j] * m1[j] } for (j in 1:J) { for (k in 1:J) { Sig[j, k] <- L1[j] * L1[k] + L2[j] * L2[k] + rho * (L1[j] * L2[k] + L2[j] * L1[k]) + I20[j, k] * theta[j]^2 } } rho ~ dunif(-1, 1) } 
+### row 451 [books] depaoli__d03_bsem_crossload | d03_bsem_crossload#27: fit_b <- jaba_ml(code_est, base, inits = c(inits, list(sd_c = 0.1))) | call 2 | dup 1
+  class C1  lap {cross} sr {} marg {} adapt NA bayes FALSE n_lap 20 n_sr 0 path laplace_only
+  blocks 20x1  nnz 400 dens_max 1.000  tril 210 L_amd 210 L_nat 210 n_sep 0 elems cross:20
+  code:  { for (i in 1:N) { y[i, 1:J] ~ dmnorm(nu[1:J], cov = Sig[1:J, 1:J]) } for (j in 1:J) { cross[j] ~ dnorm(0, sd = sd_c) nu[j] ~ dnorm(0, sd = 10) lam[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) L1[j] <- lam[j] * m1[j] + cross[j] * m2[j] L2[j] <- lam[j] * m2[j] + cross[j] * m1[j] } for (j in 1:J) { for (k in 1:J) { Sig[j, k] <- L1[j] * L1[k] + L2[j] * L2[k] + rho * (L1[j] * L2[k] + L2[j] * L1[k]) + I20[j, k] * theta[j]^2 } } rho ~ dunif(-1, 1) sd_c ~ T(dnorm(0, sd = 0.5), 0, Inf) } 
+### row 452 [books] depaoli__d05_approx_mi | d05_approx_mi#19: fit_a <- jaba_ml(code_fixed, dat_fixed, latent = c("d", "e"), inits = inits) | call 1 | dup 1
+  class C1  lap {d;e} sr {} marg {} adapt NA bayes FALSE n_lap 18 n_sr 0 path laplace_only
+  blocks 18x1  nnz 324 dens_max 1.000  tril 171 L_amd 171 L_nat 171 n_sep 0 elems d:9;e:9
+  code:  { for (i in 1:N) { y[i, 1:J] ~ dmnorm(mu[g[i], 1:J], cov = Sig[g[i], 1:J, 1:J]) } for (j in 1:J) { for (h in 1:2) { lam[j, h] <- lam_bar[j] + s[h] * d[j] nu[j, h] <- nu_bar[j] + s[h] * e[j] mu[h, j] <- nu[j, h] + lam[j, h] * kappa[h, f[j]] } d[j] ~ dnorm(0, sd = sd_d) e[j] ~ dnorm(0, sd = sd_e) lam_bar[j] ~ dnorm(0, sd = 10) nu_bar[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) } for (h in 1:2) { for (j in 1:J) { for (k in 1:J) { Sig[h, j, k] <- lam[j, h] * lam[k, h] * Phi[f[j], f[k]] + I9[j, k] * theta[j]^2 } } } for (k in 1:3) { kappa[1, k] <- 0 kappa[2, k] ~ dnorm(0, sd = 10) Phi[k, k] <- 1 } Phi[1, 2] <- rho[1] Phi[2, 1] <- rho[1] Phi[1, 3] <- rho[2] Phi[3, 1] <- rho[2] Phi[2, 3] <- rho[ 
+### row 453 [books] depaoli__d05_approx_mi | d05_approx_mi#26: fit_b <- jaba_ml(code_est, base, inits = c(inits, list(sd_d = 0.1, sd_e = 0.1))) | call 2 | dup 1
+  class C1  lap {d;e} sr {} marg {} adapt NA bayes FALSE n_lap 18 n_sr 0 path laplace_only
+  blocks 18x1  nnz 324 dens_max 1.000  tril 171 L_amd 171 L_nat 171 n_sep 0 elems d:9;e:9
+  code:  { for (i in 1:N) { y[i, 1:J] ~ dmnorm(mu[g[i], 1:J], cov = Sig[g[i], 1:J, 1:J]) } for (j in 1:J) { for (h in 1:2) { lam[j, h] <- lam_bar[j] + s[h] * d[j] nu[j, h] <- nu_bar[j] + s[h] * e[j] mu[h, j] <- nu[j, h] + lam[j, h] * kappa[h, f[j]] } d[j] ~ dnorm(0, sd = sd_d) e[j] ~ dnorm(0, sd = sd_e) lam_bar[j] ~ dnorm(0, sd = 10) nu_bar[j] ~ dnorm(0, sd = 10) theta[j] ~ dunif(0, 10) } for (h in 1:2) { for (j in 1:J) { for (k in 1:J) { Sig[h, j, k] <- lam[j, h] * lam[k, h] * Phi[f[j], f[k]] + I9[j, k] * theta[j]^2 } } } for (k in 1:3) { kappa[1, k] <- 0 kappa[2, k] ~ dnorm(0, sd = 10) Phi[k, k] <- 1 } Phi[1, 2] <- rho[1] Phi[2, 1] <- rho[1] Phi[1, 3] <- rho[2] Phi[3, 1] <- rho[2] Phi[2, 3] <- rho[ 
+### row 454 [books] depaoli__d07_cfa_3level_cat_ord | d07_cfa_3level_cat_ord#12: if (mode_run == "auto") {     mod <- jaba(code, dat, latent = c("z1", "z2")) } else {     mod <- jab | call 1 | dup 1
+  class C1  lap {s;rc;cc} sr {z2;z1} marg {} adapt 10 bayes FALSE n_lap 190 n_sr 2000 path schur_units
+  blocks 19x10  nnz 2710 dens_max 0.751  tril 1450 L_amd 1450 L_nat 1450 n_sep 0 elems cc:10;rc:80;s:100
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]] + rc[country[i], p] y[i, p] ~ dordlogit(eta[i, p], tau[p, 1:3]) } } for (j in 1:S) { s[j] ~ dnorm(0, sd = sdS) } for (k in 1:C) { cc[k] ~ dnorm(0, sd = sdC) for (p in 1:8) { rc[k, p] ~ dnorm(0, sd = sdRC) } } lamW[1] <- 1 lamW[7] <- 1 for (p in 2:6) { lamW[p] ~ dnorm(0, sd = 5) } lamW[8] ~ dnorm(0, sd = 5) lamS[1] <- 1 lamC[1] <- 1 for (p in 2:8) { lamS[p] ~ dnorm(0, sd = 5) lamC[p] ~ dnorm(0, sd = 5) } for (p in 1:8) { tau[p, 1] ~ dno 
+### row 455 [books] depaoli__d07_cfa_3level_cat_sr | d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- jaba(code, dat, latent = c("z1", "z2")) } else {     mod <- jab | call 1 | dup 1
+  class NA  lap {NA} sr {NA} marg {NA} adapt NA bayes NA n_lap NA n_sr NA path NA
+  ERR  Caught exception 'std::bad_alloc' in function 'MakeADHessObject2'
+ 
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]] + rc[country[i], p] for (m in 1:3) { Q[i, p, m] <- ilogit(eta[i, p] - tau[p, m]) } pr[i, p, 1] <- 1 - Q[i, p, 1] pr[i, p, 2] <- Q[i, p, 1] - Q[i, p, 2] pr[i, p, 3] <- Q[i, p, 2] - Q[i, p, 3] pr[i, p, 4] <- Q[i, p, 3] y[i, p] ~ dcat(pr[i, p, 1:4]) } } for (j in 1:S) { s[j] ~ dnorm(0, sd = sdS) } for (k in 1:C) { cc[k] ~ dnorm(0, sd = sdC) for (p in 1:8) { rc[k, p] ~ dnorm(0, sd = sdRC) } } lamW[1] <- 1 lamW[7] <- 1 for (p in 2:6) { lamW 
+### row 456 [books] depaoli__d07_cfa_3level_cat | d07_cfa_3level_cat#12: if (mode_run == "auto") {     mod <- jaba(code, dat, latent = c("z1", "z2")) } else {     mod <- jab | call 1 | dup 1
+  class C1  lap {s;rc;cc} sr {z2;z1} marg {} adapt 10 bayes FALSE n_lap 190 n_sr 2000 path schur_units
+  blocks 19x10  nnz 2710 dens_max 0.751  tril 1450 L_amd 1450 L_nat 1450 n_sep 0 elems cc:10;rc:80;s:100
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- sdW[1] * z1[i] th[i, 2] <- sdW[2] * (rho * z1[i] + sqrt(1 - rho^2) * z2[i]) for (p in 1:8) { eta[i, p] <- lamW[p] * th[i, f[p]] + lamS[p] * s[school[i]] + lamC[p] * cc[country[i]] + rc[country[i], p] for (m in 1:3) { Q[i, p, m] <- ilogit(eta[i, p] - tau[p, m]) } pr[i, p, 1] <- 1 - Q[i, p, 1] pr[i, p, 2] <- Q[i, p, 1] - Q[i, p, 2] pr[i, p, 3] <- Q[i, p, 2] - Q[i, p, 3] pr[i, p, 4] <- Q[i, p, 3] y[i, p] ~ dcat(pr[i, p, 1:4]) } } for (j in 1:S) { s[j] ~ dnorm(0, sd = sdS) } for (k in 1:C) { cc[k] ~ dnorm(0, sd = sdC) for (p in 1:8) { rc[k, p] ~ dnorm(0, sd = sdRC) } } lamW[1] <- 1 lamW[7] <- 1 for (p in 2:6) { lamW 
+### row 457 [books] depaoli__d10_lgmm | d10_lgmm#17: fit <- jaba_ml(code, dat, inits = inits) | call 1 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z[i] ~ dcat(pi[1:2]) y[i, 1:4] ~ dmnorm(m[z[i], 1:4], cov = V[z[i], 1:4, 1:4]) } pi[1:2] ~ ddirch(d_prior[1:2]) aI[1] ~ dnorm(0, sd = 100) gap ~ dlnorm(0, sdlog = 3) aI[2] <- aI[1] - gap for (k in 1:2) { aS[k] ~ dnorm(0, sd = 100) sdI[k] ~ dunif(0, 100) sdS[k] ~ dunif(0, 100) r[k] ~ dunif(-1, 1) for (a in 1:4) { m[k, a] <- aI[k] + tc[a] * aS[k] for (b in 1:4) { V[k, a, b] <- sdI[k]^2 + (tc[a] + tc[b]) * r[k] * sdI[k] * sdS[k] + tc[a] * tc[b] * sdS[k]^2 + I4[a, b] * th[a]^2 } } } for (a in 1:4) { th[a] ~ dunif(0, 100) } } 
+### row 458 [books] inla_book__i02_iid_binary | i02_iid_binary#13: fit <- jaba_ml(code, dat) | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- mu + u[i] u[i] ~ dnorm(0, tau) } mu ~ dflat() tau ~ dgamma(1, 5e-05) } 
+### row 459 [books] inla_book__i02_iid_binary | i02_iid_binary#31: fit_b <- jaba_elgm(code, dat) | call 2 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- mu + u[i] u[i] ~ dnorm(0, tau) } mu ~ dflat() tau ~ dgamma(1, 5e-05) } 
+### row 460 [books] inla_book__i05_nitrofen | i05_nitrofen#11: fit <- jaba_ml(code, dat) | call 1 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { live[i] ~ dpois(lambda[i]) log(lambda[i]) <- b0 + b_conc * conc[i] + b_br[brood[i]] + b_cb[brood[i]] * conc[i] + u[flea[i]] } for (f in 1:F) { u[f] ~ dnorm(0, tau) } b_br[1] <- 0 b_cb[1] <- 0 for (k in 2:3) { b_br[k] ~ dnorm(0, 0.001) b_cb[k] ~ dnorm(0, 0.001) } b0 ~ dnorm(0, 0.001) b_conc ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) } 
+### row 461 [books] inla_book__i05_ohio_ar1 | i05_ohio_ar1#16: fit_a <- tryCatch(jaba_ml(code, dat), error = function(e) {     cat("jaba_ml (auto) error:", conditi | call 1 | dup 1
+  class C1  lap {v} sr {} marg {} adapt NA bayes FALSE n_lap 2148 n_sr 0 path laplace_only
+  blocks 4x537  nnz 5370 dens_max 0.625  tril 3759 L_amd 3759 L_nat 3759 n_sep 0 elems v:2148
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age[tt[i]] + b_smoke * smoke[i] + sigma * v[child[i], tt[i]] } for (c in 1:C) { v[c, 1] ~ dnorm(0, 1) for (t in 2:T) { v[c, t] ~ dnorm(rho * v[c, t - 1], sd = sqrt(1 - rho * rho)) } } b_age[1] <- 0 for (t in 2:T) { b_age[t] ~ dnorm(0, 0.001) } b0 ~ dflat() b_smoke ~ dnorm(0, 0.001) sigma <- 1/sqrt(tau) tau ~ dgamma(1, 5e-05) rho ~ dunif(-1, 1) } 
+### row 462 [books] inla_book__i05_ohio_ar1 | i05_ohio_ar1#21: fit_b <- tryCatch(jaba_ml(code, dat, latent = list(sr = "v"), sr_grid = seq(-6, 6, 0.1)), error = fu | call 2 | dup 3
+  class C0  lap {} sr {v} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age[tt[i]] + b_smoke * smoke[i] + sigma * v[child[i], tt[i]] } for (c in 1:C) { v[c, 1] ~ dnorm(0, 1) for (t in 2:T) { v[c, t] ~ dnorm(rho * v[c, t - 1], sd = sqrt(1 - rho * rho)) } } b_age[1] <- 0 for (t in 2:T) { b_age[t] ~ dnorm(0, 0.001) } b0 ~ dflat() b_smoke ~ dnorm(0, 0.001) sigma <- 1/sqrt(tau) tau ~ dgamma(1, 5e-05) rho ~ dunif(-1, 1) } 
+### row 465 [books] inla_book__i05_ohio_quadcheck | i05_ohio_quadcheck#8: f1 <- jaba_ml(code, dat) | call 1 | dup 3
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + u[child[i]] } for (c in 1:C) { u[c] ~ dnorm(0, tau) } b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) } 
+### row 467 [books] inla_book__i05_ohio_quadcheck | i05_ohio_quadcheck#13: f3 <- jaba_ml(code_nc, dat, latent = list(sr = "z")) | call 3 | dup 2
+  class C0  lap {} sr {z} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + sigma * z[child[i]] } for (c in 1:C) { z[c] ~ dnorm(0, 1) } sigma <- 1/sqrt(tau) b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) } 
+### row 469 [books] inla_book__i05_ohio | i05_ohio#25: fit_b <- jaba_elgm(code, dat) | call 2 | dup 1
+  class C0  lap {} sr {u} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + u[child[i]] } for (c in 1:C) { u[c] ~ dnorm(0, tau) } b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) } 
+### row 471 [books] inla_book__i05_ohio | i05_ohio#34: fit_bnc <- jaba_elgm(code_nc, dat, latent = "z") | call 4 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { y[i] ~ dbern(p[i]) logit(p[i]) <- b0 + b_age * age[i] + b_smoke * smoke[i] + sigma * z[child[i]] } for (c in 1:C) { z[c] ~ dnorm(0, 1) } sigma <- 1/sqrt(tau) b0 ~ dflat() b_age ~ dnorm(0, 0.001) b_smoke ~ dnorm(0, 0.001) tau ~ dgamma(1, 5e-05) } 
+### row 472 [books] irt_extra__x01_verbagg_crossed | x01_verbagg_crossed#22: mod <- jaba(code, dat, latent = "z") | call 1 | dup 2
+  class C2  lap {b;delta} sr {z} marg {} adapt 10 bayes FALSE n_lap 48 n_sr 316 path schur_units
+  blocks 48x1  nnz 2304 dens_max 1.000  tril 1176 L_amd 1176 L_nat 1176 n_sep 28 elems b:24;delta:24
+  code:  { for (n in 1:N) { y[n] ~ dbern(ilogit(fi[item[n]] + gamma * g[person[n]] + sigma_theta * z[person[n]] - b[item[n]] + delta[item[n]] * g[person[n]])) } for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) } for (i in 1:I) { fi[i] <- inprod(x[i, 1:B], beta[1:B]) b[i] ~ dnorm(0, sd = sigma_b) delta[i] ~ dnorm(0, sd = sigma_dif) } for (k in 1:B) { beta[k] ~ dnorm(0, sd = 5) } gamma ~ dnorm(0, sd = 5) sigma_theta ~ T(dnorm(0, sd = 2), 0, Inf) sigma_b ~ T(dnorm(0, sd = 1), 0, Inf) sigma_dif ~ T(dnorm(0, sd = 1), 0, Inf) } 
+### row 474 [books] irt_extra__x02_2pl_item_sweep | x02_2pl_item_sweep#11: fit_lsat <- jaba_ml(code, dat_lsat, latent = "theta") | call 1 | dup 2
+  class C0  lap {} sr {theta} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } } 
+### row 475 [books] irt_extra__x02_2pl_item_sweep | x02_2pl_item_sweep#14: fit_lsat_lap <- jaba_ml(code, dat_lsat, latent = list(random = "theta")) | call 2 | dup 1
+  class C1  lap {theta} sr {} marg {} adapt NA bayes FALSE n_lap 1000 n_sr 0 path laplace_only
+  blocks 1x1000  nnz 1000 dens_max 1.000  tril 1000 L_amd 1000 L_nat 1000 n_sep 0 elems theta:1000
+  code:  { for (p in 1:P) { theta[p] ~ dnorm(0, sd = 1) for (j in 1:J) { y[p, j] ~ dbern(ilogit(a[j] * (theta[p] - b[j]))) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j] ~ dnorm(0, sd = 2) } } 
+### row 477 [books] irt_extra__x03_few_raters | x03_few_raters#22: fit_auto <- jaba_ml(code, dat, latent = "z") | call 1 | dup 2
+  class C1  lap {rho} sr {z} marg {} adapt 10 bayes FALSE n_lap 7 n_sr 135 path schur_units
+  blocks 7x1  nnz 49 dens_max 1.000  tril 28 L_amd 28 L_nat 28 n_sep 0 elems rho:7
+  code:  { for (n in 1:N) { eta[n] <- sigma_theta * z[person[n]] - beta[crit[n]] - rho[rater[n]] y[n] ~ dcat(pr[n, 1:4]) pr[n, 1] <- ilogit(cut[1] - eta[n]) pr[n, 2] <- ilogit(cut[2] - eta[n]) - ilogit(cut[1] - eta[n]) pr[n, 3] <- ilogit(cut[3] - eta[n]) - ilogit(cut[2] - eta[n]) pr[n, 4] <- 1 - ilogit(cut[3] - eta[n]) } for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) } for (r in 1:R) { rho[r] ~ dnorm(0, sd = sigma_rater) } beta[1] <- 0 for (i in 2:5) { beta[i] ~ dnorm(0, sd = 2) } cut[1] ~ dnorm(0, sd = 5) for (k in 1:2) { dc[k] ~ dlnorm(0, sdlog = 2) cut[k + 1] <- cut[k] + dc[k] } sigma_theta ~ T(dnorm(0, sd = 2.5), 0, Inf) sigma_rater ~ T(dnorm(0, sd = 1), 0, Inf) } 
+### row 479 [books] irt_extra__x03_few_raters | x03_few_raters#32: fit_sim <- jaba_ml(code, dat_sim, latent = list(sr = "z", random = "rho")) | call 3 | dup 1
+  class C1  lap {rho} sr {z} marg {} adapt NA bayes FALSE n_lap 10 n_sr 0 path tmb_sr_tape
+  blocks 10x1  nnz 96 dens_max 0.960  tril 53 L_amd 54 L_nat 54 n_sep 0 elems rho:10
+  code:  { for (n in 1:N) { eta[n] <- sigma_theta * z[person[n]] - beta[crit[n]] - rho[rater[n]] y[n] ~ dcat(pr[n, 1:4]) pr[n, 1] <- ilogit(cut[1] - eta[n]) pr[n, 2] <- ilogit(cut[2] - eta[n]) - ilogit(cut[1] - eta[n]) pr[n, 3] <- ilogit(cut[3] - eta[n]) - ilogit(cut[2] - eta[n]) pr[n, 4] <- 1 - ilogit(cut[3] - eta[n]) } for (p in 1:P) { z[p] ~ dnorm(0, sd = 1) } for (r in 1:R) { rho[r] ~ dnorm(0, sd = sigma_rater) } beta[1] <- 0 for (i in 2:5) { beta[i] ~ dnorm(0, sd = 2) } cut[1] ~ dnorm(0, sd = 5) for (k in 1:2) { dc[k] ~ dlnorm(0, sdlog = 2) cut[k + 1] <- cut[k] + dc[k] } sigma_theta ~ T(dnorm(0, sd = 2.5), 0, Inf) sigma_rater ~ T(dnorm(0, sd = 1), 0, Inf) } 
+### row 480 [books] kaplan__kp07_multilevel | kp07_multilevel#11: mod <- jaba(code, dat) | call 1 | dup 3
+  class C0  lap {} sr {b0;b1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { read[i] ~ dnorm(b0[school[i]] + b1[school[i]] * escs[i], sd = sigma_read) } for (g in 1:G) { b0[g] ~ dnorm(gamma00 + gamma01 * staff[g], sd = sigma_b0) b1[g] ~ dnorm(gamma10 + gamma11 * staff[g], sd = sigma_b1) } gamma00 ~ dnorm(400, sd = 100) gamma01 ~ dnorm(0, sd = 2) gamma10 ~ dnorm(0, sd = 2) gamma11 ~ dnorm(0, sd = 2) sigma_read ~ T(dt(0, 1, 1), 0, Inf) sigma_b0 ~ T(dt(0, 1, 1), 0, Inf) sigma_b1 ~ T(dt(0, 1, 1), 0, Inf) } 
+### row 483 [books] kaplan__kp07_pisa_grm_school_ord | kp07_pisa_grm_school_ord#15: mod <- jaba(code, dat, latent = "z") | call 1 | dup 1
+  class C1  lap {u} sr {z} marg {} adapt 10 bayes FALSE n_lap 164 n_sr 4838 path schur_units
+  blocks 1x164  nnz 164 dens_max 1.000  tril 164 L_amd 164 L_nat 164 n_sep 0 elems u:164
+  code:  { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { y[i, j] ~ dordlogit(a[j] * theta[i], b[j, 1:3]) } } for (g in 1:G) { u[g] ~ dnorm(0, sd = sigma_u) } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1] ~ dnorm(0, sd = 5) for (k in 1:2) { d[j, k] ~ dlnorm(0, sdlog = 1) b[j, k + 1] <- b[j, k] + d[j, k] } } gamma_escs ~ dnorm(0, sd = 5) sigma_u ~ T(dt(0, 1, 1), 0, Inf) } 
+### row 484 [books] kaplan__kp07_pisa_grm_school_sr | kp07_pisa_grm_school_sr#15: mod <- jaba(code, dat, latent = list(sr = "z", random = "u"), sr_grid = seq(-6, 6, 0.4)) | call 1 | dup 1
+  class NA  lap {NA} sr {NA} marg {NA} adapt NA bayes NA n_lap NA n_sr NA path NA
+  ERR  Caught exception 'std::bad_alloc' in function 'MakeADHessObject2'
+ 
+  code:  { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * theta[i] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j, 2] <- Q[i, j, 1] - Q[i, j, 2] p[i, j, 3] <- Q[i, j, 2] - Q[i, j, 3] p[i, j, 4] <- Q[i, j, 3] y[i, j] ~ dcat(p[i, j, 1:4]) } } for (g in 1:G) { u[g] ~ dnorm(0, sd = sigma_u) } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1] ~ dnorm(0, sd = 5) for (k in 1:2) { d[j, k] ~ dlnorm(0, sdlog = 1) b[j, k + 1] <- b[j, k] + d[j, k] } } gamma_escs ~ dnorm(0, sd = 5) sigma_u ~ T(dt(0, 1, 1), 0, Inf) } 
+### row 485 [books] kaplan__kp07_pisa_grm_school | kp07_pisa_grm_school#15: mod <- jaba(code, dat, latent = "z") | call 1 | dup 1
+  class C1  lap {u} sr {z} marg {} adapt 10 bayes FALSE n_lap 164 n_sr 4838 path schur_units
+  blocks 1x164  nnz 164 dens_max 1.000  tril 164 L_amd 164 L_nat 164 n_sep 0 elems u:164
+  code:  { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) theta[i] <- gamma_escs * escs[i] + u[school[i]] + z[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * theta[i] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j, 2] <- Q[i, j, 1] - Q[i, j, 2] p[i, j, 3] <- Q[i, j, 2] - Q[i, j, 3] p[i, j, 4] <- Q[i, j, 3] y[i, j] ~ dcat(p[i, j, 1:4]) } } for (g in 1:G) { u[g] ~ dnorm(0, sd = sigma_u) } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1] ~ dnorm(0, sd = 5) for (k in 1:2) { d[j, k] ~ dlnorm(0, sdlog = 1) b[j, k + 1] <- b[j, k] + d[j, k] } } gamma_escs ~ dnorm(0, sd = 5) sigma_u ~ T(dt(0, 1, 1), 0, Inf) } 
+### row 486 [books] kaplan__kp08_cfa_grm_ord | kp08_cfa_grm_ord#17: fit_n <- jaba_ml(code_normal, dat_normal, latent = c("z1", "z2")) | call 1 | dup 3
+  class C0  lap {} sr {z2;z1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dnorm(nu[j] + lambda[j] * th[i, f[j]], sd = psi[j]) } } for (j in 1:J) { nu[j] ~ dnorm(0, sd = 10) lambda[j] ~ dlnorm(0, sdlog = 1) psi[j] ~ dunif(0, 10) } rho ~ dunif(-1, 1) } 
+### row 487 [books] kaplan__kp08_cfa_grm_ord | kp08_cfa_grm_ord#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c("z1", "z2")) | call 2 | dup 2
+  class C0  lap {} sr {z2;z1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { y[i, j] ~ dordlogit(a[j] * th[i, f[j]], b[j, 1:3]) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1] ~ dnorm(0, sd = 5) for (k in 1:2) { d[j, k] ~ dlnorm(0, sdlog = 1) b[j, k + 1] <- b[j, k] + d[j, k] } } rho ~ dunif(-1, 1) } 
+### row 491 [books] kaplan__kp08_cfa_grm | kp08_cfa_grm#26: fit_g <- jaba_ml(code_grm, dat_grm, latent = c("z1", "z2")) | call 2 | dup 1
+  class C0  lap {} sr {z2;z1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z1[i] ~ dnorm(0, sd = 1) z2[i] ~ dnorm(0, sd = 1) th[i, 1] <- z1[i] th[i, 2] <- rho * z1[i] + sqrt(1 - rho^2) * z2[i] for (j in 1:J) { for (k in 1:3) { Q[i, j, k] <- ilogit(a[j] * th[i, f[j]] - b[j, k]) } p[i, j, 1] <- 1 - Q[i, j, 1] p[i, j, 2] <- Q[i, j, 1] - Q[i, j, 2] p[i, j, 3] <- Q[i, j, 2] - Q[i, j, 3] p[i, j, 4] <- Q[i, j, 3] y[i, j] ~ dcat(p[i, j, 1:4]) } } for (j in 1:J) { a[j] ~ dlnorm(0, sdlog = 1) b[j, 1] ~ dnorm(0, sd = 5) for (k in 1:2) { d[j, k] ~ dlnorm(0, sdlog = 1) b[j, k + 1] <- b[j, k] + d[j, k] } } rho ~ dunif(-1, 1) } 
+### row 492 [books] kaplan__kp08_lca | kp08_lca#16: fit <- jaba_ml(code, dat, inits = list(p = p_start)) | call 1 | dup 1
+  class C0  lap {} sr {} marg {z} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { z[i] ~ dcat(alpha[1:K]) for (j in 1:J) { y[i, j] ~ dbern(p[z[i], j]) } } alpha[1:K] ~ ddirch(alpha_prior[1:K]) for (k in 1:K) { for (j in 1:J) { p[k, j] ~ dunif(0, 1) } } } 
+### row 493 [books] kruschke__k09_baseball | k09_baseball#19: fit_auto <- jaba_ml(code, dat, latent = "z") | call 1 | dup 2
+  class C1  lap {u} sr {z} marg {} adapt 10 bayes FALSE n_lap 9 n_sr 948 path schur_units
+  blocks 1x9  nnz 9 dens_max 1.000  tril 9 L_amd 9 L_nat 9 n_sep 0 elems u:9
+  code:  { for (i in 1:N) { z[i] ~ dnorm(0, sd = 1) y[i] ~ dbin(ilogit(b0 + u[pos[i]] + sigma_p[pos[i]] * z[i]), n[i]) } for (c in 1:C) { u[c] ~ dnorm(0, sd = sigma_u) sigma_p[c] ~ dlnorm(log(0.2), sdlog = 1) } b0 ~ dflat() sigma_u ~ dlnorm(log(0.5), sdlog = 1) } 
+### row 495 [books] kruschke__k09_therapeutic_touch | k09_therapeutic_touch#11: fit <- jaba_ml(code, dat, latent = "z") | call 1 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (s in 1:S) { z[s] ~ dnorm(0, sd = 1) y[s] ~ dbin(ilogit(b0 + sigma * z[s]), n[s]) } b0 ~ dflat() sigma ~ dgamma(1.64, 0.32) } 
+### row 496 [books] kruschke__k09_therapeutic_touch | k09_therapeutic_touch#31: fit_b <- jaba_elgm(code, dat, latent = "z", k = 15) | call 2 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (s in 1:S) { z[s] ~ dnorm(0, sd = 1) y[s] ~ dbin(ilogit(b0 + sigma * z[s]), n[s]) } b0 ~ dflat() sigma ~ dgamma(1.64, 0.32) } 
+### row 497 [books] kruschke__k17_hier_regression | k17_hier_regression#16: fit_n <- jaba_ml(code_n, dat) | call 1 | dup 1
+  class C0  lap {} sr {b0;b1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { zy[i] ~ dnorm(b0[subj[i]] + b1[subj[i]] * zx[i], sd = zsigma) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ dunif(0.001, 1000) zsigma ~ dunif(0.001, 1000) } 
+### row 498 [books] kruschke__k17_hier_regression | k17_hier_regression#21: fit_t <- jaba_ml(code_t, dat) | call 2 | dup 2
+  class C0  lap {} sr {b0;b1} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { zy[i] ~ dt(b0[subj[i]] + b1[subj[i]] * zx[i], sigma = zsigma, df = nu) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ dunif(0.001, 1000) zsigma ~ dunif(0.001, 1000) nu <- nu_m1 + 1 nu_m1 ~ dexp(1/29) } 
+### row 500 [books] kruschke__k17_hier_regression | k17_hier_regression#36: if (sec_t < 30) {     t0 <- proc.time()[["elapsed"]]     fit_b <- jaba_elgm(code_t, dat)     sec_b < | call 4 | dup 1
+  class C0  lap {} sr {b0;b1} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { zy[i] ~ dt(b0[subj[i]] + b1[subj[i]] * zx[i], sigma = zsigma, df = nu) } for (j in 1:S) { b0[j] ~ dnorm(mu0, sd = sigma0) b1[j] ~ dnorm(mu1, sd = sigma1) } mu0 ~ dnorm(0, sd = 10) mu1 ~ dnorm(0, sd = 10) sigma0 ~ dunif(0.001, 1000) sigma1 ~ dunif(0.001, 1000) zsigma ~ dunif(0.001, 1000) nu <- nu_m1 + 1 nu_m1 ~ dexp(1/29) } 
+### row 501 [books] kruschke__k23_ordinal | k23_ordinal#19: mod_a <- jaba(code_a, dat) | call 1 | dup 3
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { mu[i] <- b0 + b_len * z_length[i] + b_year * z_year[i] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi((thresh[1] - mu[i])/sigma) for (k in 2:(K - 1)) { pr[i, k] <- phi((thresh[k] - mu[i])/sigma) - phi((thresh[k - 1] - mu[i])/sigma) } pr[i, K] <- 1 - phi((thresh[K - 1] - mu[i])/sigma) } b0 ~ dnorm((1 + K)/2, sd = K) b_len ~ dnorm(0, sd = K) b_year ~ dnorm(0, sd = K) sigma ~ dunif(K/1000, K * 10) thresh[1] <- 1.5 for (k in 2:(K - 2)) { thresh[k] ~ dnorm(k + 0.5, sd = 2) } thresh[K - 1] <- K - 0.5 } 
+### row 504 [books] kruschke__k23_ordinal | k23_ordinal#31: fit_b0 <- try_fit(code_b, dat) | call 4 | dup 2
+  class C0  lap {} sr {u} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { mu[i] <- b0 + b_len * z_length[i] + u[decade[i]] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi((thresh[1] - mu[i])/sigma) for (k in 2:(K - 1)) { pr[i, k] <- phi((thresh[k] - mu[i])/sigma) - phi((thresh[k - 1] - mu[i])/sigma) } pr[i, K] <- 1 - phi((thresh[K - 1] - mu[i])/sigma) } for (d in 1:D) { u[d] ~ dnorm(0, sd = tau) } b0 ~ dnorm((1 + K)/2, sd = K) b_len ~ dnorm(0, sd = K) sigma ~ dunif(K/1000, K * 10) tau ~ dunif(0, K * 10) thresh[1] <- 1.5 for (k in 2:(K - 2)) { thresh[k] ~ dnorm(k + 0.5, sd = 2) } thresh[K - 1] <- K - 0.5 } 
+### row 506 [books] kruschke__k23_ordinal | k23_ordinal#39: mod_std <- jaba(code_a_std, dat) | call 6 | dup 3
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { eta[i] <- b_len * z_length[i] + b_year * z_year[i] y[i] ~ dcat(pr[i, 1:K]) pr[i, 1] <- phi(cut[1] - eta[i]) for (k in 2:(K - 1)) { pr[i, k] <- phi(cut[k] - eta[i]) - phi(cut[k - 1] - eta[i]) } pr[i, K] <- 1 - phi(cut[K - 1] - eta[i]) } b_len ~ dnorm(0, sd = 10) b_year ~ dnorm(0, sd = 10) cut[1] ~ dnorm(0, sd = 10) for (k in 2:(K - 1)) { gap[k - 1] ~ dexp(1) cut[k] <- cut[k - 1] + gap[k - 1] } } 
+### row 509 [books] kruschke__k24_poisson | k24_poisson#16: fit_he <- jaba_ml(code, dat_he) | call 1 | dup 2
+  class C1  lap {a1;a2} sr {a12} marg {} adapt 10 bayes FALSE n_lap 8 n_sr 16 path schur_units
+  blocks 8x1  nnz 40 dens_max 0.625  tril 24 L_amd 33 L_nat 30 n_sep 0 elems a1:4;a2:4
+  code:  { for (i in 1:N) { y[i] ~ dpois(exp(a0 + a1[row[i]] + a2[col[i]] + a12[i])) a12[i] ~ dnorm(0, sd = s12) } for (r in 1:R) { a1[r] ~ dnorm(0, sd = s1) } for (c in 1:C) { a2[c] ~ dnorm(0, sd = s2) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, g_rate) s2 ~ dgamma(g_shape, g_rate) s12 ~ dgamma(g_shape, g_rate) } 
+### row 510 [books] kruschke__k24_poisson | k24_poisson#22: fit_he_sr <- jaba_ml(code_nc, dat_he, latent = list(sr = "z", random = c("v1", "v2")), sr_grid = seq | call 2 | dup 2
+  class C1  lap {v1;v2} sr {z} marg {} adapt NA bayes FALSE n_lap 8 n_sr 0 path tmb_sr_tape
+  blocks 8x1  nnz 40 dens_max 0.625  tril 24 L_amd 33 L_nat 30 n_sep 0 elems v1:4;v2:4
+  code:  { for (i in 1:N) { y[i] ~ dpois(exp(a0 + s1 * v1[row[i]] + s2 * v2[col[i]] + s12 * z[i])) z[i] ~ dnorm(0, sd = 1) } for (r in 1:R) { v1[r] ~ dnorm(0, sd = 1) } for (c in 1:C) { v2[c] ~ dnorm(0, sd = 1) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, g_rate) s2 ~ dgamma(g_shape, g_rate) s12 ~ dgamma(g_shape, g_rate) } 
+### row 513 [books] kruschke__k24_poisson | k24_poisson#38: if (sec_he < 30) {     t0 <- proc.time()[["elapsed"]]     fit_b <- jaba_elgm(code, dat_he)     sec_b | call 5 | dup 1
+  class C1  lap {a1;a2} sr {a12} marg {} adapt 10 bayes TRUE n_lap 8 n_sr 16 path schur_units
+  blocks 8x1  nnz 40 dens_max 0.625  tril 24 L_amd 33 L_nat 30 n_sep 0 elems a1:4;a2:4
+  code:  { for (i in 1:N) { y[i] ~ dpois(exp(a0 + a1[row[i]] + a2[col[i]] + a12[i])) a12[i] ~ dnorm(0, sd = s12) } for (r in 1:R) { a1[r] ~ dnorm(0, sd = s1) } for (c in 1:C) { a2[c] ~ dnorm(0, sd = s2) } a0 ~ dnorm(y_log_mean, sd = a0_sd) s1 ~ dgamma(g_shape, g_rate) s2 ~ dgamma(g_shape, g_rate) s12 ~ dgamma(g_shape, g_rate) } 
+### row 514 [books] rethinking__r12_trolley_ord | r12_trolley_ord#8: mod <- jaba(code, dat) | call 1 | dup 1
+  class C1  lap {v} sr {u} marg {} adapt 10 bayes FALSE n_lap 12 n_sr 331 path schur_units
+  blocks 12x1  nnz 144 dens_max 1.000  tril 78 L_amd 78 L_nat 78 n_sep 0 elems v:12
+  code:  { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + u[id[i]] + v[story[i]] R[i] ~ dordlogit(phi[i], cut[1:6]) } for (j in 1:n_id) { u[j] ~ dnorm(0, sd = sigma_id) } for (s in 1:n_story) { v[s] ~ dnorm(0, sd = sigma_s) } bA ~ dnorm(0, sd = 30) bC ~ dnorm(0, sd = 30) bI ~ dnorm(0, sd = 30) bIA ~ dnorm(0, sd = 30) bIC ~ dnorm(0, sd = 30) jaba_c1_cut ~ dnorm(0, sd = 30) cut[1] <- jaba_c1_cut for (jaba_k in 1:5) { jaba_gap_cut[jaba_k] ~ dexp(1) cut[jaba_k + 1] <- cut[jaba_k] + jaba_gap_cut[jaba_k] } sigma_id ~ dpc_sd(3, 0.01) sigma_s ~ dpc_sd(3, 0.01) } 
+### row 515 [books] rethinking__r12_trolley_sr | r12_trolley_sr#10: mod <- jaba(code_nc, dat, latent = list(sr = "z", random = "v"), sr_grid = seq(-7, 7, 0.1)) | call 1 | dup 1
+  class C1  lap {v} sr {z} marg {} adapt NA bayes FALSE n_lap 12 n_sr 0 path tmb_sr_tape
+  blocks 12x1  nnz 144 dens_max 1.000  tril 78 L_amd 78 L_nat 78 n_sep 0 elems v:12
+  code:  { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + sigma_id * z[id[i]] + v[story[i]] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1] } p[i, 7] <- 1 - q[i, 6] R[i] ~ dcat(p[i, 1:7]) } for (j in 1:n_id) { z[j] ~ dnorm(0, sd = 1) } for (s in 1:n_story) { v[s] ~ dnorm(0, sd = sigma_s) } cut[1] <- c1 for (k in 2:6) { cut[k] <- cut[k - 1] + dc[k - 1] } c1 ~ dnorm(0, sd = 1.5) for (k in 1:5) { dc[k] ~ dexp(1) } bA ~ dnorm(0, sd = 0.5) bC ~ dnorm(0, sd = 0.5) bI ~ dnorm(0, sd = 0.5) bIA ~ dnorm(0, sd = 0.5) bIC ~ dnorm(0, sd = 0.5) sigma_id ~ dexp(1) sigma_s ~ dexp(1) } 
+### row 516 [books] rethinking__r12_trolley | r12_trolley#10: mod <- jaba(code, dat) | call 1 | dup 1
+  class C1  lap {v} sr {u} marg {} adapt 10 bayes FALSE n_lap 12 n_sr 331 path schur_units
+  blocks 12x1  nnz 144 dens_max 1.000  tril 78 L_amd 78 L_nat 78 n_sep 0 elems v:12
+  code:  { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] + u[id[i]] + v[story[i]] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1] } p[i, 7] <- 1 - q[i, 6] R[i] ~ dcat(p[i, 1:7]) } for (j in 1:n_id) { u[j] ~ dnorm(0, sd = sigma_id) } for (s in 1:n_story) { v[s] ~ dnorm(0, sd = sigma_s) } cut[1] <- c1 for (k in 2:6) { cut[k] <- cut[k - 1] + dc[k - 1] } c1 ~ dnorm(0, sd = 1.5) for (k in 1:5) { dc[k] ~ dexp(1) } bA ~ dnorm(0, sd = 0.5) bC ~ dnorm(0, sd = 0.5) bI ~ dnorm(0, sd = 0.5) bIA ~ dnorm(0, sd = 0.5) bIC ~ dnorm(0, sd = 0.5) sigma_id ~ dexp(1) sigma_s ~ dexp(1) } 
+### row 517 [books] rethinking__r12_trolley | r12_trolley#41: fit_125 <- jaba_ml(code_125, dat_125) | call 2 | dup 1
+  class C0  lap {} sr {} marg {} adapt NA bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (i in 1:N) { phi[i] <- bA * act[i] + bC * con[i] + (bI + bIA * act[i] + bIC * con[i]) * inten[i] for (k in 1:6) { q[i, k] <- ilogit(cut[k] - phi[i]) } p[i, 1] <- q[i, 1] for (k in 2:6) { p[i, k] <- q[i, k] - q[i, k - 1] } p[i, 7] <- 1 - q[i, 6] R[i] ~ dcat(p[i, 1:7]) } cut[1] <- c1 for (k in 2:6) { cut[k] <- cut[k - 1] + dc[k - 1] } c1 ~ dnorm(0, sd = 1.5) for (k in 1:5) { dc[k] ~ dexp(1) } bA ~ dnorm(0, sd = 0.5) bC ~ dnorm(0, sd = 0.5) bI ~ dnorm(0, sd = 0.5) bIA ~ dnorm(0, sd = 0.5) bIC ~ dnorm(0, sd = 0.5) } 
+### row 518 [books] rethinking__r13_chimpanzees | r13_chimpanzees#9: fit_raw <- jaba_ml(code, dat) | call 1 | dup 2
+  class C1  lap {g} sr {a} marg {} adapt 10 bayes FALSE n_lap 6 n_sr 7 path schur_units
+  blocks 6x1  nnz 36 dens_max 1.000  tril 21 L_amd 21 L_nat 21 n_sep 0 elems g:6
+  code:  { for (i in 1:N) { L[i] ~ dbern(ilogit(a[actor[i]] + g[block[i]] + b[treatment[i]])) } for (t in 1:4) { b[t] ~ dnorm(0, sd = 0.5) } for (j in 1:n_actor) { a[j] ~ dnorm(a_bar, sd = sigma_a) } for (k in 1:n_block) { g[k] ~ dnorm(0, sd = sigma_g) } a_bar ~ dnorm(0, sd = 1.5) sigma_a ~ dexp(1) sigma_g ~ dexp(1) } 
+### row 520 [books] rethinking__r13_reedfrogs | r13_reedfrogs#10: fit <- jaba_ml(code, dat) | call 1 | dup 1
+  class C0  lap {} sr {a} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a[j]), N[j]) a[j] ~ dnorm(a_bar, sd = sigma) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) } 
+### row 521 [books] rethinking__r13_reedfrogs | r13_reedfrogs#16: fit_nc <- jaba_ml(code_nc, dat, latent = "z") | call 2 | dup 1
+  class C0  lap {} sr {z} marg {} adapt 10 bayes FALSE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a_bar + sigma * z[j]), N[j]) z[j] ~ dnorm(0, sd = 1) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) } 
+### row 522 [books] rethinking__r13_reedfrogs | r13_reedfrogs#28: fit_b <- jaba_elgm(code, dat) | call 3 | dup 1
+  class C0  lap {} sr {a} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a[j]), N[j]) a[j] ~ dnorm(a_bar, sd = sigma) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) } 
+### row 523 [books] rethinking__r13_reedfrogs | r13_reedfrogs#36: fit_b_nc <- jaba_elgm(code_nc, dat, latent = "z") | call 4 | dup 2
+  class C0  lap {} sr {z} marg {} adapt 10 bayes TRUE n_lap 0 n_sr NA path none
+  code:  { for (j in 1:n_tank) { S[j] ~ dbin(ilogit(a_bar + sigma * z[j]), N[j]) z[j] ~ dnorm(0, sd = 1) } a_bar ~ dnorm(0, sd = 1.5) sigma ~ dexp(1) } 
+### row 525 [books] rethinking__r14_social | r14_social#12: mod <- jaba(code, dat) | call 1 | dup 1
+  class C2  lap {gr} sr {dd} marg {} adapt 10 bayes FALSE n_lap 50 n_sr 600 path schur_units
+  blocks 50x1  nnz 2500 dens_max 1.000  tril 1275 L_amd 1275 L_nat 1275 n_sep 30 elems gr:50
+  code:  { for (h in 1:n_house) { gr[h, 1:2] ~ dmnorm(zero[1:2], cov = S_gr[1:2, 1:2]) } for (d in 1:n_dyad) { dd[d, 1:2] ~ dmnorm(zero[1:2], cov = S_d[1:2, 1:2]) yAB[d] ~ dpois(exp(a + gr[hA[d], 1] + gr[hB[d], 2] + dd[d, 1])) yBA[d] ~ dpois(exp(a + gr[hB[d], 1] + gr[hA[d], 2] + dd[d, 2])) } S_gr[1, 1] <- sigma_g^2 S_gr[2, 2] <- sigma_r^2 S_gr[1, 2] <- rho_gr * sigma_g * sigma_r S_gr[2, 1] <- rho_gr * sigma_g * sigma_r S_d[1, 1] <- sigma_d^2 S_d[2, 2] <- sigma_d^2 S_d[1, 2] <- rho_d * sigma_d^2 S_d[2, 1] <- rho_d * sigma_d^2 rho_gr <- 2 * r01_gr - 1 rho_d <- 2 * r01_d - 1 r01_gr ~ dbeta(4, 4) r01_d ~ dbeta(8, 8) a ~ dnorm(0, sd = 1) sigma_g ~ dexp(1) sigma_r ~ dexp(1) sigma_d ~ dexp(1) } 

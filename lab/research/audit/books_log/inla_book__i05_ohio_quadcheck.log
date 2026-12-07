@@ -1,0 +1,16 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.5 s
+AUDIT expr 9 error: object 'f1' not found
+AUDIT expr 10 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'f1' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.8 s
+AUDIT expr 12 error: object 'f2' not found
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.1 s
+AUDIT expr 14 error: object 'f3' not found
+AUDIT expr 16 error: object 'f3' not found
+AUDIT expr 17 error: object 'm4' not found
+AUDIT expr 18 error: object 'p4' not found
+AUDIT expr 19 error: object 'p4' not found
+AUDIT expr 20 error: object 'm4' not found
+AUDIT expr 21 error: object 'f1' not found
+AUDIT expr 22 error: object 'm1' not found
+AUDIT done inla_book__i05_ohio_quadcheck: 3 models, 2 s
+exit 0

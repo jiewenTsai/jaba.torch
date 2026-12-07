@@ -1,0 +1,35 @@
+AUDIT model 1: class C1, n_lap 12, max_block 12, build 8.6 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            c1, dc, bA, bC, bI, bIA, bIC, sigma_id, sigma_s
+  integrated out (quadrature, 10 pts): u
+  integrated out (Laplace):          v
+    (u is latent because its distribution depends on unknown sigma_id)
+    (v is latent because its distribution depends on unknown sigma_s)
+  nodes 149299; vectorized lines 10; row loops 0
+  seconds: parse 0.66, generate 0.39, tape 0.46
+  outer parameters 13
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+build seconds: 9.404 
+   parse generate     tape 
+   0.660    0.394    0.461 
+AUDIT expr 18 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 20 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 22 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+ML seconds: 0  summary seconds: 0 
+AUDIT expr 24 error: object 'fit' not found
+AUDIT expr 25 error: object 'vals' not found
+AUDIT expr 29 error: object 'cut_hat' not found
+AUDIT expr 36 error: object 'jaba_tab' not found
+AUDIT expr 37 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res_full' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 1.5 s
+AUDIT expr 43 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_125' not found
+AUDIT expr 44 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_125' not found
+AUDIT expr 45 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_125' not found
+AUDIT expr 46 error: object 'fit_125' not found
+AUDIT expr 47 error: object 'vals_125' not found
+AUDIT expr 48 error: object 'res_full' not found
+AUDIT expr 49 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+m12.5 seconds: 1.502 
+ELGM: skipped (13 outer parameters)
+AUDIT done rethinking__r12_trolley: 2 models, 12 s
+exit 0

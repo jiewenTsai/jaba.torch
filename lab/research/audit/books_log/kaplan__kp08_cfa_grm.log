@@ -1,0 +1,22 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 1.9 s
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_n' not found
+AUDIT expr 20 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_n' not found
+AUDIT expr 21 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_n' not found
+normal CFA seconds (build + fit): 1.993 
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 9.3 s
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_g' not found
+AUDIT expr 29 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_g' not found
+AUDIT expr 30 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_g' not found
+GRM seconds (build + fit): 9.267 
+AUDIT expr 36 error: object 'fit_n' not found
+AUDIT expr 37 error: object 'fit_g' not found
+AUDIT expr 38 error: object 'vals_n' not found
+AUDIT expr 39 error: object 'vals_g' not found
+AUDIT expr 40 error: object 'vals_g' not found
+AUDIT expr 41 error: object 'tab_n' not found
+AUDIT expr 42 error: object 'out' not found
+AUDIT expr 43 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+book: different data (PISA 2018 substitute), diff_in_book_sd not computed
+ELGM: skipped (normal CFA 25 outer, GRM 33 outer parameters > 6)
+AUDIT done kaplan__kp08_cfa_grm: 2 models, 12 s
+exit 0

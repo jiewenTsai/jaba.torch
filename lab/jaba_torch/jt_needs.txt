@@ -1,0 +1,19 @@
+jaba 命名空間裡被原型用到的名稱（exported = 已匯出）：
+  eng_par_list           internal
+  sr_unit_info           internal
+  unit_quadrature        internal
+
+原型讀的模式欄位：
+  model$idx
+  model$ir$layer$transform
+  model$ir$values
+  model$layers
+  model$layers$random
+  model$layers$sr
+  model$make_unit_f
+  model$obj
+  model$sr_units
+
+原型讀的 RTMB 物件欄位：
+  lap$fn
+  obj$fn

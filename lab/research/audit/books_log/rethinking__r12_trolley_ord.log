@@ -1,0 +1,27 @@
+AUDIT model 1: class C1, n_lap 12, max_block 12, build 1.7 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            bA, bC, bI, bIA, bIC, jaba_c1_cut, jaba_gap_cut, sigma_id, sigma_s
+  integrated out (quadrature, 10 pts): u
+  integrated out (Laplace):          v
+  priors added (none written in the code; under ML only their range is used, as bounds):
+    bA ~ dnorm(0, sd = 30)   # wide normal: 10 x scale 3
+    bC ~ dnorm(0, sd = 30)   # wide normal: 10 x scale 3
+    bI ~ dnorm(0, sd = 30)   # wide normal: 10 x scale 3
+    bIA ~ dnorm(0, sd = 30)   # wide normal: 10 x scale 3
+    bIC ~ dnorm(0, sd = 30)   # wide normal: 10 x scale 3
+    cut[1:6]: cut[1] ~ dnorm(0, sd = 30), then positive gaps ~ dexp(1)   # ordered cut points
+    sigma_id ~ dpc_sd(3, 0.01)   # PC prior: P(sigma_id > 3) = 0.01
+    sigma_s ~ dpc_sd(3, 0.01)   # PC prior: P(sigma_s > 3) = 0.01
+    (u is latent because its distribution depends on unknown sigma_id)
+    (v is latent because its distribution depends on unknown sigma_s)
+  nodes 20209; vectorized lines 6; row loops 0
+  seconds: parse 0.28, generate 0.15, tape 0.09
+  outer parameters 13
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+AUDIT expr 11 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+seconds: 1.904 
+AUDIT expr 13 error: error in evaluating the argument 'x' in selecting a method for function 'print': error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+RTMB LE-MML -logLik 15694.465 (all-Laplace 15695.760)
+peak memory MB: 476 
+AUDIT done rethinking__r12_trolley_ord: 1 models, 3 s
+exit 0

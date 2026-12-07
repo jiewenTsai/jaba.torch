@@ -1,0 +1,16 @@
+List of 12
+ $ tag                   : chr "hand_r3"
+ $ torch                 : chr "0.17.0"
+ $ threads               : int 1
+ $ first_fn_only_s       : num 0.151
+ $ check_p0              : Named num [1:4] 4770 4770 226 226
+  ..- attr(*, "names")= chr [1:4] "j_torch" "j_R" "ld_torch" "ld_R"
+ $ val_p0                : Named num [1:4] 7.54e-16 6.23e-07 2.93e-10 0.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ val_p1                : Named num [1:4] 1.04e-14 1.78e-11 2.52e-10 3.00
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_rel_max" "gr_abs_max" "newton_it"
+ $ fresh_fn_gr_s         : num [1:5] 0.367 0.388 0.344 0.359 0.312
+ $ fresh_fn_gr_median_s  : num 0.359
+ $ fresh_newton_it       : int [1:5] 3 3 3 3 3
+ $ fresh_fn_only_s       : num [1:5] 0.261 0.335 0.299 0.338 0.307
+ $ fresh_fn_only_median_s: num 0.307

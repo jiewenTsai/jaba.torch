@@ -1,0 +1,24 @@
+AUDIT model 1: class C1, n_lap 190, max_block 19, build 12.9 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            lamW, lamS, lamC, tau, gap, sdW, rho, sdS, sdC, sdRC
+  integrated out (quadrature, 10 pts): z2, z1
+  integrated out (Laplace):          s, rc, cc
+    (s is latent because its distribution depends on unknown sdS)
+    (cc is latent because its distribution depends on unknown sdC)
+    (rc is latent because its distribution depends on unknown sdRC)
+  nodes 76190; vectorized lines 19; row loops 0
+  seconds: parse 0.46, generate 0.20, tape 0.28
+  outer parameters 50
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+build seconds: 13.837 
+AUDIT expr 17 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 18 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+seconds (build + fit): 13.837 
+AUDIT expr 21 error: object 'fit' not found
+AUDIT expr 22 error: object 'v' not found
+AUDIT expr 26 error: object 'jaba_tab' not found
+AUDIT expr 27 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ELGM: skipped (50 outer parameters > 6)
+AUDIT done depaoli__d07_cfa_3level_cat: 1 models, 15 s
+exit 0

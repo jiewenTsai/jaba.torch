@@ -1,0 +1,12 @@
+g193   ok    start 6.29e-16 moved 0.00e+00    3.5 s  summary() does not build the AD Hessian of a grid sum over 3-dimension
+x001   ok    start 5.34e-16 moved 1.78e-16    1.7 s  a slope shared by all blocks is not supported by louis
+x002   ok    start 5.34e-16 moved 1.78e-16    0.1 s  control checks laplace_engine and louis_max_block and keeps them from 
+x003   ok    start 7.80e-16 moved 3.90e-16    0.1 s  jaba_ml gives the same fit with louis and TMB
+x004   ok    start 5.34e-16 moved 1.78e-16    0.1 s  louis changes the quadrature centre without retaping
+x005   ok    start 5.34e-16 moved 1.78e-16    0.1 s  louis gives TMB's objective and gradient (item slopes inside the block
+x006   ok    start 5.34e-16 moved 1.78e-16    0.1 s  louis re-centred values equal TMB's re-centred tape with exact centres
+x007   ok    start 7.80e-16 moved 3.90e-16    0.1 s  louis re-centres each outer value at the posterior moments, closer to 
+x008   ok    start 7.80e-16 moved 3.90e-16    0.1 s  moment centring brings a coarse grid closer to a fine one than the joi
+x009   ok    start 5.34e-16 moved 1.78e-16    0.1 s  the importance-sampling correction of the Laplace layer matches TMB's 
+rtmb: 10 of 10 pass (tol 1e-10)
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/result_rtmb_20261207_163020.csv 

@@ -1,0 +1,15 @@
+jaba: v has 3 or more correlated elements per unit, so it is integrated by Laplace, which can be inaccurate when each unit has little data (binary responses). Check the fit against adaptive quadrature (|> quadrature() in jaba_model(), or latent = list(quadrature = ...)), or reparameterize.
+AUDIT model 1: class C1, n_lap 2148, max_block 4, build 0.7 s
+jaba_ml (auto) error: audit: fit skipped 
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 3.1 s
+jaba_ml (sr) error: audit: fit skipped 
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 2.2 s
+sr via integrate, default start error: audit: fit skipped 
+AUDIT model 4: class C0, n_lap 0, max_block 0, build 2.3 s
+sr via integrate, rho start 0.9, rho <= 0.99 error: audit: fit skipped 
+ELGM: skipped (outer parameters 7 > 6)
+AUDIT expr 29 error: Can't select columns that don't exist.
+✖ Column `fit_label` doesn't exist.
+data frame with 0 columns and 0 rows
+AUDIT done inla_book__i05_ohio_ar1: 4 models, 9 s
+exit 0

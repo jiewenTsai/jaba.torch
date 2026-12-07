@@ -1,0 +1,53 @@
+small_torch_trace: ML 216.7 s, nll 4827.7851256237, peak 1.53 GB
+List of 17
+ $ tag        : chr "small_torch_trace"
+ $ engine     : chr "torch"
+ $ n          : int [1:2] 400 10
+ $ chunks     : int 4
+ $ threads    : int 1
+ $ sec_fit    : num 217
+ $ peak_fit_gb: num 1.53
+ $ nll        : num 4828
+ $ par        : Named num [1:6] 0.011 0.283 -1.024 0.023 0.66 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ convergence: int 0
+ $ quad_check : Named num [1:4] 1.00e+01 4.83e+03 4.83e+03 1.34e-04
+  ..- attr(*, "names")= chr [1:4] "q" "nll" "nll_2q" "shift_se"
+ $ engine_seen: chr "torch"
+ $ sec_summary: num 3.92
+ $ se         : Named num [1:6] 0.0722 0.0624 0.1429 0.1357 0.1352 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ peak_all_gb: num 1.53
+ $ jt_objs    : num [1:2, 1:8] 103 2 58 1 2630 ...
+  ..- attr(*, "dimnames")=List of 2
+  .. ..$ : NULL
+  .. ..$ : chr [1:8] "n_fn" "n_gr" "n_hess" "n_inner" ...
+ $ jt_raw     :List of 2
+  ..$ :List of 10
+  .. ..$ itrace   : num [1:110, 1:9] 10 9 7 6 9 5 600 0 600 4 ...
+  .. .. ..- attr(*, "dimnames")=List of 2
+  .. .. .. ..$ : NULL
+  .. .. .. ..$ : chr [1:9] "steps" "tries" "ok" "mu_a" ...
+  .. ..$ n_inner  : int 110
+  .. ..$ n_hess   : int 2630
+  .. ..$ n_fn     : int 103
+  .. ..$ sec_gr   : num 9.42
+  .. ..$ gtrace   : num [1:2971] 424.14 234.91 28.87 11.21 2.19 ...
+  .. ..$ n_newton : int 2755
+  .. ..$ sec_build: num 0.395
+  .. ..$ sec_fn   : num 203
+  .. ..$ n_gr     : int 58
+  ..$ :List of 10
+  .. ..$ itrace   : num [1:3, 1:9] 6 2 0 1 1 ...
+  .. .. ..- attr(*, "dimnames")=List of 2
+  .. .. .. ..$ : NULL
+  .. .. .. ..$ : chr [1:9] "steps" "tries" "ok" "mu_a" ...
+  .. ..$ n_inner  : int 3
+  .. ..$ n_hess   : int 7
+  .. ..$ n_fn     : int 2
+  .. ..$ sec_gr   : num 0.179
+  .. ..$ gtrace   : num [1:14] 1.76e+01 4.62 1.55e-01 2.19e-02 8.99e-06 ...
+  .. ..$ n_newton : int 8
+  .. ..$ sec_build: num 0.045
+  .. ..$ sec_fn   : num 0.659
+  .. ..$ n_gr     : int 1

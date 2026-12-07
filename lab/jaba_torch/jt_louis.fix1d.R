@@ -1,0 +1,497 @@
+# jaba.torch 原型（T1）：結構化 Laplace（louis）的 torch 版，介面和 jaba 的 louis_obj() 相同，
+# 所以 jaba 的 adaptive_ml()、jaba_ml()、louis_warmup()、summary() 不用改。
+# 演算法同 research/s2/louis_auto.R（Newton + Louis Hessian、log det、伴隨梯度加交叉項），
+# 加上 E53 的按單位分批：概似、ψ 梯度、Louis Hessian 各批相加；log det 的導數固定 W = H⁻¹，
+# 每批只對 j_c + ½ tr(W H_c) 反傳。和 E53 不同：外層 φ 可以出現在單位行（例如 GRM 的 cut），
+# 交叉項 ∂(∇_ψ J · v)/∂φ 也逐批算（第一次 gr 時偵測，φ 不在單位行就只算全域行）。
+
+# 一個求值器的散佈索引（第一次求值後才有 meta）
+jt_scatter <- function(ev, n_k) {
+  m <- ev$meta()
+  lines <- ev$lines
+  per_line <- lapply(seq_along(lines), \(li) {
+    ent <- which(m$line == li)
+    if (length(ent) == 0) return(NULL)
+    ent <- ent[order(m$slot[ent])]
+    pos <- m$pos[ent]
+    cc <- length(ent)
+    b_idx <- unlist(lapply(seq_len(cc), \(c1) unlist(lapply(seq_len(cc), \(c2) (pos[[c1]] - 1L) * n_k + pos[[c2]]))))
+    out <- list(ent = ent, glob = lines[[li]]$glob, b_idx = tl(b_idx), n = ev$n_rows[li])
+    if (!out$glob) {
+      unit <- ev$unit_loc[[li]]
+      out$d_idx <- tl(unlist(lapply(seq_len(cc), \(c1) (unit - 1L) * n_k + pos[[c1]])))
+      out$unit_t <- ev$unit_t[[li]]
+    }
+    out
+  })
+  list(m = m, lines = Filter(Negate(is.null), per_line), n_pass = if (length(m$slot) > 0) max(m$slot) else 0L)
+}
+
+undef0 <- function(g, ref_t) if (is_undefined_tensor(g)) torch_zeros_like(ref_t) else g
+
+# 一個求值器的二階部分：單位批次回傳 −B − C（Louis），全域回傳 −B。未對稱化
+jt_hess_part <- function(out, sc, n_k, n_p, base_pt, graph) {
+  reg <- out$reg
+  m <- sc$m
+  unit <- !is.null(out$ll_pt)
+  target <- if (unit) torch_sum(out$ll_pt) else out$glob
+  g <- autograd_grad(target, reg, create_graph = TRUE)
+  s_cols <- vector("list", sc$n_pass)
+  for (cc in seq_len(sc$n_pass)) {
+    sel <- which(m$slot == cc)
+    inp <- which(m$line %in% unique(m$line[sel]))
+    tot <- Reduce(`+`, lapply(sel, \(e) torch_sum(g[[e]])))
+    hv <- autograd_grad(tot, reg[inp], create_graph = graph, retain_graph = TRUE, allow_unused = TRUE)
+    col <- vector("list", length(reg))
+    for (qq in seq_along(inp)) col[[inp[qq]]] <- undef0(hv[[qq]], reg[[inp[qq]]])
+    s_cols[[cc]] <- col
+  }
+  bb <- torch_zeros(n_k * n_k, dtype = dt64)
+  if (unit) {
+    a_pt <- out$ll_pt + base_pt
+    pi_pt <- nnf_softmax(a_pt, dim = 2L)
+    pi_tn <- pi_pt$t()
+    n_t <- pi_pt$shape[2]
+    dd <- torch_zeros(c(n_p * n_k, n_t), dtype = dt64)
+  }
+  for (pl in sc$lines) {
+    ent <- pl$ent
+    cc <- length(ent)
+    s_l <- torch_stack(lapply(seq_len(cc), \(c1) torch_stack(lapply(ent, \(e) s_cols[[c1]][[e]]), dim = 1L)), dim = 1L)
+    if (pl$glob) {
+      bb <- bb$index_add(1L, pl$b_idx, s_l$reshape(-1L))
+    } else {
+      w <- pi_tn$index_select(2L, pl$unit_t)
+      bb <- bb$index_add(1L, pl$b_idx, torch_einsum("cdtn,tn->cdn", list(s_l, w))$reshape(-1L))
+      d_l <- torch_stack(g[ent], dim = 1L)$permute(c(1L, 3L, 2L))$reshape(c(cc * pl$n, n_t))
+      dd <- dd$index_add(1L, pl$d_idx, d_l)
+    }
+  }
+  b_mat <- bb$view(c(n_k, n_k))
+  if (!unit) return(-b_mat)
+  d_full <- dd$view(c(n_p, n_k, n_t))
+  g_bar <- torch_einsum("pt,pkt->pk", list(pi_pt, d_full))
+  d_c <- d_full - g_bar$unsqueeze(3L)
+  d_mat <- d_c$permute(c(1L, 3L, 2L))$reshape(c(n_p * n_t, n_k))
+  w <- pi_pt$reshape(c(n_p * n_t, 1L))
+  c_mat <- torch_matmul((d_mat * w)$t(), d_mat)
+  -b_mat - c_mat
+}
+
+jt_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
+                         n_chunk = getOption("jt.chunks", 8L)) {
+  t_build <- proc.time()[[3]]
+  prep <- jt_prepare(model)
+  lay <- jt_layout(prep)
+  ul <- prep$ul
+  n_unit <- prep$n_unit
+  k <- lay$k
+  par_names <- names(par)
+  fixed_vars <- unique(par_names)
+  rnd <- lay$rnd
+  cur <- eng_par_list(lap, par, lp)
+  psi_build <- unlist(lapply(rnd, \(v) as.vector(cur[[v]])[model$idx[[v]]]), use.names = FALSE)
+  stats <- new.env()
+  stats$n_fn <- 0L
+  stats$n_gr <- 0L
+  stats$n_inner <- 0L
+  stats$n_newton <- 0L
+  stats$n_hess <- 0L
+  stats$n_stall_stop <- 0L
+  stats$sec_fn <- 0
+  stats$sec_gr <- 0
+
+  shared <- new.env()
+  ch_all <- jt_chunks(prep, lay, shared, n_chunk)
+  chunks <- ch_all$chunks
+  gl <- ch_all$glob
+  scat <- new.env()
+  q_req <- q
+  n_t <- NULL
+  cur_centre <- NULL
+  apply_centre <- function(mode_new, h_new) {
+    uq <- unit_quadrature(mode_new, h_new, ul$elem_unit, n_unit, q)
+    if (!is.null(n_t) && uq$n_t != n_t) stop("jaba.torch: the number of quadrature points changed")
+    if (length(uq$log_det) != n_unit) stop("jaba.torch: only one-dimensional units in this prototype")
+    n_t <<- uq$n_t
+    shared$u_mat <- uq$u_mat
+    shared$u_t <- tt(t(uq$u_mat))
+    shared$log_c <- uq$log_c
+    for (cc in seq_along(chunks)) {
+      u <- chunks[[cc]]$units
+      chunks[[cc]]$base_pt <<- tt(uq$log_c[u, , drop = FALSE])
+      chunks[[cc]]$log_det_u <<- tt(uq$log_det[u])
+    }
+    invisible(uq$n_fallback)
+  }
+  n_fallback <- apply_centre(mode, hess[pos, pos])
+  cur_centre <- list(mode = mode, h = hess[pos, pos])
+
+  phi_t <- function(p, grad = FALSE) {
+    lapply(stats::setNames(nm = fixed_vars), \(v) tt(unname(p[par_names == v]))$requires_grad_(grad))
+  }
+  psi_t <- function(psi) tt(psi)$requires_grad_(TRUE)
+  chunk_j <- function(ch, out) -torch_sum(ch$log_det_u + torch_logsumexp(out$ll_pt + ch$base_pt, dim = 2L))
+  sc_of <- function(key, ev) {
+    if (is.null(scat[[key]])) scat[[key]] <- jt_scatter(ev, k)
+    scat[[key]]
+  }
+  # J 與 ∂J/∂ψ（各批反傳後就丟掉計算圖）
+  grad_psi <- function(psi, ph) {
+    g <- numeric(k)
+    j <- 0
+    for (ch in chunks) {
+      ps <- psi_t(psi)
+      jc <- chunk_j(ch, ch$ev$eval(ps, ph))
+      g <- g + as.numeric(autograd_grad(jc, list(ps))[[1]])
+      j <- j + as.numeric(jc)
+    }
+    if (!is.null(gl)) {
+      ps <- psi_t(psi)
+      jg <- -gl$eval(ps, ph)$glob
+      g <- g + as.numeric(undef0(autograd_grad(jg, list(ps), allow_unused = TRUE)[[1]], ps))
+      j <- j + as.numeric(jg)
+    }
+    list(g = g, j = j)
+  }
+  hess_total <- function(psi, ph) {
+    stats$n_hess <- stats$n_hess + 1L
+    hh <- torch_zeros(c(k, k), dtype = dt64)
+    for (cc in seq_along(chunks)) {
+      ch <- chunks[[cc]]
+      ps <- psi_t(psi)
+      out <- ch$ev$eval(ps, ph)
+      hh <- hh + jt_hess_part(out, sc_of(paste0("c", cc), ch$ev), k, ch$n_p, ch$base_pt, FALSE)$detach()
+    }
+    if (!is.null(gl)) {
+      ps <- psi_t(psi)
+      out <- gl$eval(ps, ph)
+      if (length(out$reg) > 0) hh <- hh + jt_hess_part(out, sc_of("g", gl), k, 0L, NULL, FALSE)$detach()
+    }
+    hh <- as.matrix(hh)
+    (hh + t(hh)) / 2
+  }
+
+  memo <- new.env(parent = emptyenv())
+  memo$psi <- psi_build
+  memo$h_ok <- NULL
+  memo$key <- NULL
+  inner_tol <- 1e-8
+  newton_dir <- function(hh, g, tau = 0) {
+    scale <- max(abs(diag(hh)), 1)
+    for (attempt in seq_len(12)) {
+      h_try <- if (tau > 0) hh + diag(tau * scale, k) else hh
+      r <- tryCatch(chol(h_try), error = function(e) NULL)
+      if (!is.null(r)) {
+        step <- backsolve(r, forwardsolve(t(r), g))
+        if (all(is.finite(step)) && sum(step * g) > 0) return(list(step = step, tau = tau))
+      }
+      tau <- if (tau == 0) 1e-8 else tau * 10
+    }
+    NULL
+  }
+  jt_fail <- function(why) {
+    if (isTRUE(getOption("jt.debug"))) message("jaba.torch inner: ", why)
+    list(ok = FALSE, why = why)
+  }
+  # 內層 Newton，照 jaba R/louis.R 的 inner_newton()（2026-12-07 louis-engine 分支）：
+  # - Hessian 沿用，上一步 |g| 沒降到十分之一才重算（jaba 的 g_prev 判準）；
+  # - 剛重算的 Hessian 仍走不下去時，對角加阻尼 tau 逐次放大（Levenberg 式），不直接判失敗；
+  # - 浮點極限停止：Newton 減量的一半小於 J 的浮點解析度、|g| 沒降到一半，連續兩次就算收斂
+  #   （外層把變異數試到下界時，|g| 停在 0.5 左右降不到 1e-8；原型原本走滿 200 步 × 3 個起點才失敗）。
+  # gj 是起點的 J 與梯度（inner() 已經算過）。回傳的 h 是收斂點的 Hessian（fresh 時直接沿用）
+  # h0：上一個收斂點的 Hessian（外層的上一個 φ）。給了就先沿用它走第一步，等於 jaba predict_psi() 的
+  # 一階外推（ψ̂ 處 g_old = 0，所以 −H_old⁻¹ g_new(ψ̂) ≈ −H⁻¹ J_ψφ Δφ），省一次 Hessian；
+  # 沒降到十分之一或步長失敗，照常重算
+  inner_newton <- function(psi, gj, ph, h0 = NULL) {
+    if (is.null(h0)) {
+      hh <- hess_total(psi, ph)
+      fresh <- TRUE
+    } else {
+      hh <- h0
+      fresh <- FALSE
+    }
+    tau <- 0
+    g_prev <- Inf
+    n_stall <- 0L
+    for (it in seq_len(200)) {
+      g_max <- max(abs(gj$g))
+      if (isTRUE(getOption("jt.trace"))) stats$gtrace <- c(stats$gtrace, g_max)
+      if (g_max < inner_tol) {
+        if (!fresh) hh <- hess_total(psi, ph)
+        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L))
+      }
+      if (!fresh && g_max > 0.1 * g_prev) {
+        hh <- hess_total(psi, ph)
+        fresh <- TRUE
+      }
+      ns <- newton_dir(hh, gj$g, tau)
+      if (is.null(ns)) return(jt_fail(sprintf("no descent step (|g| %.3g)", g_max)))
+      dec <- sum(ns$step * gj$g)
+      if (isTRUE(getOption("jt.debug_inner"))) {
+        message(sprintf("jt inner it %d |g| %.3g dec %.3g J %.12g fresh %s tau %.2g", it, g_max, dec, gj$j,
+          fresh, ns$tau))
+      }
+      stalled <- fresh && ns$tau == 0 && dec / 2 < 64 * .Machine$double.eps * max(1, abs(gj$j)) &&
+        g_max > 0.5 * g_prev
+      n_stall <- if (stalled) n_stall + 1L else 0L
+      if (n_stall >= 2L) {
+        stats$n_stall_stop <- stats$n_stall_stop + 1L
+        return(list(ok = TRUE, psi = psi, j = gj$j, h = hh, it = it - 1L))
+      }
+      a <- 1
+      acc <- NULL
+      for (h in seq_len(30)) {
+        psi_new <- psi - a * ns$step
+        gj_new <- grad_psi(psi_new, ph)
+        if (is.finite(gj_new$j) && all(is.finite(gj_new$g)) && gj_new$j <= gj$j + 1e-10 * abs(gj$j)) {
+          acc <- gj_new
+          break
+        }
+        a <- a / 2
+      }
+      stats$n_newton <- stats$n_newton + 1L
+      if (is.null(acc)) {
+        if (!fresh) {
+          hh <- hess_total(psi, ph)
+          fresh <- TRUE
+          next
+        }
+        tau <- if (ns$tau == 0) 1e-4 else ns$tau * 100
+        if (tau > 1e8) return(jt_fail(sprintf("the line search failed (|g| %.3g)", g_max)))
+        next
+      }
+      tau <- if (ns$tau > 0) ns$tau / 100 else 0
+      if (tau < 1e-8) tau <- 0
+      g_prev <- g_max
+      psi <- psi_new
+      gj <- acc
+      fresh <- FALSE
+    }
+    jt_fail(sprintf("no convergence in 200 steps (|g| %.3g)", max(abs(gj$g))))
+  }
+  # 起點：上一個收斂的 ψ̂，再 ψ_build，再 0；換起點只在 J 或梯度不是有限值時（同 jaba）。
+  # 第一個起點另外沿用上一個 Hessian（h0），見 inner_newton()
+  inner <- function(p) {
+    key <- as.numeric(p)
+    if (!is.null(memo$key) && identical(memo$key, key)) return(memo$st)
+    stats$n_inner <- stats$n_inner + 1L
+    ph <- phi_t(p)
+    n_new0 <- stats$n_newton
+    n_try <- 0L
+    gj <- NULL
+    for (psi0 in list(memo$psi, psi_build, numeric(k))) {
+      n_try <- n_try + 1L
+      gj <- grad_psi(psi0, ph)
+      if (is.finite(gj$j) && all(is.finite(gj$g))) break
+    }
+    st <- if (!is.finite(gj$j) || !all(is.finite(gj$g))) {
+      jt_fail("the objective is not finite at any starting point")
+    } else {
+      h0 <- if (n_try == 1L && isTRUE(getOption("jt.warm_h", FALSE))) memo$h_ok
+      inner_newton(psi0, gj, ph, h0)
+    }
+    if (isTRUE(getOption("jt.trace"))) {
+      stats$itrace <- rbind(stats$itrace, c(steps = stats$n_newton - n_new0, tries = n_try, ok = st$ok, p))
+      stats$gtrace <- c(stats$gtrace, NA)
+    }
+    if (st$ok) {
+      memo$psi <- st$psi
+      memo$h_ok <- st$h
+    }
+    memo$key <- key
+    memo$st <- st
+    st
+  }
+  fn <- function(p = par) {
+    t0 <- proc.time()[[3]]
+    on.exit(stats$sec_fn <- stats$sec_fn + proc.time()[[3]] - t0)
+    stats$n_fn <- stats$n_fn + 1L
+    st <- inner(p)
+    if (!st$ok) return(NaN)
+    ld <- determinant(st$h, logarithm = TRUE)
+    if (ld$sign <= 0) return(NaN)
+    st$j + 0.5 * as.numeric(ld$modulus) - k / 2 * log(2 * pi)
+  }
+  phi_units <- NA
+  gr <- function(p = par) {
+    t0 <- proc.time()[[3]]
+    on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0)
+    stats$n_gr <- stats$n_gr + 1L
+    st <- inner(p)
+    if (!st$ok) return(matrix(NaN, 1, length(p)))
+    w_mat <- tt(solve(st$h))
+    l_psi <- numeric(k)
+    l_phi <- lapply(stats::setNames(nm = fixed_vars), \(v) numeric(sum(par_names == v)))
+    add_phi <- function(acc, grads, ph) {
+      for (qq in seq_along(fixed_vars)) acc[[qq]] <- acc[[qq]] + as.numeric(undef0(grads[[qq]], ph[[qq]]))
+      acc
+    }
+    used_units <- FALSE
+    for (cc in seq_along(chunks)) {
+      ch <- chunks[[cc]]
+      ps <- psi_t(st$psi)
+      ph <- phi_t(p, grad = TRUE)
+      out <- ch$ev$eval(ps, ph)
+      s_c <- chunk_j(ch, out) + tt(0.5) *
+        torch_sum(w_mat * jt_hess_part(out, sc_of(paste0("c", cc), ch$ev), k, ch$n_p, ch$base_pt, TRUE))
+      gg <- autograd_grad(s_c, c(list(ps), unname(ph)), allow_unused = TRUE)
+      l_psi <- l_psi + as.numeric(gg[[1]])
+      if (any(!vapply(gg[-1], is_undefined_tensor, logical(1)))) used_units <- TRUE
+      l_phi <- add_phi(l_phi, gg[-1], ph)
+    }
+    if (is.na(phi_units)) phi_units <<- used_units
+    if (!is.null(gl)) {
+      ps <- psi_t(st$psi)
+      ph <- phi_t(p, grad = TRUE)
+      out <- gl$eval(ps, ph)
+      s_g <- -out$glob
+      if (length(out$reg) > 0) {
+        s_g <- s_g + tt(0.5) * torch_sum(w_mat * jt_hess_part(out, sc_of("g", gl), k, 0L, NULL, TRUE))
+      }
+      gg <- autograd_grad(s_g, c(list(ps), unname(ph)), allow_unused = TRUE)
+      l_psi <- l_psi + as.numeric(undef0(gg[[1]], ps))
+      l_phi <- add_phi(l_phi, gg[-1], ph)
+    }
+    v <- tt(solve(st$h, l_psi))
+    # 交叉項 ∂/∂φ (∇_ψ J · v)
+    c_phi <- lapply(l_phi, \(x) x * 0)
+    cross_one <- function(make_j) {
+      ps <- psi_t(st$psi)
+      ph <- phi_t(p, grad = TRUE)
+      jj <- make_j(ps, ph)
+      g2 <- autograd_grad(jj, list(ps), create_graph = TRUE, allow_unused = TRUE)[[1]]
+      if (is_undefined_tensor(g2)) return(NULL)
+      cr <- autograd_grad(torch_sum(g2 * v), unname(ph), allow_unused = TRUE)
+      c_phi <<- add_phi(c_phi, cr, ph)
+    }
+    if (isTRUE(phi_units)) {
+      for (ch in chunks) cross_one(\(ps, ph) chunk_j(ch, ch$ev$eval(ps, ph)))
+    }
+    if (!is.null(gl)) cross_one(\(ps, ph) -gl$eval(ps, ph)$glob)
+    g_par <- numeric(length(par_names))
+    for (qq in seq_along(fixed_vars)) g_par[par_names == fixed_vars[qq]] <- l_phi[[qq]] - c_phi[[qq]]
+    matrix(g_par, 1)
+  }
+
+  set_centre <- function(mode_new, h_new) {
+    apply_centre(mode_new, h_new)
+    cur_centre <<- list(mode = mode_new, h = h_new)
+    memo$key <- NULL
+    memo$st <- NULL
+    invisible(0L)
+  }
+  with_centre <- function(mode_new, h_new, f) {
+    saved <- list(cur = cur_centre, key = memo$key, st = memo$st)
+    on.exit({
+      apply_centre(saved$cur$mode, saved$cur$h)
+      cur_centre <<- saved$cur
+      memo$key <- saved$key
+      memo$st <- saved$st
+    })
+    set_centre(mode_new, h_new)
+    f()
+  }
+  # 動差中心：ψ̂ 下每個單位 θ 的後驗平均與變異（jaba 的 moment_centre() 同一個算法）
+  moment_centre <- function(p, iters = 2L) {
+    eu <- ul$elem_unit
+    if (any(tabulate(eu, n_unit) != 1)) return(invisible(FALSE))
+    for (it in seq_len(iters)) {
+      st <- inner(p)
+      if (!st$ok) return(invisible(FALSE))
+      ph <- phi_t(p)
+      pi_u <- matrix(0, n_unit, n_t)
+      with_no_grad({
+        for (ch in chunks) {
+          out <- ch$ev$eval(tt(st$psi), ph)
+          pi_u[ch$units, ] <- as.matrix(nnf_softmax(out$ll_pt + ch$base_pt, dim = 2L))
+        }
+      })
+      pw <- pi_u[eu, , drop = FALSE]
+      u_mat <- shared$u_mat
+      m <- rowSums(pw * u_mat)
+      vv <- rowSums(pw * (u_mat - m)^2)
+      ok <- is.finite(m) & is.finite(vv) & vv > 0
+      m[!ok] <- cur_centre$mode[!ok]
+      h_new <- ifelse(ok, 1 / vv, as.vector(Matrix::diag(cur_centre$h)))
+      set_centre(m, Matrix::Diagonal(x = h_new))
+    }
+    invisible(TRUE)
+  }
+  with_moments <- function(p, f) {
+    if (any(tabulate(ul$elem_unit, n_unit) != 1)) return(NULL)
+    with_centre(cur_centre$mode, cur_centre$h, function() {
+      if (!moment_centre(p)) return(NULL)
+      list(value = f())
+    })
+  }
+  # 外層的起點：ψ 固定在 ψ̂，只對外層最大化全域行（ψ 的分布）
+  hyper_fit <- function(p, lower = -Inf, upper = Inf) {
+    if (is.null(gl)) return(NULL)
+    st <- inner(p)
+    if (!st$ok) return(NULL)
+    psi_hat <- tt(st$psi)
+    f <- function(qv) -as.numeric(with_no_grad(gl$eval(psi_hat, phi_t(qv))$glob))
+    g <- function(qv) {
+      ph <- phi_t(qv, grad = TRUE)
+      gg <- autograd_grad(-gl$eval(psi_hat, ph)$glob, unname(ph), allow_unused = TRUE)
+      out <- numeric(length(qv))
+      for (qq in seq_along(fixed_vars)) out[par_names == fixed_vars[qq]] <- as.numeric(undef0(gg[[qq]], ph[[qq]]))
+      out
+    }
+    opt <- tryCatch(stats::nlminb(as.numeric(p), f, g, lower = lower, upper = upper), error = function(e) NULL)
+    if (is.null(opt) || !is.finite(opt$objective) || !all(is.finite(opt$par))) return(NULL)
+    stats::setNames(opt$par, names(p))
+  }
+  env <- new.env()
+  env$map <- list()
+  env$random <- integer(0)
+  env$parList <- function(x = par, par = NULL) {
+    st <- inner(x)
+    pl <- start[c(fixed_vars, rnd)]
+    for (v in fixed_vars) pl[[v]][] <- x[par_names == v]
+    if (isTRUE(st$ok)) {
+      off <- 0L
+      for (v in rnd) {
+        n_v <- length(model$idx[[v]])
+        pl[[v]][model$idx[[v]]] <- st$psi[off + seq_len(n_v)]
+        off <- off + n_v
+      }
+    }
+    pl
+  }
+  stats$sec_build <- proc.time()[[3]] - t_build
+  obj <- list(par = par, fn = fn, gr = gr, env = env, n_fallback = n_fallback, jaba_laplace = TRUE,
+    jaba_hess_compress = FALSE, with_centre = with_centre, is_corr = NULL, hyper_fit = hyper_fit,
+    moment_centre = moment_centre, with_moments = with_moments, q_req = q_req,
+    centre = function() cur_centre, set_centre = set_centre, jt_stats = stats,
+    jaba_louis = list(n_block = 1L, block_size = k, k = k, n_outer_in_blocks = 0L, n_row_units = n_unit,
+      n_tape_rows = NA_integer_, shared_q = NULL, backend = "torch", n_chunk = length(chunks)))
+  obj$fn(par)
+  obj
+}
+
+# 接到 jaba：換掉 louis_dispatch()，options(jt.enable = TRUE) 時用 torch 版，失敗時退回 RTMB 並提示
+# （options(jt.strict = TRUE) 時直接報錯）。正式版要 jaba 提供註冊後端的掛鉤，見 jaba_torch_design.md
+jt_install <- function() {
+  ns <- asNamespace("jaba")
+  orig <- get("louis_dispatch", envir = ns)
+  jt_env <- environment(jt_louis_obj)
+  wrapped <- function(model, par, q, lap, lp, hess, start, pos, mode) {
+    if (!isTRUE(getOption("jt.enable")) || length(model$layers$random) == 0) {
+      return(orig(model, par, q, lap, lp, hess, start, pos, mode))
+    }
+    out <- tryCatch(jt_louis_obj(model, par, q, lap, lp, hess, start, pos, mode), error = function(e) e)
+    if (!inherits(out, "error")) {
+      jt_env$last_obj <- out
+      jt_env$all_objs[[length(jt_env$all_objs) + 1L]] <- out
+      return(out)
+    }
+    if (isTRUE(getOption("jt.strict"))) stop(out)
+    message("jaba.torch: using RTMB instead: ", conditionMessage(out))
+    orig(model, par, q, lap, lp, hess, start, pos, mode)
+  }
+  jt_env$all_objs <- list()
+  utils::assignInNamespace("louis_dispatch", wrapped, ns = "jaba")
+  invisible(orig)
+}

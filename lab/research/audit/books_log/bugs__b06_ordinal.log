@@ -1,0 +1,23 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.4 s
+jaba_ml error: audit: fit skipped 
+NULL
+Length  Class   Mode 
+     0   NULL   NULL 
+ML wall time 0.45 s
+AUDIT expr 15 error: jaba_values: needs a jaba_fit from jaba_ml(); for jaba_elgm()/jaba_mcmc() results use $summary or coef()
+AUDIT expr 16 error: object 'vals' not found
+AUDIT expr 22 error: object 'jaba_est' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.7 s
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_s' not found
+single ML wall time 0.70 s
+AUDIT expr 31 error: object 'fit_s' not found
+AUDIT expr 32 error: object 'fit_s' not found
+AUDIT expr 33 error: object 'vs' not found
+AUDIT expr 34 error: object 'est_s' not found
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.1 s
+AUDIT expr 36 error: object 'fit_one' not found
+ELGM: skipped (outer parameters 7 > 6)
+AUDIT expr 38 error: object 'res' not found
+AUDIT expr 39 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done bugs__b06_ordinal: 3 models, 2 s
+exit 0

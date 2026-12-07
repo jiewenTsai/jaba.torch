@@ -1,0 +1,51 @@
+[1] 46500.54
+List of 15
+ $ tag                   : chr "big_c8_diag"
+ $ n                     : int [1:2] 2000 20
+ $ chunks                : int 8
+ $ threads               : int 1
+ $ torch                 : chr "0.17.0"
+ $ sec_jaba_build        : num 36.5
+ $ rss_after_build_gb    : num 1.61
+ $ sec_obj               : num 10.3
+ $ val_p0                : Named num [1:4] 9.39e-16 5.88e-11 4.65e+04 4.65e+04
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_abs_max" "fn" "fn_ref"
+ $ val_p1                : Named num [1:4] 4.23e-15 2.56e-09 4.65e+04 4.65e+04
+  ..- attr(*, "names")= chr [1:4] "fn_rel" "gr_abs_max" "fn" "fn_ref"
+ $ fn_gr_peak_gb         : num 4.01
+ $ fresh_fn_gr_s         : num [1:5] 4.46 4.38 4.36 2.94 2.98
+ $ fresh_fn_gr_median_s  : num 4.36
+ $ fresh_fn_only_median_s: num 1.72
+ $ stats                 :List of 9
+  ..$ n_fn        : int 14
+  ..$ n_gr        : int 7
+  ..$ n_hess      : int 36
+  ..$ n_inner     : int 14
+  ..$ n_newton    : int 73
+  ..$ n_stall_stop: int 0
+  ..$ sec_build   : num 0.55
+  ..$ sec_fn      : num 37.9
+  ..$ sec_gr      : num 11.8
+	Command being timed: "taskset -c 11 bash run.sh t1_check.R ../s1/big 8 1 big_c8_diag"
+	User time (seconds): 91.25
+	System time (seconds): 5.90
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:37.19
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 4007128
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 3313474
+	Voluntary context switches: 9394
+	Involuntary context switches: 12231
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

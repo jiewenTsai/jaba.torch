@@ -1,0 +1,38 @@
+jaba: starting values for theta were taken from the priors (give `inits` to choose them)
+test-l1-structure.R                       47 calls   10.5 s
+test-l4-cut.R                             83 calls  181.3 s
+test-l1-ir.R                               1 calls    1.1 s
+test-l3-louis.R                            9 calls   11.6 s
+jaba_ml: with 3 quadrature points per dimension the estimate would move 0.61 joint SEs (-logLik 745.7800 vs 745.7212 with 5). The error with 5 points is usually much smaller than this; to check, refit with sr_adaptive = 10 (memory grows with the square of the points)
+jaba_ml: with 3 quadrature points per dimension the estimate would move 0.61 joint SEs (-logLik 745.7799 vs 745.7212 with 5). The error with 5 points is usually much smaller than this; to check, refit with sr_adaptive = 10 (memory grows with the square of the points)
+test-l4-inference.R                       16 calls    8.1 s
+test-l4-dsl-dissertation.R                 7 calls  119.5 s
+test-l4-review-batch1.R                   14 calls    2.0 s
+test-l3-recentre.R                         4 calls    1.9 s
+test-l4-review-batch3.R                   17 calls    3.7 s
+test-l1-review.R                           7 calls    0.3 s
+test-l3-integration.R                      8 calls    1.9 s
+test-l3-quadrature-rules.R                 3 calls   31.9 s
+test-l1-model-structure.R                  5 calls    0.6 s
+test-l2-mcse.R                             2 calls    1.8 s
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+test-l3-bayes-simple.R                     7 calls    1.9 s
+test-l4-fit-indices.R                      3 calls    1.1 s
+test-l1-priors.R                           2 calls    1.0 s
+test-l1-oracle.R                           7 calls    0.6 s
+test-l4-missing.R                          4 calls    0.2 s
+test-l1-ir-layer.R                         1 calls    0.1 s
+test-l3-extensions.R                       3 calls    1.2 s
+test-l4-efa.R                              1 calls    3.4 s
+test-l3-elgm-checks.R                      1 calls    0.3 s
+test-l2-log-edge.R                         1 calls    0.1 s
+test-l3-wald-check.R                       2 calls    0.1 s
+test-l4-reference.R                        2 calls    1.8 s
+test-l2-simplex.R                          2 calls    0.1 s
+test-l2-rtmb.R                             0 calls    1.1 s
+test-l2-densities.R                       13 calls    0.4 s
+test-l2-derivative.R                       2 calls    0.4 s
+part 2: 274 calls in 390 s
+exit 0

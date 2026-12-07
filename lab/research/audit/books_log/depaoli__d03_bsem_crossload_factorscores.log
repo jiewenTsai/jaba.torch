@@ -1,0 +1,19 @@
+AUDIT model 1: class C1, n_lap 20, max_block 20, build 14.2 s
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_a' not found
+fixed sigma2 seconds (build + fit): 17.717 
+AUDIT model 2: class C1, n_lap 20, max_block 20, build 14.2 s
+AUDIT expr 26 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+AUDIT expr 27 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_b' not found
+AUDIT expr 28 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_b' not found
+estimated sigma_c seconds (build + fit): 17.633 
+jaba_casewise failed: object 'fit_a' not found 
+AUDIT expr 33 error: object 'fit_a' not found
+AUDIT expr 34 error: object 'fit_b' not found
+AUDIT expr 39 error: object 'fit_a' not found
+AUDIT expr 40 error: object 'fit_b' not found
+AUDIT expr 41 error: object 'cross_a' not found
+AUDIT expr 42 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+book: only population values (no SD); book_value column = population value
+ELGM: skipped (62 outer parameters > 6)
+AUDIT done depaoli__d03_bsem_crossload_factorscores: 2 models, 36 s
+exit 0

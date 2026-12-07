@@ -1,0 +1,46 @@
+── Attaching core tidyverse packages ──────────────────────── tidyverse 2.0.0 ──
+✔ dplyr     1.2.1     ✔ readr     2.2.0
+✔ forcats   1.0.1     ✔ stringr   1.6.0
+✔ ggplot2   4.0.5     ✔ tibble    3.3.1
+✔ lubridate 1.9.5     ✔ tidyr     1.3.2
+✔ purrr     1.2.2     
+── Conflicts ────────────────────────────────────────── tidyverse_conflicts() ──
+✖ readr::edition_get()   masks testthat::edition_get()
+✖ tidyr::expand()        masks Matrix::expand()
+✖ dplyr::filter()        masks stats::filter()
+✖ dplyr::lag()           masks stats::lag()
+✖ readr::local_edition() masks testthat::local_edition()
+✖ tidyr::pack()          masks Matrix::pack()
+✖ tidyr::unpack()        masks Matrix::unpack()
+ℹ Use the conflicted package (<http://conflicted.r-lib.org/>) to force all conflicts to become errors
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.3 s
+model A starting values (from priors):
+    b0  b_len b_year  sigma thresh thresh thresh thresh 
+   4.0    0.0    0.0    1.0    2.5    3.5    4.5    5.5 
+fn at start: 190.1996 
+gr at start: 30.8613 -40.76143 19.21261 -85.02427 -19.2069 -4.304674 10.13043 -0.03500341 
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.7 s
+ERROR: audit: fit skipped 
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.0 s
+ERROR: audit: fit skipped 
+AUDIT model 4: class C0, n_lap 0, max_block 0, build 0.1 s
+ERROR: audit: fit skipped 
+AUDIT model 5: class C0, n_lap 0, max_block 0, build 0.1 s
+ERROR: audit: fit skipped 
+AUDIT model 6: class C0, n_lap 0, max_block 0, build 0.0 s
+standard-id starting values (from priors):
+ b_len b_year    cut    gap    gap    gap    gap    gap 
+     0      0      0      0      0      0      0      0 
+fn at start: 400.7421 
+AUDIT model 7: class C0, n_lap 0, max_block 0, build 0.0 s
+ERROR: audit: fit skipped 
+AUDIT model 8: class C0, n_lap 0, max_block 0, build 0.0 s
+ERROR: audit: fit skipped 
+AUDIT expr 52 error: ℹ In argument: `book_value = if_else(...)`.
+Caused by error:
+! object 'parameter' not found
+AUDIT expr 53 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+ML seconds: A 0.024  B 0.068  A std 0.022 
+ELGM: 略過（模式 A 外層 8 個參數、模式 B 外層 8 個參數，都 > 6）
+AUDIT done kruschke__k23_ordinal: 8 models, 2 s
+exit 0

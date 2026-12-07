@@ -1,0 +1,24 @@
+AUDIT model 1: class NA, n_lap NULL, max_block NULL, build 90.3 s
+jaba model (bugs source; objective: -log likelihood)
+  parameters (estimated):            a, b, d, gamma_escs, sigma_u
+  integrated out (grid sum):         z
+  integrated out (Laplace):          u
+  nodes 203360; vectorized lines 10; row loops 0
+  seconds: parse 1.47, generate 0.73, tape 36.95
+  outer parameters 22
+  not fitted yet: pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()
+build seconds: 120.209 
+AUDIT expr 20 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 21 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 22 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+seconds (build + fit): 120.209 
+AUDIT expr 28 error: object 'fit' not found
+AUDIT expr 30 error: object 'vals' not found
+AUDIT expr 31 error: object 'out' not found
+AUDIT expr 32 error: object 'out' not found
+AUDIT expr 33 error: object 'out' not found
+AUDIT expr 34 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+book: extension, the ICC row compares with the PV1READ ICC (different construct)
+ELGM: skipped (22 outer parameters > 6)
+AUDIT done kaplan__kp07_pisa_grm_school_sr: 1 models, 121 s
+exit 0

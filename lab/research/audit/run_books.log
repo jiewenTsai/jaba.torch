@@ -1,0 +1,78 @@
+== bugs__b06_ordinal 14:43:12
+exit 0
+== bugs__b10_salm 14:43:15
+exit 0
+== bugs__b10_seeds 14:43:17
+exit 0
+== bugs__b10_surgical 14:43:20
+exit 0
+== depaoli__d03_bsem_crossload_factorscores 14:43:22
+exit 0
+== depaoli__d03_bsem_crossload 14:44:00
+exit 0
+== depaoli__d05_approx_mi 14:47:47
+exit 0
+== depaoli__d07_cfa_3level_cat_ord 14:47:53
+exit 0
+== depaoli__d07_cfa_3level_cat 14:47:58
+exit 0
+== depaoli__d07_cfa_3level_cat_sr 14:48:14
+exit 0
+== depaoli__d10_lgmm 14:50:13
+exit 0
+== inla_book__i02_iid_binary 14:50:16
+exit 0
+== inla_book__i05_nitrofen 14:50:19
+exit 0
+== inla_book__i05_ohio_ar1 14:50:21
+exit 0
+== inla_book__i05_ohio_quadcheck 14:50:32
+exit 0
+== inla_book__i05_ohio 14:50:35
+exit 0
+== irt_extra__x01_verbagg_crossed 14:50:38
+exit 0
+== irt_extra__x02_2pl_item_sweep 14:51:16
+exit 0
+== irt_extra__x03_few_raters 14:51:20
+exit 0
+== kaplan__kp07_multilevel 14:51:30
+exit 0
+== kaplan__kp07_pisa_grm_school_ord 14:51:35
+exit 0
+== kaplan__kp07_pisa_grm_school 14:51:42
+exit 0
+== kaplan__kp07_pisa_grm_school_sr 14:52:05
+exit 0
+== kaplan__kp08_cfa_grm_ord15 14:54:07
+exit 0
+== kaplan__kp08_cfa_grm_ord 14:54:14
+exit 0
+== kaplan__kp08_cfa_grm 14:54:21
+exit 0
+== kaplan__kp08_cfa_grm_srgrid 14:54:34
+exit 0
+== kaplan__kp08_lca 14:55:27
+exit 0
+== kruschke__k09_baseball 14:55:30
+exit 0
+== kruschke__k09_therapeutic_touch 14:55:34
+exit 0
+== kruschke__k17_hier_regression 14:55:37
+exit 0
+== kruschke__k23_ordinal 14:55:40
+exit 0
+== kruschke__k24_poisson 14:55:43
+exit 0
+== rethinking__r12_trolley_ord 14:55:46
+exit 0
+== rethinking__r12_trolley 14:55:50
+exit 0
+== rethinking__r12_trolley_sr 14:56:03
+exit 0
+== rethinking__r13_chimpanzees 14:56:53
+exit 0
+== rethinking__r13_reedfrogs 14:56:56
+exit 0
+== rethinking__r14_social 14:56:59
+exit 0

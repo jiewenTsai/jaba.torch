@@ -1,0 +1,29 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.3 s
+AUDIT expr 12 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 13 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 14 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.6 s
+AUDIT expr 17 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_nc' not found
+AUDIT expr 18 error: error in evaluating the argument 'x' in selecting a method for function 'print': error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_nc' not found
+AUDIT expr 22 error: object 'sm' not found
+AUDIT expr 25 error: object 'jaba_ml_tab' not found
+AUDIT expr 26 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT model 3: class C0, n_lap 0, max_block 0, build 0.0 s
+AUDIT expr 30 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+AUDIT expr 31 error: object 'fit_b' not found
+AUDIT expr 32 error: object 'fit_b' not found
+AUDIT expr 33 error: object 'eb' not found
+AUDIT expr 34 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm_tab' not found
+AUDIT expr 35 error: object 'fit_b' not found
+AUDIT model 4: class C0, n_lap 0, max_block 0, build 0.0 s
+AUDIT expr 37 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b_nc' not found
+AUDIT expr 38 error: object 'fit_b_nc' not found
+AUDIT model 5: class C0, n_lap 0, max_block 0, build 0.0 s
+AUDIT expr 40 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b_nc9' not found
+AUDIT expr 41 error: object 'fit_b_nc9' not found
+AUDIT expr 42 error: object 'elgm_tab' not found
+AUDIT expr 43 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm_tab' not found
+AUDIT expr 44 error: object 'res' not found
+ML seconds: 0.339  ELGM seconds: 0.026 
+AUDIT done rethinking__r13_reedfrogs: 5 models, 2 s
+exit 0

@@ -1,0 +1,39 @@
+jaba_ml error: s2: fit skipped after build 
+NULL
+Length  Class   Mode 
+     0   NULL   NULL 
+ML wall time 0.58 s
+single ML wall time 0.96 s
+ELGM: skipped (outer parameters 7 > 6)
+bugs/b06_ordinal.R                             3 models, 13 statements stopped,    1.7 s
+jaba_ml error: s2: fit skipped after build 
+jaba_ml error: s2: fit skipped after build 
+jaba_ml error: s2: fit skipped after build 
+inits used: list(beta = 0, gamma = 0, omega = 0.3) 
+NULL
+Length  Class   Mode 
+     0   NULL   NULL 
+ML wall time 0.08 s
+ELGM k = 3 wall time 0.03 s
+ELGM k = 5 wall time 0.03 s
+bugs/b10_salm.R                                4 models, 12 statements stopped,    0.2 s
+ML wall time 0.04 s
+ELGM wall time 0.07 s
+ELGM k = 5 wall time 0.00 s
+bugs/b10_seeds.R                               2 models, 22 statements stopped,    0.1 s
+
+========== full11 ==========
+jaba_ml error: s2: fit skipped after build 
+
+========== full12 ==========
+jaba_ml error: s2: fit skipped after build 
+
+========== tenth12 ==========
+jaba_ml error: s2: fit skipped after build 
+bugs/b10_surgical.R                            3 models,  2 statements stopped,    0.1 s
+fixed sigma2 seconds (build + fit): 17.005 
+estimated sigma_c seconds (build + fit): 16.343 
+jaba_casewise failed: object 'fit_a' not found 
+book: only population values (no SD); book_value column = population value
+ELGM: skipped (62 outer parameters > 6)
+depaoli/d03_bsem_crossload_factorscores.R      2 models, 12 statements stopped,   33.4 s

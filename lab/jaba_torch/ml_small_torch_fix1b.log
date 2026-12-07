@@ -1,0 +1,78 @@
+small_torch_fix1b: ML 66.5 s, nll 4827.7851256236, peak 1.53 GB
+List of 17
+ $ tag        : chr "small_torch_fix1b"
+ $ engine     : chr "torch"
+ $ n          : int [1:2] 400 10
+ $ chunks     : int 4
+ $ threads    : int 1
+ $ sec_fit    : num 66.5
+ $ peak_fit_gb: num 1.53
+ $ nll        : num 4828
+ $ par        : Named num [1:6] 0.011 0.283 -1.024 0.023 0.66 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ convergence: int 0
+ $ quad_check : Named num [1:4] 1.00e+01 4.83e+03 4.83e+03 1.33e-04
+  ..- attr(*, "names")= chr [1:4] "q" "nll" "nll_2q" "shift_se"
+ $ engine_seen: chr "torch"
+ $ sec_summary: num 5.15
+ $ se         : Named num [1:6] 0.0722 0.0624 0.1429 0.1357 0.1352 ...
+  ..- attr(*, "names")= chr [1:6] "mu_a" "sigma_a" "mu_b[1]" "mu_b[2]" ...
+ $ peak_all_gb: num 1.54
+ $ jt_objs    : num [1:2, 1:9] 107 2 59 1 299 7 115 3 408 8 ...
+  ..- attr(*, "dimnames")=List of 2
+  .. ..$ : NULL
+  .. ..$ : chr [1:9] "n_fn" "n_gr" "n_hess" "n_inner" ...
+ $ jt_raw     :List of 2
+  ..$ :List of 11
+  .. ..$ itrace      : num [1:115, 1:9] 10 9 7 6 9 5 5 11 4 15 ...
+  .. .. ..- attr(*, "dimnames")=List of 2
+  .. .. .. ..$ : NULL
+  .. .. .. ..$ : chr [1:9] "steps" "tries" "ok" "mu_a" ...
+  .. ..$ n_inner     : int 115
+  .. ..$ n_hess      : int 299
+  .. ..$ n_fn        : int 107
+  .. ..$ n_stall_stop: int 4
+  .. ..$ sec_gr      : num 17.9
+  .. ..$ gtrace      : num [1:638] 424.14 234.91 28.87 11.21 2.19 ...
+  .. ..$ n_newton    : int 408
+  .. ..$ sec_build   : num 0.42
+  .. ..$ sec_fn      : num 42.7
+  .. ..$ n_gr        : int 59
+  ..$ :List of 11
+  .. ..$ itrace      : num [1:3, 1:9] 6 2 0 1 1 ...
+  .. .. ..- attr(*, "dimnames")=List of 2
+  .. .. .. ..$ : NULL
+  .. .. .. ..$ : chr [1:9] "steps" "tries" "ok" "mu_a" ...
+  .. ..$ n_inner     : int 3
+  .. ..$ n_hess      : int 7
+  .. ..$ n_fn        : int 2
+  .. ..$ n_stall_stop: int 0
+  .. ..$ sec_gr      : num 0.311
+  .. ..$ gtrace      : num [1:14] 1.76e+01 4.62 1.55e-01 2.19e-02 8.99e-06 ...
+  .. ..$ n_newton    : int 8
+  .. ..$ sec_build   : num 0.098
+  .. ..$ sec_fn      : num 1.16
+  .. ..$ n_gr        : int 1
+	Command being timed: "taskset -c 9 bash run.sh t1_ml.R torch 400 10 4 1 small_torch_fix1b"
+	User time (seconds): 76.00
+	System time (seconds): 1.34
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:17.48
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1539204
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 3
+	Minor (reclaiming a frame) page faults: 576897
+	Voluntary context switches: 26550
+	Involuntary context switches: 23856
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 40
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

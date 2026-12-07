@@ -1,0 +1,11 @@
+Sys.setenv(JABA_SRC = "/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/lab/snap")
+source("/home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/lab/research/jax/r_head.R")
+model <- jaba(tppcm_random, dat)
+print(model)
+jaba_code(model)
+cat("---- names of model\n")
+print(names(model))
+cat("---- sr_units\n")
+model$laplace_engine <- "louis"
+su <- sr_unit_info(model)
+str(su, max.level = 1)

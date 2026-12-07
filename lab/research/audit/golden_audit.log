@@ -1,0 +1,102 @@
+test-l1-dsl.R                              23 models so far, 6 s
+test-l1-engine-tmb.R                       29 models so far, 0 s
+test-l1-frontend.R                         34 models so far, 1 s
+test-l1-ir-layer.R                         35 models so far, 0 s
+test-l1-ir.R                               36 models so far, 1 s
+test-l1-model-structure.R                  41 models so far, 0 s
+test-l1-oracle.R                           48 models so far, 0 s
+test-l1-priors.R                           50 models so far, 1 s
+test-l1-review.R                           57 models so far, 0 s
+jaba: starting values for theta were taken from the priors (give `inits` to choose them)
+test-l1-structure.R                       104 models so far, 4 s
+test-l1-transform.R                       106 models so far, 0 s
+test-l2-bayes.R                           112 models so far, 0 s
+test-l2-converge.R                        114 models so far, 0 s
+test-l2-densities.R                       127 models so far, 0 s
+test-l2-derivative.R                      129 models so far, 0 s
+test-l2-log-edge.R                        130 models so far, 0 s
+test-l2-mcse.R                            132 models so far, 1 s
+test-l2-rtmb.R                            132 models so far, 1 s
+test-l2-shash-ald.R                       135 models so far, 0 s
+test-l2-simplex.R                         137 models so far, 0 s
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+Column 1 ['V1'] of item 2 is missing in item 1. Use fill=TRUE to fill with NA (NULL for list columns), or use.names=FALSE to ignore column names. use.names='check' (default from v1.12.2) emits this message and proceeds as if use.names=FALSE for  backwards compatibility. See news item 5 in v1.12.2 for options to control this message.
+test-l3-bayes-simple.R                    144 models so far, 2 s
+test-l3-bayes.R                           152 models so far, 0 s
+test-l3-elgm-checks.R                     153 models so far, 0 s
+test-l3-extensions.R                      156 models so far, 1 s
+test-l3-grid-fixes.R                      158 models so far, 0 s
+test-l3-heywood.R                         159 models so far, 1 s
+test-l3-integration.R                     167 models so far, 2 s
+test-l3-latent-moments.R                  169 models so far, 2 s
+test-l3-latent.R                          174 models so far, 3 s
+test-l3-louis.R                           183 models so far, 6 s
+test-l3-mcmc.R                            197 models so far, 4 s
+test-l3-nested-moments.R                  199 models so far, 34 s
+test-l3-quadrature-rules.R                202 models so far, 27 s
+test-l3-recentre.R                        206 models so far, 1 s
+test-l3-simulate.R                        220 models so far, 46 s
+test-l3-sr-spacing.R                      222 models so far, 1 s
+test-l3-stan.R                            223 models so far, 0 s
+test-l3-wald-check.R                      225 models so far, 0 s
+jaba: taping failed; generated code:
+function(pars) {
+  .ll <- 0
+  .jac <- 0
+  u <- RTMB::OBS(u)
+  z1 <- RTMB::AD(.init[["z1"]])
+  z2 <- RTMB::AD(.init[["z2"]])
+  mi <- RTMB::AD(.init[["mi"]])
+  c11 <- RTMB::AD(.init[["c11"]])
+  ms <- RTMB::AD(.init[["ms"]])
+  c21 <- RTMB::AD(.init[["c21"]])
+  c22 <- RTMB::AD(.init[["c22"]])
+  .tr <- .tr_identity(pars[["mi"]], mi, .tri[["mi"]])
+  mi <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_identity(pars[["ms"]], ms, .tri[["ms"]])
+  ms <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_log(pars[["c11"]], c11, .tri[["c11"]])
+  c11 <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_identity(pars[["c21"]], c21, .tri[["c21"]])
+  c21 <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_log(pars[["c22"]], c22, .tri[["c22"]])
+  c22 <- .tr$x
+  .jac <- .jac + .tr$jac
+  z1 <- .put_random(z1, .idx[["z1"]], pars[["z1"]])
+  z2 <- .put_random(z2, .idx[["z2"]], pars[["z2"]])
+  .ll <- .ll + sum(.d_dnorm(x = z2[.i2_i], mean = 0, sd = 1))
+  .ll <- .ll + sum(.d_dnorm(x = z1[.i1_i], mean = 0, sd = 1))
+  .ll <- .ll + sum(.d_dpois_log(x = u[cbind(.i3_i, .i3_t)], log_lambda = mi + c11 * z1[.i3_i] + (ms + c21 * z1[.i3_i] + c22 * z2[.i3_i]) * (.i3_t - 1)))
+  -.ll
+}
+jaba_ml: the sr grid range check was skipped (Caught exception 'std::bad_alloc' in function 'TransformADFunObjectTemplate'
+)
+test-l4-casewise.R                        236 models so far, 23 s
+test-l4-censored.R                        237 models so far, 0 s
+test-l4-cox.R                             238 models so far, 0 s
+test-l4-cut.R                             321 models so far, 94 s
+test-l4-dsl-counts-survival.R             330 models so far, 3 s
+test-l4-dsl-dissertation.R                337 models so far, 88 s
+test-l4-dsl-extensions.R                  345 models so far, 6 s
+test-l4-dsl-psychometric.R                356 models so far, 12 s
+test-l4-efa.R                             357 models so far, 2 s
+test-l4-fit-indices.R                     360 models so far, 1 s
+jaba_ml: with 3 quadrature points per dimension the estimate would move 0.61 joint SEs (-logLik 745.7800 vs 745.7212 with 5). The error with 5 points is usually much smaller than this; to check, refit with sr_adaptive = 10 (memory grows with the square of the points)
+jaba_ml: with 3 quadrature points per dimension the estimate would move 0.61 joint SEs (-logLik 745.7799 vs 745.7212 with 5). The error with 5 points is usually much smaller than this; to check, refit with sr_adaptive = 10 (memory grows with the square of the points)
+test-l4-inference.R                       376 models so far, 4 s
+test-l4-missing-discrete.R                381 models so far, 1 s
+test-l4-missing.R                         385 models so far, 0 s
+test-l4-mnlfa.R                           386 models so far, 2 s
+test-l4-ordinal.R                         391 models so far, 0 s
+test-l4-reference.R                       393 models so far, 2 s
+test-l4-review-batch1.R                   407 models so far, 2 s
+test-l4-review-batch3.R                   424 models so far, 3 s
+test-l4-vi.R                              435 models so far, 5 s
+test-l5-bayes.R                           435 models so far, 0 s
+test-l5-sem.R                             435 models so far, 0 s
+done: 435 models, 393 s

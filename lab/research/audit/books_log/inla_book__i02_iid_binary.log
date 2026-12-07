@@ -1,0 +1,29 @@
+AUDIT model 1: class C0, n_lap 0, max_block 0, build 0.4 s
+AUDIT expr 15 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit' not found
+AUDIT expr 16 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit' not found
+AUDIT expr 17 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm' not found
+ML wall time 0.45 s
+AUDIT expr 22 error: object 'fit' not found
+AUDIT expr 23 error: object 'fit' not found
+AUDIT expr 26 error: error in evaluating the argument 'q' in selecting a method for function 'plogis': object 'vals' not found
+AUDIT expr 28 error: object 'p_jaba' not found
+AUDIT expr 29 error: object 'vals' not found
+AUDIT model 2: class C0, n_lap 0, max_block 0, build 0.8 s
+ELGM k = 3 wall time 0.80 s
+AUDIT expr 33 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b' not found
+AUDIT expr 34 error: object 'fit_b' not found
+AUDIT expr 36 error: object 'fit_b' not found
+ELGM k = 9 wall time 0.00 s
+AUDIT expr 38 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_b9' not found
+AUDIT expr 39 error: error in evaluating the argument 'x' in selecting a method for function 'which': object 'fit_b9' not found
+AUDIT expr 40 error: object 'fit_b9' not found
+AUDIT expr 41 error: object 'fit_b9' not found
+AUDIT expr 42 error: object 's2' not found
+AUDIT expr 43 error: object 's1' not found
+AUDIT expr 44 error: object 'fit_b9' not found
+AUDIT expr 47 error: object 'mu_b' not found
+AUDIT expr 48 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'elgm' not found
+AUDIT expr 49 error: object 'res' not found
+AUDIT expr 50 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'res' not found
+AUDIT done inla_book__i02_iid_binary: 2 models, 2 s
+exit 0

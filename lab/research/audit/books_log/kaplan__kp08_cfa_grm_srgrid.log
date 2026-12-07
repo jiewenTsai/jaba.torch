@@ -1,0 +1,53 @@
+jaba: taping failed; generated code:
+function(pars) {
+  .ll <- 0
+  .jac <- 0
+  y <- RTMB::OBS(y)
+  z1 <- RTMB::AD(.init[["z1"]])
+  z2 <- RTMB::AD(.init[["z2"]])
+  th <- RTMB::AD(.init[["th"]])
+  p <- RTMB::AD(.init[["p"]])
+  a <- RTMB::AD(.init[["a"]])
+  b <- RTMB::AD(.init[["b"]])
+  d <- RTMB::AD(.init[["d"]])
+  rho <- RTMB::AD(.init[["rho"]])
+  Q__logit <- RTMB::AD(.init[["Q__logit"]])
+  .tr <- .tr_log(pars[["a"]], a, .tri[["a"]])
+  a <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_identity(pars[["b"]], b, .tri[["b"]])
+  b <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_log(pars[["d"]], d, .tri[["d"]])
+  d <- .tr$x
+  .jac <- .jac + .tr$jac
+  .tr <- .tr_identity(pars[["rho"]], rho, .tri[["rho"]])
+  rho <- .tr$x
+  .jac <- .jac + .tr$jac
+  z1 <- .put_random(z1, .idx[["z1"]], pars[["z1"]])
+  z2 <- .put_random(z2, .idx[["z2"]], pars[["z2"]])
+  b[cbind(.i14_j_L1, .i14_k_L1 + 1)] <- b[cbind(.i14_j_L1, .i14_k_L1)] + d[cbind(.i14_j_L1, .i14_k_L1)]
+  b[cbind(.i14_j_L2, .i14_k_L2 + 1)] <- b[cbind(.i14_j_L2, .i14_k_L2)] + d[cbind(.i14_j_L2, .i14_k_L2)]
+  .ll <- .ll + sum(.d_dnorm(x = z2[.i2_i], mean = 0, sd = 1))
+  .ll <- .ll + sum(.d_dnorm(x = z1[.i1_i], mean = 0, sd = 1))
+  th[cbind(.i4_i, 2)] <- rho * z1[.i4_i] + sqrt(1 - rho^2) * z2[.i4_i]
+  th[cbind(.i3_i, 1)] <- z1[.i3_i]
+  Q__logit[cbind(.i5_i, .i5_j, .i5_k)] <- a[.i5_j] * th[cbind(.i5_i, f[.i5_j])] - b[cbind(.i5_j, .i5_k)]
+  p[cbind(.i9_i, .i9_j, 4)] <- ilogit(Q__logit[cbind(.i9_i, .i9_j, 3)])
+  p[cbind(.i8_i, .i8_j, 3)] <- ilogit(Q__logit[cbind(.i8_i, .i8_j, 2)]) - ilogit(Q__logit[cbind(.i8_i, .i8_j, 3)])
+  p[cbind(.i7_i, .i7_j, 2)] <- ilogit(Q__logit[cbind(.i7_i, .i7_j, 1)]) - ilogit(Q__logit[cbind(.i7_i, .i7_j, 2)])
+  p[cbind(.i6_i, .i6_j, 1)] <- 1 - ilogit(Q__logit[cbind(.i6_i, .i6_j, 1)])
+  .ll <- .ll + sum(log(0.5 * (p[cbind(.i10_i, .i10_j, y[cbind(.i10_i, .i10_j)])] + sqrt(p[cbind(.i10_i, .i10_j, y[cbind(.i10_i, .i10_j)])] * p[cbind(.i10_i, .i10_j, y[cbind(.i10_i, .i10_j)])] + 1e-30))) - log(p[cbind(.i10_i, .i10_j, 1L)] + p[cbind(.i10_i, .i10_j, 2L)] + p[cbind(.i10_i, .i10_j, 3L)] + p[cbind(.i10_i, .i10_j, 4L)]))
+  -.ll
+}
+AUDIT expr 17 error: Caught exception 'std::bad_alloc' in function 'TransformADFunObjectTemplate'
+
+AUDIT expr 19 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'fit_g' not found
+AUDIT expr 20 error: error in evaluating the argument 'object' in selecting a method for function 'summary': object 'fit_g' not found
+AUDIT expr 21 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'sm_g' not found
+GRM seconds (build + fit): 51.198 
+AUDIT expr 25 error: object 'fit_g' not found
+AUDIT expr 26 error: object 'vals_g' not found
+AUDIT expr 27 error: error in evaluating the argument 'x' in selecting a method for function 'print': object 'out' not found
+AUDIT done kaplan__kp08_cfa_grm_srgrid: 0 models, 52 s
+exit 0
