@@ -71,7 +71,7 @@ conv_of <- function(mod) {
   NA_integer_
 }
 # 一個配適的補步紀錄：ML 在 $opt$polish，ELGM 在 $polish
-pol_of <- function(f) if (inherits(f, "jaba_bayes")) f$polish else f$opt$polish
+pol_of <- function(f) if (inherits(f, "jaba_bayes")) f[["polish"]] else f$opt[["polish"]]
 gate_str <- function(x) if (is.na(x)) NA_character_ else if (x) "pass" else "fail"
 # 回傳 list(kind, gate, gate_m1, gate_m2)
 judge <- function(mod) {
@@ -79,7 +79,7 @@ judge <- function(mod) {
   if (inherits(mod, "jaba_cut_bayes")) {
     s1 <- mod$modular$stage1
     g1 <- mode_gate(pol_of(s1))
-    g2 <- all(vapply(mod$modular$stage2, \(s) mode_gate(s$polish), logical(1)))
+    g2 <- all(vapply(mod$modular$stage2, \(s) mode_gate(s[["polish"]]), logical(1)))
     return(list(kind = "cut_bayes", gate = g1 && g2, gate_m1 = g1, gate_m2 = g2))
   }
   if (inherits(mod, "jaba_cut")) {
