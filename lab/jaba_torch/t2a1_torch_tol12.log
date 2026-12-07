@@ -1,0 +1,4 @@
+namespace: jaba.torch  commit: 271e092 
+inner_tol: 1e-12 
+torch_tol12: arm torch cores 1  log_ml -4844.5809643091  elgm 1153.5 s  peak 1.50 GB  
+torch objects 2: solves 3013, Newton steps 11182 (mean 3.71), Hessians 6951, floor stops 4, max steps 17, > 50 steps 0
