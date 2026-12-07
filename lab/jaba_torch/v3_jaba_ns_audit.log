@@ -1,0 +1,37 @@
+cases with jaba references: 29
+
+g010 g193 g220 g290 g291 g292 g293 g294 g295 g296 g297 g298 g299 g305 g306 g307 
+   4    4    4   10   10   10   10   26   26   26   26   26   26   10   10   10 
+g308 g309 g310 g311 g312 g313 g317 g319 g321 g339 g342 g343 g347 
+  10   10   10   10   10   10    4    4    4    4    6    6   12 
+     id   n_closure top_vars          any_used non_env
+g010 g010  4        fit_ll            FALSE    0      
+g193 g193  4        fit               FALSE    0      
+g220 g220  4        fit               FALSE    0      
+g290 g290 10        fit               FALSE    0      
+g291 g291 10        fit               FALSE    0      
+g292 g292 10        fit               FALSE    0      
+g293 g293 10        fit               FALSE    0      
+g294 g294 26        fit fit_hi fit_md FALSE    0      
+g295 g295 26        fit fit_hi fit_md FALSE    0      
+g296 g296 26        fit fit_hi fit_md FALSE    0      
+g297 g297 26        fit fit_hi fit_md FALSE    0      
+g298 g298 26        fit fit_hi fit_md FALSE    0      
+g299 g299 26        fit fit_hi fit_md FALSE    0      
+g305 g305 10        fit               FALSE    0      
+g306 g306 10        fit               FALSE    0      
+g307 g307 10        fit               FALSE    0      
+g308 g308 10        fit               FALSE    0      
+g309 g309 10        fit               FALSE    0      
+g310 g310 10        fit               FALSE    0      
+g311 g311 10        fit               FALSE    0      
+g312 g312 10        fit               FALSE    0      
+g313 g313 10        fit               FALSE    0      
+g317 g317  4        fit               FALSE    0      
+g319 g319  4        fit               FALSE    0      
+g321 g321  4        fit               FALSE    0      
+g339 g339  4        fit               FALSE    0      
+g342 g342  6        fit               FALSE    0      
+g343 g343  6        fit               FALSE    0      
+g347 g347 12        fit ref           FALSE    0      
+cases: 29; with a jaba closure reached by the replay (used): 0; jaba closure outside the dsl env: 0
