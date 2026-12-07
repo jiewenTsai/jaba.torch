@@ -1,0 +1,6 @@
+namespace of jaba(): jaba.torch from /tmp/claude-1000/s/212431275679/scratchpad/wt_1b13564 
+log_ml -4844.580964321722604  conv 1  gate TRUE  decrement (checks) 2.3e-11  elgm 897.9 s  peak 1.78 GB
+every polish (the first is the ML start inside freeze_adaptive, the last is the ELGM mode):
+     nu_before     nu_after moved grad_finite
+1 7.222273e-05 4.011890e-10  TRUE        TRUE
+2 1.761951e-05 2.303284e-11  TRUE        TRUE

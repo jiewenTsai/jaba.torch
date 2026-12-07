@@ -1,0 +1,25 @@
+ref_fork_b338c92：分叉版自己的 RTMB 引擎（含 TD30 V1、V2 與 1b13564 的加權 ML 補步）凍結的參考值。2026-12-07。
+
+重播：checks/golden/tools/freeze_fork.R（436 案，分 3 份，核 0–2）、ml_ref.R（95 案：D1 的 93 案加 g400、g189，
+CUT_SE=corrected，核 10），JABA_SRC = b338c92 的 worktree。兩者都經過 guard_jaba_ns.R（TE28）：每讀一案就把分叉版的
+S3 方法登記回去，每案的 fork_s3_intact 全部是 TRUE。
+
+計時：凍結期間機器超賣（本專案與研究組、jaba 的工作同時跑），sec、sec_fit、sec_se 只是共用機器上的牆鐘時間，
+不能當計時。
+
+眾數閘門（TD29，2026-12-07 協調者澄清；eng_D1.md §3.2）：補步後 decrement ≤ 1e-5、梯度有限。補步在浮點的底被拒時，
+用補步前的 decrement 判。NA 或 > 1e-5 不過。conv 只記錄。cut 按模組判：模組 1 用自己的目標，模組 2 用 ψ₁ 固定時的
+條件目標（cut bayes：每一個 ψ 抽樣）。jaba_vi 的配適（kind = vi）不判。
+
+結果：
+- golden（436 案）：ml 88 過、5 不過（g159 刻意發散，不做數值比較；g323、g331 的 ν = NA；g347、g348 的 ν = 2.0e-4）；
+  bayes 44 過；cut_ml 6 過；cut_bayes 1 過（g285）；vi 4；build 285；error 3（g073、g154、g202，5028497 也是錯誤）。
+- ML 參考（95 案）：91 過、4 不過（g237、g288、g292、g303：ν = NA，外層 Hessian 有一個接近 0 的負特徵值，
+  lab/jaba_torch/v3_nu_na.log）。
+- 和 1b13564 的凍結比：golden fn 436 案逐位元相同；ML 參考的 nll、par、SE 和 1b13564 的 guard 重跑 95 案逐位元相同。
+  1b13564 沒有 guard 的 ml_ref，22 案的 SE 是已安裝 jaba 的方法算的（TE28），已作廢。
+- jaba_env_refs：29 案的 dsl env 帶著已安裝 jaba 的 closure。移除後重播，fn 與補步逐位元相同（1b13564 strip_check），
+  只是記錄。
+- ELGM（elgm/tppcm400_louis.rds）：在 1b13564 跑（lab/jaba_torch/v3_elgm_ref.R，核 8）。1b13564 到 b338c92 的套件
+  只改了 mode_gate()，不影響數值，所以直接沿用。log_ml -4844.580964321722604，conv 1，閘門過（兩次補步都被接受，
+  最後的 ν = 2.3e-11），elgm 898 秒（受干擾）。
