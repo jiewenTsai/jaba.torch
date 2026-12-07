@@ -556,10 +556,19 @@ torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
 # 有 Laplace 層、但沒有適應性求積的模式（純 Laplace，或固定格點）的 Laplace 層在 jaba() 建模時就交給 TMB，
 # louis_dispatch() 碰不到。指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）。
 # adaptive_ml() 內部每輪的固定格點估計（skip_grid_check = TRUE）不算：那裡的 Laplace 層已經是 torch 物件。
-# 沒有 Laplace 層的模式（例如 eight schools）不報錯：沒有 Laplace 引擎可選
-torch_needs_quadrature <- function(model, control, caller) {
-  if (identical(control$laplace_engine, "torch") && length(model$layers$random) > 0 && is.null(model$sr_adaptive) &&
-    !isTRUE(model$skip_grid_check)) {
+# 沒有 Laplace 層的模式（例如 eight schools）不報錯：沒有 Laplace 引擎可選。
+# weights：加權配適（weighted_ml()）用自己的 RTMB 逐單位函數，不經過 louis_dispatch()，torch 接不上，一律報錯。
+# ml_one() 在最前面呼叫，任何提早 return 的分支（weights、blavaan 的兩步起點）之前就檢查（研究組 TE18 B 點：
+# 以前排在 weights 之後，加權配適默默用 TMB 算完）
+# 引擎：control 有給用 control，沒給用模式上記的（從 torch 的 fit$model 重新估計時沿用 torch，同 adaptive_ml()）
+torch_needs_quadrature <- function(model, control, caller, weights = NULL) {
+  engine <- control$laplace_engine %||% model$laplace_engine
+  if (!identical(engine, "torch") || length(model$layers$random) == 0) return(invisible(TRUE))
+  if (!is.null(weights)) {
+    stop(caller, ": laplace_engine = \"torch\" does not support `weights` yet (weighted fits evaluate the ",
+      "Laplace layer with their own RTMB functions); use laplace_engine = \"tmb\" or \"louis\"", call. = FALSE)
+  }
+  if (is.null(model$sr_adaptive) && !isTRUE(model$skip_grid_check)) {
     stop(caller, ": laplace_engine = \"torch\" needs an adaptive quadrature() layer; for other models ",
       "use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)
   }
