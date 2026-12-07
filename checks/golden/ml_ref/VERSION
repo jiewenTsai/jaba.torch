@@ -8,3 +8,10 @@ cores: taskset -c 6 / 7, ulimit -v 12000000
 date: 2026-12-07 16:39 CST
 script: checks/golden/tools/ml_ref.R
 runs: run1 (core 6), run2 (core 7, same order, in parallel with run1), run3_reverse (core 6, reversed order)
+
+--- 更新 2026-12-07 16:54 CST（任務 E）
+full: 436 案全跑，part:1/2 在 core 6、part:2/2 在 core 7，ML_TIMEOUT=600，ML_RESUME=1；2026-12-07 16:42:52 到 16:49:45。
+      之後修 ml_ref.R 的引數處理（整個引數 list 沒有名字時會丟掉模式），重跑受影響的 9 案；full/summary.csv 由 rds 重建（tools/ml_ref_summarize.R full）。
+calib20_shift1e-3: 20 案，起點 = 只建模時的 obj$par + 1e-3（ML_START_SHIFT=0.001），core 7。
+calib_full_shift1e-3: 全部案例，同上，兩核。
+同一版本：jaba a5f2cd6、R 4.5.3、RTMB 2.0、TMB 1.9.25、Matrix 1.7.6，單執行緒 BLAS。

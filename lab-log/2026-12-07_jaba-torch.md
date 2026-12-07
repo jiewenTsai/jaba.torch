@@ -175,3 +175,33 @@
   - .gitignore 排除 checks/golden/capture/raw/（和 cases/ 重複）。.git 約 88 MB，大部分是 golden 案例的 rds。
   - load_all 還沒測。當時 6 個 R 都在跑，沒有空位。
 - 轉給 jaba：louis.R 阻尼尺度的問題已經用 SendMessage 轉給 ubuntu-jaba。對方回覆確認 newton_step() 用的是 max(abs(diag(h_psi)), 1)（louis.R:454），會在 RTMB 上用 sigma_b = 1e-8 重現，比較兩種阻尼尺度，結果記在 jaba 的 lab-log。
+
+### TE05 2026-12-07 實驗 研究組：ML 參考值全跑 436 案與起點平移校準
+- 問題：凍結全部 golden 案例的 RTMB ML 參考值，並用「同一引擎、換起點」的差來定 torch 對 RTMB 的容忍度。
+- 設定：
+  - checks/golden/tools/ml_ref.R、ml_ref_summarize.R，taskset 6、7 兩個行程。
+  - 校準的起點是 obj$par + 1e-3，全部案例都跑。
+  - 結果在 checks/golden/ml_ref/full/、calib_full_shift1e-3/、stability.csv。說明在 golden_port.md §9。
+- 預期：先前提議的門檻是 |Δnll| ≤ 1e-6、|Δpar| ≤ 1e-3 × SE、SE 相對差 ≤ 1e-3。
+- 結果：
+  - 全跑：牆鐘 6 分 53 秒，沒有逾時，峰值最大 6.66 GB（g226）。
+    - 432 案有值。收斂碼為 1 的 6 案，部分 SE 非有限的 65 案，都照原樣存成參考。
+    - 不適用 4 案：
+      - g022：模式宣告 vi()，ML 本來就不適用。
+      - g073：模式引數是暫存檔路徑，檔案已不在。
+      - g154、g202：測試裡用 jaba_register 註冊的函數沒存下來。
+      - 後 3 案要補 capture。
+  - 研究組自己的 bug（已修）：引數 list 完全沒有名字時，模式引數會被丟掉。ml_ref.R 和 run_golden.R 都有這個 bug，修好後重跑。
+  - 校準（牆鐘 7 分 49 秒）：
+    - 穩定 395 案的最大差：|Δnll| 8.9e-7，|Δpar| 4.1e-4 SE，SE 相對差 1.2e-4。99 百分位是 1.7e-7、9.9e-5 SE、3.6e-5。
+    - 不穩定 30 案：
+      - 6 案收斂到不同的局部最佳（LCA 的 g390、g391，nll 差 285）。
+      - 3 案是 cut，nll 相同但 par 差約 1 SE。
+      - 21 案近平坦或收斂慢（例如 eight schools，τ 接近 0）。
+    - 另有 7 個 cut 案例不接受單一起點，無法校準。
+  - Claude 讀 stability.csv 核對：ml_tol 欄標準規則 395 案，只比 nll 的規則 30 案。
+- 判定：
+  - 穩定的 395 案：維持原門檻，再加「收斂碼相同、非有限 SE 的位置相同」。nll 的餘裕只有 1.1 倍，等 torch 實測再決定要不要改成和 |nll| 成比例。
+  - 不穩定的 30 案：torch 的 nll 不得高於兩次 RTMB 中較差的那次再加 1e-6，par 和 SE 不比。
+  - 每案適用哪條規則，記在 stability.csv 的 ml_tol 欄。
+- 狀態：已驗證（研究組跑過，Claude 核對過分類計數）。門檻是研究組的提議，等工程組回應。
