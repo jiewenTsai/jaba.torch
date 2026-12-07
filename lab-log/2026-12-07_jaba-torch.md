@@ -1324,3 +1324,20 @@
   - CPU 單執行緒時加總順序本來就固定，這個開關主要影響 CUDA。cuBLAS 的部分可以在 CUDA 初始化前用 Sys.setenv(CUBLAS_WORKSPACE_CONFIG = ":4096:8") 處理，不需要這個開關。
   - R1 是跟 TMB 比容許誤差，不是逐位元比較，所以 GPU 的非確定性主要影響「重跑結果是否完全相同」。
 - 狀態：開關不存在是已驗證，其餘是推論。等上 GPU 時再測。
+
+### TE42 2026-12-08 實驗 libtorch 有哪些 R torch 沒發揮的東西（使用者問）
+- 問題：libtorch 裡有沒有 R torch 沒開放、但對我們有用的功能。
+- 設定：R torch 0.17.0，比對匯出函數和內部函數，taskset 核 11 單執行緒小測，沒有存腳本。
+- 結果（已驗證）：
+  - jit：有匯出 jit_trace、jit_compile（TorchScript）、jit_load、jit_save 等。
+  - jit_trace 小測：2PL 內層 Newton 三步，U 2000、J 20，float64。eager 每次 2.520 ms，jit_trace 每次 0.627 ms，約 4 倍。兩者結果最大差 0。
+  - 線性代數：有匯出 cholesky_ex、solve_triangular、slogdet、eigh 等。LDL（torch_linalg_ldl_factor、ldl_solve）有內部包裝但沒有匯出，用 torch::: 呼叫可以算。
+  - 稀疏：只匯出 sparse_coo 和 sampled_addmm。內部有 torch__spsolve，但在 CPU 上報錯：「Could not run 'aten::_spsolve' with arguments from the 'SparseCPU' backend」。
+  - vmap 的底層 torch__add_batch_dim、torch__remove_batch_dim 有內部包裝，但沒有 vmap 層級遞增的函數（只找到 amp_autocast_increment_nesting）。
+  - 前向模式 AD：有 torch__make_dual、torch__unpack_dual，但沒有進入或離開 dual level 的函數。
+  - nested tensor 有 33 個內部函數，沒有匯出。
+- 推論：
+  - 最有用的是 jit。trace 會把控制流程固定住，所以收斂檢查留在 R，迴圈本體用 trace。jit_compile（TorchScript）支援迴圈和 if，可能連整個內層 Newton 迴圈加收斂檢查都能編譯，直接打到研究組量到的 R 端 40% 開銷。這要驗證。
+  - vmap 和前向 AD 缺了層級管理，用 torch::: 硬接風險高，不建議。
+  - 稀疏 Cholesky 和 CPU 稀疏求解，libtorch 本身就沒有，R torch 開不開放都一樣。
+- 狀態：上面的數字已驗證，推論部分沒有跑過。
