@@ -61,10 +61,13 @@ as_bayes <- function(model, caller) {
 # 求積磁帶（眾數與其 Hessian 用它算）。另外附上 recentred（見 recentre.R）：每個外層值各自重新放點，
 # AGHQ 的節點、MH 的每一步與 SIR 的提案都用它求值（outer_ff()）。固定在眾數的格點離眾數遠時會失準。
 # 這樣 ML 與貝氏用同一種內層積分，不會改成 Laplace
-freeze_adaptive <- function(model, start = NULL, control = list()) {
+freeze_adaptive <- function(model, start = NULL, control = list(), caller = "jaba") {
   model <- torch_laplace_restore(model)
   if (is.null(model$sr_adaptive)) {
-    torch_needs_quadrature(model, control, "jaba")
+    torch_needs_quadrature(model, control, caller)
+    if (identical(caller, "jaba_elgm")) {
+      model <- torch_laplace_engage(model, control, start)
+    }
     return(list(model = model, start = start))
   }
   fit <- adaptive_ml(model, start = start, control = control)
@@ -267,7 +270,7 @@ jaba_elgm <- function(model, data = NULL, ..., k = NULL, grid = c("product", "sp
   model <- model_or_build(ff$model, data, list(...), "jaba_elgm", bayes = TRUE)
   model <- as_bayes(model, "jaba_elgm")
   start <- check_outer_start(model, ff$start, "jaba_elgm")
-  fz <- freeze_adaptive(model, start, control)
+  fz <- freeze_adaptive(model, start, control, caller = "jaba_elgm")
   model <- fz$model
   start <- fz$start
   d <- length(model$obj$par)
@@ -444,7 +447,7 @@ jaba_mcmc <- function(model, data = NULL, ..., method = c("mh", "stan", "gibbs")
         "\" cannot be used with it", call. = FALSE)
     }
     control$laplace_engine <- "tmb"
-    fz <- freeze_adaptive(model, control = control)
+    fz <- freeze_adaptive(model, control = control, caller = "jaba_mcmc")
     model <- fz$model
     # 格點固定在 u 尺度的眾數（tmbstan 在無界尺度上抽樣），不是原尺度的眾數
     if (!is.null(model$recentred)) model <- outer_mode(model, fz$start, control, "jaba_mcmc")$model
@@ -463,7 +466,7 @@ jaba_mcmc <- function(model, data = NULL, ..., method = c("mh", "stan", "gibbs")
   if (method == "mh") {
     model <- as_bayes(model, "jaba_mcmc")
     start <- check_outer_start(model, start, "jaba_mcmc")
-    fz <- freeze_adaptive(model, start, control)
+    fz <- freeze_adaptive(model, start, control, caller = "jaba_mcmc")
     model <- fz$model
     # 起點與提議分布（眾數的 Hessian）用 u 尺度的眾數：原尺度的眾數可能在邊界（變異數 0），
     # 那裡的 Hessian 給的步長太小，鏈走不動（eight schools 的 mu：R-hat 14）

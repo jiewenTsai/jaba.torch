@@ -1,0 +1,71 @@
+=== Part A: C1 純 Laplace 與交叉 Schur 之 jaba_elgm() 對 TMB ===
+g015  k=1 torch_d1    (torch_laplace) | d_mean=2.79e-09 d_sd=8.92e-09 d_lml=6.00e-08 | tmb=0.22s torch=4.11s | PASS
+g015  k=1 torch_elgm  (torch_elgm   ) | d_mean=2.79e-09 d_sd=8.92e-09 d_lml=6.00e-08 | tmb=0.22s torch=2.80s | PASS
+g023  k=3 torch_d1    (torch_laplace) | d_mean=2.25e-09 d_sd=1.40e-09 d_lml=3.45e-09 | tmb=0.11s torch=4.69s | PASS
+g023  k=3 torch_elgm  (torch_elgm   ) | d_mean=2.25e-09 d_sd=1.40e-09 d_lml=3.45e-09 | tmb=0.11s torch=3.72s | PASS
+g043  k=3 torch_d1    REJECT | jaba_ml: laplace_engine = "torch" cannot be used here: the distribution dunif has no torch version yet; use laplace_engine = "tmb"
+g043  k=3 torch_elgm  REJECT | jaba_ml: laplace_engine = "torch" cannot be used here: the distribution dunif has no torch version yet; use laplace_engine = "tmb"
+g097  k=3 torch_d1    REJECT | jaba_ml: laplace_engine = "torch" cannot be used here: the distribution dunif has no torch version yet; use laplace_engine = "tmb"
+g097  k=3 torch_elgm  REJECT | jaba_ml: laplace_engine = "torch" cannot be used here: the distribution dunif has no torch version yet; use laplace_engine = "tmb"
+g235  k=1 torch_d1    (torch_laplace) | d_mean=2.66e-12 d_sd=1.31e-12 d_lml=1.14e-11 | tmb=0.48s torch=6.76s | PASS
+g235  k=1 torch_elgm  (torch_elgm   ) | d_mean=2.83e-12 d_sd=1.39e-12 d_lml=1.05e-11 | tmb=0.48s torch=4.14s | PASS
+g319  k=1 torch_d1    (torch_laplace) | d_mean=4.02e-10 d_sd=6.61e-09 d_lml=1.81e-09 | tmb=0.89s torch=6.69s | PASS
+g319  k=1 torch_elgm  (torch_elgm   ) | d_mean=4.02e-10 d_sd=6.61e-09 d_lml=1.81e-09 | tmb=0.89s torch=2.97s | PASS
+g338  k=1 torch_schur (torch_schur  ) | d_mean=2.25e-12 d_sd=3.44e-10 d_lml=3.62e-10 | tmb=2.18s torch=16.75s | PASS
+
+=== Part B1: 合成雙模組純 Laplace cut() (se = 'corrected' / 'naive') ===
+synth_cut (naive    ) | max |dpar|=1.19e-10 max |dSE_rel|=3.51e-12 | PASS
+synth_cut (corrected) | max |dpar|=1.19e-10 max |dSE_rel|=3.15e-12 | PASS
+
+=== Part B2: Golden cut() / global SAM（g238, g242, g234, g301, g393）===
+g238  REJECT | jaba: cut(se = "auto") (the default, which picks the sandwich or MD with 20 or more units) with laplace_engine = "torch" needs per-unit scores (stacked sandwich, Mancl-DeRouen), which torch does not compute yet; write cut(se = "corrected") (two-step corrected SE) or "naive", or use laplace_engine = "tmb"
+g242  REJECT | jaba: cut(se = "auto") (the default, which picks the sandwich or MD with 20 or more units) with laplace_engine = "torch" needs per-unit scores (stacked sandwich, Mancl-DeRouen), which torch does not compute yet; write cut(se = "corrected") (two-step corrected SE) or "naive", or use laplace_engine = "tmb"
+g234  REJECT | jaba: cut(se = "auto") (the default, which picks the sandwich or MD with 20 or more units) with laplace_engine = "torch" needs per-unit scores (stacked sandwich, Mancl-DeRouen), which torch does not compute yet; write cut(se = "corrected") (two-step corrected SE) or "naive", or use laplace_engine = "tmb"
+g301  REJECT | jaba: `constants` is not an argument of jaba(); in jaba_model(), choose how an unknown is integrated with a pipe such as |> quadrature() or |> laplace(), fix values with |> fix(), and give sizes and constants in `data`
+g393  REJECT | jaba: unused arguments (control); settings for the estimator need `method`, for example method = "bayes"
+
+=== Part C: 拒絕閘門（g289 sandwich + jaba_mcmc）===
+g289 rejected=TRUE | jaba: cut(se = "sandwich") with laplace_engine = "torch" needs per-unit scores (stacked sandwich, Mancl-DeRouen), which torch does not compute yet; write cut(se = "corrected") (two-step corrected SE) or "naive", or use laplace_engine = "tmb"
+jaba_mcmc rejected=TRUE | jaba_mcmc: laplace_engine = "torch" on a model without adaptive quadrature() is available in jaba_ml() and jaba_elgm() only for now (MCMC on it comes later); use laplace_engine = "tmb"
+                part                  id   requested actual_backend
+1             A_elgm                g015    torch_d1  torch_laplace
+2             A_elgm                g015  torch_elgm     torch_elgm
+3             A_elgm                g023    torch_d1  torch_laplace
+4             A_elgm                g023  torch_elgm     torch_elgm
+5             A_elgm                g043    torch_d1       rejected
+6             A_elgm                g043  torch_elgm       rejected
+7             A_elgm                g097    torch_d1       rejected
+8             A_elgm                g097  torch_elgm       rejected
+9             A_elgm                g235    torch_d1  torch_laplace
+10            A_elgm                g235  torch_elgm     torch_elgm
+11            A_elgm                g319    torch_d1  torch_laplace
+12            A_elgm                g319  torch_elgm     torch_elgm
+13            A_elgm                g338 torch_schur    torch_schur
+14      B1_cut_synth     synth_cut_naive       torch          torch
+15      B1_cut_synth synth_cut_corrected       torch          torch
+16 B2_golden_cut_sam                g238       torch       rejected
+17 B2_golden_cut_sam                g242       torch       rejected
+18 B2_golden_cut_sam                g234       torch       rejected
+19 B2_golden_cut_sam                g301       torch       rejected
+20 B2_golden_cut_sam                g393       torch       rejected
+         d_mean         d_sd     d_log_ml status
+1  2.785857e-09 8.917294e-09 5.998599e-08   PASS
+2  2.785857e-09 8.917295e-09 5.998602e-08   PASS
+3  2.247683e-09 1.404838e-09 3.447553e-09   PASS
+4  2.247681e-09 1.404832e-09 3.447568e-09   PASS
+5            NA           NA           NA REJECT
+6            NA           NA           NA REJECT
+7            NA           NA           NA REJECT
+8            NA           NA           NA REJECT
+9  2.656320e-12 1.306316e-12 1.136868e-11   PASS
+10 2.826961e-12 1.387279e-12 1.045919e-11   PASS
+11 4.015246e-10 6.613064e-09 1.808075e-09   PASS
+12 4.015295e-10 6.613243e-09 1.806256e-09   PASS
+13 2.251976e-12 3.438910e-10 3.619789e-10   PASS
+14 1.186331e-10 3.509415e-12           NA   PASS
+15 1.186330e-10 3.145928e-12           NA   PASS
+16           NA           NA           NA REJECT
+17           NA           NA           NA REJECT
+18           NA           NA           NA REJECT
+19           NA           NA           NA REJECT
+20           NA           NA           NA REJECT
