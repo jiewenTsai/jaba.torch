@@ -385,6 +385,7 @@ is_sample <- function(optres, n_draw, cores = 1L, seed = NULL, df = 6, inflate =
   log_q <- top_q + log(0.5 * exp(log_g - top_q) + 0.5 * exp(log_t - top_q)) - sum(log(diag(l_mat)))
   rows <- lapply(seq_len(n_draw), \(i) u[i, ])
   cores <- if (.Platform$OS.type == "windows") 1L else max(1L, as.integer(cores))
+  cores <- torch_cores(cores, "jaba_elgm")
   logpost <- if (cores > 1) {
     unlist(parallel::mclapply(rows, optres$ff$fn, mc.cores = cores))
   } else {
@@ -583,6 +584,7 @@ grid_normalize <- function(optres, k, basegrid = NULL, cores = 1L) {
   weights <- weights[keep]
   rows <- lapply(seq_len(nrow(nodes)), \(i) nodes[i, ])
   cores <- if (.Platform$OS.type == "windows") 1L else max(1L, as.integer(cores))
+  cores <- torch_cores(cores, "jaba_elgm")
   logpost <- if (cores > 1 && length(rows) > cores) {
     unlist(parallel::mclapply(rows, optres$ff$fn, mc.cores = cores))
   } else {

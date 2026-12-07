@@ -1,0 +1,12 @@
+# 2026-12-07T18:00:58+08:00 torch 0.17.0, taskset 8,9
+parent did fwd 
+child did fwd : ok 4 
+[fwd fwd] exit 0
+parent did fwd 
+child did grad : ok 4 
+[fwd grad] exit 0
+parent did grad 
+child did fwd : ok 4 
+[grad fwd] exit 0
+parent did grad 
+[grad grad] exit 124
