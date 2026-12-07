@@ -307,3 +307,164 @@ as.mcmc.jaba_post()                      # coda：單一鏈的 mcmc，附註抽�
   1. 「`torch_special_*` 有匯出」→ 沒有匯出，只能在命名空間內取用。
   2. 「gammainc 對形狀參數沒測，推測和 igamma 相同」→ 已測，確實不行。
 - jaba 的分位數對調屬於 jaba 本身的錯，不是 jaba.torch 的問題。要不要回報給 jaba，請協調者決定。
+
+## 4. 任務 K：torch 風格的介面草案（2026-12-07）
+
+使用者回覆「我覺得可以有 torch 風格」。這一節把 §1.4 的介面改寫成 torch 風格，§1.4 的 S3 草案保留作對照。
+
+- 實驗：`taskK/inherit_check.R`、`.log`，`taskK/negw_check.R`、`.log`，核 7 單執行緒。
+- 沒有動 `lab/jaba_torch/`。
+
+### 4.1 R torch 與 PyTorch 的基底類別（已驗證，讀物件與原始碼）
+
+**R torch 0.17**
+
+- 基底類別是 R6 類別產生器 `Distribution`，`classname` 為 `torch_Distribution`。
+- **沒有匯出**。`Distribution`、`Normal`、`MixtureSameFamily`、`Categorical` 都不在 `getNamespaceExports("torch")` 裡。`distr_*` 是匯出的包裝函數，例如 `distr_normal()` 就是 `Normal$new(loc, scale, validate_args)`。
+- 公開方法：initialize、expand、sample、rsample、log_prob、cdf、icdf、enumerate_support、entropy、perplexity、.extended_shape、.validate_sample、print、clone。
+- active 欄位：batch_shape、event_shape、support、mean、variance、stddev。
+- 公開欄位：.validate_args、has_rsample（預設 FALSE）、has_enumerate_support。
+- 實作慣例：
+  - `sample()` 是 `with_no_grad(self$rsample())`。
+  - 沒實作的方法呼叫 `not_implemented_error()`。
+  - `lock_objects = FALSE`，子類別在初始化時可以新增欄位。
+- 繼承鏈：`Normal` 繼承 `torch_ExponentialFamily`。
+- `MixtureSameFamily` 有的方法：initialize、expand、cdf、log_prob、sample、.pad、clone。
+  - **沒有** icdf、mean、variance、rsample。
+  - 混合分佈必須是 `torch_Categorical`。
+- 約束物件有 `constraint_positive`、`constraint_interval`、`constraint_greater_than`、`constraint_less_than`、`constraint_simplex` 等，也都沒有匯出。
+
+**PyTorch 2.12 的 `torch.distributions.Distribution`**
+
+- 欄位與方法：arg_constraints、batch_shape、event_shape、support、mean、**mode**、variance、stddev、sample、rsample、sample_n、log_prob、cdf、icdf、entropy、enumerate_support、expand、perplexity；has_rsample 預設 False。
+- R torch 少了 `mode` 與 `sample_n`。
+- PyTorch 的 `MixtureSameFamily.__init__` 會檢查「混合分佈的 batch_shape 等於分量 batch_shape 去掉最後一維」，不符就 raise ValueError。**R torch 沒有這個檢查**，見 §4.2 第 3 點。
+
+### 4.2 實驗結果（已驗證，`taskK/inherit_check.log`、`negw_check.log`）
+
+1. **可以繼承。** `R6::R6Class(..., inherit = getFromNamespace("MixtureSameFamily", "torch"), lock_objects = FALSE)`，物件的類別是 `jaba_LatentMarginal torch_MixtureSameFamily torch_Distribution R6`。
+   - 補上 icdf（逐元素二分法）、mean、variance、stddev 之後，log_prob、cdf、mean 對 base R 的誤差 ≤ 2.2e-16。
+   - icdf 往返誤差 1.1e-16。
+   - 子類別**一定要** `lock_objects = FALSE`，否則父類別的 initialize 在指定 `self$.mixture_distribution` 時就報「cannot add bindings to a locked environment」。
+2. **可以和 `distr_mixture_same_family` 組合。** 自己寫的 `jaba_LaplaceNormal`（直接繼承 `Distribution`）放進 `distr_mixture_same_family()` 當分量，log_prob 算得出來。
+3. **R torch 的 MixtureSameFamily 有兩個陷阱。**
+   - 混合權重只給 [K] 時，靠廣播 log_prob、cdf 算得出來，但 `sample()` 在 gather 時報維度錯。權重要先展開成和分量相同的批次形狀 [N, K]。
+   - **負權重（稀疏格點）會被默默夾成接近 0。** 權重 (0.6, 0.6, −0.2) 時，帶號加總的 log 密度是 −1.5208，MixtureSameFamily 給 −1.4238，沒有任何警告。logits 是 (−0.51, −0.51, −36.04)。`sample()` 則報「probability entry < 0」。
+   - 所以 jaba 要自己擋：有負權重時，不能走 MixtureSameFamily。
+4. **Laplace 常態的 rsample 可以讓梯度穿過內層眾數。**
+   - 玩具內層：每個單位的 Poisson 對數常態，眾數用 50 步 Newton 求，不記錄梯度。接著在眾數上做一步帶梯度的 Newton，這一步的一階導數就是隱函數導數。
+   - 結果：d E[ψ²] / dφ 在同一組亂數下，autograd 1.09972434，中央差分 1.09972434，相對誤差 1.3e-11。
+   - `has_rsample = TRUE`，`sample()` 在 no_grad 下回傳 requires_grad = FALSE。
+5. 混合本身沒有 rsample：`MixtureSameFamily$rsample()` 是 `not_implemented_error()`。原因是抽哪個分量是離散選擇，梯度過不去。
+
+### 4.3 介面草案（torch 風格）
+
+```r
+fit  <- jaba_elgm(model)
+post <- fit$posterior            # jaba_Posterior，繼承 torch_Distribution（R6）
+
+post$sample(4000)                # 張量 [4000, d_phi + d_psi]，float64，不帶梯度
+post$log_prob(x)                 # 只對 φ 有定義（u 尺度格點的內插 + Jacobian）；聯合的 log_prob 報 not_implemented
+post$mean; post$variance; post$stddev   # active，張量；φ 用格點動差，ψ 用混合動差
+post$batch_shape                 # NULL（整體是一個聯合分配）
+post$event_shape                 # d_phi + d_psi
+post$reparam                     # 邏輯張量 [event]：φ 的位置是 FALSE，ψ 的位置是 TRUE
+post$has_rsample                 # FALSE（φ 用 SIR，見 §4.4 第 4 點）
+
+m <- post$marginal("mu")         # jaba_OuterMarginal：event_shape NULL，batch_shape NULL
+m$log_prob(x); m$cdf(x); m$icdf(p); m$sample(n); m$support   # support 用 torch 的 constraint_*
+th <- post$marginal("theta")     # jaba_LatentMarginal：batch_shape N（N 個獨立的邊際，不是聯合）
+th$icdf(f64(0.975))              # N 個分位數
+cond <- post$conditional(phi)    # jaba_LaplaceNormal：給定 φ 的 ψ 條件分配，has_rsample = TRUE
+cond$rsample(100)                # 梯度穿過 ψ̂(φ) 與 Cholesky(φ)
+post$components()                # list(u, w, type = "nodes" 或 "sir")，§1.4 的混合分量
+
+as_draws_df(post, n = 4000)      # posterior 套件；as_draws_rvars 同理
+coda::as.mcmc(post, n = 4000)    # coda
+as_array(post$sample(10))        # R 陣列
+```
+
+類別與繼承：
+
+| 類別 | 繼承 | 內容 | has_rsample |
+|---|---|---|---|
+| `jaba_Posterior` | `torch_Distribution` | 整個 ELGM 後驗；持有格點、SIR 快取、分量 | FALSE |
+| `jaba_OuterMarginal` | `torch_Distribution` | 一個 φ 的邊際：u 尺度的加權 SIR 樣本 + 格點動差，support 依界限設定 | FALSE |
+| `jaba_LatentMarginal` | `torch_MixtureSameFamily` | 潛在變項的邊際，常態混合；補上 icdf、mean、variance | FALSE |
+| `jaba_LaplaceNormal` | `torch_Distribution` | 給定 φ 的 Laplace 常態，C1 是逐塊的 [n_blk, c, c] | TRUE |
+| `jaba_SignedMixture` | `torch_Distribution` | 稀疏格點（有負權重）時的潛在變項邊際，自己算帶號加總，不走 MixtureSameFamily；sample 改用 SIR 分量 | FALSE |
+
+### 4.4 協調者的六個問題
+
+**1. 能不能直接繼承 R torch 的 Distribution？**
+
+- 能（已驗證，§4.2 第 1、2 點），但有三個代價：
+  - 基底類別沒有匯出。要用 `getFromNamespace()`，R CMD check 會有 NOTE。而且未匯出的 API 沒有穩定承諾，torch 改版可能壞掉。
+    - 建議：集中在一個檔案取用，加一個測試，在每個 torch 版本上檢查欄位與方法名稱沒有變。
+  - 子類別必須 `lock_objects = FALSE`。
+  - 和 MixtureSameFamily 組合時，jaba 要自己檢查批次形狀與負權重（§4.2 第 3 點）。
+- 好處：jaba 的邊際可以直接當 `distr_mixture_same_family` 的分量，也可以把 torch 的 `distr_normal` 當 jaba 混合的分量。
+
+**2. 回傳張量還是 R 數值？**
+
+- 同意預設回張量，而且一律 float64。
+- 要特別防 `2 * x$sum()` 這種會掉成單精度的寫法，我已經踩過兩次（prep §1.3、distributions.md §2.3）。
+  - 建議：每個方法回傳前檢查 dtype，加一個測試掃所有方法的回傳型別。
+- 轉成 R：
+  - 用 torch 現有的 `as_array()`。
+  - 給分析用的是 `as_draws_df()`、`as_draws_rvars()`、`as.mcmc()`，這三個接受 `post` 和 n，內部抽樣後轉換。
+  - 摘要表（`summary()`、`print()`）照舊回 data.frame。
+
+**3. rsample：Laplace 常態能不能重參數化？和招牌菜 B 的 cut 後驗有什麼關係？**
+
+- 能（已驗證，玩具的相對誤差 1.3e-11）。做法是 ψ = ψ̂(φ) + L(φ)⁻ᵀ z：
+  - ψ̂(φ) 用「眾數上做一步帶梯度的 Newton」，取得隱函數導數；不必把整個 Newton 迭代展開記錄。
+  - L(φ) 是 T1b 的批次 Cholesky，二階反傳已驗證可用（prep §1.3）。
+- 和 cut 的關係，分三層：
+  1. **cut 本身不需要 rsample。** cut 就是切斷模組 2 對 ψ 的回饋，在 torch 裡等於 ψ 進入第二步之前先 `detach()`。推論：完整貝氏和 cut 的差別，在 torch 程式碼裡就是「有沒有 detach」，這很適合寫進文件當直覺說明。
+  2. **cut 的不確定性傳遞可以用梯度算。** cut 後驗的變異數 = E_ψ[Var(β | ψ)] + Var_ψ(E[β | ψ])。
+     - 第二項用 delta 法近似成 J Σ₁₁ Jᵀ，其中 J = ∂E[β | ψ] / ∂ψ。J 可以讓梯度穿過第二步的 Laplace 眾數求得，機制和 rsample 相同。
+     - 這是兩步 ML 修正 SE（V₂ H₂₁ Σ₁₁ H₁₂ V₂，`cut.R:9–12`）的貝氏對應。
+     - 推論：這給 B 一個不用抽 ψ、只用一個點加梯度的快速近似，可以和節點混合版互相檢查。
+  3. **SMI 的 η 路徑**（招牌菜 C）：沿 η 對結構參數的導數 dE[β] / dη，也可以用同一套隱函數梯度算，給出路徑的斜率，不必只靠格點上的有限差。這一點是推論，沒有實驗。
+
+**4. SIR 抽 φ 的部分不能重參數化，怎麼標示？**
+
+- 照 torch 的慣例分三層標示：
+  - `post$has_rsample = FALSE`：整體不能 rsample。`post$rsample()` 報錯，訊息要指向 `post$conditional(phi)$rsample()`。
+  - `post$reparam`：一個和 event_shape 等長的邏輯張量，φ 的位置是 FALSE、ψ 的位置是 TRUE。使用者可以據此知道哪幾欄的樣本帶梯度。
+  - `post$sample()` 回傳的張量一律 `requires_grad = FALSE`，與 torch 的 `sample()` 相同。要梯度就走 `conditional()`。
+- 不建議用 score-function 估計（REINFORCE）讓 φ 也帶梯度：變異數大，而且 SIR 的權重本身依賴 φ 的提案分配，會讓估計更複雜。
+
+**5. as_draws 與 as.mcmc**
+
+- 保留，介面同 §1.4：`as_draws_df.jaba_Posterior()`、`as_draws_rvars.jaba_Posterior()`、`as.mcmc.jaba_Posterior()`。
+- R6 物件的 S3 分派可以用（R6 物件的 class 屬性含 `jaba_Posterior`），所以 S3 方法直接寫就好。
+- 使用者寫 `as_draws_df(post)` 和 `post$sample()` 都可以。
+
+**6. P-J1-1 到 P-J1-6 要不要改？**
+
+- 數值門檻**不改**：要比的量和介面無關，只是呼叫方式從 `jaba_qpost(post, "mu", p)` 變成 `post$marginal("mu")$icdf(p)`。
+- 要補四條新的預測：
+
+| 編號 | 預測 | kill |
+|---|---|---|
+| P-K-1 | 所有方法回傳 float64 張量（掃描測試，含 mean、variance、stddev、log_prob、cdf、icdf、sample） | 任一回傳 float32 |
+| P-K-2 | `jaba_LaplaceNormal$rsample` 用在 T1b 的真實 C1 案（S1 testlet 或 g350）：d E[Σψ²] / dφ 的 autograd 對中央差分（同一組亂數），相對誤差 ≤ 1e-6 | > 1e-4 |
+| P-K-3 | 用梯度算的 cut 變異數（E Var + J Σ₁₁ Jᵀ）在 `test-l4-cut.R:148` 的常態玩具：β 的 SD 對精確值 0.15970 相對誤差 < 0.5%，因為線性高斯時 delta 法是精確的 | > 2% |
+| P-K-4 | 換一個 torch 版本（下一個 CRAN 版）時，繼承測試（欄位與方法名稱、MixtureSameFamily 組合）仍然通過 | 失敗，就改成不繼承，自己寫同名方法（duck typing） |
+
+- P-J1-5 的「節點分量版 cut」和 P-K-3 的「梯度版 cut」互為檢查，建議一起做。
+
+### 4.5 S3 草案（§1.4）和 torch 風格的對照
+
+| 面向 | S3（§1.4） | torch 風格（本節） |
+|---|---|---|
+| 呼叫 | `jaba_qpost(post, "mu", p)` | `post$marginal("mu")$icdf(p)` |
+| 回傳 | R 數值 | float64 張量；`as_array()`、`as_draws_df()` 轉換 |
+| 和其他分配組合 | 無 | 可以放進 `distr_mixture_same_family` |
+| 梯度 | 無 | `conditional(phi)$rsample()` 帶梯度；cut 的梯度版變異數（§4.4 第 3 點） |
+| 依賴 | 只依賴 jaba 自己 | 依賴 torch 未匯出的 R6 類別，版本風險見 P-K-4 |
+| 使用者族群 | R 統計使用者熟悉 d/p/q/r | 熟悉 torch 或 PyTorch 的使用者 |
+
+- 推論：兩者可以並存。torch 風格是本體，再加四個薄薄的 S3 包裝（`jaba_dpost` 等），每個一行，呼叫 R6 方法再 `as_array()`。成本很低，R 統計使用者也不會被迫學 R6。
