@@ -168,6 +168,16 @@ torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
 
 - fn 門檻從 1e-10 放寬，新值等工程組回應。理由是 RTMB 自己重跑就有 7/427 案差 1e-10 到 3.4e-10。
 - 外層的 ELGM、cut、SMI、SAM 也一起分叉到 jaba.torch（TD06）。這樣 T2b 改 bayes.R 不必動 jaba。
+- T2a 拆成 T2a-1（TPPCM ELGM 逐點，已做，TE13）和 T2a-2（cut、SAM、C1 的 ELGM）（TD12）。
+- 現行順序（使用者，2026-12-07，TD22）：T2a-1 → D1 → T1b → T2a-2。
+  - D1 是建模時的掛鉤，讓純 Laplace 的模式也能走 torch。
+  - D1 提前的理由：cut、SAM 這類 SEM 都是純 Laplace，沒有 D1 就進不了 torch，招牌菜 B 也就沒辦法用在 SEM 上（TE15）。
+  - T1b 對 TMB 的門檻不變：時間 ≤ 2 倍，記憶體 ≤ 1.5 倍。
+- 引擎比較的參考值規則（使用者，TD22）：
+  - 兩邊都要先過眾數品質閘門：conv = 0 而且 decrement ≤ 1e-5。
+  - 驗證引擎時在同一個眾數上比，門檻 1e-8。
+  - ELGM 的參考值用 a5f2cd6。
+  - 可重現性的門檻是 1e-8，前提是兩次都通過眾數閘門。
 
 ## 8. T1 目前進度（2026-12-07，子代理做到一半被停）
 
