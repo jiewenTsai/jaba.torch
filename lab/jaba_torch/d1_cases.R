@@ -28,6 +28,13 @@ out <- do.call(rbind, lapply(names(by_id), \(id) {
     tmb_peak_gb = ss$peak_gb %||% NA, test = substr(rr$test, 1, 80))
 }))
 
+# 任務 Y（TD35、研究組 audit_X §2.3）：範圍改由實際求值決定（d1_inventory.R → d1_inventory.csv：ML 重播的模式在 φ₀
+# 建 torch 物件、求 fn 與 gr、和 TMB 比；weights、cut 的 sandwich／md 列為範圍外）。上面依名字的分類只留作對照（why_scan）
+inv <- utils::read.csv(file.path(root, "lab/jaba_torch/d1_inventory.csv"), stringsAsFactors = FALSE)
+out$why_scan <- out$why
+k <- match(out$id, inv$id)
+out$scope <- inv$scope[k]
+out$why <- ifelse(is.na(inv$why[k]), "", inv$why[k])
 utils::write.csv(out, file.path(root, "lab/jaba_torch/d1_cases.csv"), row.names = FALSE)
 cat("pure-Laplace golden cases:", nrow(out), "\n")
 print(table(out$scope))

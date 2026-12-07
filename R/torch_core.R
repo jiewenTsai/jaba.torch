@@ -80,6 +80,13 @@ make_t_dist <- function(st) {
       xv <- data_tensor(st, x)
       xv * eta - nnf_softplus(eta)
     },
+    # 二項（logit）：log C(size, x) + x eta - size log(1 + e^eta)；同 RTMB::dbinom_robust（任務 Y：g015、g016、g023）
+    dbin_logit = function(x, size, eta) {
+      xv <- data_tensor(st, x)
+      nv <- data_tensor(st, size)
+      lc <- data_tensor(st, lchoose(size, x))
+      lc + xv * eta - nv * nnf_softplus(eta)
+    },
     dtppcm_cols = function(x, eta, ...) {
       a <- list(...)
       h <- length(a) / 2
@@ -115,6 +122,14 @@ t_fun <- list(
   expit = function(x) torch_sigmoid(x),
   pow = function(a, b) a^b
 )
+
+# 二維的數值常數（例如 Q 矩陣）：在 R 裡取子集（含 Q[cbind(i, k)] 的矩陣索引），結果轉成 float64 張量。
+# torch 張量不認 R 的 cbind 索引（任務 Y：g319 的 inprod(Q[item, ], eta) 展開成 Q[cbind(item, k)]）
+#' @export
+`[.jconst` <- function(x, i, j) {
+  v <- if (missing(j)) x$val[i] else x$val[i, j]
+  data_tensor(x$st, v)
+}
 
 # ---- 變數物件 ----
 #' @export
@@ -200,6 +215,12 @@ torch_prepare <- function(model, ul = NULL) {
   if (any(!skip)) stop("jaba.torch: statements not handled:\n", paste(other_txt[!skip], collapse = "\n"))
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
   if (any(kinds != "identity")) stop("jaba.torch: only identity transforms in this prototype")
+  # 密度都要有 torch 版（make_t_dist()）；沒有的話求值時會掉到 RTMB 的函數，錯誤訊息看不懂（任務 Y）
+  dens_used <- unique(unlist(lapply(lines, \(l) grep("^\\.d_", all.names(l$dens), value = TRUE))))
+  no_torch <- setdiff(sub("^\\.d_", "", dens_used), names(make_t_dist(NULL)))
+  if (length(no_torch) > 0) {
+    stop("jaba.torch: the distribution ", paste(no_torch, collapse = ", "), " has no torch version yet")
+  }
   list(model = model, ue = ue, lines = lines, ul = ul, n_unit = n_unit,
     num_consts = torch_num_consts(lines, ue, names(model$idx)))
 }
@@ -227,7 +248,8 @@ torch_num_consts <- function(lines, ue, skip = character()) {
     is_dens <- is.name(fn) && startsWith(as.character(fn), ".d_")
     nms <- names(args) %||% rep("", length(args))
     for (q in seq_along(args)) {
-      data_arg <- is_dens && (identical(nms[q], "x") || (q == 1 && !"x" %in% nms))
+      # 二項的 size 也是資料（dbin_logit 在 R 裡算 lchoose(size, x)），留在 R
+      data_arg <- is_dens && (nms[q] %in% c("x", "size") || (q == 1 && !"x" %in% nms))
       walk(args[[q]], if (data_arg) "other" else where)
     }
     if (!is.name(fn)) walk(fn, where)
@@ -286,7 +308,10 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
   for (nm in names(tdist)) assign(paste0(".d_", nm), tdist[[nm]], envir = env)
   for (nm in names(t_fun)) assign(nm, t_fun[[nm]], envir = env)
   for (v in lay$rnd) assign(v, structure(c(lay$info[[v]], list(st = st)), class = "jpsi"), envir = env)
-  for (nm in prep$num_consts) assign(nm, tt(get(nm, envir = prep$ue)), envir = env)
+  for (nm in prep$num_consts) {
+    val <- get(nm, envir = prep$ue)
+    assign(nm, if (length(dim(val)) == 2) structure(list(val = val, st = st), class = "jconst") else tt(val), envir = env)
+  }
   # 純 Laplace（D1）沒有求積變數：沒有 θ 節點，n_t = 1
   if (length(sr) == 1) {
     sr_val <- model$ir$values[[sr]]

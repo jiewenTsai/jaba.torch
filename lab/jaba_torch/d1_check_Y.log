@@ -1,0 +1,6 @@
+g015 cut 0 | R1 fn 9.6e-12 gr 1.2e-08 | gate tmb TRUE torch TRUE (nu 3.1e-11 / 3.1e-11) | same 5.1e-13 nll 2.1e-15 par 2.6e-14 | SE 2.6e-13 (1e-8: 3.5e-09) | steps 2.15 max 4 floor 0/0 | 0.6 s vs 9.2 s 
+g016 cut 0 | R1 fn 9.6e-12 gr 1.2e-08 | gate tmb TRUE torch TRUE (nu 3.1e-11 / 3.1e-11) | same 5.1e-13 nll 1.6e-15 par 2.6e-14 | SE 1.7e-13 (1e-8: 3.5e-09) | steps 2.15 max 4 floor 0/0 | 0.0 s vs 9.3 s 
+g023 cut 0 | R1 fn 4.5e-12 gr 1.2e-08 | gate tmb TRUE torch TRUE (nu 1.1e-11 / 1.1e-11) | same 2.1e-12 nll 1.1e-15 par 3.4e-14 | SE 6.5e-12 (1e-8: 1.7e-08) | steps 1.96 max 4 floor 0/0 | 0.0 s vs 6.6 s 
+g319 cut 0 | R1 fn 1.3e-12 gr 1.2e-07 | gate tmb TRUE torch TRUE (nu 8.1e-12 / 3.1e-09) | same 1.2e-12 nll 8.4e-13 par 3.7e-13 | SE 1.1e-11 (1e-8: 6.4e-08) | steps 1.97 max 4 floor 0/0 | 0.9 s vs 13.7 s 
+g220 cut 0 | R1 fn 0.0e+00 gr 3.9e-14 | gate tmb TRUE torch TRUE (nu 9.7e-12 / 9.7e-12) | same 0.0e+00 nll 0.0e+00 par 4.4e-16 | SE 8.1e-14 (1e-8: 7.8e-14) | steps 0.96 max 1 floor 0/0 | 0.0 s vs 7.0 s 
+g243 cut 0 | R1 fn 3.1e-16 gr 2.1e-14 | gate tmb TRUE torch TRUE (nu 9.7e-11 / 9.7e-11) | same 1.1e-15 nll 1.1e-15 par 5.6e-17 | SE 1.1e-13 (1e-8: 1.1e-13) | steps 0.94 max 1 floor 0/0 | 0.0 s vs 4.7 s 
