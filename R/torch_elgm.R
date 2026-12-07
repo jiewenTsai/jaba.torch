@@ -820,14 +820,20 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     jaba_torch_laplace = list(k = k, n_unit = n_unit, max_dim = d, n_chunk = 1L, backend = "torch_elgm",
       quad_points = quad_points, n_blocks = length(tbs)))
   class(obj) <- c("jaba_torch_elgm", "jaba_torch_laplace")
-  # 驗證（eng_Z7 §1.2）：在 par 上和 D1 的 fn 比
+  # 驗證（eng_Z7 §1.2）：小規模（n_unit <= 1000）對 D1 的 fn 比；大 N 改直接對既有的 TMB 物件比，避免額外建置未分批 D1 造成記憶體尖峰
   if (check && quad_points == 1) {
-    o1 <- torch_laplace_obj(model, par, n_chunk = 1L, n_threads = n_threads)
-    v1 <- o1$with_tol(1e-12, o1$fn(par))
+    if (n_unit <= 1000L) {
+      o1 <- torch_laplace_obj(model, par, n_chunk = NULL, n_threads = n_threads)
+      v1 <- o1$with_tol(1e-12, o1$fn(par))
+      tol_chk <- 1e-10
+    } else {
+      v1 <- as.numeric(model$obj$fn(par))
+      tol_chk <- 1e-8
+    }
     v2 <- with_tol(1e-12, fn(par))
     memo$key <- NULL
-    if (!is.finite(v2) || abs(v1 - v2) > 1e-10 * max(1, abs(v1))) {
-      stop(sprintf("jaba.torch elgm: the template value %.12g differs from the general torch path %.12g", v2, v1),
+    if (!is.finite(v2) || abs(v1 - v2) > tol_chk * max(1, abs(v1))) {
+      stop(sprintf("jaba.torch elgm: the template value %.12g differs from the reference path %.12g", v2, v1),
         call. = FALSE)
     }
   }

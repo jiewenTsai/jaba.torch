@@ -1735,3 +1735,16 @@
     - `test-torch-densities.R`：**280 / 280 PASS**（0 FAIL、0 WARN、0 SKIP）。
 - 判定：Z8 與 T3a 邊界修補全面過關（`g223` 依 T3a 變換範圍邊界誠實拒絕），納入本機 commit 進入下一階段。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE60 2026-12-08 04:58 實驗 Phase 2 T1b：C1 大規模 ML 記憶體、時間基準與 Golden 驗證（eng_T1b.md）
+- 問題：依 TD38 檢核 C1 區塊對角 Laplace（`torch_d1` 與 `torch_elgm`）於 Golden C1 完整 `jaba_ml()` 精度／拒絕邊界，以及 $N = 10000 / 20000 / 50000$ 合成 `sem`、`twopl`、`grm_k5` 之峰值 RSS、線性擴展與單點 `fn + gr` 時間（`P-T1b-1`）。
+- 設定：Mac mini 單執行緒（R 4.5.3、`torch 0.16.3`、`TMB 1.9.23`），事前設計與門檻鎖定於 `lab/jaba_torch/eng_T1b.md` §1–§3，結果寫於 §4。實作過程中於 `R/torch_elgm.R:823–835` 修補大 $N$（`n_unit > 1000L`）啟動自我驗證不再額外建置未分批 D1 物件，改直接對既有 `model$obj$fn(par)` 比對（`test-torch-elgm.R` 19/19 PASS）。
+- 結果（已驗證）：
+  - **Golden C1 ML（`t1b_golden_mac.R`）**：已支援 6 案（`g015, g023, g043, g097, g235, g319`）12 / 12 PASS（`dnll <= 5.18e-11`、`max |Δpar|/SE <= 5.13e-10`、`max SE 相對差 <= 4.85e-11`）；8 案含外層 `log`/`pd` 變換或 `dunif`（`g032, g350, g349, g389, g373, g008, g223, g025`）8 / 8 誠實拒絕。
+  - **大規模合成（`t1b_synth_mac.R`、`t1b_synth_mac.csv`）**：
+    - **精度**：$N = 10000, 20000$ 全部 12 組比對 PASS（`dnll <= 8.05e-08`、`dpar/SE <= 4.23e-08`、`dSE_rel <= 8.98e-09`）；`twopl N = 50000` 參數 `2.70e-09`、SE `3.14e-07`、絕對 `dnll = 3.51e-04`（相對 $\approx 1.7\times 10^{-9}$）。
+    - **時間（`P-T1b-1` 全面 PASS）**：`torch_elgm` 單點 `fn + gr` 為 TMB 的 `0.247x–0.710x`（快 **1.4×–4.1×**）；完整 `jaba_ml()` 於 `twopl 50k` 達 `7.75s` vs TMB `19.18s`、`grm_k5 20k` 達 `19.12s` vs TMB `36.68s`。
+    - **線性擴展（`P-T1b-6` PASS）**：$N = 10000 \to 20000$ 峰值 RSS 成長倍率 `1.177x–1.652x`（$\le 2.3\times$）。
+    - **記憶體（TD38 部分超標）**：`torch_d1` 於 `twopl 10k/20k/50k`（`1.411x–1.500x`）與 `sem 20k`（`1.433x`）過關，但 `grm_k5`（`1.976x–2.048x`）與 `torch_elgm` 全組（`2.120x–3.008x`，目前未做單位分批）超過 `1.5x` TMB 門檻，列為後續 `torch_elgm` 加入單位分批之優化依據。
+- 判定：精度、線性擴展與 `P-T1b-1` 速度全面過關（`torch_elgm` 單點顯著快於 TMB）；記憶體於未分批組別呈部分超標，誠實記錄後推進 Phase 3（T2a-2）。
+- 狀態：已驗證（Mac mini 實際跑過）。

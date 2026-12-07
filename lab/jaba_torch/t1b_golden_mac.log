@@ -1,0 +1,25 @@
+=== Part A1: Golden C1 純 Laplace 完整 jaba_ml() 對 TMB ===
+g015  torch_d1   (torch_laplace) | dnll=1.42e-14 dpar/SE=1.98e-13 dSE_rel=3.38e-13 | tmb=0.02s torch=0.56s | pass=TRUE
+g015  torch_elgm (torch_elgm   ) | dnll=4.97e-14 dpar/SE=1.98e-13 dSE_rel=2.77e-13 | tmb=0.02s torch=0.56s | pass=TRUE
+g023  torch_d1   (torch_laplace) | dnll=4.26e-14 dpar/SE=2.56e-13 dSE_rel=6.22e-12 | tmb=0.01s torch=0.20s | pass=TRUE
+g023  torch_elgm (torch_elgm   ) | dnll=9.24e-14 dpar/SE=2.58e-13 dSE_rel=6.34e-12 | tmb=0.01s torch=0.34s | pass=TRUE
+g043  torch_d1   (torch_laplace) | dnll=0.00e+00 dpar/SE=2.16e-12 dSE_rel=5.94e-13 | tmb=0.01s torch=0.20s | pass=TRUE
+g043  torch_elgm (torch_elgm   ) | dnll=0.00e+00 dpar/SE=2.16e-12 dSE_rel=6.33e-13 | tmb=0.01s torch=0.16s | pass=TRUE
+g097  torch_d1   (torch_laplace) | dnll=4.55e-13 dpar/SE=9.54e-12 dSE_rel=1.45e-11 | tmb=0.01s torch=0.22s | pass=TRUE
+g097  torch_elgm (torch_elgm   ) | dnll=3.98e-13 dpar/SE=9.54e-12 dSE_rel=1.45e-11 | tmb=0.01s torch=0.18s | pass=TRUE
+g235  torch_d1   (torch_laplace) | dnll=3.64e-12 dpar/SE=4.75e-12 dSE_rel=1.77e-12 | tmb=0.12s torch=1.15s | pass=TRUE
+g235  torch_elgm (torch_elgm   ) | dnll=1.82e-12 dpar/SE=2.86e-11 dSE_rel=9.06e-12 | tmb=0.12s torch=0.90s | pass=TRUE
+g319  torch_d1   (torch_laplace) | dnll=5.00e-11 dpar/SE=5.12e-10 dSE_rel=4.84e-11 | tmb=0.19s torch=0.77s | pass=TRUE
+g319  torch_elgm (torch_elgm   ) | dnll=5.18e-11 dpar/SE=5.13e-10 dSE_rel=4.85e-11 | tmb=0.19s torch=0.52s | pass=TRUE
+
+=== Part A2: 誠實拒絕檢核（g032, g350, g349, g389, g373, g008, g223, g025）===
+g032 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g350 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g349 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g389 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g373 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g008 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (pd) are not supported yet (T3a); use laplace_engine = "tmb"
+g223 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: transforms of latent variables (log) are not supported yet (T3a); use laplace_engine = "tmb"
+g025 rejected=TRUE | msg=jaba_ml: laplace_engine = "torch" cannot be used here: the distribution dunif has no torch version yet; use laplace_engine = "tmb"
+
+Summary: 12 / 12 ML comparisons PASS, rejections=TRUE
