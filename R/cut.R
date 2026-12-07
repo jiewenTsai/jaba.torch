@@ -651,7 +651,7 @@ jaba_cut <- function(model, data, constants, inits, method, est_args, silent, bu
   cov_out <- cov_naive
   auto <- NULL
   if (mods$se == "auto") {
-    auto <- cut_se_auto(fit1, fit2)
+    auto <- cut_se_auto(fit1, fit2, from = !is.null(mods$from))
     mods$se <- auto$se
   }
   cross <- NULL
@@ -686,7 +686,10 @@ jaba_cut <- function(model, data, constants, inits, method, est_args, silent, bu
     cov_naive = cov_naive, cov_corrected = cov_corrected, sandwich = sandwich, cross_hessian = cross,
     added = mods$added, module1 = mods$m1, module2 = mods$m2,
     refit = list(mods = mods, data = data, run = run, start_of = start_of))
-  if (!is.null(mods$from)) fit2$modular$from <- cut_from_info(mods$from)
+  if (!is.null(mods$from)) {
+    fit2$modular$from <- cut_from_info(mods$from)
+    fit2$modular$from$empty_units <- cut_empty_units(fit1)
+  }
   class(fit2) <- c("jaba_cut", class(fit2))
   fit2
 }
@@ -696,6 +699,15 @@ cut_from_info <- function(from) {
   src <- do.call(rbind, lapply(from$sources, \(s) data.frame(var = s$var,
     rows = if (is.null(s$cond)) "" else deparse1(s$cond), n_rows = s$n_rows, n_all = s$n_all)))
   list(text = from$text, sources = src, stage2_only = from$stage2_only)
+}
+
+# 模組 1 裡沒有資料的單位（任務 Y，eng_U1 §2 第 9 點）：逐單位分數全為 0 的單位。
+# 回傳 c(沒有資料的, 全部)；算不出逐單位分數（例如 torch 的配適）時回傳 NULL，print 不印這一行
+cut_empty_units <- function(fit1) {
+  sc <- tryCatch(jaba_casewise(fit1)$scores, error = function(e) NULL)
+  if (is.null(sc) || nrow(sc) == 0) return(NULL)
+  a <- rowSums(abs(sc))
+  c(empty = sum(a <= 1e-10 * max(a)), all = nrow(sc))
 }
 
 cut_from_print <- function(info) {
@@ -710,6 +722,11 @@ cut_from_print <- function(info) {
     cat(sprintf("  used in stage 2 only (with the cut parameters fixed, not to estimate them): %s\n",
       paste(later, collapse = ", ")))
   }
+  eu <- info$empty_units
+  if (!is.null(eu) && eu[["empty"]] > 0) {
+    cat(sprintf(paste0("  module 1 also integrates %d of its %d units with no data in it (they leave the estimates ",
+      "unchanged and only cost time)\n"), eu[["empty"]], eu[["all"]]))
+  }
   invisible()
 }
 
@@ -718,13 +735,33 @@ cut_from_print <- function(info) {
 #   20 到 99：三明治加 Mancl–DeRouen 修正，最大槓桿超過 0.75 時退回兩步修正（在 cut_fit 裡判斷）；
 #   不到 20：兩步修正，並建議 jaba_pbmi()（少群集時三明治偏小，MD 修正過頭）。
 #   找不到單位（例如沒有潛在變數）時用兩步修正
-cut_se_auto <- function(fit1, fit2) {
+#   cut(from =)（jaba.torch 任務 Y，研究組 audit_X §3.2）：模組 1 的資料（校準群）的單位在第二步對 β 沒有分數，
+#   不能算進單位數。改數「第二步分數不是 0 的單位」，理由裡也寫出全部的單位數
+cut_se_auto <- function(fit1, fit2, from = FALSE) {
   um <- tryCatch(cut_unit_map(fit1, fit2), error = function(e) NULL)
   if (is.null(um) || is.null(um$n2) || um$n2 < 1) {
     return(list(se = "corrected", n_unit = NA_integer_,
       reason = "no independent units found, so the two-step corrected SE is used"))
   }
   n <- um$n2
+  if (from) {
+    sc <- tryCatch(jaba_casewise(fit2)$scores, error = function(e) NULL)
+    if (is.null(sc) || nrow(sc) != um$n2) {
+      return(list(se = "corrected", n_unit = NA_integer_, n_unit_all = um$n2,
+        reason = "with cut(from =), the stage-2 unit scores are not available, so the two-step corrected SE is used"))
+    }
+    a <- rowSums(abs(sc))
+    n <- sum(a > 1e-10 * max(a))
+    out <- cut_se_auto_pick(n)
+    out$n_unit_all <- um$n2
+    out$reason <- sprintf("%s (units with stage-2 information; %d units in all, the others only inform the cut parameters)",
+      out$reason, um$n2)
+    return(out)
+  }
+  cut_se_auto_pick(n)
+}
+
+cut_se_auto_pick <- function(n) {
   if (n >= 100) {
     return(list(se = "sandwich", n_unit = n, reason = sprintf("%d independent units (100 or more): stacked sandwich", n)))
   }

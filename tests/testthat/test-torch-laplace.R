@@ -61,3 +61,59 @@ test_that("\"torch\" on pure Laplace models stops with a reason where it is not 
   expect_error(jaba_casewise(ft), "per-unit scores")
   expect_error(simulate(ft), "not available")
 })
+
+# 任務 Y：binomial(logit =)、矩陣常數的 cbind 索引（inprod(Q[item, ], eta)）、沒有 torch 版的分配
+test_that("binomial logit and a Q-matrix inprod match TMB; a distribution without a torch version stops", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(3)
+  n_g <- 30
+  x <- rnorm(n_g)
+  size <- rep(c(5, 8, 12), 10)
+  r <- rbinom(n_g, size, plogis(-0.3 + 0.5 * x + rnorm(n_g, 0, 0.6)))
+  m_bin <- jaba(jaba_model({
+    a0 ~ normal(0, 10)
+    a1 ~ normal(0, 10)
+    sigma ~ half_normal(1)
+    b ~ laplace(normal(0, sigma, dim = n_g))
+    r ~ binomial(size, logit = a0 + a1 * x + b)
+  }), list(r = r, size = size, x = x, n_g = n_g))
+  n <- 40
+  n_item <- 6
+  Q <- matrix(c(1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1), n_item, 2, byrow = TRUE)
+  person <- rep(seq_len(n), times = n_item)
+  item <- rep(seq_len(n_item), each = n)
+  y <- rbinom(n * n_item, 1, plogis(rnorm(n)[person] + Q[item, ] %*% c(-0.5, 0.8)))
+  m_q <- jaba(jaba_model({
+    eta ~ normal(0, 5, dim = 2)
+    sigma ~ half_normal(2)
+    theta ~ laplace(normal(0, sigma, dim = n))
+    y ~ bernoulli(logit = theta[person] + inprod(Q[item, ], eta))
+  }), list(y = as.vector(y), person = person, item = item, Q = Q, n = n))
+  for (m in list(m_bin, m_q)) {
+    o <- torch_laplace_obj(m, n_chunk = 2)
+    for (p in list(m$obj$par, 1.01 * m$obj$par + 0.01)) {
+      expect_lt(abs(o$fn(p) - m$obj$fn(p)) / abs(m$obj$fn(p)), 1e-12)
+      expect_lt(max(abs(as.vector(o$gr(p)) - as.vector(m$obj$gr(p)))), 1e-6)
+    }
+  }
+  m_probit <- jaba(jaba_model({
+    a0 ~ normal(0, 10)
+    sigma ~ half_normal(1)
+    b ~ laplace(normal(0, sigma, dim = n_g))
+    r ~ binomial(size, probit = a0 + b)
+  }), list(r = r, size = size, n_g = n_g))
+  expect_error(jaba_ml(m_probit, control = list(laplace_engine = "torch")), "has no torch version yet")
+})
+
+# 任務 Y：torch 物件在 φ₀ 求值出錯時，engage 照實報出原因（不是「起點是 NaN」）
+test_that("an evaluation error of the torch object at the start is reported as a torch limitation", {
+  skip_if_no_torch()
+  m <- jaba(sem_model(), sem_data(30))
+  testthat::local_mocked_bindings(torch_laplace_obj = function(...) {
+    structure(list(fn = function(p) stop("boom inside torch"), gr = function(p) p, par = m$obj$par),
+      class = "jaba_torch_laplace")
+  })
+  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")),
+    "cannot evaluate this model at the starting values \\(boom inside torch\\)")
+})

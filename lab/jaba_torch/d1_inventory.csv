@@ -1,0 +1,125 @@
+"id","scope","why","fn_rel","gr_rel"
+"g007","out","torch 建物件或求值出錯： a unit has 150 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)",NA,NA
+"g008","out","torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)",NA,NA
+"g014","out","torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)",NA,NA
+"g015","D1","",8.52372345701797e-16,2.29034055563614e-13
+"g016","D1","",8.52372345701797e-16,2.29034055563614e-13
+"g022","out","torch 建物件或求值出錯： the model has no Laplace layer",NA,NA
+"g023","D1","",8.52372345701797e-16,2.26959091069403e-13
+"g024","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g025","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g026","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g027","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g028","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g029","D1","",2.10868313144163e-16,6.0753007119971e-16
+"g032","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g043","D1","",2.50737211074729e-16,3.75275240201458e-11
+"g065","D1","",2.18250940017718e-15,1.4210854715202e-16
+"g086","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g097","D1","",5.79260257824069e-16,3.22480883318494e-16
+"g098","D1","",5.79260257824069e-16,3.55942857585866e-16
+"g130","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g165","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g198","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g207","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g209","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g219","D1","",1.95433792365465e-16,7.6681208035628e-16
+"g220","D1","",1.95433792365465e-16,6.97101891232982e-16
+"g223","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g224","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g235","D1","",3.16727949749071e-16,8.11977821296027e-16
+"g236","D1","",5.33340758226142e-16,2.93966755343584e-15
+"g237","D1","",1.42430333848022e-15,1.55547010481901e-15
+"g238","D1","",3.55560501148842e-16,3.98402196874981e-15
+"g243","D1","",3.06360256736944e-16,3.98002130729086e-16
+"g244","D1","",0,3.47347208862105e-16
+"g245","D1","",1.78007894183697e-16,3.06498835242273e-16
+"g246","D1","",0,1.75207071073658e-15
+"g247","D1","",1.78217795132557e-16,4.8106350724936e-16
+"g248","D1","",3.55317957468895e-16,4.39675799640996e-16
+"g249","D1","",3.57428726689542e-16,1.77555760369648e-15
+"g250","D1","",5.35355215795441e-16,4.11563144675497e-15
+"g251","D1","",1.77821803321346e-16,3.06314335550691e-16
+"g252","D1","",5.34339549200633e-16,3.2790968830333e-16
+"g253","D1","",5.34948332112592e-16,1.38951350425742e-15
+"g254","D1","",0,4.47857468273472e-16
+"g255","D1","",3.5695180672611e-16,7.82966465489388e-16
+"g256","D1","",3.53296136011575e-16,2.63186066323776e-16
+"g257","D1","",1.76933517099092e-16,2.10884504064392e-16
+"g258","D1","",0,5.16470357310206e-16
+"g259","D1","",0,6.08134613510205e-16
+"g260","D1","",1.75666605333513e-16,1.4432899320127e-15
+"g261","D1","",1.77981545779702e-16,4.39153632685126e-16
+"g262","D1","",3.57818089244832e-16,3.73659436725404e-15
+"g263","D1","",0,2.03266430852375e-15
+"g264","D1","",1.78510151988332e-16,3.64117309962226e-16
+"g265","D1","",7.12568169435519e-16,3.37230243729891e-15
+"g266","D1","",1.78665974967321e-16,7.55046783073283e-16
+"g267","D1","",3.56458283566997e-16,5.08933129188704e-16
+"g268","D1","",0,2.9477457703022e-16
+"g269","D1","",5.32529684604372e-16,2.39304801302477e-16
+"g270","D1","",3.54979121704138e-16,5.10645494136794e-16
+"g271","D1","",1.77845613254198e-16,6.16944085934318e-16
+"g272","D1","",1.76120535108354e-16,1.45890244329649e-15
+"g273","D1","",0,6.23639509379508e-16
+"g274","D1","",3.54689877714135e-16,5.02068392043556e-16
+"g275","D1","",0,2.37640837958833e-16
+"g276","D1","",1.77243168910743e-16,2.78117412849011e-16
+"g277","D1","",0,3.54230903271212e-16
+"g278","D1","",1.77977735046618e-16,6.66594183405889e-16
+"g279","D1","",1.78503289199835e-16,4.63883214297267e-16
+"g280","D1","",1.76889597406399e-16,1.42661089569204e-16
+"g281","D1","",8.93329966629452e-16,3.50153933625919e-15
+"g282","D1","",1.78588967897332e-16,6.173296224114e-16
+"g283","D1","",1.78172806424622e-16,5.89165009890054e-16
+"g284","D1","",3.06360256736944e-16,3.98002130729086e-16
+"g286","D1","",3.16727949749071e-16,8.11977821296027e-16
+"g287","D1","",5.33340758226142e-16,2.93966755343584e-15
+"g288","D1","",1.42430333848022e-15,1.56749073932302e-15
+"g289","out","cut(se = ""sandwich"") 要逐單位分數（T4）",NA,NA
+"g290","D1","",3.16727949749071e-16,8.11977821296027e-16
+"g291","D1","",5.33340758226142e-16,2.93966755343584e-15
+"g292","D1","",1.42430333848022e-15,1.56027835862061e-15
+"g293","out","cut(se = ""md"") 要逐單位分數（T4）",NA,NA
+"g294","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g295","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g296","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g297","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g298","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g299","out","weights（jaba_ml() 的 torch 不做加權）",NA,NA
+"g301","D1","",3.06360256736944e-16,3.98002130729086e-16
+"g302","D1","",3.52341729079808e-16,1.73673604431053e-16
+"g303","D1","",3.06360256736944e-16,3.98002130729086e-16
+"g304","D1","",3.06360256736944e-16,3.98002130729086e-16
+"g305","D1","",3.52341729079808e-16,1.73673604431053e-16
+"g306","D1","",1.76170864426195e-16,5.21020813293158e-16
+"g307","D1","",0,1.73673604431053e-16
+"g308","D1","",0,6.94694417724211e-16
+"g309","D1","",0,1.73673604431053e-16
+"g310","D1","",3.52341728859382e-16,5.21020813293158e-16
+"g311","D1","",1.7617086443172e-16,2.8408524162306e-17
+"g312","D1","",1.76170864430804e-16,5.21020813293158e-16
+"g313","D1","",3.52341728861214e-16,1.73673604431053e-16
+"g317","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g318","D1","",2.65279226179731e-16,3.77927010521595e-16
+"g319","D1","",7.64570103191463e-16,7.94001376646944e-15
+"g330","out","torch 建物件或求值出錯： a unit has 364 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)",NA,NA
+"g334","out","torch 建物件或求值出錯： statements not handled:",NA,NA
+"g338","out","torch 建物件或求值出錯： a unit has 340 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)",NA,NA
+"g349","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g350","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g351","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g352","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g373","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g374","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g385","out","torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)",NA,NA
+"g386","D1","",4.82977664008578e-16,5.08569366402974e-16
+"g387","D1","",3.47259651695282e-16,1.24162442969476e-15
+"g389","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g393","D1","",7.54183703783911e-16,2.34308572544251e-15
+"g394","D1","",7.54183703783911e-16,2.21291429625126e-15
+"g396","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g408","D1","",1.30006358281113e-15,5.6955185117726e-14
+"g409","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g411","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA
+"g416","out","torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)",NA,NA

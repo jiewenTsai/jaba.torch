@@ -916,10 +916,23 @@ all_discrete_data <- function(model) {
 # 起始值的目標函數不是有限值：先說清楚是哪些起始值，而不是讓 nlminb 第一步就停在 NaN
 check_start_objective <- function(model, par, caller, stop_on_fail = TRUE) {
   obj <- model$obj
-  val <- tryCatch(as.numeric(obj$fn(par)), error = function(e) NaN)
+  err <- NULL
+  val <- tryCatch(as.numeric(obj$fn(par)), error = function(e) {
+    err <<- e
+    NaN
+  })
   # 內層（Laplace）從上一次的隨機效果值開始找眾數；那裡不好時會回 NaN。歸零再試一次
   if (!is.finite(val) && eng_reset_inner(obj)) {
-    val <- tryCatch(as.numeric(obj$fn(par)), error = function(e) NaN)
+    val <- tryCatch(as.numeric(obj$fn(par)), error = function(e) {
+      err <<- e
+      NaN
+    })
+  }
+  # jaba.torch 任務 Y：torch 的 Laplace 層求值出錯，是引擎的缺陷，不是起始值的問題；照實報出原因
+  if (!is.finite(val) && !is.null(err) && is_torch_laplace(obj)) {
+    msg <- strsplit(conditionMessage(err), "\n")[[1]][1]
+    stop(sprintf(paste0("%s: laplace_engine = \"torch\" failed to evaluate this model (%s). This is a limitation of ",
+      "the torch engine, not of the starting values; use laplace_engine = \"tmb\""), caller, msg), call. = FALSE)
   }
   if (!is.finite(val)) stop_if_tape_open(caller)
   if (is.finite(val) || !stop_on_fail) return(invisible(val))

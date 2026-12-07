@@ -457,6 +457,14 @@ torch_laplace_engage <- function(model, control, start = NULL) {
       stop("jaba_ml: laplace_engine = \"torch\" cannot be used here: ", sub("^jaba\\.torch: ", "", conditionMessage(e)),
         "; use laplace_engine = \"tmb\"", call. = FALSE)
     })
+  # 任務 Y（研究組 audit_X §2.2）：建好物件後先在 φ₀ 求一次值。torch 讀錯模式時在這裡照實報出原因，
+  # 不讓 check_start_objective() 包成「起點是 NaN」。值不是有限數（沒有出錯）時照舊交給 check_start_objective()
+  v0 <- tryCatch(as.numeric(obj$fn(par0)), error = function(e) e)
+  if (inherits(v0, "error")) {
+    stop("jaba_ml: laplace_engine = \"torch\" cannot evaluate this model at the starting values (",
+      strsplit(conditionMessage(v0), "\n")[[1]][1], "). This is a limitation of the torch engine, not of the starting ",
+      "values; use laplace_engine = \"tmb\"", call. = FALSE)
+  }
   if (isTRUE(getOption("jaba.torch_trace"))) torch_state$stats <- c(torch_state$stats, list(obj$torch_stats))
   model$tmb_obj <- model$obj
   model$obj <- obj

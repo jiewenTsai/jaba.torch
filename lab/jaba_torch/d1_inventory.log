@@ -1,0 +1,127 @@
+g007 out  fn NA gr NA torch 建物件或求值出錯： a unit has 150 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)
+g008 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)
+g014 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)
+g015 D1   fn 8.5e-16 gr 2.3e-13 
+g016 D1   fn 8.5e-16 gr 2.3e-13 
+g022 out  fn NA gr NA torch 建物件或求值出錯： the model has no Laplace layer
+g023 D1   fn 8.5e-16 gr 2.3e-13 
+g024 D1   fn 2.1e-16 gr 6.1e-16 
+g025 D1   fn 2.1e-16 gr 6.1e-16 
+g026 D1   fn 2.1e-16 gr 6.1e-16 
+g027 D1   fn 2.1e-16 gr 6.1e-16 
+g028 D1   fn 2.1e-16 gr 6.1e-16 
+g029 D1   fn 2.1e-16 gr 6.1e-16 
+g032 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g043 D1   fn 2.5e-16 gr 3.8e-11 
+g065 D1   fn 2.2e-15 gr 1.4e-16 
+g086 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g097 D1   fn 5.8e-16 gr 3.2e-16 
+g098 D1   fn 5.8e-16 gr 3.6e-16 
+g130 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g165 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g198 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g207 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g209 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g219 D1   fn 2.0e-16 gr 7.7e-16 
+g220 D1   fn 2.0e-16 gr 7.0e-16 
+g223 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g224 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g235 D1   fn 3.2e-16 gr 8.1e-16 
+g236 D1   fn 5.3e-16 gr 2.9e-15 
+g237 D1   fn 1.4e-15 gr 1.6e-15 
+g238 D1   fn 3.6e-16 gr 4.0e-15 
+g243 D1   fn 3.1e-16 gr 4.0e-16 
+g244 D1   fn 0.0e+00 gr 3.5e-16 
+g245 D1   fn 1.8e-16 gr 3.1e-16 
+g246 D1   fn 0.0e+00 gr 1.8e-15 
+g247 D1   fn 1.8e-16 gr 4.8e-16 
+g248 D1   fn 3.6e-16 gr 4.4e-16 
+g249 D1   fn 3.6e-16 gr 1.8e-15 
+g250 D1   fn 5.4e-16 gr 4.1e-15 
+g251 D1   fn 1.8e-16 gr 3.1e-16 
+g252 D1   fn 5.3e-16 gr 3.3e-16 
+g253 D1   fn 5.3e-16 gr 1.4e-15 
+g254 D1   fn 0.0e+00 gr 4.5e-16 
+g255 D1   fn 3.6e-16 gr 7.8e-16 
+g256 D1   fn 3.5e-16 gr 2.6e-16 
+g257 D1   fn 1.8e-16 gr 2.1e-16 
+g258 D1   fn 0.0e+00 gr 5.2e-16 
+g259 D1   fn 0.0e+00 gr 6.1e-16 
+g260 D1   fn 1.8e-16 gr 1.4e-15 
+g261 D1   fn 1.8e-16 gr 4.4e-16 
+g262 D1   fn 3.6e-16 gr 3.7e-15 
+g263 D1   fn 0.0e+00 gr 2.0e-15 
+g264 D1   fn 1.8e-16 gr 3.6e-16 
+g265 D1   fn 7.1e-16 gr 3.4e-15 
+g266 D1   fn 1.8e-16 gr 7.6e-16 
+g267 D1   fn 3.6e-16 gr 5.1e-16 
+g268 D1   fn 0.0e+00 gr 2.9e-16 
+g269 D1   fn 5.3e-16 gr 2.4e-16 
+g270 D1   fn 3.5e-16 gr 5.1e-16 
+g271 D1   fn 1.8e-16 gr 6.2e-16 
+g272 D1   fn 1.8e-16 gr 1.5e-15 
+g273 D1   fn 0.0e+00 gr 6.2e-16 
+g274 D1   fn 3.5e-16 gr 5.0e-16 
+g275 D1   fn 0.0e+00 gr 2.4e-16 
+g276 D1   fn 1.8e-16 gr 2.8e-16 
+g277 D1   fn 0.0e+00 gr 3.5e-16 
+g278 D1   fn 1.8e-16 gr 6.7e-16 
+g279 D1   fn 1.8e-16 gr 4.6e-16 
+g280 D1   fn 1.8e-16 gr 1.4e-16 
+g281 D1   fn 8.9e-16 gr 3.5e-15 
+g282 D1   fn 1.8e-16 gr 6.2e-16 
+g283 D1   fn 1.8e-16 gr 5.9e-16 
+g284 D1   fn 3.1e-16 gr 4.0e-16 
+g286 D1   fn 3.2e-16 gr 8.1e-16 
+g287 D1   fn 5.3e-16 gr 2.9e-15 
+g288 D1   fn 1.4e-15 gr 1.6e-15 
+g289 out  fn NA gr NA cut(se = "sandwich") 要逐單位分數（T4）
+g290 D1   fn 3.2e-16 gr 8.1e-16 
+g291 D1   fn 5.3e-16 gr 2.9e-15 
+g292 D1   fn 1.4e-15 gr 1.6e-15 
+g293 out  fn NA gr NA cut(se = "md") 要逐單位分數（T4）
+g294 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g295 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g296 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g297 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g298 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g299 out  fn NA gr NA weights（jaba_ml() 的 torch 不做加權）
+g301 D1   fn 3.1e-16 gr 4.0e-16 
+g302 D1   fn 3.5e-16 gr 1.7e-16 
+g303 D1   fn 3.1e-16 gr 4.0e-16 
+g304 D1   fn 3.1e-16 gr 4.0e-16 
+g305 D1   fn 3.5e-16 gr 1.7e-16 
+g306 D1   fn 1.8e-16 gr 5.2e-16 
+g307 D1   fn 0.0e+00 gr 1.7e-16 
+g308 D1   fn 0.0e+00 gr 6.9e-16 
+g309 D1   fn 0.0e+00 gr 1.7e-16 
+g310 D1   fn 3.5e-16 gr 5.2e-16 
+g311 D1   fn 1.8e-16 gr 2.8e-17 
+g312 D1   fn 1.8e-16 gr 5.2e-16 
+g313 D1   fn 3.5e-16 gr 1.7e-16 
+g317 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g318 D1   fn 2.7e-16 gr 3.8e-16 
+g319 D1   fn 7.6e-16 gr 7.9e-15 
+g330 out  fn NA gr NA torch 建物件或求值出錯： a unit has 364 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)
+g334 out  fn NA gr NA torch 建物件或求值出錯： statements not handled:
+g338 out  fn NA gr NA torch 建物件或求值出錯： a unit has 340 Laplace elements (at most 8 per unit; a large dense block is faster in TMB)
+g349 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g350 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g351 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g352 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g373 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g374 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g385 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (pd) are not supported yet (T3a)
+g386 D1   fn 4.8e-16 gr 5.1e-16 
+g387 D1   fn 3.5e-16 gr 1.2e-15 
+g389 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g393 D1   fn 7.5e-16 gr 2.3e-15 
+g394 D1   fn 7.5e-16 gr 2.2e-15 
+g396 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g408 D1   fn 1.3e-15 gr 5.7e-14 
+g409 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g411 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+g416 out  fn NA gr NA torch 建物件或求值出錯： transforms of latent variables (log) are not supported yet (T3a)
+
+ D1 out 
+ 87  37 

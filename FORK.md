@@ -76,6 +76,21 @@
       - 這樣做的好處是兩步的單位數相同，`cut_unit_map()`、三明治、MD、`jaba_pbmi()` 都不用改。
     - jaba 沒有 from：同一個模式在 jaba 會報 `cut() takes se =, draws =, feedback =, seed =`。
     - R/dsl.R：`jaba_model()` 文件的 cut 段加一段說明 from。測試在 tests/testthat/test-l1-cut-from.R。
+    - 任務 Y（研究組 audit_X §3.2）：
+      - `cut_se_auto()` 在寫了 from 時，只數第二步逐單位分數不是 0 的單位。理由文字也寫出全部的單位數（`se_auto$n_unit_all`）。
+        - 原本把只在模組 1 有資料的校準群也算進去：預試 15 人時選了 315 個單位的三明治。
+      - `cut_empty_units()`：print 加印「module 1 also integrates N of its M units with no data」。
+        - 判斷方式是用 `jaba_casewise()`，模組 1 逐單位分數全為 0 的單位就算沒有資料。
+        - torch 的配適算不出逐單位分數，所以不印這一行。
+      - 沒寫 from 時這兩處都走原路。
+  - 任務 Y（研究組 audit_X §2.2；eng_D1 §6）：
+    - R/torch_core.R：
+      - make_t_dist() 補上 `dbin_logit`。jaba 的版本呼叫 RTMB::dbinom_robust，張量進不去。
+      - 二項的 size 引數當資料，留在 R。
+      - 二維數值常數改成 `jconst` 類別：`[.jconst` 在 R 裡取子集（含 cbind 索引）再轉成張量。NAMESPACE 加 `S3method("[", jconst)`。
+      - torch_prepare() 檢查每個密度都有 torch 版，沒有的話在建物件時報錯。
+    - R/torch_laplace.R `torch_laplace_engage()`：建好物件後在 φ₀ 求一次 fn，出錯時照實報原因。
+    - R/jaba.R `check_start_objective()`：torch 物件求值出錯時報引擎的原因，不報「起點是 NaN」。TMB 的路徑不變。
   - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
     test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
     fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。
