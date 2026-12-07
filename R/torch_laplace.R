@@ -47,8 +47,11 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
   }
   dims <- tabulate(eu, n_unit)
   if (max(dims) > max_dim) {
-    fail(sprintf("a unit has %d Laplace elements (at most %d per unit; a large dense block is faster in TMB)",
-      max(dims), max_dim))
+    obj_s <- tryCatch(torch_schur_obj(model, par = par, n_threads = n_threads, max_p_dim = max_dim),
+      error = function(e) e)
+    if (!inherits(obj_s, "error")) return(obj_s)
+    fail(sprintf("a unit has %d Laplace elements (at most %d per unit; a large dense block is faster in TMB; Schur: %s)",
+      max(dims), max_dim, sub("^jaba\\.torch schur: ", "", conditionMessage(obj_s))))
   }
   prep <- tryCatch(torch_prepare(model, ul), error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
   lay <- torch_layout(prep)

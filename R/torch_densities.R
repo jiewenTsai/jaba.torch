@@ -119,15 +119,18 @@ td_bern_probit <- function(x, eta) {
 td_bern_cloglog <- function(x, eta) {
   xv <- td_as_f64(x)
   ev <- td_as_f64(eta)
+  zero <- td_scalar(0)
   one <- td_scalar(1)
   half <- td_scalar(0.5)
   inv24 <- td_scalar(1 / 24)
   cut_left <- td_scalar(-9)
   cut_mid <- td_scalar(log(log(2)))
+  cut_sat <- td_scalar(3.65)
 
   is_left <- ev < cut_left
-  is_right <- ev > cut_mid
-  is_mid <- (!is_left) & (!is_right)
+  is_sat <- ev > cut_sat
+  is_right <- (ev > cut_mid) & (!is_sat)
+  is_mid <- (!is_left) & (!is_right) & (!is_sat)
 
   # 左尾 eta < -9：u = exp(eta) < 1.24e-4，展開式 eta - u/2 + u^2/24 之餘項 < 1e-19，無消去誤差
   e_left <- torch::torch_where(is_left, ev, cut_left)
@@ -138,16 +141,19 @@ td_bern_cloglog <- function(x, eta) {
   e_mid <- torch::torch_where(is_mid, ev, cut_mid)
   lp_mid <- torch::torch_log(-torch::torch_expm1(-torch::torch_exp(e_mid)))
 
-  # 右尾 eta > log(log(2))：log1p(-exp(-exp(eta)))
+  # 右尾 log(log(2)) < eta <= 3.65：log1p(-exp(-exp(eta)))；eta > 3.65 已飽和為常數 0
   e_right <- torch::torch_where(is_right, ev, cut_mid)
   lp_right <- torch::torch_log1p(-torch::torch_exp(-torch::torch_exp(e_right)))
 
   log_p <- torch::torch_where(
     is_left,
     lp_left,
-    torch::torch_where(is_right, lp_right, lp_mid)
+    torch::torch_where(is_sat, zero, torch::torch_where(is_right, lp_right, lp_mid))
   )
-  xv * log_p - (one - xv) * torch::torch_exp(ev)
+  # x == 1 時第二項必須為 0，避免 eta 很大時出現 0 * Inf = NaN
+  ev_zero_safe <- torch::torch_where(xv == one, zero, ev)
+  term2 <- torch::torch_where(xv == one, zero, (one - xv) * torch::torch_exp(ev_zero_safe))
+  xv * log_p - term2
 }
 
 # ---- 3. Poisson log-link：x * log_lambda - exp(log_lambda) - lgamma(x + 1) ----
@@ -196,8 +202,43 @@ td_norm_trunc <- function(x, mean, sd, lo = -Inf, hi = Inf) {
 
   ll_base <- td_norm_core(xv, meanv, sdv)
   log_mass <- td_log_ndtr_diff_safe(lov, hiv, meanv, sdv)
-  ll <- ll_base - log_mass
+  ll_std <- ll_base - log_mass
 
+  # 極窄區間（b - a < 0.05）改走 6 點局部中心化 Gauss-Legendre 公式，消去 -0.5 * mid^2 大數相消
+  zero <- td_scalar(0)
+  half <- td_scalar(0.5)
+  lo_fin <- torch::torch_isfinite(lov)
+  hi_fin <- torch::torch_isfinite(hiv)
+  lo_safe <- torch::torch_where(lo_fin, lov, meanv$detach())
+  hi_safe <- torch::torch_where(hi_fin, hiv, meanv$detach() + td_scalar(0.01))
+  a_raw <- (lo_safe - meanv) / sdv
+  b_raw <- (hi_safe - meanv) / sdv
+  z_raw <- (xv - meanv) / sdv
+  width_raw <- b_raw - a_raw
+  is_narrow <- lo_fin & hi_fin & (width_raw < td_scalar(0.05)) & (width_raw > zero)
+
+  a_n <- torch::torch_where(is_narrow, a_raw, zero)
+  b_n <- torch::torch_where(is_narrow, b_raw, td_scalar(0.01))
+  z_n <- torch::torch_where(is_narrow, z_raw, td_scalar(0.005))
+  mid <- (a_n + b_n) * half
+  half_w <- (b_n - a_n) * half
+
+  gl_nodes <- td_as_f64(c(
+    -0.93246951420315202781, -0.66120938646626451366, -0.23861918608319690863,
+     0.23861918608319690863,  0.66120938646626451366,  0.93246951420315202781
+  ))
+  gl_log_w <- td_as_f64(log(c(
+    0.17132449237917034504, 0.36076157304813860757, 0.46791393457269104739,
+    0.46791393457269104739, 0.36076157304813860757, 0.17132449237917034504
+  )))
+  d_k <- half_w$unsqueeze(-1L) * gl_nodes
+  log_sum_w <- torch::torch_logsumexp(
+    gl_log_w - mid$unsqueeze(-1L) * d_k - (d_k * d_k) * half,
+    dim = -1L
+  )
+  ll_narrow <- -half * ((z_n - mid) * (z_n + mid)) - torch::torch_log(sdv) - torch::torch_log(half_w) - log_sum_w
+
+  ll <- torch::torch_where(is_narrow, ll_narrow, ll_std)
   out_of_bounds <- (xv < lov) | (xv > hiv)
   torch::torch_where(out_of_bounds, td_scalar(-Inf), ll)
 }
@@ -225,6 +266,7 @@ td_norm_cens <- function(x, mean, sd, lo = -Inf, hi = Inf, status) {
   hiv <- b[[5L]]
   stv <- b[[6L]]
 
+  zero <- td_scalar(0)
   one <- td_scalar(1)
   is_obs <- stv == 0L
   is_right <- stv == 1L
@@ -232,23 +274,28 @@ td_norm_cens <- function(x, mean, sd, lo = -Inf, hi = Inf, status) {
   is_int <- stv == 2L
 
   x_fin <- torch::torch_isfinite(xv)
+  if (isTRUE(as.logical((is_obs & (!x_fin))$any()$item()))) {
+    stop("jaba.torch: td_norm_cens() observed rows (status == 0) must have finite x", call. = FALSE)
+  }
   anchor <- meanv$detach()
 
-  # 各分支在進入除法前各自清理非作用列，容許設限列的 x 含 NA 或 lo/hi 含 ±Inf
+  # 各分支在進入除法前各自清理非作用列與無界設限門檻，避免 0 * Inf = NaN 毒害反傳
   x_obs <- torch::torch_where(is_obs, xv, anchor)
 
   c_right_raw <- torch::torch_where(x_fin, xv, lov)
-  c_right <- torch::torch_where(is_right, c_right_raw, anchor)
+  right_unbounded <- is_right & torch::torch_isneginf(c_right_raw)
+  c_right <- torch::torch_where(is_right & (!right_unbounded), c_right_raw, anchor)
 
   c_left_raw <- torch::torch_where(x_fin, xv, hiv)
-  c_left <- torch::torch_where(is_left, c_left_raw, anchor)
+  left_unbounded <- is_left & torch::torch_isposinf(c_left_raw)
+  c_left <- torch::torch_where(is_left & (!left_unbounded), c_left_raw, anchor)
 
   lo_int <- torch::torch_where(is_int, lov, anchor)
   hi_int <- torch::torch_where(is_int, hiv, anchor + one)
 
   ll_obs <- td_norm_core(x_obs, meanv, sdv)
-  ll_right <- t_log_ndtr((meanv - c_right) / sdv)
-  ll_left <- t_log_ndtr((c_left - meanv) / sdv)
+  ll_right <- torch::torch_where(right_unbounded, zero, t_log_ndtr((meanv - c_right) / sdv))
+  ll_left <- torch::torch_where(left_unbounded, zero, t_log_ndtr((c_left - meanv) / sdv))
   ll_int <- td_log_ndtr_diff_safe(lo_int, hi_int, meanv, sdv)
 
   torch::torch_where(

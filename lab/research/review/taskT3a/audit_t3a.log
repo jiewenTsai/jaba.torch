@@ -1,0 +1,66 @@
+=== 環境資訊 ===
+R: R version 4.5.3 (2026-03-11) | torch: 0.16.3 | RTMB: 2.0 | mvtnorm: 1.3.3
+
+=== [A-T3a-1] t_log_ndtr 極端值與 1/2 階導數 (-100, 0, +40) ===
+x = -100.0 | val=-5.005524208694205e+03 (ref=-5.005524208694205e+03, err=0.000e+00) | g1= 1.000099980010203e+02 (ref= 1.000099980009993e+02, err=2.107e-13) | g2=-9.999000620591687e-01 (ref=-9.999000599500517e-01, err=2.109e-09) | finite=TRUE,TRUE,TRUE | dtype=Double/Double/Double
+x =   0.0 | val=-6.931471805599453e-01 (ref=-6.931471805599453e-01, err=0.000e+00) | g1= 7.978845608028654e-01 (ref= 7.978845608028653e-01, err=1.391e-16) | g2=-6.366197723675815e-01 (ref=-6.366197723675813e-01, err=3.488e-16) | finite=TRUE,TRUE,TRUE | dtype=Double/Double/Double
+x =  40.0 | val=-0.000000000000000e+00 (ref=-0.000000000000000e+00, err=0.000e+00) | g1= 0.000000000000000e+00 (ref= 0.000000000000000e+00, err=0.000e+00) | g2=-0.000000000000000e+00 (ref=-0.000000000000000e+00, err=0.000e+00) | finite=TRUE,TRUE,TRUE | dtype=Double/Double/Double
+
+=== [A-T3a-2] td_bern_cloglog 極端 eta = -30, +10, +30 (及壓力點 +710) ===
+eta=-30.0 x=0 | val=-9.3576229688e-14 (err=0.000e+00) | g1=-9.3576229688e-14 (err=0.000e+00) | g2=-9.3576229688e-14 (err=0.000e+00) | finite=TRUE,TRUE,TRUE
+eta=-30.0 x=1 | val=-3.0000000000e+01 (err=0.000e+00) | g1= 1.0000000000e+00 (err=0.000e+00) | g2=-4.6788114844e-14 (err=1.349e-16) | finite=TRUE,TRUE,TRUE
+eta= 10.0 x=0 | val=-2.2026465795e+04 (err=0.000e+00) | g1=-2.2026465795e+04 (err=0.000e+00) | g2=-2.2026465795e+04 (err=0.000e+00) | finite=TRUE,TRUE,TRUE
+eta= 10.0 x=1 | val= 0.0000000000e+00 (err=0.000e+00) | g1= 0.0000000000e+00 (err=0.000e+00) | g2= 0.0000000000e+00 (err=0.000e+00) | finite=TRUE,TRUE,TRUE
+eta= 30.0 x=0 | val=-1.0686474582e+13 (err=0.000e+00) | g1=-1.0686474582e+13 (err=0.000e+00) | g2=-1.0686474582e+13 (err=0.000e+00) | finite=TRUE,TRUE,TRUE
+eta= 30.0 x=1 | val= 0.0000000000e+00 (err=0.000e+00) | g1= 0.0000000000e+00 (err=0.000e+00) | g2= 0.0000000000e+00 (err=0.000e+00) | finite=TRUE,TRUE,TRUE
+eta=710.0 x=0 | val=-Inf (err=NaN) | g1= NaN (err=NaN) | g2= NaN (err=NaN) | finite=FALSE,FALSE,FALSE
+eta=710.0 x=1 | val= NaN (err=NaN) | g1= NaN (err=NaN) | g2= NaN (err=NaN) | finite=FALSE,FALSE,FALSE
+
+=== [A-T3a-3] td_norm_trunc 極窄遠尾與無界退化 ===
+[5.0, 5.001]    | val= 6.907754278774e+00 (rel=3.214e-15) | g_rel=6.810e-07 | H_rel=1.254e-05 | finite=TRUE
+   g_ag = ( 4.16708429e-07,  4.08416580e-06) | g_ref = ( 4.16708145e-07,  4.08416476e-06)
+   H_ag = [-8.333427e-08, -1.666837e-06; -1.666832e-06, -1.650332e-05]
+   H_ref= [-8.333323e-08, -1.666832e-06; -1.666832e-06, -1.650332e-05]
+[10.0, 10.001]  | val= 6.907751153569e+00 (rel=1.266e-13) | g_rel=7.712e-06 | H_rel=8.130e-04 | finite=TRUE
+   g_ag = ( 8.33380012e-07,  1.65850340e-05) | g_ref = ( 8.33373585e-07,  1.65849715e-05)
+   H_ag = [-8.340066e-08, -3.334166e-06; -3.334161e-06, -6.651310e-05]
+   H_ref= [-8.333291e-08, -3.333489e-06; -3.333489e-06, -6.650644e-05]
+[20.0, 20.001]  | val= 6.907738653202e+00 (rel=3.178e-13) | g_rel=1.827e-05 | H_rel=7.333e-03 | finite=TRUE
+   g_ag = ( 1.66672761e-06,  6.65868259e-05) | g_ref = ( 1.66669716e-06,  6.65862188e-05)
+   H_ag = [-8.394272e-08, -6.678966e-06; -6.678966e-06, -2.667536e-04]
+   H_ref= [-8.333166e-08, -6.666744e-06; -6.666744e-06, -2.665098e-04]
+[-Inf, +Inf]    | val_rel=1.602e-16 | g_rel=2.183e-16 | H_rel=2.176e-16 | finite=TRUE
+
+=== [A-T3a-4] td_norm_cens 設限邊界與 NA 觀測列攻擊 ===
+all_right (thresh in x)              | val_fin=TRUE | g_fin=TRUE | H_fin=TRUE | sum=-9.31470069e+01 | g=( 1.65882e+01,  1.72072e+02)
+   -> max_rel vs stats::pnorm = 1.811e-16
+all_right (x=NA, thresh in lo)       | val_fin=TRUE | g_fin=TRUE | H_fin=TRUE | sum=-9.31470069e+01 | g=( 1.65882e+01,  1.72072e+02)
+   -> max_rel vs stats::pnorm = 1.811e-16
+all_left (thresh in x)               | val_fin=TRUE | g_fin=TRUE | H_fin=TRUE | sum=-1.03550227e+02 | g=(-1.80963e+01,  1.91933e+02)
+   -> max_rel vs stats::pnorm = 3.380e-16
+all_left (x=NA, thresh in hi)        | val_fin=TRUE | g_fin=TRUE | H_fin=TRUE | sum=-1.03550227e+02 | g=(-1.80963e+01,  1.91933e+02)
+   -> max_rel vs stats::pnorm = 3.380e-16
+obs_row_NA (status=0 has NA!)        | val_fin=FALSE | g_fin=FALSE | H_fin=FALSE | sum= NA | g=( NA,  NA)
+   -> per-row val = [-1.11515,       NA, -1.84102]
+right_cens x=NA & lo=-Inf            | val_fin=TRUE | g_fin=FALSE | H_fin=FALSE | sum=-1.11514898e+00 | g=( 1.38889e-01,  NaN)
+left_cens  x=NA & hi=+Inf            | val_fin=TRUE | g_fin=FALSE | H_fin=FALSE | sum=-1.11514898e+00 | g=( 1.38889e-01,  NaN)
+
+=== [A-T3a-5] td_mnorm_rows 高相關與非方陣／批次邊界 ===
+rho=0.99900 m=2 (cond=2.0e+03) | rel_RTMB=2.808e-16 | rel_mvtnorm=2.738e-16 | g_rel=1.413e-14 | H_rel=1.409e-14
+rho=0.99900 m=5 (cond=2.9e+03) | rel_RTMB=2.781e-14 | rel_mvtnorm=2.649e-16 | g_rel=5.216e-12 | H_rel=1.045e-13
+rho=0.99999 m=2 (cond=2.0e+05) | rel_RTMB=3.599e-16 | rel_mvtnorm=5.398e-16 | g_rel=4.137e-13 | H_rel=4.137e-13
+rho=0.99999 m=5 (cond=2.9e+05) | rel_RTMB=1.566e-12 | rel_mvtnorm=0.000e+00 | g_rel=3.183e-10 | H_rel=6.814e-12
+
+--- 非方陣與維度不匹配 ---
+non-square 3x2 L                 -> jaba.torch: td_mnorm_rows() `sigma_chol` must be a square (batched) matrix [..., m, m]
+non-square batched [2,3,2]       -> jaba.torch: td_mnorm_rows() `sigma_chol` must be a square (batched) matrix [..., m, m]
+1D L                             -> jaba.torch: td_mnorm_rows() `sigma_chol` must be a square (batched) matrix [..., m, m]
+dim mismatch x=[4,3], L=[2,2]    -> jaba.torch: td_mnorm_rows() last dimension of `x - mu` must match `sigma_chol`
+
+--- 批次邊界與廣播 ---
+1D x=[m], mu=[m], L=[m,m]          -> OK | shape=() [exp=()] | max_rel=0.000e+00 | dtype=Double
+single-row x=[1,m], L=[m,m]        -> OK | shape=(1) [exp=(1)] | max_rel=0.000e+00 | dtype=Double
+single-row batched L=[1,m,m]       -> OK | shape=(1) [exp=(1)] | max_rel=0.000e+00 | dtype=Double
+broadcast L=[1,m,m] to x=[4,m]     -> OK | shape=(4) [exp=(4)] | max_rel=0.000e+00 | dtype=Double
+3D x=[2,3,m], shared L=[m,m]       -> OK | shape=(2,3) [exp=(2,3)] | max_rel=1.539e-16 | dtype=Double
+reverse broadcast x=[m], mu=[3,m]  -> OK | shape=(3) [exp=(3)] | max_rel=1.650e-16 | dtype=Double

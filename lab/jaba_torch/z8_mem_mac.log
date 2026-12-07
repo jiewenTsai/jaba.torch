@@ -1,0 +1,120 @@
+=== g338 [tmb] ===
+WORKER_RESULT|case=g338|backend=tmb|rss_before_mb=374.36|rss_pre_obj_mb=374.36|rss_after_mb=580.23|rss_delta_mb=205.88|elapsed_sec=0.775|f=4122.425654|gnorm=274.277213
+        2.46 real         2.29 user         0.13 sys
+           628260864  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               66726  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  28  voluntary context switches
+                 709  involuntary context switches
+         31202504375  instructions retired
+          8147138901  cycles elapsed
+           472843584  peak memory footprint
+=== g338 [schur] ===
+WORKER_RESULT|case=g338|backend=schur|rss_before_mb=368.14|rss_pre_obj_mb=567.97|rss_after_mb=612.98|rss_delta_mb=45.02|elapsed_sec=1.105|f=4122.425654|gnorm=274.277213
+        2.79 real         2.62 user         0.14 sys
+           660357120  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               69033  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  23  voluntary context switches
+                 769  involuntary context switches
+         38551687883  instructions retired
+          9506167957  cycles elapsed
+           498451776  peak memory footprint
+=== g330 [tmb] ===
+WORKER_RESULT|case=g330|backend=tmb|rss_before_mb=384.73|rss_pre_obj_mb=384.73|rss_after_mb=653.55|rss_delta_mb=268.81|elapsed_sec=1.383|f=4146.387271|gnorm=194.608745
+        3.07 real         2.90 user         0.13 sys
+           705134592  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               70878  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                 805  involuntary context switches
+         47900227411  instructions retired
+         10656686301  cycles elapsed
+           515491136  peak memory footprint
+=== g330 [schur] ===
+WORKER_RESULT|case=g330|backend=schur|rss_before_mb=376.56|rss_pre_obj_mb=644.98|rss_after_mb=728.22|rss_delta_mb=83.23|elapsed_sec=2.114|f=4146.387271|gnorm=194.608745
+        3.81 real         3.63 user         0.15 sys
+           781090816  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               75822  page reclaims
+                  75  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  21  voluntary context switches
+                1019  involuntary context switches
+         66186879209  instructions retired
+         13670291621  cycles elapsed
+           515704200  peak memory footprint
+=== synth_2000x50_d2 [tmb] ===
+WORKER_RESULT|case=synth_2000x50_d2|backend=tmb|rss_before_mb=383.72|rss_pre_obj_mb=383.72|rss_after_mb=1313.89|rss_delta_mb=930.17|elapsed_sec=20.440|f=31075.456822|gnorm=445.580243
+       22.18 real        21.70 user         0.41 sys
+          1397571584  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              113316  page reclaims
+                  78  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  22  voluntary context switches
+                6539  involuntary context switches
+        589400057598  instructions retired
+         87566765417  cycles elapsed
+           718899024  peak memory footprint
+=== synth_2000x50_d2 [schur] ===
+WORKER_RESULT|case=synth_2000x50_d2|backend=schur|rss_before_mb=377.20|rss_pre_obj_mb=1230.27|rss_after_mb=1586.25|rss_delta_mb=355.98|elapsed_sec=33.660|f=31075.456822|gnorm=445.580243
+       35.54 real        34.83 user         0.59 sys
+          1794375680  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              194842  page reclaims
+                  50  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  26  voluntary context switches
+               13043  involuntary context switches
+        963551929002  instructions retired
+        139451509492  cycles elapsed
+          1791937080  peak memory footprint

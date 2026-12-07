@@ -1574,7 +1574,7 @@
 - 所以存取層不能因為提了 PR 就拿掉。它是我們自己的責任：集中在一個檔案，加測試，在 R torch 改名時一處修正。上游匯出之後，再改成有就用匯出版、沒有就退回內部版。
 - 狀態：提 PR 是對外的動作，仍要使用者同意。不急。
 
-### TE50 2026-12-08 實驗 Z1b：tt() 修正、active set、批數估計、g040 門檻（工程組回報）
+### TE50 2026-12-08 實驗 Z1b：tt() 修正、active set、批數估計、g040 門檻（工程組回報）（已傳 C2N 2026-12-08）
 - 問題：Z1 稽核找到的幾個問題修好之後，golden 和 R1 是否照過，N 50000 的時間異常是否消失。
 - 設定：commit dc40a93（預測）、1951ecf（實作）、6d0eaec（結果）。細節在 lab/jaba_torch/eng_Z1b.md §5。核 10 獨占，每個時間跑 2 次。
 - 結果（已驗證，工程組實跑）：
@@ -1587,7 +1587,7 @@
 - 判定：Z1b 的 kill 門檻除了記憶體估計之外都沒觸發。記憶體估計觸發後改了公式，還要研究組稽核。
 - 後續：研究組稽核 Z1b，重點是記憶體公式在樣本外的表現，以及「收斂值不受 tt() 影響」這個推論。工程組開始 Z7。
 
-### TE51 2026-12-08 實驗 暫停時的中間結果：Z7 樣板、Z1b 稽核、P2（使用者要求暫停，換到 Antigravity）
+### TE51 2026-12-08 實驗 暫停時的中間結果：Z7 樣板、Z1b 稽核、P2（使用者要求暫停，換到 Antigravity）（已傳 C2N 2026-12-08）
 - 使用者要求暫停所有工作，整理交接。兩組代理和 P2 的監看都停了。停研究組時，P2 的兩個工作者也被一起停掉。p2_out/ 裡有 120 個結果，總數 6400，可以續跑（p2_run.R 會跳過已存在的結果）。
 - Z7（工程組，預測 commit 280de17；實作是 WIP，這次一起 commit）。以下是 z7_r1.log、z7_time.csv 的中間結果，工程組還沒審查：
   - Z7-1：87/87 案在範圍內（89 個模組）。R1 兩條都 0 案不過，最大 c1 3.95e-11（g023），最大 fn 相對差 3.17e-12。沒觸發 kill。
@@ -1600,7 +1600,7 @@
   - §3 active set，kill 沒觸發。8 組的 fn 逐位相同，gr 相對差 ≤ 3.8e-16。
 - 交接：HANDOFF.md（新）、START_PROMPT.md 改成新版（舊版移到 lab/START_PROMPT_2026-12-07.md）。knowledge/ 三個檔都補了 12-08。design/leads.md 加了 Z7 的狀態和兩項風險。
 
-### TD47 2026-12-08 03:08 討論 切換至 Mac mini 測試環境並確認 Phase 0 至 Phase 6 開發計畫
+### TD47 2026-12-08 03:08 討論 切換至 Mac mini 測試環境並確認 Phase 0 至 Phase 6 開發計畫（已傳 C2N 2026-12-08）
 - 問題：換到 Antigravity 之後，開發與效能測試環境怎麼安排，以及後續階段順序與暫停項目的處置。
 - 決定（使用者確認）：
   - 直接在本機 Mac mini（10 核、16 GB RAM、R 4.5.3、torch 0.16.3、RTMB 2.0、TMB 1.9.23）做開發與基準測試，這個硬體配置可當一般工作站的參考值。
@@ -1608,7 +1608,7 @@
   - 若 Z7 合成 N 10000 達標而小案僅約 1.5 倍，同意改以資料規模自動切換樣板與 D1。
 - 狀態：已確認。
 
-### TE52 2026-12-08 03:17 實驗 Mac mini 基線測試與 Z1b 稽核 §4（g040）
+### TE52 2026-12-08 03:17 實驗 Mac mini 基線測試與 Z1b 稽核 §4（g040）（已傳 C2N 2026-12-08）
 - 問題：確認 Mac mini（torch 0.16.3）的測試基線，並補完 audit_Z1b.md §4 的 g040 TMB 與 torch 20 點重配及同中心目標函數比對。
 - 設定：OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒（test-torch-control.R 除外）。逐檔跑 tests/testthat/ 全部 14 檔；另重跑 taskZ1b/z1b_g040.R 的邏輯（Mac mini 路徑）。
 - 預期：既有 13 測試檔通過，test-torch-elgm.R 首次執行驗證 Z7-3；g040 依 audit_Z1b §0 第 4 條判定不穩來源（TMB 4 起點 nll 相差 > 1 判模式本身不穩）。
@@ -1624,7 +1624,7 @@
   - Z7 WIP 發現實質數值 bug（R 純量放左側造成 float32 截斷），待修後重驗 Z7-3。
 - 狀態：已驗證（Mac mini 實際跑過）。
 
-### TE53 2026-12-08 03:24 實驗 Z7-3 修正驗證與 Z7-2 合成 N=10000 速度基準（Mac mini）
+### TE53 2026-12-08 03:24 實驗 Z7-3 修正驗證與 Z7-2 合成 N=10000 速度基準（Mac mini）（已傳 C2N 2026-12-08）
 - 問題：修完 R/torch_elgm.R 左純量 float32 截斷後 Z7-3 是否全過；以及 Z7-2 合成 N=10000 三模式（SEM 2 維、2PL、GRM K=5）的樣板加速是否達到 5 倍門檻。
 - 設定：Mac mini 單執行緒（OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒），1 批，預設內層 tol = 1e-8。腳本 lab/jaba_torch/z7_synth_time.R（結果存 z7_synth_time.csv），p0 + 1e-4 * i（i = 1..5）依序呼叫 fn+gr 取中位數。
 - 預期（eng_Z7 §3，事前寫定）：Z7-3 全部通過；Z7-2 三個合成模式加速各約 5 至 15 倍，任一 < 5 倍則 kill。
@@ -1640,11 +1640,11 @@
   - 原因推論（未驗證拆解計時）：D1 在 Z1b 優化後於暖啟動下 10k 人只需 23 至 39 ms，已無 5 倍空間；GRM 在樣板中仍走 7 次巢套 autograd（內層 2 次、grad_closed d3 3 次、dcut 2 次），反而慢於 D1。
 - 狀態：已驗證（Mac mini 實際跑過）。
 
-### TD48 2026-12-08 03:35 討論 後驗物件全面採用 tidyverse snake_case 命名
+### TD48 2026-12-08 03:35 討論 後驗物件全面採用 tidyverse snake_case 命名（已傳 C2N 2026-12-08）
 - 決定（使用者提醒並確認）：Phase 4 後驗物件（R/torch_post.R）全部建構函數與類別名改用純 tidyverse snake_case（jaba_posterior、jaba_laplace_normal、jaba_signed_mixture、jaba_outer_marginal、jaba_latent_marginal），與既有 jaba_fit、jaba_bayes、distr_normal 一致，不再混用大駝峰。只在內部透過 R/torch_internal.R 繼承 R torch 原生基底時對接 torch_Distribution 與 torch_MixtureSameFamily。
 - 狀態：已確認。
 
-### TL10 2026-12-08 03:43 文獻 研究組 Z4 四篇 2026 Laplace 論文閱讀與對照（reading_Z4_laplace2026.md）
+### TL10 2026-12-08 03:43 文獻 研究組 Z4 四篇 2026 Laplace 論文閱讀與對照（reading_Z4_laplace2026.md）（已傳 C2N 2026-12-08）
 - 來源：Dropbox /02_reading/_clauding_pdf2md/ 四篇全文，arXiv 書目已核對（皆為預印本；2605.20345 PDF 頁腳標註 NeurIPS 2026，OpenReview 未獨立核對），對照 Dropbox jaba 外層引擎讀書筆記與 Notion C2N。
   1. Lovick, Yallup & Handley (2026, arXiv:2603.26644, ALCS)：外層 Nested Sampling 為隨機法不納入主線。其 1PL 交叉 IRT 基準（400 人×100 題全放稠密 Laplace）累積 2.4 nats 偏差、ESS/K = 0.10、比 NUTS 慢 33 倍，直接佐證我方三層架構與 Z8 必要。可吸收附錄 G 事後 IS ESS/K 診斷至外層 AGHQ 節點。
   2. Boudaoud et al. (2026, arXiv:2605.06392, ADELIA)：式 (6) 略去三階導數與隱函數伴隨僅對高斯線性觀測成立，非高斯心理計量模式不可誤套。表 II 顯示結構感知自訂反向比 AD-Loop 省 7.6 倍記憶體，指導 Z8 用二部圖分塊閉式二次型 q_r 避免對 Cholesky/Schur 建 autograd 圖。
@@ -1652,7 +1652,7 @@
   4. Chok (2026, arXiv:2611.40183, Spatial Extremes)：單點誤差 0.11 至 0.21 SD 在區域加總與達標率下放大為 CDF 落差 0.28 至 0.63，直擊心理計量群組平均、TCC、達標率與招牌菜 B+C。研究組推導（待數值驗證）：Chok 式 (15) 三階平均修正 δ_TMC = -0.5 H^-1 b 精確等於我方現行隱函數伴隨向量 v = H^-1 ∇_z(0.5 log det H) 取負號（δ_TMC = -v），後驗物件幾乎零成本即可支援 L-MQ-TMC。
 - 狀態：四篇原文已讀並核對 arXiv；δ_TMC = -v 推導與四條候選實驗提案（Z4-P1 至 Z4-P4）待數值驗證。
 
-### TE54 2026-12-08 03:43 實驗 研究組 Z8 結構盤點與 Z7-2 實測拆解（prep_Z8.md）
+### TE54 2026-12-08 03:43 實驗 研究組 Z8 結構盤點與 Z7-2 實測拆解（prep_Z8.md）（已傳 C2N 2026-12-08）
 - 問題：盤點 Z6 的 13 個交叉案與 16 個兩層巢套案之實際分層結構，並拆解驗證 Z7-2 雙 kill 的效能瓶頸。
 - 設定：Mac mini 單執行緒，唯讀腳本 lab/research/review/taskZ8/inspect_z8.R（29 案）與 profile_z7.R（N=10000，R=60000，暖啟動 1 步 Newton）。
 - 結果（已驗證）：
@@ -1663,7 +1663,7 @@
 - 判定：Z8 須以「原生 2 案＋另 11 案純 Laplace 版＋大合成案」定明口徑，事前 kill 門檻已鎖定於 prep_Z8.md §0.2。ELGM 樣板應放棄 5 倍單點加速主張，改定位為 AGHQ、參數複製分數與未來批次化載體，僅補 ~25 行閉式 GRM 導數消除倒退。
 - 狀態：已驗證（Mac mini 實際跑過）。
 
-### TE55 2026-12-08 03:45 實驗 工程組 Phase 0 收尾：Z7-4 回歸與 Z1b-fix F1/F2 實測（Mac mini）
+### TE55 2026-12-08 03:45 實驗 工程組 Phase 0 收尾：Z7-4 回歸與 Z1b-fix F1/F2 實測（Mac mini）（已傳 C2N 2026-12-08）
 - 問題：驗證 Z7-4 不退步、Z1b-fix F1 浮點底雙門檻保護、以及 F2 依分配族記憶體公式在 Mac mini 的實測表現與 pcm K=5 偏高原因。
 - 設定：Mac mini 單執行緒（OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒），報告寫入 lab/jaba_torch/eng_Z7.md §5 與 eng_Z1b_fix.md §4。
 - 結果（已驗證）：
@@ -1675,7 +1675,7 @@
 - 判定：Phase 0 全部收尾。Z7-1、Z7-3、F1 過關；Z7-2（5 倍門檻）與 F2（靜態記憶體公式）kill 成立。
 - 狀態：已驗證（Mac mini 實際跑過）。
 
-### TD49 2026-12-08 03:45 討論 EGM Goldfish 雙審查（egm-design 與 egm-inventive-catalyst）架構收斂建議
+### TD49 2026-12-08 03:45 討論 EGM Goldfish 雙審查（egm-design 與 egm-inventive-catalyst）架構收斂建議（已傳 C2N 2026-12-08）
 - 來源：啟用 EGM plugin，以零包袱新鮮視角對 design.md、libtorch-depth.md、leads.md、development_plan.md 與 TE53 進行架構批判與 TRIZ 矛盾分析。
 - 核心共識（待使用者確認是否調整路線）：
   1. 停止維持四套重疊引擎（D1、Z7、Z8、torch_louis），改水平切分為「下層混合區塊求值器（線性分配族走解析 Local Jet 含閉式 GRM，非線性退回 D1 區塊）× 上層單一驅動與可抽換線代策略（block_diag 與 schur_arrow）」。
@@ -1684,11 +1684,54 @@
   4. 後驗物件 PO 直接採獨立 R6 加 duck typing，不硬繼承未匯出的 torch_Distribution，避開跨版本（0.16.3 / 0.17.0）脆裂風險。
 - 狀態：Goldfish 審查完成，待使用者拍板後更新開發計畫。
 
-### TE56 2026-12-08 03:46 實驗 工程組新功能線：R/torch_internal.R 與 R/torch_densities.R（eng_T3a_internal.md）
+### TE56 2026-12-08 03:46 實驗 工程組新功能線：R/torch_internal.R 與 R/torch_densities.R（eng_T3a_internal.md）（已傳 C2N 2026-12-08）
 - 問題：建立集中化 R torch 內部存取層（TD46 與 P-K-4）及 7 個 T3a 純 float64 密度原語，驗證數值精度與一二階 autograd。
 - 設定：Mac mini 單執行緒（R 4.5.3、torch 0.16.3、RTMB 2.0），設計與 5 項 kill 門檻先寫於 lab/jaba_torch/eng_T3a_internal.md §1–§3，結果寫於 §4。
 - 結果（已驗證）：
   - test-torch-internal.R：44/44 PASS（0 FAIL、0 WARN、0 SKIP）。torch_internal_check(test_inherit = TRUE) 通過；t_log_ndtr(-40) 值相對誤差 0.000e+00、一階 1.367e-14、二階 2.185e-11（≤ 1e-10）；t_ldl_* 與 t_lu_* 對 base::solve() 最大誤差 1.332e-15（≤ 1e-12）。
   - test-torch-densities.R：240/240 PASS（0 FAIL、0 WARN、0 SKIP）。7 個密度原語（td_bern_probit、td_bern_cloglog、td_pois_log、td_nbinom_log、td_norm_trunc、td_norm_cens、td_mnorm_rows）全為 Double，值最大相對誤差 1.644e-14（≤ 1e-12），19 組情境一階與二階 autograd 對中央差分最大相對誤差為 2.225e-09 與 5.416e-08（≤ 1e-7），且設限／截斷雙重遮罩反傳無 NaN。
 - 判定：5 項 kill 門檻（T3a-I1 至 I3、T3a-D1 至 D2）全未觸發，全部過關。尚未接線進 R/torch_core.R 或 R/torch_elgm.R，待研究組覆核。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE57 2026-12-08 03:58 實驗 研究組對抗稽核 T3a 新模組與 Z4-P1 免費三階修正（audit_T3a_internal.md、prep_BC_tmc.md）
+- 問題：以極端邊界攻擊 R/torch_internal.R 與 R/torch_densities.R，並數值驗證 Chok (2026) 免費三階平均修正恆等式 δ_TMC ≡ -v 與群組偏差縮減效果。
+- 設定：Mac mini 單執行緒，腳本 lab/research/review/taskT3a/audit_t3a.R 與 verify_tmc.R，事前 kill 門檻先寫定於各報告 §0。
+- 結果（已驗證）：
+  - T3a 稽核（3 PASS / 2 FAIL）：
+    - t_log_ndtr（-100、0、+40）與 td_mnorm_rows（ρ = 0.99999、非方陣與廣播邊界）全過（最大誤差 5.216e-12）。
+    - td_bern_cloglog 主門檻（-30、+10、+30）過關，但壓力點 eta = +710 反傳出現 0 * Inf = NaN。
+    - td_norm_trunc 極窄遠尾 [5.0, 5.001] 二階導數相對誤差 1.254e-05（超過 1e-6 kill 門檻），源於窄區間大數相消，建議 b - a < 0.05 改走 6 點局部中心化 GL。
+    - td_norm_cens 抓出兩處破口：status == 0 觀測列含 NA 未報錯毒害整批梯度；單側無界設限（lo = -Inf 或 hi = +Inf）對 log_sd 反傳得 NaN。
+  - Z4-P1 免費三階平均修正（全部 PASS）：
+    - 恆等式 δ_TMC ≡ -v：全部 620 個條件眾數（1PL、2PL、Poisson 與 3 維耦合 Cholesky 非高斯模式）最大絕對差 5.551e-17（遠優於 1e-13 門檻）。
+    - 單人後驗平均偏差縮減（對照 stats::integrate()）：1PL 97.1% 至 100.0%、2PL 53.7% 至 98.7%、Poisson 小計數 89.9% 至 99.9%。
+    - 群組加總（N = 200）：2PL A1 群平均偏差由 1.029 SD 降至 0.066 SD（縮減 93.5%）、達標率誤差縮減 82.8% 至 95.2%；Poisson 群平均偏差由 1.955 SD 降至 0.062 SD（縮減 96.8%）、達標率縮減 71.7% 至 92.6%。
+- 判定：Z4-P1 全面成立，確認可近乎零成本內建至後驗物件與 B+C；T3a 兩項邊界破口待工程組補齊後再接線。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE58 2026-12-08 04:02 實驗 工程組閉式 GRM、純 snake_case 後驗物件 R/torch_post.R 與最小可行 B+C PoC（eng_BC_poc.md）
+- 問題：消除 R/torch_elgm.R 的 GRM 0.95 倍倒退；建立純 snake_case 獨立 R6 後驗物件（含免費三階修正 δ_TMC = -v 與負權重 jaba_signed_mixture）；在玩具測量—結構模式上驗證最小可行招牌菜 B+C。
+- 設定：Mac mini 單執行緒（R 4.5.3、torch 0.16.3、RTMB 2.0），事前設計與 10 項 kill 門檻寫於 lab/jaba_torch/eng_BC_poc.md §1–§3，結果寫於 §4。
+- 結果（已驗證）：
+  - 閉式累積 logit（R/torch_elgm.R）：test-torch-elgm.R 19/19 PASS；grm_k5_10k 由 0.95 倍翻正至 3.65 倍（D1 0.0730 s 對 ELGM 0.0200 s），1e-12 精度 fn_rel = 2.62e-15、gr_rel = 3.70e-16。
+  - 獨立 R6 後驗物件（R/torch_post.R，DESCRIPTION Imports 加 R6）：test-torch-post.R 129/129 PASS。P-K-1 全 5 類所有方法回傳 Double；P-K-2 rsample() 一步帶梯度 Newton（修正於 z_diff 重算 H 與 Cholesky，初測未重算時誤差 0.0544）對中央差分相對誤差 6.623e-11（≤ 1e-6）；K-SM-1 負權重 (0.6, 0.6, -0.2) 往返誤差 2.220e-16（< 1e-6）。
+  - B+C PoC：
+    - 確定性 cut（常態玩具精確值 0.52171 / SD 0.15970）：節點混合版 P-J1-5 誤差 4.647e-07、SD 相對誤差 7.684e-06；梯度版 P-K-3 SD 相對誤差 7.684e-06。
+    - SMI η 路徑（二元 IRT 衝突玩具，η = 0, 0.25, 0.5, 0.75, 1）：beta_mean 由 1.835448 單調移至 1.708071，η = 0 與 cut 差 < 1e-12，η = 1 與聯合模式差 < 1e-12。
+    - 免費三階修正（二元 2PL N=80）：潛在平均 MAE 由 0.075998 降至 0.005622（降 92.6%）；達標率 c=0.5 誤差由 0.013720 降至 0.001992（降 85.5%）。
+- 判定：10/10 項 kill 門檻全部未觸發（PASS），待研究組核對 log 與程式碼。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE59 2026-12-08 04:23 實驗 Z8 Schur-Arrow 精確交叉 Laplace 與 T3a 密度邊界修補（eng_Z8.md）
+- 問題：完成階段一 Z8 交叉／兩層隨機效應精確 Schur-Arrow Laplace（`R/torch_schur.R`）之 R1 精度、記憶體與單元測試驗證，並修補 `TE57` 稽核出的 `R/torch_densities.R` 邊界破口（`td_bern_cloglog`、`td_norm_trunc`、`td_norm_cens`）。
+- 設定：Mac mini 單執行緒（R 4.5.3、`torch 0.16.3`、`TMB 1.9.23`、`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`、`torch_set_num_threads(1L)`）；Z8 設計與事前門檻寫於 `lab/jaba_torch/eng_Z8.md` §1–§3，結果寫於 §4。
+- 結果（已驗證）：
+  - **Z8 Schur-Arrow（`R/torch_schur.R`、`tests/testthat/test-torch-schur.R`）**：
+    - `z8_r1_mac.R`（`z8_r1_mac.log` / `z8_r1_mac.csv`）：可建置 15 / 15 案全數通過 R1（`max c1 = 7.541e-12 <= 1e-10`、`max c2 = 5.068e-10 <= 1e-6`），涵蓋 `g338`（`c1 = 1.988e-15, c2 = 7.122e-15`）、`g330`（`1.908e-14, 9.813e-13`）、11 個交叉轉純 Laplace 案（`g039, g100, x001–x009`）、反向尺寸 `rev_30x300`（自動選題目側 `n_p = 300, M = 30`，`c1 = 3.209e-15`）、近共線 `sigma = 50`（`c1 = 2.070e-15, n_refine = 0`）與大尺寸 `synth_2000x50_d2`（`c1 = 1.873e-15, c2 = 5.890e-13`）；`g223` 因外層含 `log` 變換而誠實拒絕（`transforms of latent variables (log) are not supported yet (T3a)`）。
+    - `z8_mem_mac.R`（`z8_mem_mac.log` / `z8_mem_mac.csv`）：獨立子行程 `/usr/bin/time -l` 峰值 RSS 比對 TMB：`g338` `1.051x`（增量 `45.02` vs `205.88 MB`）、`g330` `1.108x`（增量 `83.23` vs `268.81 MB`）、`synth_2000x50_d2` `1.284x`（增量 `355.98` vs `930.17 MB`），全數守住 `<= 1.5x`。
+    - `test-torch-schur.R`：**27 / 27 PASS**；`test-torch-laplace.R`：**39 / 39 PASS**；`test-torch-post.R`：**129 / 129 PASS**；`test-torch-internal.R`：**44 / 44 PASS**。
+  - **T3a 密度邊界修補（`R/torch_densities.R`、`tests/testthat/test-torch-densities.R`）**：
+    - `td_bern_cloglog` 補 `cut_sat = 3.65` 與 `xv == 1` 防護，消除 `eta = +710` 反傳 `0 * Inf = NaN`；`td_norm_trunc` 於 `b - a < 0.05` 改走 6 點局部中心化 Gauss-Legendre；`td_norm_cens` 強制 `status == 0` 須有限 `x` 並隔離單側無界設限（`lo = -Inf` / `hi = +Inf`）。
+    - `test-torch-densities.R`：**280 / 280 PASS**（0 FAIL、0 WARN、0 SKIP）。
+- 判定：Z8 與 T3a 邊界修補全面過關（`g223` 依 T3a 變換範圍邊界誠實拒絕），納入本機 commit 進入下一階段。
 - 狀態：已驗證（Mac mini 實際跑過）。
