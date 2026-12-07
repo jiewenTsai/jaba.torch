@@ -478,3 +478,70 @@ test_that("7. td_mnorm_rows: shared and batched Cholesky [R, m] values and 1st/2
     c(0.1, -0.2, 0.4, 0.3, log(1.1), 0.25, log(0.9), log(0.8), -0.3, log(1.3))
   )
 })
+
+test_that("8. edge-case fixes: cloglog +710, narrow tail truncnorm, cens NA and unbounded", {
+  skip_if_no_torch()
+  dt <- torch::torch_float64()
+
+  # 1) td_bern_cloglog at extreme positive eta = +710 (x = 1) must be 0 with 0 derivatives, no NaN
+  eta <- torch::torch_tensor(c(710, 50), dtype = dt, requires_grad = TRUE)
+  x_b <- torch::torch_tensor(c(1, 1), dtype = dt)
+  val_cl <- td_bern_cloglog(x_b, eta)
+  expect_equal(as.numeric(val_cl), c(0, 0), tolerance = 1e-12)
+  g1_cl <- torch::autograd_grad(val_cl$sum(), eta, create_graph = TRUE)[[1L]]
+  expect_true(all(is.finite(as.numeric(g1_cl))))
+  expect_equal(as.numeric(g1_cl), c(0, 0), tolerance = 1e-12)
+  g2_cl <- torch::autograd_grad(g1_cl$sum(), eta)[[1L]]
+  expect_true(all(is.finite(as.numeric(g2_cl))))
+  expect_equal(as.numeric(g2_cl), c(0, 0), tolerance = 1e-12)
+
+  # 2) td_norm_trunc narrow intervals in far right tail [5.0, 5.001] and [20.0, 20.001]
+  for (ab in list(c(5.0, 5.001, 5.0002), c(20.0, 20.001, 20.0002))) {
+    x_tr <- td_scalar(ab[3L])
+    a_tr <- td_scalar(ab[1L])
+    b_tr <- td_scalar(ab[2L])
+    check_autograd_1_2(
+      function(th) td_norm_trunc(x_tr, th[1L], torch::torch_exp(th[2L]), a_tr, b_tr),
+      c(0.0, log(1.0)),
+      h1 = 1e-4,
+      h2 = 1e-2,
+      tol = 1e-4
+    )
+    th_t <- torch::torch_tensor(c(0.0, log(1.0)), dtype = dt, requires_grad = TRUE)
+    g1_t <- torch::autograd_grad(
+      td_norm_trunc(x_tr, th_t[1L], torch::torch_exp(th_t[2L]), a_tr, b_tr),
+      th_t,
+      create_graph = TRUE
+    )[[1L]]
+    h_mu2 <- as.numeric(torch::autograd_grad(g1_t[1L], th_t)[[1L]][1L])
+    expect_lt(abs(h_mu2 - (-(0.001^2) / 12)), 1e-10)
+  }
+
+  # 3) td_norm_cens errors when observed row (status == 0) has non-finite x
+  expect_error(
+    td_norm_cens(
+      x = torch::torch_tensor(c(0.5, NA_real_), dtype = dt),
+      mean = torch::torch_tensor(c(0.0, 0.0), dtype = dt),
+      sd = torch::torch_tensor(c(1.0, 1.0), dtype = dt),
+      lo = torch::torch_tensor(c(0.0, 0.0), dtype = dt),
+      hi = torch::torch_tensor(c(1.0, 1.0), dtype = dt),
+      status = torch::torch_tensor(c(0L, 0L), dtype = torch::torch_int32())
+    ),
+    "must have finite x"
+  )
+
+  # 4) td_norm_cens unbounded one-sided censoring (status = 1 with lo = -Inf; status = -1 with hi = +Inf)
+  x_c <- torch::torch_tensor(c(NA_real_, NA_real_), dtype = dt)
+  st_c <- torch::torch_tensor(c(1L, -1L), dtype = torch::torch_int32())
+  lo_c <- torch::torch_tensor(c(-Inf, 0.0), dtype = dt)
+  hi_c <- torch::torch_tensor(c(0.5, Inf), dtype = dt)
+  check_autograd_1_2(
+    function(th) {
+      mu_c <- th[1:2]
+      sd_c <- torch::torch_exp(th[3:4])
+      td_norm_cens(x_c, mu_c, sd_c, lo = lo_c, hi = hi_c, status = st_c)$sum()
+    },
+    c(0.3, -0.2, log(1.1), log(0.9)),
+    tol = 1e-6
+  )
+})

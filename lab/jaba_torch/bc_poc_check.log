@@ -1,0 +1,26 @@
+=== 1. P-K-2: jaba_laplace_normal$rsample() autograd vs central finite diff ===
+  autograd grad = (-3.5421914694, 4.5259759491)
+  numeric  grad = (-3.5421914691, 4.5259759490)
+  rel_err       = 6.623e-11 (threshold <= 1e-6)
+
+=== 2. K-SM-1: jaba_signed_mixture negative weights cdf/icdf roundtrip ===
+  mean = -0.4800000000 (ref -0.4800000000)
+  sd   = 0.5723635209 (ref 0.5723635209)
+  max |cdf(icdf(p)) - p| = 2.220e-16 (threshold < 1e-6)
+
+=== 3. B+C PoC (a): normal toy deterministic cut (P-J1-5 & P-K-3) ===
+  exact ref : beta_mean = 0.52171, beta_sd = 0.15970
+  node mix  : beta_mean = 0.521710 (abs err = 4.647e-07), beta_sd = 0.159699 (rel err = 7.684e-06)
+  grad delta: beta_sd   = 0.159699 (rel err = 7.684e-06)
+
+=== 4. B+C PoC (b): SMI eta path on conflicting binary IRT toy ===
+  eta = 0.00 | beta_mean = 1.835448 | beta_sd = 0.264422
+  eta = 0.25 | beta_mean = 1.801905 | beta_sd = 0.262919
+  eta = 0.50 | beta_mean = 1.769534 | beta_sd = 0.261461
+  eta = 0.75 | beta_mean = 1.738274 | beta_sd = 0.260045
+  eta = 1.00 | beta_mean = 1.708071 | beta_sd = 0.258669
+
+=== 5. B+C PoC (c) / K-TMC-1: binary 2PL free TMC (-v) vs raw Laplace vs stats::integrate() ===
+  latent mean MAE  : raw = 0.075998 | tmc = 0.005622 (reduction = 92.6%)
+  latent mean RMSE : raw = 0.091785 | tmc = 0.008325 (reduction = 90.9%)
+  exceedance (c=0.5): exact = 0.306486 | raw = 0.292766 (err = 0.013720) | tmc = 0.308478 (err = 0.001992)

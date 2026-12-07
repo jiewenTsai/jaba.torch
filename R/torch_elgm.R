@@ -323,6 +323,18 @@ elgm_tensors <- function(blk, d) {
     out$cutidx <- tl_keep(fix_idx(do.call(cbind, lapply(blk$cuts, \(p) p$vidx))))
     out$ncat <- blk$ncat
     out$yl <- tl(blk$y)
+    out$idx_hi <- out$yl$clamp(max = blk$ncat - 1L)
+    out$idx_lo <- (out$yl - 1L)$clamp(min = 1L)
+    out$is_first <- out$yl == 1L
+    out$is_last <- out$yl == blk$ncat
+    out$is_mid <- torch::torch_logical_not(out$is_first | out$is_last)
+    out$m_hi <- (out$yl < blk$ncat)$to(dtype = dt64())
+    out$m_lo <- (out$yl > 1L)$to(dtype = dt64())
+    out$m_mid <- out$is_mid$to(dtype = dt64())
+    out$cutidx_hi <- torch_gather(out$cutidx, 2L, out$idx_hi$unsqueeze(2L))$squeeze(2L)
+    out$cutidx_lo <- torch_gather(out$cutidx, 2L, out$idx_lo$unsqueeze(2L))$squeeze(2L)
+    out$cuts_hi <- torch_gather(out$cuts, 2L, out$idx_hi$unsqueeze(2L))$squeeze(2L)
+    out$cuts_lo <- torch_gather(out$cuts, 2L, out$idx_lo$unsqueeze(2L))$squeeze(2L)
   }
   out
 }
@@ -370,6 +382,10 @@ elgm_block_prep <- function(tb, phi) {
     pb$lsd <- torch_log(sd) + 0.5 * log2pi
   } else if (tb$fam == 4L) {
     pb$cutv <- tb$cut0 + tb$cuts * elgm_take(phi, tb$cutidx, tb)
+    pb$c_hi <- torch_gather(pb$cutv, 2L, tb$idx_hi$unsqueeze(2L))$squeeze(2L)
+    pb$c_lo <- torch_gather(pb$cutv, 2L, tb$idx_lo$unsqueeze(2L))$squeeze(2L)
+    pb$neg_gap <- torch::torch_where(tb$is_mid, pb$c_lo - pb$c_hi, torch::torch_full_like(pb$c_hi, -1))
+    pb$log_gap <- torch_log(-torch_expm1(pb$neg_gap)) * tb$m_mid
   }
   pb
 }
@@ -410,19 +426,23 @@ elgm_block_ll <- function(tb, pb, s, deriv = 1L, graph = FALSE) {
       out$d1 <- yv - nv * p
       out$d2 <- -nv * p * (1 - p)
     }
-  } else if (deriv >= 1) {
-    # 序位：ll′、ll″ 用逐元素 autograd（每一列只依賴自己的 s）；內層在 with_no_grad 裡，這裡要打開梯度
-    torch::with_enable_grad({
-      s_in <- if (graph) s else s$detach()$requires_grad_(TRUE)
-      ll <- elgm_ordlogit_ll(s_in, if (graph) pb$cutv else pb$cutv$detach(), tb$yl, tb$ncat)
-      d1 <- autograd_grad(torch_sum(ll), list(s_in), create_graph = TRUE)[[1]]
-      d2 <- autograd_grad(torch_sum(d1), list(s_in), create_graph = graph)[[1]]
-    })
-    out$ll <- if (graph) ll else ll$detach()
-    out$d1 <- if (graph) d1 else d1$detach()
-    out$d2 <- if (graph) d2 else d2$detach()
   } else {
-    out$ll <- elgm_ordlogit_ll(s, pb$cutv, tb$yl, tb$ncat)
+    # 序位累積 logit（閉式，無分支、無 ±Inf；a − b = c_hi − c_lo 與 s 無關）
+    a <- ex(pb$c_hi) - s
+    b <- ex(pb$c_lo) - s
+    m_hi <- ex(tb$m_hi)
+    m_lo <- ex(tb$m_lo)
+    out$ll <- -torch::nnf_softplus(-a) * m_hi - torch::nnf_softplus(b) * m_lo + ex(pb$log_gap)
+    if (deriv >= 1) {
+      pa_raw <- torch_sigmoid(a)
+      pb_raw <- torch_sigmoid(b)
+      pa <- pa_raw * m_hi + (1 - m_hi)
+      pb_v <- pb_raw * m_lo
+      qa <- pa_raw * (1 - pa_raw) * m_hi
+      qb <- pb_raw * (1 - pb_raw) * m_lo
+      out$d1 <- pa + pb_v - 1
+      out$d2 <- -(qa + qb)
+    }
   }
   out
 }
@@ -674,21 +694,25 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       rw <- st$ev$rows[[b]]
       hg <- torch_matmul(hinv$index_select(1L, tb$unit), pb$gt$unsqueeze(3L))$squeeze(3L)
       qr <- torch_sum(pb$gt * hg, dim = 2L)
+      ord_aux <- NULL
       d3 <- if (tb$fam == 1L) NULL else if (tb$fam %in% c(2L, 3L)) {
         pp <- torch_sigmoid(rw$s)
         nv <- if (tb$fam == 3L) tb$trials else 1
-        -nv * pp * (1 - pp) * (1 - 2 * pp)
+        -nv * pp * (1 - pp) * (1 - pp * 2)
       } else {
-        torch::with_enable_grad({
-          s_in <- rw$s$detach()$requires_grad_(TRUE)
-          l1 <- autograd_grad(torch_sum(elgm_ordlogit_ll(s_in, pb$cutv, tb$yl, tb$ncat)), list(s_in),
-            create_graph = TRUE)[[1]]
-          l2 <- autograd_grad(torch_sum(l1), list(s_in), create_graph = TRUE)[[1]]
-          autograd_grad(torch_sum(l2), list(s_in))[[1]]
-        })
+        a_v <- pb$c_hi - rw$s
+        b_v <- pb$c_lo - rw$s
+        pa_raw <- torch_sigmoid(a_v)
+        pb_raw <- torch_sigmoid(b_v)
+        pa <- pa_raw * tb$m_hi + (1 - tb$m_hi)
+        pb_s <- pb_raw * tb$m_lo
+        qa <- pa_raw * (1 - pa_raw) * tb$m_hi
+        qb <- pb_raw * (1 - pb_raw) * tb$m_lo
+        ord_aux <- list(pa = pa, pb = pb_s, qa = qa, qb = qb)
+        qa * (1 - pa * 2) + qb * (1 - pb_s * 2)
       }
-      if (!is.null(d3)) a <- a$index_add(1L, tb$unit, (-0.5 * d3 * qr)$unsqueeze(2L) * pb$gt)
-      per[[b]] <- list(hg = hg, qr = qr, d3 = d3)
+      if (!is.null(d3)) a <- a$index_add(1L, tb$unit, (d3 * qr * (-0.5))$unsqueeze(2L) * pb$gt)
+      per[[b]] <- list(hg = hg, qr = qr, d3 = d3, ord = ord_aux)
     }
     if (any_pad) a <- a * (1 - pad_t)
     v <- torch_matmul(hinv, a$unsqueeze(3L))$squeeze(3L)
@@ -715,16 +739,12 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
         dsig <- -(rw$s^2 * i3 - 1 / sig) - pr$qr * i3 + 2 * rw$s * i3 * vg
         g_phi <- g_phi$index_add(1L, tb$sdidx, tb$sds * dsig)
       } else if (tb$fam == 4L) {
-        cutv <- pb$cutv$detach()$requires_grad_(TRUE)
-        dcut <- torch::with_enable_grad({
-          s_in <- rw$s$detach()$requires_grad_(TRUE)
-          ll <- elgm_ordlogit_ll(s_in, cutv, tb$yl, tb$ncat)
-          l1 <- autograd_grad(torch_sum(ll), list(s_in), create_graph = TRUE)[[1]]
-          l2 <- autograd_grad(torch_sum(l1), list(s_in), create_graph = TRUE)[[1]]
-          psi <- torch_sum(-ll - 0.5 * l2 * pr$qr + l1 * vg)
-          autograd_grad(psi, list(cutv))[[1]]
-        })
-        g_phi <- g_phi$index_add(1L, tb$cutidx$reshape(-1L), (tb$cuts * dcut)$reshape(-1L))
+        oa <- pr$ord
+        r_mid <- (-torch::torch_exp(pb$neg_gap) / torch_expm1(pb$neg_gap)) * tb$m_mid
+        d_hi <- (-(1 - oa$pa + r_mid) + oa$qa * (1 - oa$pa * 2) * pr$qr * 0.5 + oa$qa * vg) * tb$m_hi
+        d_lo <- ((oa$pb + r_mid) + oa$qb * (1 - oa$pb * 2) * pr$qr * 0.5 + oa$qb * vg) * tb$m_lo
+        g_phi <- g_phi$index_add(1L, tb$cutidx_hi, tb$cuts_hi * d_hi)
+        g_phi <- g_phi$index_add(1L, tb$cutidx_lo, tb$cuts_lo * d_lo)
       }
     }
     as.numeric(g_phi[seq_len(n_par)])

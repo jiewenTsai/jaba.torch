@@ -1,0 +1,75 @@
+=== 1. 原生純 Laplace 3 案 ===
+    id        kind     backend n_comp n_p d_p m_max           c1           c2
+1 g338 native_pure torch_schur      1 316   1    24 1.987641e-15 7.122087e-15
+  pass sec_build sec_fn2 sec_gr2
+1 TRUE     0.294   0.125   0.068
+    id        kind     backend n_comp n_p d_p m_max           c1           c2
+1 g330 native_pure torch_schur      1 316   1    48 1.908313e-14 9.812548e-13
+  pass sec_build sec_fn2 sec_gr2
+1 TRUE     0.975   0.047   0.033
+g223 SKIP/REJECT: jaba.torch schur: transforms of latent variables (log) are not supported yet (T3a) 
+
+=== 2. 11 個交叉案轉純 Laplace 版 ===
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 g039 crossed_pure_lap torch_schur      1  60   1     5 7.540672e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.805284e-10 TRUE     0.014   0.034    0.01
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 g100 crossed_pure_lap torch_schur      1  20   1     5 1.915507e-16
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.665335e-15 TRUE     0.011   0.017   0.009
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x001 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 4.375027e-11 TRUE     0.026   0.029   0.009
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x002 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.613095e-10 TRUE     0.017   0.027    0.02
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x003 crossed_pure_lap torch_schur      1 150   1     6 3.929538e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 5.067874e-10 TRUE     0.022   0.028    0.01
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x004 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.613095e-10 TRUE     0.017   0.027   0.011
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x005 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.613095e-10 TRUE     0.017   0.035   0.011
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x006 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.613095e-10 TRUE     0.017   0.027    0.01
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x007 crossed_pure_lap torch_schur      1 150   1     6 3.929538e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 5.067874e-10 TRUE     0.022   0.028    0.01
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x008 crossed_pure_lap torch_schur      1 150   1     6 3.929538e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 5.067874e-10 TRUE     0.022   0.028   0.011
+    id             kind     backend n_comp n_p d_p m_max           c1
+1 x009 crossed_pure_lap torch_schur      1  80   1     6 2.005426e-12
+            c2 pass sec_build sec_fn2 sec_gr2
+1 1.613095e-10 TRUE     0.024   0.027   0.012
+
+=== 3a. 反例：反向尺寸（N_p = 30, N_i = 300）===
+          id            kind     backend n_comp n_p d_p m_max          c1
+1 rev_30x300 counter_reverse torch_schur      1 300   1    30 3.20904e-15
+            c2 pass sec_build sec_fn2 sec_gr2
+1 4.271578e-14 TRUE     0.747   0.033   0.027
+
+=== 3b. 反例：近共線無錨點（sigma = 50）===
+collinear sigma=50: f_tmb = 411.876301072520, f_schur = 411.876301072521, c1 = 2.070e-15, n_refine = 0, ok = TRUE
+
+=== 4. 大尺寸合成案（N_p = 2000, N_i = 50, d_p = 1, d_i = 2, 50% 作答）===
+                id      kind     backend n_comp  n_p d_p m_max           c1
+1 synth_2000x50_d2 synth_big torch_schur      1 2000   1   100 1.873107e-15
+            c2 pass sec_build sec_fn2 sec_gr2
+1 5.890473e-13 TRUE    12.407   0.431   0.331
+
+=== 總結 ===
+總案數: 15, R1 通過: 15 / 15
+max c1 = 7.541e-12, max c2 = 5.068e-10
