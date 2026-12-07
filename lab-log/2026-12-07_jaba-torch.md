@@ -1122,3 +1122,19 @@
 - 第一條不變：‖Δgr‖∞ / max(‖gr‖∞, 1) ≤ 1e-10。
 - R1 比較時 torch 內層的停止條件用 1e-12。預設內層 1e-8 下的差異另外報告，當作使用者實際會看到的誤差。
 - 這是看過資料之後才改的門檻，所以照字面重算一次才算數。原因記在 TE35：TE33 的第二條只考慮了小元素。
+
+### TL05 2026-12-07 文獻 Pyro 原始碼審查（任務 Z，研究組）
+- 來源：github.com/pyro-ppl/pyro，用 shallow clone 讀，最新 commit a31bc17（2026-10-03，release 1.9.2）。報告在 lab/research/review/audit_Z_pyro.md。
+- 預先定的 kill：Pyro 如果有「外層可微的巢狀 Laplace + 批次區塊 Hessian」，就判定我們在重做現成的東西。
+- 結果（研究組讀了原始碼，Claude 抽查了 newton.py:66-74、149-156 和 guides.py:1180-1192，都對得上）：
+  - AutoLaplaceApproximation 是對全部潛在變數求一次 MAP 和 Hessian，在 no_grad 裡求逆後 detach。它不是巢狀 Laplace，也沒有 log det 對外層的梯度。TD36 前 Claude 憑記憶說的那句，這次證實了。
+  - pyro.ops.newton.newton_step 是批次區塊 Newton，作法和 D1 相同，都是對 g[..., j].sum() 反傳 D 次。
+    - 限制：每個單位的 D 要相同，而且 D ≤ 3，D ≥ 4 直接報錯。
+    - 沒有 log det，也沒有外層梯度。
+  - TraceEnum 只能列舉離散分配，不能拿來做適應性求積（推論）。
+  - grep 整個套件找不到 cut、SMI 或兩步估計。poutine.block 只是把 site 藏起來。
+  - 找不到 decrement 閘門。
+- 判定：沒有到 kill。D1 用的批次反傳技巧不是新東西，Pyro 已經有 D ≤ 3 的版本。巢狀、log det 梯度和 cut 這三件，在 Pyro 裡找不到。
+- 可以借鏡，但不急：
+  - d ≤ 3 時用閉式反矩陣。
+  - 用信賴域正則化取代回溯阻尼，比較兩者的收斂次數。
