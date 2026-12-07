@@ -7,12 +7,12 @@
 - 研究組：讀論文、讀書、讀統計模式，提出預測和替代做法，審查工程組。
 - 兩組互相對抗：一組的主張由另一組核對 log 和程式後才算「已驗證」。分歧記成 TD。
 
-### TD01 2026-12-07 討論 交接與開工
+### TD01 2026-12-07 討論 交接與開工（已傳 C2N 2026-12-07）
 - 交接包從 jaba 對話來（README.md、START_PROMPT.md）。lab/ 腳本的路徑原本指向 lab20260928_session03/jaba.torch，已改成本資料夾（45 個檔）。
 - 第一個任務：T1 的 ML 慢（400 × 10 torch 190.4 秒，RTMB 43.1 秒），疑似內層 Newton 每次約 25 步。工程組追原因並修，研究組獨立預測原因並審查。
 - 資源：12 核。工程組 taskset 8–11，最多 4 個 R；研究組 6–7，最多 2 個 R。
 
-### TD02 2026-12-07 討論 使用者重申套件定位
+### TD02 2026-12-07 討論 使用者重申套件定位（已傳 C2N 2026-12-07）
 - 主體：以 ELGM 改良的三層巢狀估計（外層 φ 格點與 ELGM、中層 ψ Laplace、內層 θ 求積）。
 - 亮點：模組化估計，cut、SMI、SAM。
 - 涵蓋：大部分心理計量模式，至少 Mplus 做得到的那些。
@@ -21,13 +21,13 @@
   - 研究組：列 Mplus 模式清單，對照 torch 的缺口；重新檢查 T1 到 T4 的順序；提出 cut、SMI、SAM 的預測和 kill 門檻。
 - 狀態：階段順序要不要改，等研究組的審查，再由使用者決定。
 
-### TD03 2026-12-07 討論 前端與 IR 的歸屬
+### TD03 2026-12-07 討論 前端與 IR 的歸屬（已傳 C2N 2026-12-07）
 - 使用者決定：實驗階段 jaba.torch 也維護自己的前端（內嵌式模式介面）和中介層 IR，計算後端是 R torch。等 jaba 和 jaba.torch 都成熟後，再討論要不要把語法和 IR 抽成獨立套件。
 - 分叉點：jaba worktree api-consolidate，commit a5f2cd6（2026-12-07）。worktree 有未提交的改動（DESCRIPTION、NEWS.md、golden.R、tutorials），所以從 commit 複製，不從工作樹複製。dsl.R 967 行，ir.R 739 行，codegen.R 544 行。
 - 時機：工程組正在用 load_all(JABA_SRC) 跑 T1，現在複製會打斷，等內層 Newton 修好再分叉。
 - 狀態：決定已定，分叉還沒做。
 
-### TD04 2026-12-07 討論 jaba 的 golden 模式搬過來當檢核標準
+### TD04 2026-12-07 討論 jaba 的 golden 模式搬過來當檢核標準（已傳 C2N 2026-12-07）
 - 使用者決定：研究組把 jaba 跑過的 400 多個模式搬到 jaba.torch，當作檢核標準。
 - 來源：jaba commit a5f2cd6 的 bench/golden（golden.csv 427 列，鍵是測試檔、測試名稱、第幾次呼叫 jaba()，記 n_par、fn_start、fn_moved）。模式本身在 tests/testthat 裡。另外加 bench/books、bench/elgm、bench/modular。已有 E50 的 torch 掃描（lab/research/s2/scan_golden.csv，434 列）。
 - 交給研究組（任務 C）：
@@ -39,7 +39,7 @@
 - 外層最佳化、SE、ELGM、cut、SMI、SAM 要不要一起分叉過來：使用者知道還沒定，到分叉時再決定。
 - 狀態：任務已交出，還沒有結果。
 
-### TE01 2026-12-07 實驗 研究組：內層 Newton 步數多的事前預測與浮點極限重現
+### TE01 2026-12-07 實驗 研究組：內層 Newton 步數多的事前預測與浮點極限重現（已傳 C2N 2026-12-07）
 - 問題：T1 的 ML（400 × 10）內層平均約 25 步，原因是什麼。研究組在看 trace 之前只讀程式碼預測。
 - 設定：報告 lab/research/review/research_T1.md §0（16:10 凍結）。重現腳本 floor_check.R、floor_check2.R，log floor_check*.log。taskset 6-7。
 - 預期（事前預測與 kill）：
@@ -53,7 +53,7 @@
 - 判定：機制成立。真正的 ML 路徑有沒有走到這些點還不能判斷，要等工程組的 trace。
 - 狀態：重現已驗證（研究組實際跑過）。對 ML 慢的歸因還沒驗證。工程組尚未核對。
 
-### TD05 2026-12-07 討論 研究組的數學審查、門檻審查與重排建議
+### TD05 2026-12-07 討論 研究組的數學審查、門檻審查與重排建議（已傳 C2N 2026-12-07）
 - 數學審查（研究組，未經工程組核對）：
   - Louis Hessian 和伴隨梯度在眾數是對的。
   - 和 jaba 不一致：原型的 v 含 ∂ψJ（jt_louis.R:292-312），jaba 不含，gr 會差 1e-9 到 1e-8；原型忽略 jaba.louis_shared；is_corr = NULL，ELGM 的 laplace_is 修正會默默不做。
@@ -80,7 +80,7 @@
 - cut、SMI、SAM 的預測：research_T1.md §6，P-M1 到 P-M8。內部 kill：SMI 的 η = 0 要重現 cut，η = 1 要重現聯合模式。
 - 狀態：都是研究組的建議，等工程組回應和使用者決定。
 
-### TE02 2026-12-07 實驗 研究組：golden 案例搬移與 RTMB 自我驗證
+### TE02 2026-12-07 實驗 研究組：golden 案例搬移與 RTMB 自我驗證（已傳 C2N 2026-12-07）
 - 問題：jaba 的 golden 模式能不能抽成 jaba.torch 可以單獨跑的檢核案例。
 - 設定：
   - 用 git archive 唯讀匯出 jaba a5f2cd6，重跑測試組，攔截每次 jaba() 呼叫，存下引數和呼叫前的種子。
@@ -99,13 +99,13 @@
   - ML 參考值還沒凍結：估計兩核 15 到 30 分鐘，研究組建議先試跑 20 案。
 - 狀態：RTMB 端已驗證（研究組跑過，Claude 看過 log）。工程組尚未核對。
 
-### TD06 2026-12-07 討論 使用者採用三項建議
+### TD06 2026-12-07 討論 使用者採用三項建議（已傳 C2N 2026-12-07）
 - 階段順序：採用研究組的新順序 T1a → T1b → T2a → T2b → T3a → T3b → T4，寫進 design.md 7.1。各階段的 kill 門檻要等工程組回應後才定案。
 - ML 參考值：先試跑 20 案，交給研究組，用 taskset 6-7。
 - 分叉範圍：前端、IR 之外，外層的 ELGM（bayes.R）、cut、SMI、SAM 也一起從 a5f2cd6 分叉到 jaba.torch。理由是 T2b 的格點批次要改 bayes.R:389，分叉後不必動 jaba。時機照 TD03，等工程組修完內層 Newton。
 - 提議者：三項都是 Claude 依研究組報告提出，使用者同意。
 
-### TE03 2026-12-07 實驗 研究組：ML 參考值試跑 20 案
+### TE03 2026-12-07 實驗 研究組：ML 參考值試跑 20 案（已傳 C2N 2026-12-07）
 - 問題：golden 案例在 RTMB 上做整個 ML（nll、par、SE）能不能凍結成第二層參考，重跑的變異有多大。
 - 設定：
   - checks/golden/tools/ml_ref.R，jaba a5f2cd6 快照，R 4.5.3、RTMB 2.0、TMB 1.9.25。
@@ -124,7 +124,7 @@
 - 全部 436 案的估計：兩核 15 到 35 分鐘，每案加 600 秒逾時。還沒開跑。
 - 狀態：已驗證（研究組跑過，Claude 獨立比對過 rds）。
 
-### TE04 2026-12-07 實驗 工程組：內層 Newton 步數多的原因與修正，T1 判定
+### TE04 2026-12-07 實驗 工程組：內層 Newton 步數多的原因與修正，T1 判定（已傳 C2N 2026-12-07）
 - 問題：T1 的 ML 內層平均約 25 步，原因是什麼。修好之後，2000 × 20 的整個 ML 能不能過 T1 的門檻。
 - 設定：
   - 報告在 lab/jaba_torch/eng_report_T1_newton.md。
@@ -157,7 +157,7 @@
   - 記憶體：看用哪個基準，見 TD07。
 - 狀態：已驗證（工程組跑過，Claude 看過主要 log）。研究組還沒核對。
 
-### TD07 2026-12-07 討論 研究組的事前預測對照工程組的結果，記憶體門檻的基準
+### TD07 2026-12-07 討論 研究組的事前預測對照工程組的結果，記憶體門檻的基準（已傳 C2N 2026-12-07）
 - 研究組的第 1 名預測（缺浮點極限停止，步數分布兩極）成立：≥ 150 步的求解有 4 次，合計占總步數 87%，沒有觸發 kill。
 - 第 2 名（缺 predict_psi 外推）被推翻：一般求解的步數中位數 ≤ 4，觸發 kill。
 - 第 3 名（Hessian 重用讓收斂退化成線性）被推翻：trace 是二次收斂。
@@ -166,7 +166,7 @@
 - 記憶體門檻的基準：Claude 判定用同一輪、同一任務的 RTMB（整個 ML 的 11.73 GB），torch 是它的 46%，過。E49 的 7.9 GB 量的是固定中心的 fn + gr，不是整個 ML，兩者不能直接比。這是 Claude 的判斷，等使用者確認。
 - 要轉給 jaba：阻尼 max|H_ii| 的問題可能也出現在 jaba louis.R:443，屬於推論，在 RTMB 上沒有重現。
 
-### TD08 2026-12-07 討論 記憶體基準、套件骨架與分叉、轉給 jaba
+### TD08 2026-12-07 討論 記憶體基準、套件骨架與分叉、轉給 jaba（已傳 C2N 2026-12-07）
 - 記憶體基準：使用者確認用同一輪整個 ML 的 RTMB（11.73 GB）。torch 是它的 46%，所以 T1a 的記憶體門檻過。T1a 的四個門檻（步數、精度、速度、記憶體）都過了，研究組還沒核對。
 - 套件骨架與 git：使用者同意做成 R 套件，在本機 git init，不推 GitHub。
   - b66d5d8：交接包加上今天的工作。
@@ -176,7 +176,7 @@
   - load_all 還沒測。當時 6 個 R 都在跑，沒有空位。
 - 轉給 jaba：louis.R 阻尼尺度的問題已經用 SendMessage 轉給 ubuntu-jaba。對方回覆確認 newton_step() 用的是 max(abs(diag(h_psi)), 1)（louis.R:454），會在 RTMB 上用 sigma_b = 1e-8 重現，比較兩種阻尼尺度，結果記在 jaba 的 lab-log。
 
-### TE05 2026-12-07 實驗 研究組：ML 參考值全跑 436 案與起點平移校準
+### TE05 2026-12-07 實驗 研究組：ML 參考值全跑 436 案與起點平移校準（已傳 C2N 2026-12-07）
 - 問題：凍結全部 golden 案例的 RTMB ML 參考值，並用「同一引擎、換起點」的差來定 torch 對 RTMB 的容忍度。
 - 設定：
   - checks/golden/tools/ml_ref.R、ml_ref_summarize.R，taskset 6、7 兩個行程。
@@ -206,7 +206,7 @@
   - 每案適用哪條規則，記在 stability.csv 的 ml_tol 欄。
 - 狀態：已驗證（研究組跑過，Claude 核對過分類計數）。門檻是研究組的提議，等工程組回應。
 
-### TD09 2026-12-07 討論 jaba 回覆：阻尼問題在 RTMB 版重現並修正
+### TD09 2026-12-07 討論 jaba 回覆：阻尼問題在 RTMB 版重現並修正（已傳 C2N 2026-12-07）
 - 來源：ubuntu-jaba 對話的訊息（jaba lab-log E63）。數字是對方回報的，jaba.torch 這邊沒有重跑。
 - 重現：TPPCM 2000 × 20，先求 p_prev，再到 p_bad（sigma_b = 1e-8，用工程組 dbg_stall.R 的兩點），laplace_engine = "louis"。
   - max(abs(diag), 1)：200 步判失敗，|g| 593，288.8 秒，fn = NaN。
@@ -219,7 +219,7 @@
 - 補記（同日）：jaba 的退路已 commit 並 push，hash 是 beb9112（在 58f9b7d 之後）。jaba 回報第二輪測試 301 個區塊 0 失敗，p_bad 仍是 13 步，fn 50124.7424904501。FORK.md 已更新。分叉版 R/louis.R 要不要跟進 58f9b7d 和 beb9112，等使用者決定。
 - 補記：使用者同意跟進。分叉版 R/louis.R 已套用 jaba 58f9b7d 與 beb9112 對 louis.R 的改動（git apply 沒有衝突）。a5f2cd6 到 58f9b7d 之間 jaba 的其他改動（例如 0.7.0、louis 釋放磁帶）沒有跟進。分叉版還沒跑測試。
 
-### TE06 2026-12-07 實驗 研究組審查工程組的 T1a（任務 F）
+### TE06 2026-12-07 實驗 研究組審查工程組的 T1a（任務 F）（已傳 C2N 2026-12-07）
 - 問題：工程組 TE04 的數字、阻尼歸因、速度與記憶體判定站不站得住。
 - 設定：報告在 lab/research/review/audit_T1a.md，程式和 log 在 lab/research/review/auditF/。research_T1.md 補了 §8 事後檢討，§0 沒改。taskset 6–7。
 - 結果：
@@ -252,7 +252,7 @@
   - 教訓：「和參考實作相同」不等於「對」。
 - 狀態：已驗證（研究組跑過，Claude 核對了 lscpu 和 61% 的出處）。工程組還沒回應。
 
-### TD10 2026-12-07 討論 核的分配改成按實體核
+### TD10 2026-12-07 討論 核的分配改成按實體核（已傳 C2N 2026-12-07）
 - 機器有 6 個實體核，每個實體核有 2 個邏輯核（0/1、2/3、…、10/11）。原本的分配 8–11 和 6–7 都把兩個行程放在同一個實體核上，時間會被扭曲。
 - Claude 的新規則：
   - 計時用的行程，每個獨占一個實體核，它的兄弟邏輯核不跑其他東西。
@@ -262,7 +262,7 @@
 - 已有的時間數字（TE04、TE05）只能看相對大小。正式的速度判定要在新規則下重測。
 - 補記（TE06 的記憶體）：Claude 建議改用 ML 主體的基準（61%，不過），使用者沒有採用，維持整個 ML 的基準（46%，過）。T1a 的記憶體判定為過，ML 主體的 61% 照樣記錄。
 
-### TD11 2026-12-07 討論 重心調整、Blimp 的關聯、招牌菜
+### TD11 2026-12-07 討論 重心調整、Blimp 的關聯、招牌菜（已傳 C2N 2026-12-07）
 - 使用者同意 Claude 的建議：
   - 速度只當 kill 門檻，每個階段檢查一次，不再為比速度另外做實驗。TD10 的重測跑完就收尾。
   - 重心移到 T2a：ELGM 逐點計算、cut ML、SAM 在 torch 上跑通。T1b 照樣做，它是涵蓋 Mplus 的前提。
@@ -274,7 +274,7 @@
   - 交給研究組 H2，評估文獻、可行性和 kill 門檻。
   - 使用者提到的 sTile，Claude 不確定指的是什麼，已問使用者。
 
-### TE07 2026-12-07 實驗 工程組回應 TD05、補阻尼退路、修暖啟動、TD10 重測、分叉版載入
+### TE07 2026-12-07 實驗 工程組回應 TD05、補阻尼退路、修暖啟動、TD10 重測、分叉版載入（已傳 C2N 2026-12-07）
 - 設定：commit 82c1bcc。文件是 lab/jaba_torch/eng_response_TD05.md 和 plan_R_migration.md，eng_report_T1_newton.md 加了 §9 勘誤。
 - 結果（工程組報告，Claude 抽查了 C1 與 golden 的 log）：
   - v 含 ∂ψJ：
@@ -307,7 +307,7 @@
 - 判定：T1a 收尾。速度依 TD11 不再另外比。C1 用稠密 torch 不可行，要做 T1b 的批次區塊版，或者 C1 永遠交給 TMB。
 - 狀態：已驗證（工程組跑過，Claude 抽查過 log）。研究組還沒核對 TD05 的反駁。
 
-### TD12 2026-12-07 討論 設定位置、T1b、D1 掛鉤、sTiles
+### TD12 2026-12-07 討論 設定位置、T1b、D1 掛鉤、sTiles（已傳 C2N 2026-12-07）
 - 工程組收尾 TD11（commit 3fa5d0b）。
   - TD10 速度重測：torch 322.0 秒，RTMB 1135.5 秒。比值不校正是 0.28，依研究組的 1.80 倍全額校正是 0.51。T1 速度門檻過，之後不再另外比速度。
   - plan_R_migration.md §7 和研究組 prep_T1b_T2a.md 對齊後，T2a 拆成兩段：
@@ -327,7 +327,7 @@
   - 已交給研究組，併進 H2 評估：和「ELGM 格點當張量軸」的關係，以及能不能補 C3 稀疏 Cholesky 的缺口。
 - 工程組開始：torch 核心搬進 R/、golden 回歸、T2a-1。
 
-### TE08 2026-12-07 實驗 研究組 T1b、T2a 的事前準備（任務 G）
+### TE08 2026-12-07 實驗 研究組 T1b、T2a 的事前準備（任務 G）（已傳 C2N 2026-12-07）
 - 設定：報告是 lab/research/review/prep_T1b_T2a.md，檔案在 prepG/。計時的行程只放在核 6。
 - 結果：
   - 研究組更正自己：jaba louis 的「區塊」只用在逐列導數的著色，線性代數其實是稠密的 k × k（讀碼）。research_T1.md §1.3 加了勘誤。這和工程組 TE07 的反駁一致。
@@ -343,7 +343,7 @@
   - 研究組自己的錯：rds 裡的引擎欄位偵測寫錯，已作廢。TPPCM 兩次都走 louis 是推論，還沒確認。
 - 狀態：已驗證（研究組跑過）。引擎是推論。
 
-### TD13 2026-12-07 討論 研究組回答 Blimp（H1）和招牌菜（H2）
+### TD13 2026-12-07 討論 研究組回答 Blimp（H1）和招牌菜（H2）（已傳 C2N 2026-12-07）
 - 報告在 lab/research/review/positioning.md。
 - H1，factored regression 和模組化估計：
   - Claude 的初步看法大致對：兩者正交、互補。
@@ -363,7 +363,7 @@
   - 研究組建議的招牌名稱是統計層的主張：「測量—結構模式的確定性模組化貝氏：從 cut 到完整貝氏的 SMI 路徑，不用巢狀 MCMC」。批次分解只是讓它跑得動的工程。成立的前提是 P-T1b-1、P-H2-B、P-H2-C 都沒被推翻。
 - 狀態：都是研究組的建議，等使用者決定。
 
-### TD14 2026-12-07 討論 招牌菜採用 B + C
+### TD14 2026-12-07 討論 招牌菜採用 B + C（已傳 C2N 2026-12-07）
 - 使用者採用研究組的建議：招牌菜是統計層的主張，「測量—結構模式的確定性模組化貝氏：從 cut 到完整貝氏的 SMI 路徑，不用巢狀 MCMC」。
   - B：確定性 cut 後驗。
   - C：SMI 的 η 路徑當衝突診斷。
@@ -371,7 +371,7 @@
 - 寫進 design.md 第 0 節，排在 T2a-2 之後。成立條件是 P-T1b-1、P-H2-B、P-H2-C 都沒被推翻。
 - 研究組另外在做兩件事：確認 TPPCM ELGM 參考值實際走哪個引擎（T2a-1 要用），以及跑 P-H1-1 的模擬（在共變項模式上 cut、缺失依賴 y 時的偏誤）。
 
-### TL01 2026-12-07 文獻 Cheng, Lyu, & Wang (2026)：R torch 給統計與心理計量的實務入門
+### TL01 2026-12-07 文獻 Cheng, Lyu, & Wang (2026)：R torch 給統計與心理計量的實務入門（已傳 C2N 2026-12-07）
 - 書目：Cheng, Y., Lyu, W., & Wang, C. (2026). A practical introduction to R torch for statisticians and psychometricians. Journal of Educational and Behavioral Statistics. https://doi.org/10.3102/10769986261448256（Crossref 核對過，2026-07-21）。
 - 取得：Dropbox pdf2md，Cheng_2026_practical-introduction-r-torch.md（MinerU 4.2.3，2026-11-24 轉檔）。
 - 內容（Claude 讀了 md 的標題、案例和關鍵段落，沒有逐字精讀）：
@@ -384,7 +384,7 @@
   - 它用 float32，和本專案的 E47 對比：float32 達不到內層 Newton 1e-8 的門檻。寫論文時可以當作「為什麼要 float64」的對照。
 - 對應：TD13、TD14（前人文獻的定位）。未傳給研究組。
 
-### TE09 2026-12-07 實驗 研究組：ELGM 參考值的引擎確認，與 cut 缺失陷阱的模擬（P-H1-1）
+### TE09 2026-12-07 實驗 研究組：ELGM 參考值的引擎確認，與 cut 缺失陷阱的模擬（P-H1-1）（已傳 C2N 2026-12-07）
 - 設定：taskI/ 底下的 engine_check.R、sim_lib.R、sim_run.R、sim_summary.R、sim_n5000.R。用 jaba 快照 a5f2cd6 的 RTMB 版，核 6、7，不計時。報告寫在 positioning.md §3、prep_T1b_T2a.md §2.2，預測先寫才跑。
 - 結果：
   - 引擎：TPPCM ELGM 參考值在 auto 和強制 louis 兩種設定下，louis_dispatch 都回傳 louis 物件。T2a-1 可以直接對 −4844.580964330649。k = 1 時兩種設定差 6.3e-8，729 點時逐位相同，原因沒追。
@@ -400,7 +400,7 @@
 - 順帶找到：BUGS 碼裡被 cut 的參數沒寫先驗時，cut_modules() 報的是 R 內部錯誤「missing value where TRUE/FALSE needed」。分叉版和 jaba 都有。
 - 狀態：已驗證（研究組跑過）。工程組還沒核對。
 
-### TD15 2026-12-07 討論 分配：模式裡的分配和後驗分配物件
+### TD15 2026-12-07 討論 分配：模式裡的分配和後驗分配物件（已傳 C2N 2026-12-07）
 - 使用者問：R torch 的分配（distr_*）比 PyTorch 少，要不要擴充？Claude 在本機查到 R torch 0.17 只有 8 個：bernoulli、categorical、chi2、gamma、mixture_same_family、multivariate_normal、normal、poisson。
 - Claude 的回答：
   - 模式裡的分配（先驗、概似）在 jaba 和 jaba.torch 都寫成 log 密度函數，不需要 distr_* 物件。distr_* 是 R6 物件，每次建立都有開銷。
@@ -410,7 +410,7 @@
   - 使用者決定要記進設計：把後驗包成物件，提供 d/p/q/r 四個方法。這也是招牌菜 B 的前置工作，因為 B 要從模組 1 的後驗抽 ψ。
   - 已寫進 design.md 第 0 節。介面先請研究組比較 INLA 的 marginal 系列函數，再請使用者決定。
 
-### TE10 2026-12-07 實驗 研究組：後驗分配物件的介面草案、密度函數庫對照表（任務 J）
+### TE10 2026-12-07 實驗 研究組：後驗分配物件的介面草案、密度函數庫對照表（任務 J）（已傳 C2N 2026-12-07）
 - 設定：報告是 lab/research/review/distributions.md，小實驗在 taskJ/（draws_check、special_ad、upper_q）。核 7，只算數值。
 - 結果：
   - 聯合抽樣：Claude 提的「先依格點權重抽 φ，再抽 ψ」只有 ψ 那一半可行。
@@ -438,7 +438,7 @@
 - 判定：後驗物件的方向可行，但 φ 要用 SIR 抽，不能用格點原子抽樣。介面等使用者決定。
 - 狀態：已驗證（研究組跑過）。介面是草案。
 
-### TD16 2026-12-07 討論 後驗物件走 torch 風格，兩個 jaba 的錯轉給 jaba
+### TD16 2026-12-07 討論 後驗物件走 torch 風格，兩個 jaba 的錯轉給 jaba（已傳 C2N 2026-12-07）
 - 後驗物件：使用者看了研究組的 S3 草案（jaba_post、jaba_dpost 等），回覆「我覺得可以有 torch 風格」。
   - 交給研究組任務 K：改成仿 torch.distributions 的物件寫法，例如 post$sample()、log_prob()、cdf()、icdf()、mean、variance、marginal()。
   - 要查：能不能繼承 R torch 的 Distribution 基底類別、預設回傳張量還是 R 數值、Laplace 部分的 rsample、SIR 部分要怎麼標示。
@@ -449,7 +449,7 @@
   - 被 cut 的參數沒寫先驗時，cut_modules() 報 R 內部錯誤。
   - 一起附上 TE09 的 cut 缺失偏誤當參考。分叉版等 jaba 修好再跟進。
 
-### TD17 2026-12-07 討論 jaba 修正上界分位數，移除 BUGS 前端
+### TD17 2026-12-07 討論 jaba 修正上界分位數，移除 BUGS 前端（已傳 C2N 2026-12-07）
 - jaba 回覆（ubuntu-jaba 的訊息）：
   - 上界分位數對調已修，commit 467eb7c（已 push），加了 test-l2-aghq-quantiles.R。
   - cut_modules() 的錯誤訊息還在改。
@@ -461,7 +461,7 @@
   - 研究組的 golden 案例很多是 BUGS 碼寫的，BUGS 讀取器要留給內部測試，跟 jaba 一樣。
 - FORK.md 已更新。
 
-### TE11 2026-12-07 實驗 研究組：torch 風格的後驗物件草案（任務 K）
+### TE11 2026-12-07 實驗 研究組：torch 風格的後驗物件草案（任務 K）（已傳 C2N 2026-12-07）
 - 設定：distributions.md §4（原本的 S3 草案留在 §1.4 當對照），實驗在 taskK/，核 7。
 - 結果（研究組已驗證）：
   - R torch 0.17 的基底類別是 R6 的 Distribution（類別名 torch_Distribution），可以繼承。
@@ -484,11 +484,11 @@
     - torch 改版後繼承還能不能用。失敗就改成不繼承，自己寫同名方法。
 - 狀態：已驗證（研究組跑過）。介面等使用者確認。
 
-### TD18 2026-12-07 討論 後驗物件採用 torch 風格草案
+### TD18 2026-12-07 討論 後驗物件採用 torch 風格草案（已傳 C2N 2026-12-07）
 - 使用者採用研究組任務 K 的草案（TE11）：繼承 R torch 的 Distribution，再加 S3 包裝和 as_draws、as.mcmc。
 - 寫進 design.md 第 0 節。實作排在 T2a-2 之後、招牌菜 B 之前。驗收門檻是 P-J1-1 到 P-J1-6 和 P-K-1 到 P-K-4。
 
-### TD19 2026-12-07 討論 怎麼讓招牌菜成為真正的招牌
+### TD19 2026-12-07 討論 怎麼讓招牌菜成為真正的招牌（已傳 C2N 2026-12-07）
 - 使用者問：怎麼把招牌菜（TD14 的確定性模組化貝氏，B + C）變成真正的招牌。
 - Claude 拿 MHRM 當對照（推論，未核對文獻），說它成為招牌靠五件事：
   1. 解決一個別人解不了的痛點：高維 IRT 用求積算不動。
@@ -504,7 +504,7 @@
   - 誠實列出風險：小樣本下 Laplace 的精度、η 的解讀。
 - 狀態：Claude 的建議，等使用者決定。
 
-### TE12 2026-12-07 實驗 研究組：書例、ELGM 與 INLA 文獻、路線圖草案（任務 L）
+### TE12 2026-12-07 實驗 研究組：書例、ELGM 與 INLA 文獻、路線圖草案（任務 L）（已傳 C2N 2026-12-07）
 - 設定：報告是 lab/research/review/reading_L.md 和 roadmap_draft.md（草案）。L2 用三個讀者代理讀 Dropbox pdf2md 的全文，研究組抽查了關鍵行，書目用 Crossref 核對（這些統計期刊 PubMed 沒收）。核 7。
 - 結果：
   - L1 書例：
@@ -532,7 +532,7 @@
     - 研究組的預測：d = 4 到 6 的案例裡，至少一案 k = 4 對 k = 3 差 ≥ 0.02 SD。全部 < 0.01 SD 就 kill X3。
 - 狀態：L1 的分類和 ohio 的數字已驗證。其餘是讀文獻得出的推論。路線圖是草案，等使用者決定。
 
-### TD20 2026-12-07 討論 兩步、近似，但傳遞不確定性：招牌菜的一句話
+### TD20 2026-12-07 討論 兩步、近似，但傳遞不確定性：招牌菜的一句話（已傳 C2N 2026-12-07）
 - 使用者問：能不能做到兩步、近似，而且傳遞不確定性？
 - Claude 的回答：可以，這就是 cut 後驗 p_cut(ψ₂ | y) = ∫ p(ψ₂ | ψ₁, y₂) p(ψ₁ | y₁) dψ₁。兩步之間不回饋，但對 ψ₁ 的整個後驗積分，所以模組 1 的不確定性會傳到模組 2。
 - 三個層級，可以互相驗證，也是對決協定的骨架：
@@ -546,3 +546,25 @@
   - 題目參數維度高時，M 和精度的取捨要量。
 - 招牌的一句話（草案）：「兩步的穩健，加上完整的不確定性傳遞，不用巢狀 MCMC。」
 - 使用者：「好，記著。」交給研究組任務 M：核對現行做法、找痛點的文獻證據、設計三層對決協定和 kill 門檻。
+
+### TE13 2026-12-07 實驗 工程組：torch 核心搬進 R/，以及 T2a-1（ELGM 逐點計算）
+- 設定：commit 4c43c80 到 764ebe4（8 個）。報告在 lab/jaba_torch/eng_T2a1.md。預測先 commit（1945e6a）才開始跑。
+- 搬家（已驗證）：
+  - 新增 R/torch_core.R、R/torch_louis.R。laplace_engine = "torch" 已接好，設定放在 control$torch。auto 永遠不選 torch。
+  - 算不了的情況直接報錯，不退回 TMB：C1、louis_shared、laplace_is、unit_score_hessian、有 Laplace 層但沒有適應性求積（D1 之前）、method = "stan"。
+  - tests/testthat 全過：L1 26 項、L2 17 項、L4 5 項。
+  - golden 20 案 20/20 過，和搬家前逐位相同。固定中心的 fn 和原型逐位相同，gr 差 ≤ 1.4e-14。
+- fork 保護：父行程反傳過之後，子行程一反傳就卡死，父子都只用 1 個執行緒也一樣。TE07 / TD05 第 5 條「設成 1 執行緒就不會卡」的結論錯了。
+  - 改成：行程用過 torch 之後，jaba_elgm、jaba_latent 改用 1 核並發警告。
+- T2a-1 結果：
+  - E3 laplace_is：過，在任何抽樣之前就報錯。
+  - E5 層 C：過。eight、g400、2PL 的 ML 和 k = 1 ELGM 逐位相同。g189 報錯，原因是 block-diagonal（工程組預測的，不是研究組預測的 cdf），g289 也報錯。
+  - E1：照事前規則 kill。
+    - torch 對 a5f2cd6 的參考值最大差：log p(y) 1.1e-8，q975 2.9e-8（inner_tol 1e-12 時 3.4e-8）。
+    - 分叉版的 RTMB louis 對 a5f2cd6 本身就差：log p(y) 3.1e-7，q975 2.0e-6，眾數 1.2e-5。依規則要對分叉版判，所以 kill。
+    - Claude 看過表格。推論（未驗證）：分叉版和 a5f2cd6 的差別只有阻尼 commit 37b16fb（等於 jaba 的 58f9b7d 加 beb9112），可能讓外層找眾數的路徑不同。眾數差 1.2e-5 可能在 nlminb 的容忍度內，也可能是阻尼讓內層停在不同的地方。要研究組確認。
+  - E2：kill。浮點極限停止 4 次，全在找眾數時試到 sigma = 0 的點，729 個格點上是 0 次。平均 2.67 步，最多 15 步。
+  - E4：kill。cores = 2 有發警告、沒有卡住，但結果不逐位相同。同設定重跑也差 4e-11，torch 本身就不能逐位重現。可重現性的門檻要改成 1e-8。
+  - E6：時間 kill，記憶體過。torch 641.6 秒、RTMB louis 497.1 秒（比值 1.29），峰值 1.38 GB 對 1.89 GB。同設定重跑一次 1052 秒，計時雜訊大。fn + gr 只占 28%，約 2/3 的內層求解來自每個格點換中心後重解。
+- 附帶：DESCRIPTION 有 Config/testthat/parallel: true，load_all 下 test_dir 會失敗，要逐檔跑。
+- 狀態：搬家與回歸已驗證（工程組跑過）。E1 的歸因是推論。研究組還沒審查。
