@@ -1,0 +1,420 @@
+=== sem N=10000 [tmb] ===
+WORKER_RESULT|model=sem|n=10000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=370.27|rss_after_mb=1235.66|rss_delta_mb=865.39|ml_wall_sec=2.864|med_eval_sec=0.0310|nll=74744.52952807|converged=TRUE
+        7.98 real         7.68 user         0.26 sys
+          1315536896  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              110703  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  24  voluntary context switches
+                3034  involuntary context switches
+        118447329019  instructions retired
+         30865156744  cycles elapsed
+           648841016  peak memory footprint
+=== sem N=10000 [torch_d1] ===
+WORKER_RESULT|model=sem|n=10000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=373.98|rss_after_mb=1921.38|rss_delta_mb=1547.39|ml_wall_sec=6.869|med_eval_sec=0.0410|nll=74744.52952808|converged=TRUE
+       13.77 real        12.66 user         1.06 sys
+          2032271360  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              154902  page reclaims
+                  51  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  26  voluntary context switches
+                9180  involuntary context switches
+        217760803999  instructions retired
+         54438621641  cycles elapsed
+           646956856  peak memory footprint
+=== sem N=10000 [torch_elgm] ===
+WORKER_RESULT|model=sem|n=10000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=374.27|rss_after_mb=2030.12|rss_delta_mb=1655.86|ml_wall_sec=4.378|med_eval_sec=0.0220|nll=74744.52952808|converged=TRUE
+       10.02 real         8.81 user         1.17 sys
+          3198812160  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              380871  page reclaims
+                  71  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  24  voluntary context switches
+                2080  involuntary context switches
+        162869589563  instructions retired
+         38786150742  cycles elapsed
+          1457326648  peak memory footprint
+=== sem N=20000 [tmb] ===
+WORKER_RESULT|model=sem|n=20000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=384.03|rss_after_mb=1646.56|rss_delta_mb=1262.53|ml_wall_sec=7.557|med_eval_sec=0.0630|nll=149238.78114679|converged=TRUE
+       15.92 real        15.43 user         0.44 sys
+          1791459328  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              145996  page reclaims
+                  78  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  24  voluntary context switches
+                2915  involuntary context switches
+        239180136222  instructions retired
+         62815515550  cycles elapsed
+           757450936  peak memory footprint
+=== sem N=20000 [torch_d1] ===
+WORKER_RESULT|model=sem|n=20000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=369.45|rss_after_mb=2319.69|rss_delta_mb=1950.23|ml_wall_sec=12.040|med_eval_sec=0.0740|nll=149238.78114679|converged=TRUE
+       23.34 real        21.29 user         2.00 sys
+          2566782976  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              272212  page reclaims
+                  55  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  27  voluntary context switches
+                9524  involuntary context switches
+        379719901640  instructions retired
+         93057855073  cycles elapsed
+           753354960  peak memory footprint
+=== sem N=20000 [torch_elgm] ===
+WORKER_RESULT|model=sem|n=20000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=392.08|rss_after_mb=1980.16|rss_delta_mb=1588.08|ml_wall_sec=7.761|med_eval_sec=0.0380|nll=149238.78114681|converged=TRUE
+       16.27 real        13.94 user         2.23 sys
+          4222353408  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              877936  page reclaims
+                  57  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                4223  involuntary context switches
+        269898778476  instructions retired
+         63866538589  cycles elapsed
+          3794620784  peak memory footprint
+=== twopl N=10000 [tmb] ===
+WORKER_RESULT|model=twopl|n=10000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=381.52|rss_after_mb=862.92|rss_delta_mb=481.41|ml_wall_sec=1.758|med_eval_sec=0.0430|nll=38474.32548510|converged=TRUE
+        5.81 real         5.53 user         0.17 sys
+           924696576  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               85749  page reclaims
+                  68  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 436  voluntary context switches
+                1274  involuntary context switches
+         82862087129  instructions retired
+         21158694867  cycles elapsed
+           563643808  peak memory footprint
+=== twopl N=10000 [torch_d1] ===
+WORKER_RESULT|model=twopl|n=10000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=372.77|rss_after_mb=1306.25|rss_delta_mb=933.48|ml_wall_sec=2.531|med_eval_sec=0.0220|nll=38474.32548507|converged=TRUE
+        6.45 real         6.06 user         0.36 sys
+          1387102208  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              114570  page reclaims
+                  55  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  31  voluntary context switches
+                3038  involuntary context switches
+         96559187968  instructions retired
+         24089061847  cycles elapsed
+           592381512  peak memory footprint
+=== twopl N=10000 [torch_elgm] ===
+WORKER_RESULT|model=twopl|n=10000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=382.45|rss_after_mb=1450.00|rss_delta_mb=1067.55|ml_wall_sec=1.792|med_eval_sec=0.0130|nll=38474.32548518|converged=TRUE
+        5.34 real         4.85 user         0.46 sys
+          2323693568  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              218546  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                1118  involuntary context switches
+         76720955322  instructions retired
+         19599217282  cycles elapsed
+          1565444448  peak memory footprint
+=== twopl N=20000 [tmb] ===
+WORKER_RESULT|model=twopl|n=20000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=377.67|rss_after_mb=1198.33|rss_delta_mb=820.66|ml_wall_sec=5.101|med_eval_sec=0.0890|nll=68922.58364058|converged=TRUE
+       10.90 real        10.63 user         0.23 sys
+          1276362752  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              105199  page reclaims
+                  46  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  24  voluntary context switches
+                2124  involuntary context switches
+        168206035969  instructions retired
+         41988951390  cycles elapsed
+           649872968  peak memory footprint
+=== twopl N=20000 [torch_d1] ===
+WORKER_RESULT|model=twopl|n=20000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=376.50|rss_after_mb=1721.03|rss_delta_mb=1344.53|ml_wall_sec=4.982|med_eval_sec=0.0430|nll=68922.58364060|converged=TRUE
+       10.63 real        10.00 user         0.59 sys
+          1821982720  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              140069  page reclaims
+                  51  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  27  voluntary context switches
+                3980  involuntary context switches
+        164034952217  instructions retired
+         41147820483  cycles elapsed
+           672401016  peak memory footprint
+=== twopl N=20000 [torch_elgm] ===
+WORKER_RESULT|model=twopl|n=20000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=385.44|rss_after_mb=2353.42|rss_delta_mb=1967.98|ml_wall_sec=4.225|med_eval_sec=0.0240|nll=68922.58364060|converged=TRUE
+        8.97 real         7.90 user         1.03 sys
+          3838689280  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              448381  page reclaims
+                  52  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                2140  involuntary context switches
+        135542707581  instructions retired
+         34242827330  cycles elapsed
+          2359217344  peak memory footprint
+=== grm_k5 N=10000 [tmb] ===
+WORKER_RESULT|model=grm_k5|n=10000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=376.64|rss_after_mb=1300.70|rss_delta_mb=924.06|ml_wall_sec=27.782|med_eval_sec=0.0480|nll=74937.63921540|converged=TRUE
+       33.54 real        32.80 user         0.69 sys
+          1383743488  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              112551  page reclaims
+                  66  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                6034  involuntary context switches
+        584598061719  instructions retired
+        133149173743  cycles elapsed
+           621397552  peak memory footprint
+=== grm_k5 N=10000 [torch_d1] ===
+WORKER_RESULT|model=grm_k5|n=10000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=373.44|rss_after_mb=2095.48|rss_delta_mb=1722.05|ml_wall_sec=34.538|med_eval_sec=0.0760|nll=74937.63921540|converged=TRUE
+       44.98 real        40.71 user         4.17 sys
+          2733768704  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              450990  page reclaims
+                  56  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  26  voluntary context switches
+               16822  involuntary context switches
+        706306476965  instructions retired
+        179020853932  cycles elapsed
+          1225787648  peak memory footprint
+=== grm_k5 N=10000 [torch_elgm] ===
+WORKER_RESULT|model=grm_k5|n=10000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=379.09|rss_after_mb=2106.98|rss_delta_mb=1727.89|ml_wall_sec=10.590|med_eval_sec=0.0220|nll=74937.63921540|converged=TRUE
+       16.41 real        13.81 user         2.54 sys
+          3636510720  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              704038  page reclaims
+                  57  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  25  voluntary context switches
+                3712  involuntary context switches
+        228916764611  instructions retired
+         64122863314  cycles elapsed
+          2522352832  peak memory footprint
+=== grm_k5 N=20000 [tmb] ===
+WORKER_RESULT|model=grm_k5|n=20000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=383.36|rss_after_mb=1534.58|rss_delta_mb=1151.22|ml_wall_sec=36.677|med_eval_sec=0.1000|nll=161261.88581890|converged=TRUE
+       47.50 real        46.61 user         0.72 sys
+          1628880896  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              127791  page reclaims
+                  68  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 435  voluntary context switches
+               10356  involuntary context switches
+        754251414698  instructions retired
+        188468976539  cycles elapsed
+           730826744  peak memory footprint
+=== grm_k5 N=20000 [torch_d1] ===
+WORKER_RESULT|model=grm_k5|n=20000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=388.64|rss_after_mb=2359.16|rss_delta_mb=1970.52|ml_wall_sec=63.447|med_eval_sec=0.1600|nll=161261.88581891|converged=TRUE
+       84.03 real        74.15 user         9.71 sys
+          3335274496  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              701805  page reclaims
+                  66  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  31  voluntary context switches
+               26265  involuntary context switches
+       1289429940534  instructions retired
+        335594977700  cycles elapsed
+          1031490656  peak memory footprint
+=== grm_k5 N=20000 [torch_elgm] ===
+WORKER_RESULT|model=grm_k5|n=20000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=382.39|rss_after_mb=2309.86|rss_delta_mb=1927.47|ml_wall_sec=19.119|med_eval_sec=0.0380|nll=161261.88581891|converged=TRUE
+       28.85 real        23.69 user         4.88 sys
+          4384178176  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1346568  page reclaims
+                  79  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 437  voluntary context switches
+                8881  involuntary context switches
+        394276469980  instructions retired
+        113520056917  cycles elapsed
+          3981676840  peak memory footprint
+=== twopl N=50000 [tmb] ===
+WORKER_RESULT|model=twopl|n=50000|backend=tmb|actual_backend=tmb|n_chunk=NA|rss_before_mb=384.47|rss_after_mb=1953.17|rss_delta_mb=1568.70|ml_wall_sec=19.179|med_eval_sec=0.2230|nll=177012.62159630|converged=TRUE
+       32.83 real        32.13 user         0.56 sys
+          2118778880  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              171500  page reclaims
+                  68  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 346  voluntary context switches
+                6834  involuntary context switches
+        520738827587  instructions retired
+        129629061443  cycles elapsed
+           876874032  peak memory footprint
+=== twopl N=50000 [torch_d1] ===
+WORKER_RESULT|model=twopl|n=50000|backend=torch_d1|actual_backend=torch_laplace|n_chunk=1|rss_before_mb=378.50|rss_after_mb=2722.28|rss_delta_mb=2343.78|ml_wall_sec=13.598|med_eval_sec=0.1040|nll=177012.62124494|converged=TRUE
+       24.87 real        22.89 user         1.94 sys
+          2988703744  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              237835  page reclaims
+                  55  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  40  voluntary context switches
+                6932  involuntary context switches
+        397559862870  instructions retired
+         98520275497  cycles elapsed
+           913033592  peak memory footprint
+=== twopl N=50000 [torch_elgm] ===
+WORKER_RESULT|model=twopl|n=50000|backend=torch_elgm|actual_backend=torch_elgm|n_chunk=1|rss_before_mb=378.09|rss_after_mb=2014.33|rss_delta_mb=1636.23|ml_wall_sec=7.746|med_eval_sec=0.0550|nll=177012.62124498|converged=TRUE
+       16.41 real        14.02 user         2.29 sys
+          4490903552  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              696983  page reclaims
+                  57  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  21  voluntary context switches
+                4144  involuntary context switches
+        250827693424  instructions retired
+         64002629135  cycles elapsed
+          4165521920  peak memory footprint
