@@ -37,8 +37,11 @@ torch_cores <- function(cores, caller) {
   }
   cores
 }
-tt <- function(x) torch_tensor(x, dtype = dt64())
-tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())
+# 任務 Z1b（研究組 taskZ5/z5_uaf4.R，緊急）：R torch 0.17 的 torch_tensor(<R 矩陣>, dtype = float64) 在矩陣有一維
+# 是 1 時（轉置後剛好連續）不複製，張量借用 R 的記憶體；暫存矩陣被 GC 回收後張量變成垃圾值。一律 $clone()，
+# 讓張量擁有自己的記憶體（呼叫點都經過這兩個函數，不逐個改）
+tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
+tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
 is_t <- function(v) inherits(v, "torch_tensor")
 log2pi <- log(2 * pi)
 t_log <- function(v) if (is_t(v)) torch_log(v) else log(v)
@@ -180,19 +183,59 @@ t_fun <- list(
   st$phi_flat[[x$name]]$index_select(1L, ca)
 }
 
-# 任務 Z1（eng_Z1 §2.2，研究組 prep_T1b §2：8 批的固定開銷讓 golden 的 fn + gr 是 TMB 的中位數 278 倍，1 批 15 倍）：
-# control$torch$chunks 沒寫時，依一次完整求值的計算圖大小決定批數，小問題 1 批。
-# 估計：Σ 行的列數 × 節點數 n_t × torch_bytes_per_row_node 位元組；每批的預算 options(jaba.torch_chunk_bytes)。
-# 每列每節點的位元組數由合成 SEM（R6 的模式，每人 2 維一塊，6 題）chunks = 1 的峰值記憶體校準（eng_Z1 §5，z1_mem.log）：
-# N 10000（6 萬列）峰值 1.03 GB，N 301 是 0.54 GB，差 0.49 GB / 6 萬列 ≈ 8 KB（上界：N 50000 的 1 批峰值 2.20 GB，
-# 只比 TMB 的 2.16 GB 多 2%，那時的峰值是建 TMB 物件，不是 torch 的計算圖）。
-# 預算 4 GB：N 50000（30 萬列，估計 2.4 GB）仍是 1 批
-torch_bytes_per_row_node <- 8000
-torch_auto_chunks <- function(prep, n_t = 1L) {
-  rows <- sum(vapply(prep$lines, \(l) as.numeric(l$n), numeric(1)))
-  est <- rows * n_t * torch_bytes_per_row_node
-  budget <- getOption("jaba.torch_chunk_bytes", 4e9)
-  as.integer(max(1, min(prep$n_unit, ceiling(est / budget))))
+# 任務 Z1、Z1b（eng_Z1 §2.2、eng_Z1b §1.2；研究組 prep_T1b §2、audit_Z1 §2）：control$torch$chunks 沒寫時，依一次
+# 完整求值的 torch 記憶體估計決定批數，小問題 1 批（8 批的固定開銷讓 golden 的 fn + gr 慢很多）。
+# 估計 = Σ 行 列數 × torch_bytes_per_row(寬 W) × 節點數 n_t（+ 稠密 Louis 項）。每列位元組是 torch 物件建好並做
+# 2 次 fn + gr 時的峰值增量（不是整個行程的峰值；研究組 z1_mem_rows.R 的量法，N 10000、6 題、1 批）。
+# W：類別型密度（.d_*_cols）的類別數（引數個數 − 1，tppcm 會估高），其他 1。
+# n_t：純 Laplace 1，稠密 torch_louis 是 q（只支援一維單位；多維要改成 q^d）。
+# 稠密 Louis（k_dense = Laplace 元素數）：dd 是 [單位 × k, n_t]，約 3 份；bb 是 k²，約 4 份，不隨批數變小。
+# 每批的預算：options(jaba.torch_chunk_bytes)；沒寫時是可用記憶體的 1/4（MemAvailable 與 ulimit -v 剩下的較小值，
+# 下限 2.5e8；讀不到 /proc 時 4e9）
+# 任務 Z1b 實測後修正（eng_Z1b §5.2，z1b_mem_rows.log、z1b_mem_rows_k.log）：類別型每列的增量約和 K² 成正比
+# （GRM K = 3、5、7：每列約 3.2、8.4、15.4 KB），一般密度每列約 1 KB。每列 = max(1000, 330 × W²) B。
+# 這是用全部實測資料配出來的，不是事前的估計；事前的 1200 × W 在 SEM（1.34 倍）與 GRM K = 7（0.55 倍）超出 ±30%
+torch_bytes_per_row <- function(w) pmax(1000, 330 * w^2)
+torch_line_width <- function(dens) {
+  w <- 1
+  walk <- function(e) {
+    if (!is.call(e)) return(invisible())
+    fn <- e[[1]]
+    if (is.name(fn) && grepl("^\\.d_.*_cols$", as.character(fn))) w <<- max(w, length(e) - 2)
+    for (a in as.list(e)[-1]) if (!missing(a)) walk(a)
+    invisible()
+  }
+  walk(dens)
+  w
+}
+torch_mem_budget <- function() {
+  opt <- getOption("jaba.torch_chunk_bytes")
+  if (!is.null(opt)) return(as.numeric(opt))
+  avail <- tryCatch({
+    mi <- readLines("/proc/meminfo")
+    kb <- function(lines, key) {
+      v <- grep(paste0("^", key, ":"), lines, value = TRUE)
+      if (length(v) == 0) NA_real_ else as.numeric(gsub("[^0-9]", "", v)) * 1024
+    }
+    mem <- kb(mi, "MemAvailable")
+    lim <- grep("^Max address space", readLines("/proc/self/limits"), value = TRUE)
+    lim_b <- suppressWarnings(as.numeric(strsplit(trimws(sub("^Max address space", "", lim)), "[[:space:]]+")[[1]][1]))
+    vm <- kb(readLines("/proc/self/status"), "VmSize")
+    as_left <- if (is.finite(lim_b)) lim_b - vm else Inf
+    min(mem, as_left, na.rm = TRUE)
+  }, error = function(e) NA_real_, warning = function(w) NA_real_)
+  if (!is.finite(avail)) return(4e9)
+  max(2.5e8, 0.25 * avail)
+}
+torch_mem_estimate <- function(prep, n_t = 1L, k_dense = 0) {
+  bytes <- sum(vapply(prep$lines, \(l) as.numeric(l$n) * torch_bytes_per_row(torch_line_width(l$dens)), numeric(1)))
+  list(per_unit = bytes * n_t + 24 * prep$n_unit * k_dense * n_t, fixed = 32 * k_dense^2)
+}
+torch_auto_chunks <- function(prep, n_t = 1L, k_dense = 0) {
+  est <- torch_mem_estimate(prep, n_t, k_dense)
+  total <- torch_mem_budget()
+  budget <- max(total - est$fixed, 0.1 * total)
+  as.integer(max(1, min(prep$n_unit, ceiling(est$per_unit / budget))))
 }
 
 # ---- 讀產生的逐單位函數，把每一行分成「單位」或「全域」----
@@ -390,13 +433,23 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     meta = function() meta)
 }
 
+# 一批：units 這些單位（升冪）的單位行求值器。任務 Z1b 的內層 active set 也用它建子批
+torch_chunk_build <- function(prep, lay, shared, units) {
+  lines <- prep$lines
+  unit_ids <- which(vapply(lines, \(l) !l$glob, logical(1)))
+  rows <- lapply(unit_ids, \(li) which(lines[[li]]$unit %in% units))
+  unit_loc <- lapply(seq_along(unit_ids), \(q) match(lines[[unit_ids[q]]]$unit[rows[[q]]], units))
+  ev <- torch_evaluator(prep, lay, shared, unit_ids, rows, unit_loc, length(units))
+  list(units = units, ev = ev, n_p = length(units))
+}
+
 # 按單位切批：每一批是連續的單位，單位行只留那些單位的資料列；全域行另成一個求值器。
 # 一行裡有些列不屬於任何單位（單位編號 n_unit + 1，例如不連到任何 Laplace 元素的觀測）時，那些列放進全域求值器
 # （D1 之前這些列被漏掉；求積模式的 golden 沒有這種行，所以結果不變）
-torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L) {
+torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L, k_dense = 0) {
   n_unit <- prep$n_unit
   lines <- prep$lines
-  if (is.null(n_chunk)) n_chunk <- torch_auto_chunks(prep, n_t)
+  if (is.null(n_chunk)) n_chunk <- torch_auto_chunks(prep, n_t, k_dense)
   has_unit <- vapply(lines, \(l) !l$glob, logical(1))
   has_glob <- vapply(lines, \(l) l$glob || any(l$unit == n_unit + 1L), logical(1))
   unit_ids <- which(has_unit)
@@ -404,13 +457,7 @@ torch_chunks <- function(prep, lay, shared, n_chunk, n_t = 1L) {
   mixed <- has_unit & has_glob
   n_chunk <- max(1L, min(as.integer(n_chunk), n_unit))
   cid <- if (n_chunk == 1) rep(1L, n_unit) else cut(seq_len(n_unit), n_chunk, labels = FALSE)
-  chunks <- lapply(seq_len(n_chunk), \(cc) {
-    units <- which(cid == cc)
-    rows <- lapply(unit_ids, \(li) which(lines[[li]]$unit %in% units))
-    unit_loc <- lapply(seq_along(unit_ids), \(q) match(lines[[unit_ids[q]]]$unit[rows[[q]]], units))
-    ev <- torch_evaluator(prep, lay, shared, unit_ids, rows, unit_loc, length(units))
-    list(units = units, ev = ev, n_p = length(units))
-  })
+  chunks <- lapply(seq_len(n_chunk), \(cc) torch_chunk_build(prep, lay, shared, which(cid == cc)))
   glob <- if (length(glob_ids) > 0 && !any(mixed)) {
     torch_evaluator(prep, lay, shared, glob_ids)
   } else if (length(glob_ids) > 0) {

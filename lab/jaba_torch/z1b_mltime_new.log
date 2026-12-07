@@ -1,0 +1,9 @@
+src jaba.torch used_chunks 1 | N 10000 chunks auto | ML 35.1 s | n_fn 110 sec_fn 24.0 | n_gr 146 sec_gr 10.5 | n_inner 181 n_newton 1374 n_hess 1699 n_stall 58964 | evals 34/15 | nll 75565.4456658196 nu 3.32e-13
+src jaba.torch used_chunks 1 | N 50000 chunks auto | ML 102.3 s | n_fn 105 sec_fn 52.5 | n_gr 144 sec_gr 47.2 | n_inner 179 n_newton 1374 n_hess 1695 n_stall 293666 | evals 23/6 | nll 378141.3009461618 nu 7.46e-13
+src jaba.torch used_chunks 8 | N 50000 chunks 8 | ML 142.6 s | n_fn 106 sec_fn 68.7 | n_gr 147 sec_gr 69.3 | n_inner 180 n_newton 2579 n_hess 5179 n_stall 36597 | evals 24/9 | nll 378141.3009461620 nu 4.86e-13
+src jaba.torch used_chunks 8 | N 10000 chunks 8 | ML 68.4 s | n_fn 110 sec_fn 36.0 | n_gr 146 sec_gr 31.7 | n_inner 181 n_newton 2577 n_hess 5177 n_stall 7391 | evals 34/15 | nll 75565.4456658196 nu 3.24e-13
+src jaba.torch used_chunks 1 | N 10000 chunks auto | ML 35.5 s | n_fn 109 sec_fn 24.2 | n_gr 146 sec_gr 10.6 | n_inner 180 n_newton 1373 n_hess 1697 n_stall 58964 | evals 33/15 | nll 75565.4456658196 nu 2.96e-13
+src jaba.torch used_chunks 1 | N 50000 chunks auto | ML 94.8 s | n_fn 108 sec_fn 51.3 | n_gr 144 sec_gr 41.1 | n_inner 183 n_newton 1377 n_hess 1702 n_stall 293666 | evals 26/6 | nll 378141.3009461618 nu 1.75e-12
+src jaba.torch used_chunks 8 | N 50000 chunks 8 | ML 125.3 s | n_fn 107 sec_fn 60.6 | n_gr 147 sec_gr 62.1 | n_inner 181 n_newton 2591 n_hess 5199 n_stall 36616 | evals 25/9 | nll 378141.3009461620 nu 4.92e-13
+src jaba.torch used_chunks 8 | N 10000 chunks 8 | ML 64.6 s | n_fn 113 sec_fn 35.3 | n_gr 144 sec_gr 28.6 | n_inner 185 n_newton 2619 n_hess 5235 n_stall 7369 | evals 37/13 | nll 75565.4456658196 nu 6.57e-13
+NEWDONE

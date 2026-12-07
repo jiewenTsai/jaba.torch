@@ -1,0 +1,5 @@
+src old179 used_chunks 1 | N 10000 chunks 1 | ML 67.9 s | n_fn 113 sec_fn 54.9 | n_gr 146 sec_gr 12.4 | n_inner 185 n_newton 1374 n_hess 1703 n_stall 58955 | evals 37/15 | nll 75565.4456658196 nu 4.27e-13
+src old179 used_chunks 1 | N 50000 chunks 1 | ML 270.4 s | n_fn 106 sec_fn 215.4 | n_gr 145 sec_gr 52.4 | n_inner 180 n_newton 1370 n_hess 1693 n_stall 293666 | evals 24/7 | nll 378141.3009461620 nu 5.45e-13
+src old179 used_chunks 1 | N 10000 chunks 1 | ML 73.1 s | n_fn 115 sec_fn 60.2 | n_gr 144 sec_gr 12.3 | n_inner 187 n_newton 1379 n_hess 1708 n_stall 58916 | evals 39/13 | nll 75565.4456658196 nu 6.74e-13
+src old179 used_chunks 1 | N 50000 chunks 1 | ML 271.6 s | n_fn 104 sec_fn 217.5 | n_gr 143 sec_gr 51.5 | n_inner 178 n_newton 1371 n_hess 1690 n_stall 293666 | evals 22/5 | nll 378141.3009461618 nu 1.13e-12
+BASEDONE
