@@ -59,6 +59,23 @@
       `polish_trace_take()` 取出（給凍結與檢核的 log）。
     - R/torch_louis.R `torch_needs_quadrature()`：blavaan 來源、有殘差共變的模式指定 torch 時專門報錯（研究組 U3 §3.2）。
     - 參考值：checks/golden/ref_fork_<hash>/（tools/freeze_fork.R、tools/ml_ref.R 的 ML_OUT_DIR），run_golden.R 的 ref=fork。
+  - cut(from =)（任務 2，使用者 TD28 選語法 (b)，當實驗；和 jaba 的語法分岔）：
+    - 需求見 lab/research/review/req_cut_U1.md；設計、預測與結果見 lab/jaba_torch/eng_U1_cut_from.md。
+    - R/cut.R：
+      - `cut_args` 加 "from"。寫法有三種：`cut(from = y)`、`cut(from = y[cond])`、`cut(from = c(y1, y2[cond]))`。
+      - 模組 1 只用這些觀測與列；其餘用到 ψ 的觀測只進第二步。
+      - 新函數：`cut_from_sources()`、`cut_from_check()`、`cut_from_rows()`、`cut_name_roles()`、`cut_rename()`、
+        `cut_data1()`、`cut_from_info()`、`cut_from_print()`。
+      - 選列的做法：模組 1 裡 y 的敘述換成新的資料名 `y_from`，長度等於 y、又不是索引底的資料也一起切。
+      - 第二步、聯合模式、完整模式都不動。
+      - 有寫 from 時，ML 第一步、cut bayes 第一步、`jaba_pbmi()` 的第一步用 `c(data, 切好的列)`。
+      - `fit$modular$from` 與 print 多印「module 1 uses only …」兩行，只在有寫 from 時出現。
+    - 沒寫 from 時走原路，`mods` 和 `fit$modular` 都不加欄位。golden 與 print 的驗證見 eng_U1 §5。
+    - 和需求的差距：
+      - 需求 2.3 要求「只出現在第二步觀測裡的 θ 元素不進模組 1」，第一版沒有做到。這些元素留在模組 1，沒有資料，所以不改估計，但要多花求積時間。
+      - 這樣做的好處是兩步的單位數相同，`cut_unit_map()`、三明治、MD、`jaba_pbmi()` 都不用改。
+    - jaba 沒有 from：同一個模式在 jaba 會報 `cut() takes se =, draws =, feedback =, seed =`。
+    - R/dsl.R：`jaba_model()` 文件的 cut 段加一段說明 from。測試在 tests/testthat/test-l1-cut-from.R。
   - tests/testthat/（jaba 的測試沒有搬，這裡只有 torch 引擎的測試）：helper-torch.R、test-torch-dispatch.R（L1）、
     test-torch-louis-fixed.R、test-torch-newton.R（L2）、test-torch-ml.R（L4，JABA_TORCH_SLOW=1 才跑），
     fixtures/tppcm400.rds（研究組 jax 的固定中心參考值與 RTMB ML 參考值）。

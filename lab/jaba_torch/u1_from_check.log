@@ -1,0 +1,28 @@
+P2 stage-1 par vs cal-only: max abs 1.38e-11; nll diff 2.96e-12; gate from s1 TRUE s2 TRUE cal TRUE; without from vs cal-only 0.233
+P6 time: cut(from) total 2.7 s, cal-only fit 0.2 s
+  stage-1 sec field: 0.335 
+P3 one-line vs split variables: stage 1 0, stage 2 8.88e-16, corrected SE rel 1.02e-14
+  corrected SE: 0.30806 0.19703  naive: 0.25203 0.17969 
+P4 cut bayes stage 1 vs cal-only ELGM: mean 4.28e-13, sd 5.75e-13 (10 of 10 parameters matched)
+P5 max |R_I| 0; H21 all rows vs pilot rows only 0; sandwich / corrected SE 1.070 1.021 (600 units)
+P7 not_in_data      error  jaba_model: cut(from = y_zz): `y_zz` is not in `data`; from names observed variables
+P7 not_observed     error  jaba_model: cut(from = n): `n` is in `data` but the model has no `n ~ ...` statement, so it is not observed
+P7 no_psi           error  jaba_model: cut(from = c(y_op, y_pi)): `y_pi` does not use the cut() parameters (a, d), so it cannot estimate them
+P7 psi_unused       error  jaba_model: cut(from = y_op): no variable in from uses `d`, so the measurement module could not estimate it
+P7 cond_not_logical error  jaba_model: cut(from = y_op[cohort]): `cohort` must be TRUE or FALSE for each of the 3000 values of `y_op`, with no NA and at least one TRUE
+P7 cond_length      error  jaba_model: cut(from = y_op[pp > 400]): `pp > 400` must be TRUE or FALSE for each of the 3000 values of `y_op`, with no NA and at least one TRUE
+P7 cond_na          error  jaba_model: cut(from = y_op[ifelse(cohort == 1, NA, TRUE)]): `ifelse(cohort == 1, NA, TRUE)` must be TRUE or FALSE for each of the 3000 values of `y_op`, with no NA and at least one TRUE
+P7 cond_all_false   error  jaba_model: cut(from = y_op[cohort == 3]): `cohort == 3` must be TRUE or FALSE for each of the 3000 values of `y_op`, with no NA and at least one TRUE
+P7 two_from         error  jaba_model: cut(from =) must be the same for every variable (all cut parameters share one measurement module)
+P7 deterministic    error  jaba_model: cut(from = y_op[cohort == 1]): the statement of `y_op` uses `eta`, a deterministic statement, whose rows cannot be selected; write its expression into the statement of `y_op`
+P7 matrix_y         error  jaba_model: cut(from = y_op[cohort == 1]): selecting rows needs `y_op` to be a vector; it has dimensions 3000 x 1
+P7 bad_form         error  jaba_model: cut(from = y_op + 1): write from = y, from = y[condition] or from = c(y1, y2[condition]) with observed variables y
+P8 print of a fit with from:
+jaba cut() fit: a, d estimated from the measurement module only, then fixed; two-step corrected SEs
+  module 1 uses only: y_op[cohort == 1] (1500 of 3000 values)
+  used in stage 2 only (with the cut parameters fixed, not to estimate them): the other values of y_op
+  stage 2 (below): -logLik of the full model with the cut parameters fixed
+jaba ML fit: -logLik 1971.756018, convergence 0, max |gradient| 1e-09, 0.30 s
+  parameters (estimated):            aj, dj
+  integrated out (quadrature, 10 pts): theta
+  summary() for estimates and standard errors
