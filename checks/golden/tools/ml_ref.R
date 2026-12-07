@@ -178,12 +178,12 @@ for (id in ids) {
     sec_fit = sec_fit, sec_se = sec_se, peak_gb = res$peak_gb, na_class = res$na_class,
     gate = if (is.null(res$gate)) NA else res$gate, gate_m1 = if (is.null(res$gate_m1)) NA else res$gate_m1,
     gate_m2 = if (is.null(res$gate_m2)) NA else res$gate_m2,
-    nu_after = if (is.null(res$polish)) NA_real_ else res$polish$nu,
+    nu_after = if (is.null(res[["polish"]])) NA_real_ else res[["polish"]]$nu,
     n_polish = if (is.null(res$polish_calls)) NA_integer_ else nrow(res$polish_calls),
     error = substr(res$error %||% NA_character_, 1, 300))
   cat(sprintf("%s %-5s nll %.10f conv %s gate %s (m1 %s) nu %.2e fit %.1f s se %.1f s peak %.2f GB %s\n", id,
     if (is.null(res$error)) "ok" else "NA", res$nll %||% NA_real_, format(res$convergence %||% NA),
-    format(res$gate %||% NA), format(res$gate_m1 %||% NA), res$polish$nu %||% NA_real_, sec_fit, sec_se,
+    format(res$gate %||% NA), format(res$gate_m1 %||% NA), res[["polish"]]$nu %||% NA_real_, sec_fit, sec_se,
     res$peak_gb, substr(res$error %||% "", 1, 120)))
 }
 if (length(rows) > 0) {

@@ -513,6 +513,16 @@ weighted_ml <- function(model, weights, start = NULL, control = list(), q = NULL
     par <- stats::setNames(opt$par, names(model$obj$par))
   }
   note_fallback(g$n_fallback, "jaba_ml")
+  # jaba.torch（TD30 V1）：加權的 ML 也一律補一步 Newton，記在 opt$polish（眾數閘門用）。界限上的參數不動。
+  # 補步後的點上重算下面的 nll、Hessian 與 score
+  free_p <- !at_bound(par, model$lower, model$upper)
+  if (any(free_p)) {
+    h0 <- tp$jacfun()$jacobian(par)
+    h0 <- (h0 + t(h0)) / 2
+    pol <- newton_polish(fn, \(p) gr(p)[free_p], par, h0[free_p, free_p, drop = FALSE], free_p)
+    if (pol$moved) par <- stats::setNames(pol$par, names(model$obj$par))
+    opt$polish <- pol[c("nu_before", "nu", "moved", "grad_finite")]
+  }
   nll <- as.numeric(tp(par))
   h <- tp$jacfun()$jacobian(par)
   h <- (h + t(h)) / 2
