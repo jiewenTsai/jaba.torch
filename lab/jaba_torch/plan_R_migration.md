@@ -85,3 +85,22 @@
 - C1 要不要在 T1b 做批次區塊版（TD05 第 3 條）。不做的話，C1 永遠交給 TMB。
 - 阻尼的預設：逐元素加 max 退路（和 jaba 58f9b7d 之後的版本相同）。研究組的情境 E 顯示軟方向非凸時最多慢 3.2 倍；
   max_abs 在真實的 2000 × 20 邊界點和逐元素差不多（19 對 18 步，dbg_memo）。我建議先和 jaba 一致。
+
+## 7. 搬完之後的優先順序（TD11，對齊研究組 `lab/research/review/prep_T1b_T2a.md`）
+
+研究組查到一件事（已驗證，讀碼）：torch 的掛鉤只在 `adaptive_obj()` 裡，也就是「SR 求積加 Laplace」的模式。
+golden 裡的 cut 與 SAM 全部是 C1；多數又是純 Laplace（θ 或因素直接放 laplace()），jaba 在建模時就交給 TMB，現在的掛鉤碰不到。
+所以「T2a 第一」要拆成兩段：
+
+| 順序 | 階段 | 內容 | 檢核組（研究組 prep_T1b_T2a） | 依賴 |
+|---|---|---|---|---|
+| 1 | **T2a-1** | ELGM 逐點在稠密 louis 路徑上跑通：TPPCM 400 × 10，d = 6，product k = 3，729 點；laplace_is 要報錯；cores = 2 不卡（§2 的 fork 保護） | 層 A（P-T2-1、P-T2-1b、P-T2-2、P-T2-3）；層 C（P-T2a-9：torch 不介入的五案要和 RTMB 逐位相同，g189 要報錯） | §5 的 commit 1 到 4。只需要 laplace_engine = "torch" 接線和 fork 保護，不用等 T1b |
+| 2 | **T1b** | 區塊對角 Laplace：批次 `linalg_cholesky_ex`（研究組已驗證可以反傳，逐塊回 info）；Hessian 存成 [n_blk, c, c]；同一個求積單位讀到的區塊要合併 | §1.1 的 11 個 golden 加 2 個合成；§1.4 的門檻；P-T1b-1 到 P-T1b-8 | 先決定 D1：純 Laplace 的 C1 要不要接。要接，就得在建模時另開一個掛鉤，不是 louis_dispatch |
+| 3 | **T2a-2** | cut ML（g242、g234、g301）、global SAM（g238，含 lavaan 參考值）、C1 的 ELGM（GLMM、g393、g025） | 層 B（P-M1、P-M3、P-M2 的 g289 要報錯） | T1b（以及 D1 = 要接） |
+
+對計畫本身的修改：
+- §2 第 2 點「C1 一律 stop」是 T2a-1 期間的行為。T1b 做好後，改成「區塊對角的 torch」。
+- 區塊版的 log det 要斷言 dtype 是 Double。研究組又踩到一次 float32 陷阱：`2 * torch_log(diag)$sum()` 是 Float，要寫成 `$sum() * 2`。
+- §4 的測試加上 T2a-1 的 ELGM 測試：後驗平均、SD、log p(y) 對 RTMB louis ≤ 1e-6；浮點極限停止 0 次。
+- 研究組建議 T1b 的速度與記憶體門檻對 TMB 另訂（torch ≤ 2 倍時間、≤ 1.5 倍記憶體），要使用者決定。
+  TD11 說速度只當 kill 門檻，我同意他們的預測：C1 上 torch 不會贏 TMB。T1b 的目的是讓 C1 能進 torch 的管線，不是求快。
