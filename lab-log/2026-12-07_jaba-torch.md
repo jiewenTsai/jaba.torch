@@ -568,3 +568,19 @@
   - E6：時間 kill，記憶體過。torch 641.6 秒、RTMB louis 497.1 秒（比值 1.29），峰值 1.38 GB 對 1.89 GB。同設定重跑一次 1052 秒，計時雜訊大。fn + gr 只占 28%，約 2/3 的內層求解來自每個格點換中心後重解。
 - 附帶：DESCRIPTION 有 Config/testthat/parallel: true，load_all 下 test_dir 會失敗，要逐檔跑。
 - 狀態：搬家與回歸已驗證（工程組跑過）。E1 的歸因是推論。研究組還沒審查。
+
+### TE14 2026-12-07 實驗 工程組：跟進 jaba cc9dffa 和移除 BUGS 前端（任務 O）
+- 設定：commit 53586ee、cb73e52。依據是 jaba 的 cc9dffa、07d6907、9ca3a73、12c5ba2，差異記在 FORK.md。
+- 結果（已驗證，工程組跑過）：
+  - 07d6907 對 R/、NAMESPACE、inst/ 的 diff 用 git apply 套用，乾淨套上，和 torch 程式沒有衝突。
+  - 現在 jaba() 只接受 jaba_model()。BUGS 讀取器只留給內部使用，要打開 options(jaba.internal_bugs = TRUE) 才用得到。
+  - cc9dffa：被 cut 的參數沒有分配時，會明確停下並點名是哪個參數。
+  - 9ca3a73、12c5ba2 只改 README、NEWS、tutorials，分叉版沒有這些檔案，不適用。
+  - checks/run_golden.R 改了三處：打開 internal_bugs；引數表改從 jaba_build_code() 取，原本用 formals(jaba) 會默默丟掉 BUGS 引數；修掉 jaba:::match_method。
+  - golden 抽 20 案，在核 8 和核 10 各跑一次，都是 20/20，和移除前逐位相同。tests 逐檔跑全部通過。
+- 已知風險：lab 和 checks 的幾支舊腳本也用 formals(jaba) 或 jaba:::match_method，指向分叉版時會出錯，這次沒改：prepG/elgm_ref.R、qcheck*.R、taskI/engine_check.R、checks/golden/tools/ml_ref.R、t2a1_layerC.R。
+- 待決：分叉點之後還有 6 個 jaba commit 沒跟進。
+  - a54007f：louis 釋放磁帶
+  - adc85fa：cut(se = "auto") 的預設
+  - c92881c：BUGS 讀取器的資料矩陣索引
+  - 9af88bf、ef17e7d、c85c301：註解、版本號、quick start
