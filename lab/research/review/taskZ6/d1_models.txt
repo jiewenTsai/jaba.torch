@@ -1,0 +1,174 @@
+g015 | .d_dbin_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | method | list  
+    { alpha0 ~ normal(0, 10) alpha1 ~ normal(0, 10) alpha2 ~ normal(0, 10) alpha12 ~ normal(0, 10) sigma ~ half_normal(1) b ~ laplace(normal(0, sigma, dim = n_plate)) r ~ binomial(n, logit = alpha0 + alpha1 * x1 + alpha2 * x2 + alpha12 * x1 * x2 + b) } 
+g016 | .d_dbin_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | latent;method | list  
+    { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) alpha2 ~ dnorm(0, sd = 10) alpha12 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] + b[i]), n[i]) } } 
+g023 | .d_dbin_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | latent;method;q | list  
+    { alpha0 ~ dnorm(0, sd = 10) alpha1 ~ dnorm(0, sd = 10) sigma ~ T(dnorm(0, sd = 1), 0, Inf) for (i in 1:N) { b[i] ~ dnorm(0, sd = sigma) r[i] ~ dbin(ilogit(alpha0 + alpha1 * x1[i] + b[i]), n[i]) } } 
+g024 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g025 | .d_dbern_logit .d_dnorm .d_dunif | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g026 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g027 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g028 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g029 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random;bayes | list  
+    { beta ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) { y[i] ~ dbern(ilogit(beta + u[group[i]])) } } 
+g043 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random | list  
+    { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) } 
+g065 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random | list  
+    { beta0 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + u[group[i]])) } 
+g097 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random | list  
+    { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) } 
+g098 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | constants;inits;fixed;random | list  
+    { beta0 ~ dnorm(0, sd = 10) beta1 ~ dnorm(0, sd = 10) sigma ~ dunif(0, 10) for (g in 1:G) u[g] ~ dnorm(0, sd = sigma) for (i in 1:N) y[i] ~ dbern(ilogit(beta0 + beta1 * x[i] + u[group[i]])) } 
+g219 | .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | method | list  
+    { beta ~ normal(0, 10) tau ~ half_normal(5) sigma ~ half_normal(5) u ~ laplace(normal(0, tau, dim = n_g)) y ~ normal(beta + u[grp], sigma) } 
+g220 | .d_dnorm | laplace | cdf |sr:  |mg:  | 其他（非 Mplus 心理計量類） | code;bayes | list  
+    { beta ~ normal(0, 10) tau ~ half_normal(5) sigma ~ half_normal(5) u ~ laplace(normal(0, tau, dim = n_g)) y ~ normal(beta + u[grp], sigma) } 
+g235 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { eta2 ~ laplace(normal(mu = 0, sigma = 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) eta1 ~ laplace(normal(0, 1, dim = n)) sigma ~ half_normal(10, dim = n_ind) } 
+g236 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g237 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) sigma ~ half_normal(10, dim = n_ind) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g238 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { nu ~ cut(normal(0, 10, dim = n_ind)) lambda ~ cut(normal(0, 10, dim = n_ind)) sigma ~ cut(half_normal(10, dim = n_ind)) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(beta * eta1, 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g243 | .d_dnorm | laplace | cdf |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_sd_theta ~ half_normal(1) theta ~ laplace(normal(mu = 0, sigma = cut_sd_theta, dim = n)) y ~ normal(theta[person] + b[item], 1) b ~ normal(0, 10, dim = J) } 
+g244 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g245 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g246 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g247 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g248 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g249 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g250 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g251 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g252 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g253 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g254 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g255 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g256 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g257 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g258 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g259 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g260 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g261 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g262 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g263 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g264 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g265 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g266 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g267 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g268 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g269 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g270 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g271 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g272 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g273 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g274 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g275 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g276 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g277 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g278 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g279 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g280 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g281 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g282 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g283 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g284 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { b ~ normal(0, 10, dim = J) beta ~ normal(0, 10) theta ~ laplace(normal(beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g286 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { eta2 ~ laplace(normal(mu = 0, sigma = 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) eta1 ~ laplace(normal(0, 1, dim = n)) sigma ~ half_normal(10, dim = n_ind) } 
+g287 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g288 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) sigma ~ half_normal(10, dim = n_ind) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g290 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { eta2 ~ laplace(normal(mu = 0, sigma = 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) eta1 ~ laplace(normal(0, 1, dim = n)) sigma ~ half_normal(10, dim = n_ind) } 
+g291 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g292 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_eta2 ~ normal(0, 5) cut_scale_eta2 ~ half_normal(1) nu ~ normal(0, 10, dim = n_ind) lambda ~ normal(0, 10, dim = n_ind) sigma ~ half_normal(10, dim = n_ind) beta ~ normal(0, 10) eta1 ~ laplace(normal(0, 1, dim = n)) eta2 ~ laplace(normal(mu = cut_loc_eta2 + beta * eta1, sigma = cut_scale_eta2 * 1, dim = n)) y ~ normal(nu[ind] + lambda[ind] * (f1[ind] * eta1[person] + f2[ind] * eta2[person]), sigma[ind]) } 
+g301 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_sd_theta ~ half_normal(1) theta ~ laplace(normal(mu = 0, sigma = cut_sd_theta, dim = n)) y ~ normal(theta[person] + b[item], 1) b ~ normal(0, 10, dim = J) } 
+g302 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g303 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | constants;inits;silent;method | list  
+    { cut_loc_theta ~ normal(0, 5) b ~ normal(0, 10, dim = J) beta ~ normal(0, 10) theta ~ laplace(normal(mu = cut_loc_theta + beta * x, sigma = 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g304 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { b ~ cut(normal(0, 10, dim = J)) beta ~ normal(0, 10) theta ~ laplace(normal(beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g305 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g306 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g307 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g308 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g309 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g310 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g311 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g312 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g313 | .d_dnorm | laplace | ok |sr:  |mg:  | MOD（cut/SAM） | method | list  
+    { beta ~ normal(0, 10) cut_loc_theta ~ normal(0, 5) theta ~ laplace(normal(cut_loc_theta + beta * x, 1, dim = n)) y ~ normal(theta[person] + b[item], 1) } 
+g318 | .d_dnorm .d_dordlogit_cols | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | inits;method | list  
+    { b_temp ~ normal(0, 5) b_contact ~ normal(0, 5) cut ~ normal(0, 5, dim = 4) tau ~ half_normal(2) u ~ laplace(normal(0, tau, dim = n_j)) y ~ ordered_logistic(b_temp * temp + b_contact * contact + u[judge], cut) } 
+g319 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | method | list  
+    { eta ~ normal(0, 5, dim = n_q) sigma ~ half_normal(2) theta ~ laplace(normal(0, sigma, dim = n)) y ~ bernoulli(logit = theta[person] + inprod(Q[item, ], eta)) } 
+g386 | .d_dnorm | laplace | ok |sr:  |mg:  | M16 | code;latent | list  
+    { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+g387 | .d_dnorm | laplace | ok |sr:  |mg:  | M16 | code;latent | list  
+    { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+g393 | .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | code;latent | list  
+    { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+g394 | .d_dnorm .d_dunif | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | latent;bayes |  
+    { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dnorm(mu + u[g[i]], sd = s) mu ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) s ~ dunif(0, 10) } 
+g408 | .d_dbern_logit .d_dnorm | laplace | ok |sr:  |mg:  | 其他（非 Mplus 心理計量類） | fixed;random |  
+    { for (j in 1:G) u[j] ~ dnorm(0, sd = tau) for (i in 1:N) y[i] ~ dbern(ilogit(b0 + b1 * x[i] + u[g[i]])) b0 ~ dnorm(0, sd = 10) b1 ~ dnorm(0, sd = 10) tau ~ dunif(0, 10) } 

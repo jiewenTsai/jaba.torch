@@ -1,0 +1,49 @@
+total 436 
+== D1 87
+
+    能 要擴充    Sum 
+    84      3     87 
+== all
+
+   不能      能 能(d=0)  要擴充     Sum 
+     71     234      89      42     436 
+== all, ext needed
+
+                   binomial                mvn_response 
+                          9                           7 
+                    weights             multi_unit_type 
+                          6                           5 
+   structured_class_weights                     cloglog 
+                          4                           3 
+                 truncation     class_weights_covariate 
+                          3                           2 
+            sigma_covariate class_weights_covariate+zip 
+                          2                           1 
+== all, out reasons
+
+分配族不在清單（gamma、inverse gamma、t、logistic、負二項、ALD、shash、beta、ZIP） 
+                                                                                18 
+                                                             兩層巢套（學校 → 人） 
+                                                                                16 
+                                                              離散全域參數（變點） 
+                                                                                14 
+                                                         交叉隨機效果（題目 × 人） 
+                                                                                13 
+                                              潛在變數非常態（logistic、截斷常態） 
+                                                                                 4 
+                                                                 自訂函數或 loglik 
+                                                                                 4 
+                                                    AR(1) 時間序列（遞迴、150 維） 
+                                                                                 1 
+                                                                    shash 作答時間 
+                                                                                 1 
+     
+      不能  能 能(d=0) 要擴充 Sum
+  no    44  75      89     24 232
+  yes   27 158       0     18 203
+  Sum   71 233      89     42 435
+with latent layer:
+
+  不能     能 要擴充    Sum 
+    36    231     26    293 
+distinct D1 groups: 9, 能 8
