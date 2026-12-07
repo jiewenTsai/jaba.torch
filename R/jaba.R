@@ -756,10 +756,22 @@ ml_one <- function(model, start, control, check_grid, weights) {
     opt$objective <- nc$objective
     opt$newton_decrement <- nc$nu
     opt$newton_steps <- nc$newton_steps
+    opt$polish <- nc$polish[c("nu_before", "nu", "moved", "grad_finite")]
     if (nc$accepted) {
       opt$message_nlminb <- opt$message
       opt$convergence <- 0L
     }
+  } else if (!isTRUE(model$skip_grid_check)) {
+    # jaba.torch（TD30 V1）：nlminb 自己回報收斂時也補一步 Newton，眾數閘門（TD29）才判得了。
+    # adaptive_ml() 每一輪的估計（skip_grid_check）不補，最後一輪結束後在 adaptive_ml() 補一次
+    free <- !at_bound(opt$par, model$lower, model$upper, tol = 1e-4)
+    pol <- ml_polish(obj, opt$par, free)
+    if (pol$moved) {
+      opt$par <- pol$par
+      opt$objective <- pol$objective
+    }
+    opt$newton_decrement <- pol$nu
+    opt$polish <- pol[c("nu_before", "nu", "moved", "grad_finite")]
   }
   # 格點檢查要讀 BUGS 的先驗並重建模式：jaba_rtmb() 的模式沒有這些，跳過
   has_sr <- length(model$layers$sr) > 0 && is.null(model$input$integrate) && !isTRUE(model$skip_grid_check) &&

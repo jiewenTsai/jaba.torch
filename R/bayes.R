@@ -258,6 +258,15 @@ jaba_aghq <- function(model, k = 3, grid = c("product", "sparse"), start = NULL,
   if (pol$moved) {
     opt$par <- pol$par
     opt$objective <- pol$objective
+    # jaba.torch（TD30 V2）：補步被接受後，格點的尺度用新眾數的 Hessian（jaba 沿用補步前那一點的）。
+    # 研究組 U3 §2：TPPCM 400 × 10 的 ELGM 對參考值的差從 2.1e-7 降到 2.4e-9。新的 Hessian 是鞍點或平坦時
+    # （分類不是 pd 或 noise）保留舊的
+    hc_new <- tryCatch(hess_classify(-prep$ff$he(opt$par), prep$ff$fn, opt$par, outer_labels(model)),
+      error = function(e) NULL)
+    if (!is.null(hc_new) && hc_new$status %in% c("pd", "noise")) {
+      hc <- hc_new
+      hess <- -hc$h
+    }
   }
   # ψ 層 Laplace 的重要性抽樣修正（control$laplace_is，見 louis.R 的 laplace_is_correction()）：
   # 二次式 c(u) 加到格點節點的 log 後驗；眾數與格點的位置、尺度不變
@@ -327,7 +336,8 @@ jaba_aghq <- function(model, k = 3, grid = c("product", "sparse"), start = NULL,
   structure(list(model = model, quad = quad, method = method, k = k, grid = grid,
     optresults = optres, log_ml = log_ml, mode_u = opt$par, mode = tr$to_x(opt$par),
     convergence = opt$convergence, summary = aghq_summary(quad, optres, tr, par_names, k, grid, quantiles),
-    quantile_source = quantile_label(quantiles, k), quantiles = quantiles, checks = checks, sec = sec),
+    quantile_source = quantile_label(quantiles, k), quantiles = quantiles, checks = checks, sec = sec,
+    polish = pol[c("nu_before", "nu", "moved", "grad_finite")]),
     class = "jaba_bayes")
 }
 

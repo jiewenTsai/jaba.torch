@@ -27,7 +27,15 @@ build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) g
 # jaba 07d6907 之後 jaba() 拒收內嵌語法配 constants 等建模引數，jaba_cut() 自己改呼叫 jaba_build_code()；
 # 重播也照做：有 jaba_build_code 就直接呼叫它（jaba() 收到 BUGS 碼時本來就轉給它，其餘引數相同）
 jaba_entry <- if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba
-out_dir <- file.path(gdir, "ml_ref", run_tag)
+# ML_OUT_DIR（TD30 V3）：輸出資料夾，預設 checks/golden/ml_ref/<run_tag>
+out_dir <- Sys.getenv("ML_OUT_DIR", file.path(gdir, "ml_ref", run_tag))
+# 分叉版（有 mode_gate()）：記每一次補步與眾數閘門（TD29；cut 按模組判，見 freeze_fork.R）
+has_gate <- exists("mode_gate", envir = ns_jaba)
+if (has_gate) {
+  options(jaba.polish_trace = TRUE)
+  mode_gate <- get("mode_gate", envir = ns_jaba)
+  polish_trace_take <- get("polish_trace_take", envir = ns_jaba)
+}
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
 time_limit <- as.numeric(Sys.getenv("ML_TIMEOUT", "Inf"))
@@ -113,6 +121,7 @@ for (id in ids) {
   a <- ml_args(case, id)
   gc()
   reset_hwm()
+  if (has_gate) invisible(polish_trace_take())
   t0 <- proc.time()[["elapsed"]]
   fit <- tryCatch({
     setTimeLimit(elapsed = time_limit, transient = TRUE)
@@ -147,7 +156,18 @@ for (id in ids) {
     res$convergence <- fit$convergence
     res$laplace_engine <- fit$laplace_engine %||% NA_character_
     res$class <- class(fit)
+    if (has_gate) {
+      res$polish <- fit$opt$polish
+      res$gate <- mode_gate(fit$opt$polish)
+      if (inherits(fit, "jaba_cut")) {
+        res$polish_m1 <- fit$modular$stage1$opt$polish
+        res$gate_m1 <- mode_gate(res$polish_m1)
+        res$gate_m2 <- res$gate
+        res$gate <- res$gate_m1 && res$gate_m2
+      }
+    }
   }
+  if (has_gate) res$polish_calls <- polish_trace_take()
   res$sec_se <- sec_se
   res$peak_gb <- status_kb("VmHWM") / 1e6
   res$na_class <- if (is.null(res$error)) NA_character_ else classify_error(res$error)
@@ -156,9 +176,14 @@ for (id in ids) {
     ok = is.null(res$error), nll = res$nll %||% NA_real_, n_par = length(res$par), convergence = res$convergence %||% NA,
     se_finite = if (is.null(se)) NA else all(is.finite(se)), engine = res$laplace_engine %||% NA_character_,
     sec_fit = sec_fit, sec_se = sec_se, peak_gb = res$peak_gb, na_class = res$na_class,
+    gate = if (is.null(res$gate)) NA else res$gate, gate_m1 = if (is.null(res$gate_m1)) NA else res$gate_m1,
+    gate_m2 = if (is.null(res$gate_m2)) NA else res$gate_m2,
+    nu_after = if (is.null(res$polish)) NA_real_ else res$polish$nu,
+    n_polish = if (is.null(res$polish_calls)) NA_integer_ else nrow(res$polish_calls),
     error = substr(res$error %||% NA_character_, 1, 300))
-  cat(sprintf("%s %-5s nll %.10f conv %s fit %.1f s se %.1f s peak %.2f GB %s\n", id,
-    if (is.null(res$error)) "ok" else "NA", res$nll %||% NA_real_, format(res$convergence %||% NA), sec_fit, sec_se,
+  cat(sprintf("%s %-5s nll %.10f conv %s gate %s (m1 %s) nu %.2e fit %.1f s se %.1f s peak %.2f GB %s\n", id,
+    if (is.null(res$error)) "ok" else "NA", res$nll %||% NA_real_, format(res$convergence %||% NA),
+    format(res$gate %||% NA), format(res$gate_m1 %||% NA), res$polish$nu %||% NA_real_, sec_fit, sec_se,
     res$peak_gb, substr(res$error %||% "", 1, 120)))
 }
 if (length(rows) > 0) {

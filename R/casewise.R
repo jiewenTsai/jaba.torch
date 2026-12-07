@@ -1342,6 +1342,26 @@ adaptive_ml <- function(model, start = NULL, control = list(), max_rounds = 10, 
       fit$quad_check <- c(q = q, nll = fit$nll, nll_2q = NA_real_)
     }
   }
+  # jaba.torch（TD30 V1）：最後一輪的估計值補一步 Newton（每一輪的 ml_one() 不補）。點數檢查已在這一點算好的
+  # Hessian 直接用，否則另算（ml_polish()）。補步後的點和 outer_hess 不同，summary() 會在新點重算
+  free_p <- !at_bound(fit$par, model$lower, model$upper, tol = 1e-4)
+  oh <- fit$outer_hess
+  pol <- if (!is.null(oh) && identical(oh$par, fit$par) && identical(oh$free, which(free_p))) {
+    p1 <- newton_polish(fit$model$obj$fn, \(p) as.numeric(fit$model$obj$gr(p))[free_p], fit$par, oh$h, free_p)
+    invisible(fit$model$obj$fn(p1$par))
+    p1
+  } else {
+    ml_polish(fit$model$obj, fit$par, free_p)
+  }
+  if (pol$moved) {
+    fit$par <- pol$par
+    fit$opt$par <- pol$par
+    fit$nll <- pol$objective
+    fit$opt$objective <- pol$objective
+    g_p <- tryCatch(as.numeric(fit$model$obj$gr(fit$par)), error = function(e) NA_real_)
+    fit$max_grad <- if (any(free_p)) max(abs(g_p[free_p])) else 0
+  }
+  fit$opt$polish <- pol[c("nu_before", "nu", "moved", "grad_finite")]
   # 輪數用完：只對回傳的配適警告（點數加倍重估時由那一次自己判斷）
   if (unsettled) {
     warning(sprintf(paste0("jaba_ml: the quadrature centers did not settle in %d rounds (-logLik changed by %.3g in ",

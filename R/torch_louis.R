@@ -568,6 +568,12 @@ torch_needs_quadrature <- function(model, control, caller, weights = NULL) {
     stop(caller, ": laplace_engine = \"torch\" does not support `weights` yet (weighted fits evaluate the ",
       "Laplace layer with their own RTMB functions); use laplace_engine = \"tmb\" or \"louis\"", call. = FALSE)
   }
+  # blavaan 來源、有殘差共變的模式：ml_one() 走 blavaan_two_stage()（兩步起點與配適都用 TMB）。
+  # 專門的分支（研究組 U3 §3.2）：D1 讓純 Laplace 的模式能用 torch 之後，下面的通用錯誤就擋不到它
+  if (identical(model$source$type, "blavaan") && length(model$source$rho_tab) > 0) {
+    stop(caller, ": laplace_engine = \"torch\" does not support blavaan models with residual covariances yet ",
+      "(their two-stage start and fit evaluate the model with TMB); use laplace_engine = \"tmb\"", call. = FALSE)
+  }
   if (is.null(model$sr_adaptive) && !isTRUE(model$skip_grid_check)) {
     stop(caller, ": laplace_engine = \"torch\" needs an adaptive quadrature() layer; for other models ",
       "use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)

@@ -85,7 +85,7 @@ test_that("\"torch\" on a blavaan model stops before the two-stage start", {
   m <- jaba(blavaan2bugs(model, data = lavaan::HolzingerSwineford1939, fun = "bcfa"))
   expect_gt(NROW(m$source$rho_tab), 0)
   t0 <- proc.time()[["elapsed"]]
-  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "needs an adaptive quadrature")
+  expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "does not support blavaan models")
   expect_lt(proc.time()[["elapsed"]] - t0, 2)
 })
 
@@ -104,11 +104,15 @@ test_that("refitting fit$model of a torch fit with another engine does not use t
     fb <- suppressMessages(jaba_ml(fr$model, control = list(laplace_engine = eng)))
     expect_identical(fa$laplace_engine, eng)
     expect_false(identical(fa$model$obj$jaba_louis$backend, "torch"))
-    # 同樣從 fit$model 重估，前一次用 torch 或用同一個引擎：不逐位相同。fit$model$laplace_obj 是同一個 TMB 物件，
-    # 前一次配適留下的內層暖啟動（last.par）不同，外層停點因此不同（實測 tmb：nll 差 1.4e-12、par 差 1e-5；
-    # louis：par 差 5e-10）。門檻用引擎比較的 1e-8（TD22），par 用 1e-4（目標函數在這裡很平）
+    # 同樣從 fit$model 重估，前一次用 torch 或用同一個引擎：不逐位相同。差的原因是 nlminb 在 decrement
+    # 約 1e-5 到 1e-4 就停（研究組 U3 §3.3），暖啟動只決定停在哪一點。所以兩點的距離用 SE 單位量：
+    # sqrt(δᵀ H δ) ≤ ν_a + ν_b + 1e-6（兩點各離眾數 ν 個聯合 SE；ν 是補步後的 decrement，TD30 V1），H 取在 fr。
+    # 1e-6 是研究組 U3 §3.3 的寫法：補步後兩個 ν 都在 3e-10 左右（浮點的底），每個 ν 用自己那一點的 H，
+    # 沒有這一項時實測 8e-10 > 6e-10。nll 門檻用引擎比較的 1e-8（TD22）
     expect_lt(abs(fa$nll - fb$nll), 1e-8)
-    expect_lt(max(abs(fa$par - fb$par)), 1e-4)
+    h <- fit_outer_hessian(fr)
+    d <- fa$par - fb$par
+    expect_lte(sqrt(sum(d * (h %*% d))), fa$opt$polish$nu + fb$opt$polish$nu + 1e-6)
   }
   expect_identical(length(torch_state$stats), n0)
   # 沒給 control：沿用模式上記的 torch
