@@ -1,0 +1,4 @@
+namespace of jaba(): jaba from /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/lab/research/review/taskU/u3/jaba_5028497_hpol 
+log_ml -4844.580964321759893  conv 1  decrement (checks) 1.26e-09  elgm 627.0 s  peak 1.71 GB
+     nu_before     nu_after moved max_g_before     max_step
+1 0.0001195488 1.301058e-09  TRUE 0.0009662961 1.164347e-05

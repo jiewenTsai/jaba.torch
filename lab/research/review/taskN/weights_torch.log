@@ -1,0 +1,9 @@
+unweighted:
+List of 1
+ $ error: chr "jaba: laplace_engine = \"torch\" cannot be used here: the Laplace layer is block-diagonal (about one block per "| __truncated__
+weighted:
+List of 4
+ $ engine    : chr "NULL"
+ $ backend   : chr "none"
+ $ torch_used: logi FALSE
+ $ nll       : num 874

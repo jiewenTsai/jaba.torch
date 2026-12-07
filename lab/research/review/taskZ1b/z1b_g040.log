@@ -1,0 +1,19 @@
+parameters: b b b b b gamma tau sw 
+tmb start 1: nll 202.9785 gate FALSE | par b=-0.059 b=0.142 b=-0.260 b=-0.126 b=0.711 gamma=0.105 tau=0.000 sw=0.000
+   msgs: jaba_ml: with 40 quadrature points per dimension the estimate would move NA joint SEs (-logLik 200.5229 with 20, 203.1078 with 40); refitting with 40 (set sr_adaptive to choose)
+ 
+tmb start 2: nll 202.6562 gate FALSE | par b=-0.043 b=0.158 b=-0.243 b=-0.109 b=0.727 gamma=0.076 tau=0.000 sw=0.000
+   msgs: jaba_ml: with 40 quadrature points per dimension the estimate would move NA joint SEs (-logLik 198.6101 with 20, 203.0863 with 40); refitting with 40 (set sr_adaptive to choose)
+ 
+tmb start 3: nll 201.8054 gate FALSE | par b=-0.041 b=0.159 b=-0.242 b=-0.108 b=0.728 gamma=0.077 tau=0.000 sw=0.000
+   msgs: jaba_ml: with 40 quadrature points per dimension the estimate would move NA joint SEs (-logLik 201.9824 with 20, 203.0758 with 40); refitting with 40 (set sr_adaptive to choose)
+ 
+tmb start 4: nll 202.6459 gate FALSE | par b=-0.039 b=0.161 b=-0.240 b=-0.106 b=0.730 gamma=0.070 tau=0.000 sw=0.000
+   msgs: jaba_ml: with 40 quadrature points per dimension the estimate would move NA joint SEs (-logLik 196.8451 with 20, 203.0872 with 40); refitting with 40 (set sr_adaptive to choose)
+ 
+torch start 1: ERROR jaba_ml: laplace_engine = "torch": at the estimate with 20 quadrature points the -logLik is 66.6699, and 203.1134 with 40; after refitting with 40 points -logLik is -151.3843 with 40 points and 203.0926 with 80 (difference above 1). torch does not return these numbers (a variance near 0 often does this); use laplace_engine = "tmb"
+   msgs: jaba_ml: the -logLik differs by 136.4 between 20 and 40 quadrature points per dimension (66.6699 and 203.1134; more than max(1, 1e-3 x 60 units) = 1), so the quadrature with 20 points is not reliable here; refitting with 40
+ 
+torch start 2: ERROR jaba_ml: laplace_engine = "torch": at the estimate with 20 quadrature points the -logLik is -97.5680, and 203.0859 with 40; after refitting with 40 points -logLik is 1801.1029 with 40 points and 203.0864 with 80 (difference above 1). torch does not return these numbers (a variance near 0 often does this); use laplace_engine = "tmb"
+   msgs: jaba_ml: the -logLik differs by 300.7 between 20 and 40 quadrature points per dimension (-97.5680 and 203.0859; more than max(1, 1e-3 x 60 units) = 1), so the quadrature with 20 points is not reliable here; refitting with 40
+ 

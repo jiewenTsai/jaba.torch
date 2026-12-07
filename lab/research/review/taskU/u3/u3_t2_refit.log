@@ -1,0 +1,2 @@
+tmb   nu(fr) 4.2e-05  nu(fa) 2e-06  nu(fb) 4.6e-05 | max|par diff| fa-fb 1.1e-05 fa-fr 5e-06 fb-fr 6.4e-06 | SE-dist fa-fb 4.5e-05 fa-fr 4.2e-05 fb-fr 3.3e-05 | nll fa-fb 1.3e-09  conv 0 0 0
+louis nu(fr) 8.9e-07  nu(fa) 6e-05  nu(fb) 6e-05 | max|par diff| fa-fb 4e-09 fa-fr 1.7e-05 fb-fr 1.7e-05 | SE-dist fa-fb 2e-08 fa-fr 6e-05 fb-fr 6e-05 | nll fa-fb 2.3e-13  conv 0 0 0

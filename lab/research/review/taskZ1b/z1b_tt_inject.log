@@ -1,0 +1,99 @@
+      model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA
+1 twopl3000 1e-08 tiny   104       19 5.94e-15 2.24e-10 1.22e-10     0
+  newton_clean newton_bad
+1           30         40
+      model   tol kind calls injected    f_rel    g_rel  b_abs fn_NA
+2 twopl3000 1e-08 rand   152       29 1.16e-09 8.79e-07 0.0132     0
+  newton_clean newton_bad
+2           30         48
+      model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA
+3 twopl3000 1e-08  neg   112       26 4.74e-13 6.81e-09 6.27e-09     0
+  newton_clean newton_bad
+3           30         40
+  model   tol kind calls injected    f_rel    g_rel   b_abs fn_NA newton_clean
+4  g024 1e-08 tiny    74       17 4.21e-16 1.92e-14 1.4e-14     0           32
+  newton_bad
+4         35
+  model   tol kind calls injected    f_rel   g_rel    b_abs fn_NA newton_clean
+5  g024 1e-08 rand   106       24 1.11e-12 2.7e-09 2.92e-09     0           32
+  newton_bad
+5         40
+  model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA newton_clean
+6  g024 1e-08  neg    80       13 1.01e-11 2.99e-09 2.26e-09     0           32
+  newton_bad
+6         37
+  model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA newton_clean
+7  g318 1e-08 tiny    72       12 1.33e-16 1.42e-14 5.77e-15     0           30
+  newton_bad
+7         33
+  model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA newton_clean
+8  g318 1e-08 rand   112       19 3.71e-15 3.08e-11 1.97e-11     0           30
+  newton_bad
+8         41
+  model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA newton_clean
+9  g318 1e-08  neg    82       25 1.96e-14 4.49e-10 5.32e-10     0           30
+  newton_bad
+9         36
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+10  g235 1e-08 tiny     0        0     0 4.06e-15     0     0           15
+   newton_bad
+10         15
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+11  g235 1e-08 rand     0        0     0 2.02e-15     0     0           15
+   newton_bad
+11         15
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+12  g235 1e-08  neg     0        0     0 2.76e-15     0     0           15
+   newton_bad
+12         15
+       model   tol kind calls injected    f_rel g_rel  b_abs fn_NA newton_clean
+13 twopl3000 1e-12 tiny   124       26 2.84e-05 0.197 0.0312     0           45
+   newton_bad
+13         53
+       model   tol kind calls injected    f_rel    g_rel  b_abs fn_NA
+14 twopl3000 1e-12 rand   256       51 1.98e-14 4.87e-12 0.0209     0
+   newton_clean newton_bad
+14           45         81
+       model   tol kind calls injected   f_rel    g_rel    b_abs fn_NA
+15 twopl3000 1e-12  neg   128       23 2.2e-16 1.06e-12 3.51e-13     0
+   newton_clean newton_bad
+15           45         53
+   model   tol kind calls injected    f_rel    g_rel  b_abs fn_NA newton_clean
+16  g024 1e-12 tiny   130       32 1.71e-08 9.11e-06 0.0135     0           45
+   newton_bad
+16         53
+   model   tol kind calls injected    f_rel   g_rel  b_abs fn_NA newton_clean
+17  g024 1e-12 rand   174       38 3.14e-10 1.4e-07 0.0422     0           45
+   newton_bad
+17         68
+   model   tol kind calls injected f_rel    g_rel    b_abs fn_NA newton_clean
+18  g024 1e-12  neg   100        9     0 3.41e-15 3.31e-15     0           45
+   newton_bad
+18         48
+   model   tol kind calls injected    f_rel    g_rel  b_abs fn_NA newton_clean
+19  g318 1e-12 tiny    88       14 1.12e-12 4.24e-08 0.0478     0           42
+   newton_bad
+19         47
+   model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA
+20  g318 1e-12 rand   166       33 1.33e-16 2.58e-13 2.25e-13     0
+   newton_clean newton_bad
+20           42         68
+   model   tol kind calls injected    f_rel    g_rel    b_abs fn_NA
+21  g318 1e-12  neg    98       18 1.33e-16 3.48e-13 2.28e-13     0
+   newton_clean newton_bad
+21           42         45
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+22  g235 1e-12 tiny     0        0     0 4.06e-15     0     0           15
+   newton_bad
+22         15
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+23  g235 1e-12 rand     0        0     0 4.06e-15     0     0           15
+   newton_bad
+23         15
+   model   tol kind calls injected f_rel    g_rel b_abs fn_NA newton_clean
+24  g235 1e-12  neg     0        0     0 3.46e-15     0     0           15
+   newton_bad
+24         15
+natural old tt, 2PL N 3000, rep 1 : 0.00e+00 1.69e-15 0.00e+00 0.00e+00  newton 50 50 
+natural old tt, 2PL N 3000, rep 2 : 0.00e+00 1.91e-15 0.00e+00 0.00e+00  newton 50 50 
+natural old tt, 2PL N 3000, rep 3 : 0.00e+00 2.36e-15 0.00e+00 0.00e+00  newton 50 50 

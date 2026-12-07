@@ -1,0 +1,6 @@
+g040 MSG: jaba_ml: with 20 quadrature points per dimension the estimate would move NA joint SEs (-logLik 196.8690 with 10, 203.0865 with 20); refitting with 20 (set sr_adaptive to choose)
+g168 MSG: jaba_ml: with 4 quadrature points per dimension the estimate would move 2.2 joint SEs (-logLik 953.8594 with 2, 949.2717 with 4); refitting with 4 (set sr_adaptive to choose)
+g194 MSG: jaba_ml: with 20 quadrature points per dimension the estimate would move 0.34 joint SEs (-logLik 147.8401 with 10, 147.7193 with 20); refitting with 20 (set sr_adaptive to choose)
+g195 MSG: jaba_ml: with 20 quadrature points per dimension the estimate would move 0.34 joint SEs (-logLik 147.8401 with 10, 147.7193 with 20); refitting with 20 (set sr_adaptive to choose)
+g197 MSG: jaba_ml: with 20 quadrature points per dimension the estimate would move 0.34 joint SEs (-logLik 147.8401 with 10, 147.7193 with 20); refitting with 20 (set sr_adaptive to choose)
+g361 MSG: jaba_ml: with 3 quadrature points per dimension the estimate would move 0.61 joint SEs (-logLik 745.7800 vs 745.7212 with 5). The error with 5 points is usually much smaller than this; to check, refit with sr_adaptive = 10 (memory grows with the square of the points)

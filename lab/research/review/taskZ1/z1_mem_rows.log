@@ -1,0 +1,7 @@
+sem N 10000 rows 60000 k 20000 | RSS before 0.833 GB, peak 0.901 GB, increase 0.069 GB = 1153 bytes/row | auto estimate 0.480 GB (1 batch) | 1.0 s | fn 86528.971389 TMB 86528.971389
+Error: jaba.torch: transforms of latent variables (log) are not supported yet (T3a)
+Execution halted
+Error: jaba_model: `cut` is used before it is defined (and is not in `data`)
+Execution halted
+twopl N 10000 rows 60000 k 10000 | RSS before 0.649 GB, peak 0.705 GB, increase 0.058 GB = 965 bytes/row | auto estimate 0.480 GB (1 batch) | 0.8 s | fn 41101.485246 TMB 41101.485246
+grm N 10000 rows 60000 k 10000 | RSS before 0.734 GB, peak 1.132 GB, increase 0.407 GB = 6786 bytes/row | auto estimate 0.480 GB (1 batch) | 1.1 s | fn 93844.043212 TMB 93844.043212

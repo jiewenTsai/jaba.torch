@@ -1,0 +1,15 @@
+== none grad 1 -> exit 0
+parent none threads 1 
+child grad returned numeric  
+== fwd grad 1 -> exit 0
+parent fwd threads 1 
+child grad returned numeric  
+== grad fwd 1 -> exit 0
+parent grad threads 1 
+child fwd returned numeric  
+== grad grad 1 -> exit 124
+parent grad threads 1 
+== grad grad 4 -> exit 124
+parent grad threads 4 
+== grad grad 1 interop1 -> exit 124
+parent grad threads 1 

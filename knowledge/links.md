@@ -17,3 +17,8 @@
 - Louis (1982, JRSS B)：觀測資訊恆等式，用來組 Hessian。未重新核對。
 - Margossian et al. (2020, NeurIPS)：Laplace 近似的伴隨梯度。未重新核對。
 - Rabe-Hesketh, Skrondal & Pickles (2005). J Econometrics. [doi:10.1016/j.jeconom.2004.08.017](https://doi.org/10.1016/j.jeconom.2004.08.017)。適應求積的中心更新，jaba 的動差中心依據。Crossref 核對過。
+
+## C2N 筆記（2026-12-08 補）
+
+- 第二天（TE37–TE48、TD38–TD43、TL07–TL09）：https://app.notion.com/p/42fb14bcb64281349bd8e3b4ebea9042
+- 線索總表、Schur 消去、上游 PR（TE49、TD44–TD46）：https://app.notion.com/p/42fb14bcb64281509d7ce952b96bcff5

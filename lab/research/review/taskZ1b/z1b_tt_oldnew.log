@@ -1,0 +1,62 @@
+    id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+1 g024   1      6     0 3.04e-16     0         50         50         0
+2 g024   2      6     0 3.05e-16     0         50         50         0
+3 g024   3      6     0 2.04e-16     0         50         50         0
+  stall_old
+1         0
+2         0
+3         0
+    id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+4 g098   1     30     0 8.53e-21     0         85         85         0
+5 g098   2     30     0 8.53e-21     0         85         85         0
+6 g098   3     30     0 0.00e+00     0         85         85         0
+  stall_old
+4         0
+5         0
+6         0
+    id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+7 g219   1     30     0 1.41e-16     0         25         25         0
+8 g219   2     30     0 1.41e-16     0         25         25         0
+9 g219   3     30     0 1.41e-16     0         25         25         0
+  stall_old
+7         0
+8         0
+9         0
+     id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+10 g243   1     50     0 6.66e-17     0         25         25         0
+11 g243   2     50     0 6.66e-17     0         25         25         0
+12 g243   3     50     0 6.66e-17     0         25         25         0
+   stall_old
+10         0
+11         0
+12         0
+     id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+13 g318   1      9     0 4.12e-16     0         50         50         0
+14 g318   2      9     0 2.76e-16     0         50         50         0
+15 g318   3      9     0 2.76e-16     0         50         50         0
+   stall_old
+13         0
+14         0
+15         0
+     id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+16 g235   1    602     0 1.65e-16     0         25         25         0
+17 g235   2    602     0 1.62e-16     0         25         25         0
+18 g235   3    602     0 3.28e-16     0         25         25         0
+   stall_old
+16         0
+17         0
+18         0
+     id rep n_unit f_rel g_rel b_abs newton_new newton_old stall_new stall_old
+19 g244   1     50     0     0     0         25         25         0         0
+20 g244   2     50     0     0     0         25         25         0         0
+21 g244   3     50     0     0     0         25         25         0         0
+     id rep n_unit f_rel    g_rel b_abs newton_new newton_old stall_new
+22 g408   1     40     0 2.50e-16     0         50         50         0
+23 g408   2     40     0 1.15e-16     0         50         50         0
+24 g408   3     40     0 7.69e-17     0         50         50         0
+   stall_old
+22         0
+23         0
+24         0
+max f_rel 0  max g_rel 4.123221e-16  NA 0 
+cases with newton-count difference: 0 of 24 

@@ -1,0 +1,33 @@
+N 10000 chunks 1 | ML 65.6 s | n_fn 110 sec_fn 53.8 | n_gr 146 sec_gr 11.1 | n_inner 181 n_newton 1375 n_hess 1700 n_stall 58955 | evals 34/15 | nll 75565.4456658196 nu 3.89e-13
+itrace columns: steps n_floor gmax  rows 181 
+
+  0   1 
+  4 175 
+                   total.time total.pct
+"jaba_ml"               65.56    100.00
+"inner"                 59.76     91.15
+"inner_chunk"           59.56     90.85
+"chunk_fgh"             26.66     40.67
+"chunk_f"               12.32     18.79
+"fn"                    10.16     15.50
+"autograd_grad"          9.62     14.67
+"ml_polish"              8.78     13.39
+"gr"                     8.62     13.15
+"obj$gr"                 8.60     13.12
+"scaled_hessian"         8.52     13.00
+"newton_dir_batch"       6.68     10.19
+"newton_polish"          0.18      0.27
+"obj$fn"                 0.14      0.21
+                      self.time self.pct
+"Tensor_slice"            12.26    18.70
+"<Anonymous>"             12.22    18.64
+"apply"                   11.50    17.54
+"cpp_autograd_grad"        9.50    14.49
+"FUN"                      1.90     2.90
+"inner_chunk"              1.12     1.71
+"create_fn_name"           0.76     1.16
+"call_c_function"          0.72     1.10
+"torch_tensor_cpp"         0.68     1.04
+"$"                        0.62     0.95
+"%in%"                     0.62     0.95
+"find_method.default"      0.56     0.85

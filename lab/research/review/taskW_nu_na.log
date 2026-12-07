@@ -1,0 +1,14 @@
+g237 class jaba_fit n_par 21 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -3.72e-05 max 4.35e+03, n negative 1; max|g| free 3.79e-05
+  [W] AD Hessian FALSE; two smallest eigen -3.72e-05 0.00132; |lambda_min|/lambda_max 8.6e-09
+  [W] null direction loadings: nu=0.599 nu=0.539 nu=0.499 cut_loc_eta2=-0.290 
+  [W] decrement on the identified subspace (eigen > 1e-7 max): 3.45e-06; gradient along null dir 4.98e-13
+  [W] repeat Hessian max abs diff 0
+  test: cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939 
+g303 class jaba_fit n_par 6 at bound 0 weights FALSE | polish nu_before NA nu NA moved FALSE
+  H finite TRUE, eigen min -1.23e-12 max 50, n negative 1; max|g| free 4.6e-05
+  [W] AD Hessian FALSE; two smallest eigen -1.23e-12 39.2; |lambda_min|/lambda_max 2.5e-14
+  [W] null direction loadings: b=-0.447 b=-0.447 b=-0.447 b=-0.447 
+  [W] decrement on the identified subspace (eigen > 1e-7 max): 1.07e-05; gradient along null dir -2.85e-16
+  [W] repeat Hessian max abs diff 0
+  test: V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covariance 

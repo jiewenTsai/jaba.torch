@@ -1,0 +1,10 @@
+names in cut fit: model opt par nll convergence max_grad sec_fit refine_convergence n_nan_eval outer_hess quad_check rounds_settled adaptive_path quad_memory_gb quad_tape modular 
+                a         a        a         a         a         d        d
+cut      0.108942 -0.279373 0.073082 -0.128879 -0.226413 -0.854942 0.745923
+cal_only 0.127699 -0.361505 0.288637 -0.334540  0.006606 -0.758434 0.867902
+both     0.108942 -0.279373 0.073082 -0.128879 -0.226413 -0.854942 0.745923
+                 d        d        d
+cut      -0.032548 0.258069 2.043432
+cal_only -0.141030 0.224326 2.205896
+both     -0.032548 0.258069 2.043432
+max |cut - cal_only| = 0.2330193   max |cut - both| = 0 

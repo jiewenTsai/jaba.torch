@@ -1,0 +1,43 @@
+
+== g015  n_par 5  random: b  layers$random: b 
+data names:  
+data classes:  
+R calls (innermost last):
+   inner(p) 
+   inner_chunk(ch, b, ph, tol) 
+   chunk_fgh(ch, b, ph) 
+   ch$ev$eval(psi_full(b_t), ph) 
+   eval(l$dens, env) 
+   eval(l$dens, env) 
+   .d_dbin_logit(x = r[.i7_i], size = n[.i7_i], eta = alpha0 + alpha1 *      x1[.i7_i] + alpha2 * x2[.i7_i] + alpha12 * x1[.i7_i] * x2[.i7_i] +      b[.i7_i]) 
+   RTMB::dbinom_robust(x, size, eta, log = TRUE) 
+   dGenericEval("dbinom_robust", x = x, size = size, logit_p = logit_p,      log = log) 
+   lapply(args, advector) 
+   FUN(X[[i]], ...) 
+   advec(x) 
+   stop(structure(list(message = "Not compatible with requested type: [type=externalptr; target=double].",      call = NULL, cppstack = NULL), class = c("Rcpp::not_compatibl 
+   (function (e)  {     cs <- sys.calls()     cat("R calls (innermost last):\n")     for (cl in tail(cs, 14)) cat("  ", substr(paste(deparse(cl),          collapse = " "), 1 
+ERROR: Not compatible with requested type: [type=externalptr; target=double]. 
+NULL
+
+== g319  n_par 6  random: theta  layers$random: theta 
+data names:  
+data classes:  
+R calls (innermost last):
+   inner_chunk(ch, b, ph, tol) 
+   chunk_fgh(ch, b, ph) 
+   ch$ev$eval(psi_full(b_t), ph) 
+   eval(l$dens, env) 
+   eval(l$dens, env) 
+   .d_dbern_logit(x = y[.i4_i], eta = theta[person[.i4_i]] + (Q[cbind(item[.i4_i],      1L)] * eta[1L] + Q[cbind(item[.i4_i], 2L)] * eta[2L] + Q[cbind(item[.i4_i],      3L)] 
+   `+.torch_tensor`(theta[person[.i4_i]], (Q[cbind(item[.i4_i],      1L)] * eta[1L] + Q[cbind(item[.i4_i], 2L)] * eta[2L] + Q[cbind(item[.i4_i],      3L)] * eta[3L] + Q[cbin 
+   torch_add(e1, e2) 
+   call_c_function(fun_name = "add", args = args, expected_types = expected_types,      nd_args = nd_args, return_types = return_types, fun_type = "namespace") 
+   do_call(f, args) 
+   do.call(fun, args) 
+   (function (self, other, alpha)  {     .Call(`_torch_cpp_torch_namespace_add_self_Tensor_other_Tensor`,          self, other, alpha) })(self = <pointer: 0x5b863442e920>, o 
+   stop(structure(list(message = "The size of tensor a (960) must match the size of tensor b (5) at non-singleton dimension 2\nException raised from infer_size_impl at /pyto 
+   (function (e)  {     cs <- sys.calls()     cat("R calls (innermost last):\n")     for (cl in tail(cs, 14)) cat("  ", substr(paste(deparse(cl),          collapse = " "), 1 
+ERROR: The size of tensor a (960) must match the size of tensor b (5) at non-singleton dimension 2
+Exception raised from infer_size_impl at /pytorch/aten/src/ATen/ExpandUtils.cpp:31 (most recent call first): 
+NULL

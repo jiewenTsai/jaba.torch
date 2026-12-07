@@ -1,0 +1,124 @@
+
+Attaching package: ‘dplyr’
+
+The following objects are masked from ‘package:stats’:
+
+    filter, lag
+
+The following objects are masked from ‘package:base’:
+
+    intersect, setdiff, setequal, union
+
+
+Attaching package: ‘purrr’
+
+The following object is masked from ‘package:jaba’:
+
+    %||%
+
+big : calibration jaba vs truth, max |a| diff 0.165 max |d| diff 0.16 ; jaba vs mirt max diff 0.000387 
+
+== big ( N_pilot 1000 adaptive ) ==
+OEM:
+      est     se      lo      hi
+a  1.4443 0.1488  1.1527  1.7359
+d -0.9005 0.0948 -1.0863 -0.7147
+MLC-RR corrected (capped = FALSE , rho = 0.725 , lambda = 1.514 ):
+      est     se      lo      hi
+a  1.4142 0.2121  0.9984  1.8300
+d -0.8785 0.1177 -1.1091 -0.6478
+N0 jaba ML:
+# A tibble: 2 × 8
+  par         w     b    est    lo     hi     se s_between
+  <chr>   <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>     <dbl>
+1 a     0.0221      0  1.44   1.15  1.74  0.149          0
+2 d     0.00899     0 -0.900 -1.09 -0.715 0.0948         0
+N0 jaba ELGM:
+# A tibble: 2 × 8
+  par         w     b    est    lo     hi     se s_between
+  <chr>   <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>     <dbl>
+1 a     0.0226      0  1.46   1.16  1.75  0.150          0
+2 d     0.00909     0 -0.907 -1.09 -0.720 0.0954         0
+L2s jaba ML, M = 5 :
+# A tibble: 2 × 8
+  par         w        b    est    lo     hi    se s_between
+  <chr>   <dbl>    <dbl>  <dbl> <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.0216  0.000362  1.42   1.14  1.72  0.148    0.0165
+2 d     0.00924 0.00198  -0.920 -1.12 -0.716 0.106    0.176 
+L2s jaba ELGM, M = 5 :
+# A tibble: 2 × 8
+  par         w       b    est    lo     hi    se s_between
+  <chr>   <dbl>   <dbl>  <dbl> <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.0227  0.00140  1.46   1.16  1.77  0.155    0.0581
+2 d     0.00903 0.00115 -0.904 -1.10 -0.711 0.101    0.113 
+seconds:
+       calib_jaba        calib_mirt               oem          mlc_s100             n0_ml           n0_elgm   l2s_ml_per_draw l2s_elgm_per_draw 
+             8.50              0.95              0.07              1.13              5.57             10.40              4.21              9.93 
+small : calibration jaba vs truth, max |a| diff 0.165 max |d| diff 0.16 ; jaba vs mirt max diff 0.000387 
+
+== small ( N_pilot 50 mcar ) ==
+OEM:
+      est     se      lo      hi
+a  0.9815 0.5065 -0.0112  1.9742
+d -1.0439 0.3640 -1.7573 -0.3305
+MLC-RR corrected (capped = FALSE , rho = 0.763 , lambda = 1.381 ):
+      est     se      lo      hi
+a  1.0261 0.6856 -0.3177  2.3699
+d -1.0584 0.3987 -1.8398 -0.2770
+N0 jaba ML:
+# A tibble: 2 × 8
+  par       w     b    est      lo     hi    se s_between
+  <chr> <dbl> <dbl>  <dbl>   <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.257     0  0.981 -0.0112  1.97  0.506         0
+2 d     0.132     0 -1.04  -1.76   -0.331 0.364         0
+N0 jaba ELGM:
+# A tibble: 2 × 8
+  par       w     b   est      lo     hi    se s_between
+  <chr> <dbl> <dbl> <dbl>   <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.309     0  1.14  0.0479  2.23  0.556         0
+2 d     0.146     0 -1.11 -1.86   -0.363 0.382         0
+L2s jaba ML, M = 5 :
+# A tibble: 2 × 8
+  par       w       b    est      lo     hi    se s_between
+  <chr> <dbl>   <dbl>  <dbl>   <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.260 0.00204  0.984 -0.0161  1.99  0.512   0.00780
+2 d     0.134 0.00124 -1.05  -1.77   -0.334 0.368   0.00915
+L2s jaba ELGM, M = 5 :
+# A tibble: 2 × 8
+  par       w        b   est      lo     hi    se s_between
+  <chr> <dbl>    <dbl> <dbl>   <dbl>  <dbl> <dbl>     <dbl>
+1 a     0.315 0.000497  1.15  0.0489  2.25  0.562   0.00158
+2 d     0.145 0.00121  -1.10 -1.85   -0.354 0.382   0.00828
+seconds:
+       calib_jaba        calib_mirt               oem          mlc_s100             n0_ml           n0_elgm   l2s_ml_per_draw l2s_elgm_per_draw 
+             6.66              0.49              0.01              0.14              0.20              0.54              0.20              0.52 
+
+per replication (s), averaged over N_pilot 50/250/1000:
+  calibration           oem      mlc_s100  l2s_elgm_m20 l2s_elgm_m100 
+          7.4           0.0           0.5          86.3         431.7 
+total for 12 cells x 200 reps, one core (hours): 350.7 
+reference L2s M = 2000 (ELGM), per replication (h): 2.4 ; all 2400 reps (core-days): 240 
+same with stage-2 ML instead of ELGM: M = 100 (h total): 121.4 ; M = 2000 (core-days): 101 
+	Command being timed: "Rscript p2_smoke.R"
+	User time (seconds): 105.29
+	System time (seconds): 5.63
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:50.96
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1982732
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 1
+	Minor (reclaiming a frame) page faults: 4645384
+	Voluntary context switches: 212
+	Involuntary context switches: 676
+	Swaps: 0
+	File system inputs: 832
+	File system outputs: 48
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

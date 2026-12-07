@@ -1,0 +1,162 @@
+g001 quad          q 10 dnll 0.000814 shift_se 0.00133 refit FALSE 
+g002 quad          q 10 dnll 0.000814 shift_se 0.00133 refit FALSE 
+g005 quad          q 10 dnll 2.05e-05 shift_se 0.000178 refit FALSE 
+g006 quad          q 10 dnll 2.05e-05 shift_se 0.000178 refit FALSE 
+g012 quad          q 15 dnll 2.64e-09 shift_se 6.58e-15 refit FALSE 
+g031 quad          q 10 dnll 0.000814 shift_se 0.00133 refit FALSE 
+g033 quad          q 10 dnll 0.000814 shift_se 0.00133 refit FALSE 
+g037 quad          q NA dnll NA shift_se NA refit FALSE 
+g039 laplace+quad  q 10 dnll 4.61e-05 shift_se 0.00396 refit FALSE 
+g040 laplace+quad  q 20 dnll NA shift_se NA refit TRUE 
+g041 quad          q NA dnll NA shift_se NA refit FALSE 
+g049 quad          q 10 dnll 0.000814 shift_se 0.00133 refit FALSE 
+g050 quad          q 10 dnll 0 shift_se 1.02e-05 refit FALSE 
+g058 quad          q NA dnll NA shift_se NA refit FALSE 
+g059 quad          q NA dnll NA shift_se NA refit FALSE 
+g061 quad          q NA dnll NA shift_se NA refit FALSE 
+g062 quad          q NA dnll NA shift_se NA refit FALSE 
+g066 quad          q NA dnll NA shift_se NA refit FALSE 
+g067 quad          q NA dnll NA shift_se NA refit FALSE 
+g068 quad          q NA dnll NA shift_se NA refit FALSE 
+g069 quad          q NA dnll NA shift_se NA refit FALSE 
+g070 quad          q NA dnll NA shift_se NA refit FALSE 
+g074 quad          q NA dnll NA shift_se NA refit FALSE 
+g075 quad          q NA dnll NA shift_se NA refit FALSE 
+g076 quad          q NA dnll NA shift_se NA refit FALSE 
+g077 quad          q NA dnll NA shift_se NA refit FALSE 
+g080 quad          q NA dnll NA shift_se NA refit FALSE 
+g081 quad          q NA dnll NA shift_se NA refit FALSE 
+g082 quad          q NA dnll NA shift_se NA refit FALSE 
+g083 quad          q NA dnll NA shift_se NA refit FALSE 
+g084 quad          q NA dnll NA shift_se NA refit FALSE 
+g099 quad          q NA dnll NA shift_se NA refit FALSE 
+g100 laplace+quad  q NA dnll NA shift_se NA refit FALSE 
+g102 quad          q NA dnll NA shift_se NA refit FALSE 
+g103 quad          q NA dnll NA shift_se NA refit FALSE 
+g104 quad          q NA dnll NA shift_se NA refit FALSE 
+g128 quad          q NA dnll NA shift_se NA refit FALSE 
+g153 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g157 quad          q NA dnll NA shift_se NA refit FALSE 
+g158 quad          q NA dnll NA shift_se NA refit FALSE 
+g159 quad          q NA dnll NA shift_se NA refit FALSE 
+g160 quad+marg     q NA dnll NA shift_se NA refit FALSE 
+g164 quad          q NA dnll NA shift_se NA refit FALSE 
+g167 quad          q NA dnll NA shift_se NA refit FALSE 
+g168 quad          q 4 dnll NA shift_se 2.2 refit TRUE 
+g169 quad          q 21 dnll 3.61e-06 shift_se 4.35e-05 refit FALSE 
+g170 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g171 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g172 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g173 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g174 quad          q 10 dnll 6.89e-09 shift_se 1.35e-05 refit FALSE 
+g189 laplace+quad  q 10 dnll 3.04e-06 shift_se 8.74e-05 refit FALSE 
+g190 laplace+quad  q 10 dnll 3.04e-06 shift_se 8.74e-05 refit FALSE 
+g191 quad          q 7 dnll NA shift_se 0.0034 refit FALSE 
+g192 quad          q NA dnll NA shift_se NA refit FALSE 
+g193 quad          q 10 dnll NA shift_se 0.000125 refit FALSE 
+g194 quad          q 20 dnll NA shift_se 0.34 refit TRUE 
+g195 quad          q 20 dnll NA shift_se 0.34 refit TRUE 
+g196 quad          q 10 dnll 8.07e-12 shift_se 8.89e-07 refit FALSE 
+g197 quad          q 20 dnll NA shift_se 0.34 refit TRUE 
+g205 quad          q NA dnll NA shift_se NA refit FALSE 
+g206 quad          q 10 dnll 2.46e-07 shift_se 2.21e-06 refit FALSE 
+g212 quad          q NA dnll NA shift_se NA refit FALSE 
+g213 quad          q NA dnll NA shift_se NA refit FALSE 
+g217 quad          q NA dnll NA shift_se NA refit FALSE 
+g218 quad          q NA dnll NA shift_se NA refit FALSE 
+g221 quad          q 10 dnll 6.95e-06 shift_se 2.99e-05 refit FALSE 
+g225 quad          q NA dnll NA shift_se NA refit FALSE 
+g226 quad          q NA dnll NA shift_se NA refit FALSE 
+g227 quad          q 10 dnll NA shift_se 0.0566 refit FALSE 
+g231 quad          q 10 dnll 1.11e-05 shift_se 2.46e-05 refit FALSE 
+g232 laplace+quad  q 10 dnll 5.04e-06 shift_se 4.27e-06 refit FALSE 
+g233 laplace+quad  q 10 dnll 5.04e-06 shift_se 1.93e-05 refit FALSE 
+g234 laplace+quad  q 10 dnll 5.04e-06 shift_se 4.59e-06 refit FALSE 
+g239 quad          q 10 dnll 1.11e-05 shift_se 2.46e-05 refit FALSE 
+g240 laplace+quad  q 10 dnll 5.04e-06 shift_se 4.27e-06 refit FALSE 
+g241 laplace+quad  q 10 dnll 5.04e-06 shift_se 1.93e-05 refit FALSE 
+g242 laplace+quad  q 10 dnll 5.04e-06 shift_se 4.59e-06 refit FALSE 
+g300 laplace+quad  q 10 dnll 5.04e-06 shift_se 2.51e-05 refit FALSE 
+g323 quad          q 10 dnll 0.000713 shift_se NA refit FALSE 
+g324 quad          q 10 dnll NA shift_se 0.00793 refit FALSE 
+g325 quad          q 10 dnll NA shift_se 0.0286 refit FALSE 
+g326 quad          q 10 dnll NA shift_se 0.00881 refit FALSE 
+g327 quad          q 10 dnll NA shift_se 0.0134 refit FALSE 
+g328 quad+marg     q 10 dnll 5.76e-05 shift_se 2.79e-05 refit FALSE 
+g329 quad          q 10 dnll NA shift_se 0.0135 refit FALSE 
+g332 quad          q 10 dnll 0.000642 shift_se 0.00191 refit FALSE 
+g336 quad          q NA dnll NA shift_se NA refit FALSE 
+g339 laplace+quad  q 10 dnll 1.41e-05 shift_se 2.1e-05 refit FALSE 
+g340 laplace+quad  q 10 dnll 1.41e-05 shift_se 2.1e-05 refit FALSE 
+g341 quad          q 10 dnll 0.000219 shift_se 0.000323 refit FALSE 
+g342 quad          q 10 dnll 0.000254 shift_se 0.000779 refit FALSE 
+g343 quad          q 10 dnll 4.71e-07 shift_se 2.12e-06 refit FALSE 
+g345 quad          q 10 dnll 2.52e-05 shift_se 5.41e-05 refit FALSE 
+g346 quad          q 10 dnll 2.52e-05 shift_se 5.41e-05 refit FALSE 
+g353 quad          q 10 dnll 3.41e-13 shift_se 4.34e-07 refit FALSE 
+g354 quad          q 10 dnll 0 shift_se 4.4e-07 refit FALSE 
+g355 quad          q 10 dnll 3.41e-13 shift_se 4.34e-07 refit FALSE 
+g356 quad          q 7 dnll 4.19e-05 shift_se 0.000179 refit FALSE 
+g359 laplace+quad  q 5 dnll 0.00129 shift_se 0.000175 refit FALSE 
+g360 quad          q 10 dnll 1.77e-07 shift_se 4.78e-05 refit FALSE 
+g361 quad          q NA dnll NA shift_se 0.61 refit TRUE 
+g362 quad          q 10 dnll 5.45e-05 shift_se 0.0076 refit FALSE 
+g363 quad          q 10 dnll 3.41e-13 shift_se 4.34e-07 refit FALSE 
+g365 quad          q 10 dnll 2.27e-13 shift_se 2.62e-05 refit FALSE 
+g366 quad          q 10 dnll 2.27e-13 shift_se 2.62e-05 refit FALSE 
+g367 quad          q 10 dnll 2.27e-13 shift_se 2.62e-05 refit FALSE 
+g368 quad          q 10 dnll 2.27e-13 shift_se 2.62e-05 refit FALSE 
+g369 quad          q 10 dnll 1.17e-05 shift_se 3.99e-05 refit FALSE 
+g375 quad          q NA dnll NA shift_se NA refit FALSE 
+g378 quad          q NA dnll NA shift_se NA refit FALSE 
+g383 quad          q 10 dnll 7.37e-10 shift_se 3.63e-07 refit FALSE 
+g384 quad          q NA dnll NA shift_se NA refit FALSE 
+g388 quad          q NA dnll NA shift_se NA refit FALSE 
+g395 quad          q NA dnll NA shift_se NA refit FALSE 
+g400 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g401 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g402 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g403 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g404 quad          q 10 dnll 9.36e-09 shift_se 1.21e-05 refit FALSE 
+g405 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g406 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g407 quad          q 10 dnll NA shift_se 8.99e-07 refit FALSE 
+g410 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g412 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g413 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g414 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g415 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g417 quad          q 10 dnll NA shift_se 2.96e-05 refit FALSE 
+g418 quad          q 10 dnll 0 shift_se 3.84e-07 refit FALSE 
+g419 quad          q 15 dnll 1.75e-11 shift_se 7.11e-07 refit FALSE 
+g420 quad          q 10 dnll 4.67e-08 shift_se 4.08e-06 refit FALSE 
+g422 quad          q 10 dnll NA shift_se 3.09e-07 refit FALSE 
+g423 quad          q 10 dnll 2.84e-14 shift_se 4.1e-07 refit FALSE 
+g424 quad          q 10 dnll 2.84e-14 shift_se 4.1e-07 refit FALSE 
+g425 quad          q 10 dnll 2.84e-14 shift_se 4.1e-07 refit FALSE 
+g426 quad          q 10 dnll NA shift_se 0.0768 refit FALSE 
+g427 quad          q 10 dnll NA shift_se 3.09e-07 refit FALSE 
+x001 laplace+quad  q 10 dnll 2.04e-09 shift_se 6.14e-05 refit FALSE 
+x002 laplace+quad  q 10 dnll 4.13e-06 shift_se 0.00014 refit FALSE 
+x003 laplace+quad  q 10 dnll 2.36e-06 shift_se 2.9e-05 refit FALSE 
+x004 laplace+quad  q 10 dnll 4.13e-06 shift_se 0.00014 refit FALSE 
+x005 laplace+quad  q 10 dnll 4.13e-06 shift_se 0.00014 refit FALSE 
+x006 laplace+quad  q 10 dnll 4.13e-06 shift_se 0.00014 refit FALSE 
+x007 laplace+quad  q 10 dnll 2.36e-06 shift_se 2.9e-05 refit FALSE 
+x008 laplace+quad  q 10 dnll 2.36e-06 shift_se 2.9e-05 refit FALSE 
+x009 laplace+quad  q 10 dnll 4.13e-06 shift_se 0.00014 refit FALSE 
+Warning messages:
+1: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
+2: In as.numeric(sub(".*would move ([-0-9.eNA+]+) joint.*", "\\1",  :
+  NAs introduced by coercion
+3: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
+4: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
+5: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
+6: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
+7: In as.numeric(regmatches(hit[1], gregexpr("-?[0-9]+\\.?[0-9]*",  :
+  NAs introduced by coercion
