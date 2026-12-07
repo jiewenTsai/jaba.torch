@@ -59,10 +59,10 @@ golden 用到的密度，括號是出現次數：
   - 對 x 微分可以。
   - 對 a（形狀參數）微分報錯「the derivative for 'igamma: input' is not implemented」。
   - 所以設限 gamma 的形狀參數拿不到 autograd 梯度，已確認。
-- `torch_special_gammainc`、`torch_special_gammaincc` 有匯出。對形狀參數的導數沒測，推測和 igamma 相同。
+- `torch_special_gammainc`、`torch_special_gammaincc`：對形狀參數不能微分，已實測（研究組 TE10，taskJ/special_ad.log）。PyTorch 2.12 也一樣。（更正 2026-12-07：原本寫「有匯出、沒測」。）
 - 沒有不完全 beta（betainc）。截斷或設限 beta 要自己寫。
 - lgamma 到三階、digamma 到二階、polygamma 都可以微分。lbeta 可以用 lgamma 組。
-- `torch_special_log_ndtr`、`torch_special_i0e` 在第二個探針的匯出清單裡有，可以呼叫。第一個探針說找不到，可能是探針寫法的問題，沒再確認。
+- R torch 0.17 的 110 個 `torch_special_*` 都沒有匯出，只能用 `getFromNamespace()` 取，R CMD check 會有 NOTE（研究組 TE10）。可以用、而且一階二階都能微分的有：log_ndtr、ndtr、ndtri、i0e、xlogy、logsumexp、logaddexp、lgamma、digamma、polygamma、mvlgamma。（更正 2026-12-07：原本說 log_ndtr、i0e 有匯出，也說沒有 xlogy。）
 - 沒有 `torch_xlogy`。
 - 其他已知：R torch 沒有 vmap、jacfwd、hessian，也沒有稀疏 Cholesky（E43、D07）。
 

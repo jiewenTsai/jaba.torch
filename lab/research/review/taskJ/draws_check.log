@@ -1,0 +1,40 @@
+
+== eight schools: ELGM, AGHQ (k = 5); 25 nodes, 0 negative weights (sum of negative 0)
+ mu: grid mean 7.4528 sd 4.7995 q025 -1.9499 q975 16.8637
+  atom      mean +7.4674 (d/sd +0.003, MCSE/sd 0.007)  sd ratio 1.005  q025 1.4411 q975 13.5333  distinct 5
+  sir       mean +7.5996 (d/sd +0.031, MCSE/sd 0.016)  sd ratio 1.005  q025 -2.0570 q975 17.4201  distinct 3579
+  gaussian  mean +7.4634 (d/sd +0.002, MCSE/sd 0.007)  sd ratio 0.931  q025 -1.2011 q975 16.3330  distinct 20000
+ tau: grid mean 6.3577 sd 4.9507 q025 0.5041 q975 18.9562
+  atom      mean +6.3131 (d/sd -0.009, MCSE/sd 0.007)  sd ratio 0.996  q025 0.4774 q975 13.6328  distinct 25
+  sir       mean +6.3908 (d/sd +0.007, MCSE/sd 0.016)  sd ratio 1.032  q025 0.3114 q975 19.1897  distinct 3579
+  gaussian  mean +6.5318 (d/sd +0.035, MCSE/sd 0.006)  sd ratio 0.873  q025 1.0552 q975 17.3840  distinct 20000
+
+== GLMM: ELGM, AGHQ (sparse grid, level 4, 407 points); 407 nodes, 85 negative weights (sum of negative -3.04)
+ b0: grid mean -0.4191 sd 0.2367 q025 -0.8957 q975 0.0321
+  atom      not possible (negative weights)
+  sir       mean -0.4233 (d/sd -0.018, MCSE/sd 0.017)  sd ratio 1.072  q025 -0.9495 q975 0.0544  distinct 3480
+  gaussian  mean -0.4073 (d/sd +0.050, MCSE/sd 0.007)  sd ratio 0.979  q025 -0.8568 q975 0.0501  distinct 20000
+ b[1]: grid mean 0.9028 sd 0.1714 q025 0.5790 q975 1.2507
+  atom      not possible (negative weights)
+  sir       mean +0.9055 (d/sd +0.016, MCSE/sd 0.016)  sd ratio 1.017  q025 0.5768 q975 1.2547  distinct 3480
+  gaussian  mean +0.8763 (d/sd -0.155, MCSE/sd 0.007)  sd ratio 1.004  q025 0.5397 q975 1.2174  distinct 20000
+ b[2]: grid mean -0.3586 sd 0.1474 q025 -0.6525 q975 -0.0747
+  atom      not possible (negative weights)
+  sir       mean -0.3623 (d/sd -0.025, MCSE/sd 0.016)  sd ratio 1.028  q025 -0.6661 q975 -0.0747  distinct 3480
+  gaussian  mean -0.3489 (d/sd +0.065, MCSE/sd 0.007)  sd ratio 1.013  q025 -0.6438 q975 -0.0561  distinct 20000
+ b[3]: grid mean 0.3140 sd 0.1556 q025 0.0138 q975 0.6236
+  atom      not possible (negative weights)
+  sir       mean +0.3165 (d/sd +0.016, MCSE/sd 0.016)  sd ratio 1.042  q025 0.0031 q975 0.6420  distinct 3480
+  gaussian  mean +0.3034 (d/sd -0.068, MCSE/sd 0.007)  sd ratio 1.006  q025 -0.0041 q975 0.6111  distinct 20000
+ b[4]: grid mean 0.0440 sd 0.1458 q025 -0.2415 q975 0.3300
+  atom      not possible (negative weights)
+  sir       mean +0.0452 (d/sd +0.008, MCSE/sd 0.017)  sd ratio 1.047  q025 -0.2530 q975 0.3404  distinct 3480
+  gaussian  mean +0.0427 (d/sd -0.009, MCSE/sd 0.007)  sd ratio 1.012  q025 -0.2511 q975 0.3312  distinct 20000
+ b[5]: grid mean 0.6586 sd 0.1492 q025 0.3741 q975 0.9588
+  atom      not possible (negative weights)
+  sir       mean +0.6596 (d/sd +0.007, MCSE/sd 0.016)  sd ratio 1.020  q025 0.3691 q975 0.9667  distinct 3480
+  gaussian  mean +0.6405 (d/sd -0.121, MCSE/sd 0.007)  sd ratio 1.004  q025 0.3462 q975 0.9358  distinct 20000
+ tau: grid mean 0.9535 sd 0.2653 q025 0.4414 q975 1.4533
+  atom      not possible (negative weights)
+  sir       mean +0.9735 (d/sd +0.075, MCSE/sd 0.015)  sd ratio 0.966  q025 0.5284 q975 1.5285  distinct 3480
+  gaussian  mean +0.9234 (d/sd -0.114, MCSE/sd 0.006)  sd ratio 0.903  q025 0.5381 q975 1.4746  distinct 20000

@@ -1,0 +1,2 @@
+lower -Inf upper 0: q025 -0.6245  q500 -1.5606  q975 -4.0507  (q025 < q975: FALSE)
+lower 0 upper Inf: q025 0.6245  q500 1.5606  q975 4.0507  (q025 < q975: TRUE)
