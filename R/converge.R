@@ -33,6 +33,7 @@ newton_check <- function(obj, par, objective, free, max_steps = 3) {
   if (!any(free)) {
     out$nu <- 0
     out$accepted <- TRUE
+    out$polish <- list(par = par, objective = objective, nu = 0, moved = FALSE, nu_before = 0, grad_finite = TRUE)
     return(out)
   }
   eval_nu <- function(p) {
@@ -74,6 +75,12 @@ newton_check <- function(obj, par, objective, free, max_steps = 3) {
       out$nu <- pol$nu
       out$polished <- TRUE
     }
+  } else {
+    # jaba.torch（研究組 audit_V 第 4 點）：ν = 0（梯度恰為 0）或 ν 是 NA 時沒有補步，也照補步的格式記下，
+    # 眾數閘門才和 conv = 0 的路徑（ml_polish()，例如 g065 的 ν = 0）判得一樣
+    out$polish <- list(par = out$par, objective = out$objective, nu = cur$nu, moved = FALSE, nu_before = cur$nu,
+      grad_finite = !is.null(cur$g) && all(is.finite(cur$g)))
+    polish_trace_add(out$polish)
   }
   invisible(obj$fn(out$par))
   out$newton_steps <- steps

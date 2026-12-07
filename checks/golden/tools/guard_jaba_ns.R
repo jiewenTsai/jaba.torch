@@ -27,8 +27,22 @@ read_case <- function(path, id, ns) {
   if ("jaba" %in% loadedNamespaces()) reregister_fork_s3(ns)
   case
 }
-# 檢查：分叉版的方法是否仍在作用（例如 vcov.jaba_fit 的環境是分叉版命名空間）
+# 檢查：分叉版的 S3 方法（全部，研究組 audit_V：readRDS 會換掉 23 個中的 19 個）在 S3 登記表裡都還是分叉版的。
+# 直接查 generic 所在命名空間的 .__S3MethodsTable__.（getS3method() 會先找到 load_all 附加在搜尋路徑上的版本，
+# 看不出登記表被蓋掉）
 fork_s3_intact <- function(ns) {
-  f <- utils::getS3method("vcov", "jaba_fit", optional = TRUE)
-  !is.null(f) && identical(environment(f), ns)
+  if (is.null(guard_state$m)) {
+    m <- getNamespaceInfo(ns, "S3methods")
+    guard_state$m <- matrix(as.character(unlist(m[, 1:3])), ncol = 3)
+  }
+  m <- guard_state$m
+  ok <- vapply(seq_len(nrow(m)), \(i) {
+    gen <- get(m[i, 1], envir = globalenv())
+    def <- topenv(environment(gen))
+    if (is.null(def) || identical(def, globalenv())) def <- baseenv()
+    tb <- get(".__S3MethodsTable__.", envir = def)
+    f <- tb[[paste(m[i, 1], m[i, 2], sep = ".")]]
+    !is.null(f) && identical(topenv(environment(f)), ns)
+  }, logical(1))
+  all(ok)
 }
