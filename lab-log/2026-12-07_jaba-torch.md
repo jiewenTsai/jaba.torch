@@ -1214,3 +1214,26 @@
   - 推翻 design §7.1 的「時間 ≤ 2 倍」。已寫進 design.md。
   - 後果：速度不再是可以被推翻的主張。之後如果要主張 torch 比較快，要另外定門檻，例如在 GPU 上。
 - g040（使用者，採用 Claude 的建議）：T1b 之前先修。torch 的求積檢查要像 TMB 一樣觸發重配，做不到就報錯。
+
+### TL07 2026-12-08 文獻 ξ-torch（xitorch）審查（任務 Z2，研究組）
+- 書目：Kasim & Vinko 2020, "ξ-torch: differentiable scientific computing library", arXiv:2010.01921。程式碼 github.com/xitorch/xitorch（研究組讀了本地 clone）。
+- 問題：xitorch 能不能取代 D1 的區塊批次 Laplace。kill 門檻是它同時有「批次小區塊最小化」和「高階隱函數導數，能給出 log det 的外層梯度」。
+- 結果（研究組，audit_Z2_xitorch.md）：
+  - 隱函數微分有，公式和我們的 w 相同（論文 p.7 式 22–23，rootfinder.py:330-366）。高階導數靠 AD 對一階 backward 再微分（p.2）。
+  - 批次小區塊沒有。未知數攤平成一個問題，用全域範數停止，Newton 用稠密 n×n（rootsolver.py:69-74、:359-380）。沒有 logdet 函數。
+  - 預設精度到不了 R1（推論）：f_tol 和 x_tol 是 1e-6。n > 5 時反傳用 bicgstab，rtol 1e-6。
+  - 已經不維護：最後 commit 2024-05，最新 tag v0.5.1 是 2023-02。
+- Claude 抽查（已驗證）：rootfinder.py 的 backward 用 jac_dfdy.H 解線性系統，再對參數做 autograd.grad。最後 commit 是 2024-05-24，tag 最新是 v0.5.1。整個套件 grep 不到 logdet。
+- 判定：只符合一半，沒到 kill。D1 不是在重做現成的東西。文件裡引用它當隱函數梯度的出處。
+- 可以借的：C2、C3 的 w 用 HVP 加 CG 來解，排在 T1b 之後評估。
+
+### TL08 2026-12-08 文獻 DirL-BFGS 審查（任務 Z3，研究組）
+- 書目：Sadeghi-Lotfabadi & Ghiasi-Shirazi 2025, "Speeding up L-BFGS by direct approximation of the inverse Hessian matrix", Computational Optimization and Applications 91:283–310, doi:10.1007/s10589-025-00665-0。付費期刊，只在內部引用。
+- 問題：這個方法能不能在我們某一層取代現有做法，而且照樣過眾數閘門（ν ≤ 1e-5）。
+- 結果（研究組，audit_Z3_dirlbfgs.md）：
+  - 它省的是逆 Hessian 乘梯度那一步。我們的成本在求 fn 和 gr，不在那一步。
+  - 加速只在記憶長度 m 大時才看得到（表 3，p.296）。n ≈ 30 時看不出優勢（表 4，p.298）。
+  - 論文只收斂到 ‖∇f‖∞ ≤ 1e-4（p.297），到不了 ν ≤ 1e-5。
+  - 內層的 log det 一定要用精確 H，近似的逆 Hessian 不能用。
+- 判定：不適用。Claude 讀之前猜的「多半不適用」得到確認。
+- 狀態：研究組讀了全文。Claude 沒有另外核對頁碼。
