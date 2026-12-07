@@ -182,6 +182,8 @@ torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
     - 使用者決定（TD43）：
       - Z7 第一版做 2PL、GRM、CFA，加二項分配和列層級負荷乘數 A [R, d]。其他擴充等第一版過門檻再加。
       - 之後判斷樣板涵蓋率，分母用心理計量子集，門檻仍是 80%。目前 77.8%，還沒過。
+    - Z8（工程組，使用者，2026-12-08，TD45）：交叉隨機效果改用 Schur 補數消去的精確 Laplace，不做稀疏 Cholesky。順序變成 Z1b → Z7 → Z8 → T1b。門檻：Z6 判為交叉的 13 案對 TMB 過 R1，記憶體 ≤ 1.5 倍 TMB。
+    - 線索總表見 design/leads.md。
     - 需要編譯的 C++ 層只留給 L3（CHOLMOD，交叉隨機效果）。AOTI 和 jit 不當主力（TE45、TE47）。見 libtorch-depth.md。
 - 引擎比較的參考值規則（使用者，TD22）：
   - 兩邊都要先過眾數品質閘門。TD29 起的條件：newton_polish 的補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷（原本是 conv = 0 而且 decrement ≤ 1e-5）。
