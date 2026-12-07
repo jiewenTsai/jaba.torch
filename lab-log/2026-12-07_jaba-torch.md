@@ -1311,3 +1311,16 @@
   - g040：torch 報錯、不回數字，符合預測。研究組這邊報錯的原因是眾數閘門，工程組 log 寫的是 4q 檢查。log 要用 commit 後的程式碼重跑。
 - 判定：沒有觸發 kill。有四點要工程組處理（Z1b）。
 - 狀態：研究組重跑過，Claude 沒有另外重跑。
+
+### TE41 2026-12-08 實驗 R torch 有沒有開放「確定性演算法」開關
+- 問題：PyTorch 的 torch.use_deterministic_algorithms() 在 R torch 有沒有對應。
+- 設定：R torch 0.17.0。在套件 namespace 搜尋，並用 nm 看 liblantern.so 的符號。
+- 結果（已驗證）：
+  - R 端沒有這個開關。匯出的只有 torch_set_num_threads、torch_set_num_interop_threads、torch_set_default_dtype、torch_set_rng_state，以及 backends_*_is_available 這類查詢。
+  - 有 deterministic 參數的只有個別的卷積和 ctc_loss 低階函數。
+  - liblantern.so 裡有 libtorch 的 at::Context::setDeterministicAlgorithms(bool, bool) 和 deterministicAlgorithms()，但 R 沒有包裝它。
+- 推論：
+  - 要用這個開關，得寫一個小 Rcpp 墊片呼叫 at::globalContext().setDeterministicAlgorithms，或向 mlverse/torch 提 PR。
+  - CPU 單執行緒時加總順序本來就固定，這個開關主要影響 CUDA。cuBLAS 的部分可以在 CUDA 初始化前用 Sys.setenv(CUBLAS_WORKSPACE_CONFIG = ":4096:8") 處理，不需要這個開關。
+  - R1 是跟 TMB 比容許誤差，不是逐位元比較，所以 GPU 的非確定性主要影響「重跑結果是否完全相同」。
+- 狀態：開關不存在是已驗證，其餘是推論。等上 GPU 時再測。
