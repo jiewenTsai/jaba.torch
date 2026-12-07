@@ -951,3 +951,16 @@
 - ml_ref 95 案：89 過、6 不過。g065 的 ν = 0，補步不會被接受；g244 在浮點的底；g237、g288、g292、g303 的 ν = NA。
 - 閘門的澄清（Claude 提出，待使用者確認）：TD29「補步被接受」的用意是確認眾數夠好。所以補步前 ν 已經 ≤ 1e-5、補步因為已在浮點的底而被拒時，也算通過。只有 ν 是 NA，或補步後 ν 仍 > 1e-5，才算不過。照這個解讀，bayes 23 案、g194、g285 模組 2、g065 都會變成通過。
 - 還沒 commit：FORK.md、run_golden.R 改成預設 ref = fork、凍結工具、D1 第三步。
+
+### TE28 2026-12-07 實驗 guard 對照：已安裝的 jaba 污染了 ML 參考值的 SE
+- 問題：重播 rds 時會載入已安裝的 jaba（TE27）。這會不會改變參考值？
+- 設定：guard 版每讀一案，就把分叉版的 S3 方法登記回去。結果在 checks/golden/ref_fork_1b13564/guard_rerun/。
+- 結果（工程組跑過，研究組還沒審）：
+  - golden fn：436 案的 fn_start、fn_moved 和原本的凍結逐位相同。已安裝的 jaba 在 g010、g193 被載入。
+  - ML 參考值 95 案：nll、par 全部逐位相同。22 案的 SE 不同，相對差最大 1.1e-5。這 22 案在原本那次跑的時候，都排在「Registered S3 methods overwritten by 'jaba'」之後；排在前面的完全相同。
+- 判定：成立。載入已安裝的 jaba 之後，SE（vcov）是用已安裝 jaba 的方法算的。fn、nll、par 不受影響。
+- 處置：
+  - ML 參考值的 SE 改用 guard_rerun/ml/。原本 ref_fork_1b13564/ml/ 的 SE 作廢，nll、par 照用。
+  - 之後所有讀 rds 的檢核腳本都要接 guard，包括 d1_check.R、d1_r4.R。
+- 推論（未驗證）：TE05 的 a5f2cd6 ML 參考值，以及 5028497 的參考值，用的是同一套重播方式，SE 也可能被污染。TE05 校準出的「SE 相對差 ≤ 1e-3」門檻比 1.1e-5 寬很多，所以對門檻本身影響應該不大。但用舊 SE 參考值判過的比較，要用 guard 重跑才能確定。
+- 29 案的待查標記：要等 strip 版重跑後才取消。
