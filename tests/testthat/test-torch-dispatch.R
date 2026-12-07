@@ -55,3 +55,21 @@ test_that("laplace_is with a torch layer is an error before any draw", {
 test_that("per-unit scores refuse a torch fit (P-M2)", {
   expect_error(unit_score_hessian(list(laplace_engine = "torch"), 0), "not available with")
 })
+
+test_that("\"torch\" leaves models without a Laplace layer alone", {
+  set.seed(3)
+  dat <- list(y = rnorm(8, 5, 10), s = runif(8, 5, 15), n = 8)
+  # 每次用新建的模式：同一個模式物件連續配適兩次，TMB 的狀態會讓 nll 差 1 ulp
+  mk <- function() {
+    jaba(jaba_model({
+      mu ~ normal(0, 10)
+      tau ~ half_normal(10)
+      th ~ normal(mu, tau, dim = n)
+      y ~ normal(th, s)
+    }), dat)
+  }
+  f1 <- jaba_ml(mk())
+  f2 <- jaba_ml(mk(), control = list(laplace_engine = "torch"))
+  expect_identical(f2$par, f1$par)
+  expect_identical(f2$nll, f1$nll)
+})
