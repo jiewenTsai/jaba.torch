@@ -503,3 +503,31 @@
   - 一篇方法論文加一篇軟體論文，用三個代表性例子撐起來。
   - 誠實列出風險：小樣本下 Laplace 的精度、η 的解讀。
 - 狀態：Claude 的建議，等使用者決定。
+
+### TE12 2026-12-07 實驗 研究組：書例、ELGM 與 INLA 文獻、路線圖草案（任務 L）
+- 設定：報告是 lab/research/review/reading_L.md 和 roadmap_draft.md（草案）。L2 用三個讀者代理讀 Dropbox pdf2md 的全文，研究組抽查了關鍵行，書目用 Crossref 核對（這些統計期刊 PubMed 沒收）。核 7。
+- 結果：
+  - L1 書例：
+    - 28 個書例都不是 cut 或 SAM（grep 驗證），所以 books 這一層驗不到 B、C，B、C 要另建檢核。
+    - 三層 Q+L 有 10 例，ELGM 有 15 例。Mplus 核心 9 類補得到 M1、M2、M4、M5、M8，補不到 M9、M10、M12、M16。
+    - 書值分三類：可以重現、差異可以解釋、不可比。kp08_lca 的「差 1.05 SD」其實是捨入，判準要加捨入容差。
+    - 端到端驗收的首選：seeds、ohio、chimpanzees、kp07_grm_ord、kp08_lca、r14、d05。
+    - 資料不用搬：16 個檔共 2.17 MB。提議用 checks/books/manifest.csv 記路徑加 sha256。
+  - L2 文獻：
+    - jaba 的外層已經接近 aghq。最大的兩個缺口：
+      - ψ 層只有 Gaussian 邊際，epilepsy 例偏約 0.75 SD。
+      - recentre 版沒有 φ 梯度。
+    - 新發現（依定理推論）：jaba 在 d = 4 到 6 時用 k = 3，收斂速率和 Laplace 同級。k = 4 才到 n^{−2}，點數多 2.4 到 5.6 倍。
+    - CCD 的中心權重要非負，需要 f0² ≳ 2。f0 = 1.1 時是 −3.54。
+    - 優先技巧：
+      - X1：ψ 層的 Wood 法、SLA、VBC。VBC 和 laplace_is 互補。
+      - X2：Stringer 2025 的精確梯度，是招牌菜 B 的前提。
+      - X3：依 r(k) 選 k，再做穩定檢查。
+      - X4：兩片常態的 φ 邊際。
+      - X5：d ≥ 7 時用 CCD。
+      - X6：p_D 與 SKLD 診斷。
+    - 新檢核例：ohio 的 σ 三方對照，glmer 2.16、INLA 1.93、INLA 修正版 2.06、RTMB ELGM 2.1688（已驗證）。Framingham 給 B、C 用，資料來源還要查。
+    - 原文本身有問題的兩處：VBC 表 2 的 β0 列和正文矛盾；Lin 2025 的 RMSE(σ) 小得不合理。
+  - L3 路線圖草案：S0 T2a-1 → S1 T1b → S2 D1 → S3 T2a-2 → S4 後驗物件 → S5 T2b → X2 → B → C。T3a 和後驗物件可以平行，T4 接在 T3a 之後。研究組可以先做 R1 到 R8。
+    - 研究組的預測：d = 4 到 6 的案例裡，至少一案 k = 4 對 k = 3 差 ≥ 0.02 SD。全部 < 0.01 SD 就 kill X3。
+- 狀態：L1 的分類和 ohio 的數字已驗證。其餘是讀文獻得出的推論。路線圖是草案，等使用者決定。
