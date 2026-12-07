@@ -1599,3 +1599,27 @@
   - §2 記憶體公式，kill 成立。樣本外：GRM K=9 估計 ÷ 實測是 1.53，PCM K=5 是 3.40，SEM N 30000–50000 是 0.67–0.71。
   - §3 active set，kill 沒觸發。8 組的 fn 逐位相同，gr 相對差 ≤ 3.8e-16。
 - 交接：HANDOFF.md（新）、START_PROMPT.md 改成新版（舊版移到 lab/START_PROMPT_2026-12-07.md）。knowledge/ 三個檔都補了 12-08。design/leads.md 加了 Z7 的狀態和兩項風險。
+
+### TD47 2026-12-08 03:08 討論 切換至 Mac mini 測試環境並確認 Phase 0 至 Phase 6 開發計畫
+- 問題：換到 Antigravity 之後，開發與效能測試環境怎麼安排，以及後續階段順序與暫停項目的處置。
+- 決定（使用者確認）：
+  - 直接在本機 Mac mini（10 核、16 GB RAM、R 4.5.3、torch 0.16.3、RTMB 2.0、TMB 1.9.23）做開發與基準測試，這個硬體配置可當一般工作站的參考值。
+  - 同意分階段開發計畫：先跑 Phase 0（本機基線、修 Z1b 稽核兩項 kill 並補 §4、收尾 Z7），再依序推 Z8、T1b、T2a-2、後驗物件、T2b 格點批次實驗、招牌菜 B+C，以及平行線涵蓋率補齊與 casewise。
+  - 若 Z7 合成 N 10000 達標而小案僅約 1.5 倍，同意改以資料規模自動切換樣板與 D1。
+- 狀態：已確認。
+
+### TE52 2026-12-08 03:17 實驗 Mac mini 基線測試與 Z1b 稽核 §4（g040）
+- 問題：確認 Mac mini（torch 0.16.3）的測試基線，並補完 audit_Z1b.md §4 的 g040 TMB 與 torch 20 點重配及同中心目標函數比對。
+- 設定：OPENBLAS_NUM_THREADS=1、OMP_NUM_THREADS=1、torch 1 執行緒（test-torch-control.R 除外）。逐檔跑 tests/testthat/ 全部 14 檔；另重跑 taskZ1b/z1b_g040.R 的邏輯（Mac mini 路徑）。
+- 預期：既有 13 測試檔通過，test-torch-elgm.R 首次執行驗證 Z7-3；g040 依 audit_Z1b §0 第 4 條判定不穩來源（TMB 4 起點 nll 相差 > 1 判模式本身不穩）。
+- 結果：
+  - 測試 14 檔中 12 檔通過（test-torch-ml.R 預設略過）。
+  - test-torch-control.R 2 項失敗：macOS libtorch 的 ParallelNative.cpp 在平行作業開始或設過執行緒數後拒絕再改，threads_in 停在 2 而非 1。
+  - test-torch-elgm.R 3 項失敗：AGHQ 的 abs(o1 - q1) 差 7.55e-10，q30 對 integrate() 差 8.07e-9，線性高斯 v1 對 v7 相對差 2.47e-9。獨立驗證 R torch 0.16.3：sqrt(2) * x 與 sqrt(2) 差 -2.420323e-08，log(2) - x 差 1.904654e-09，放右側（x * sqrt(2)）差 0。原因為 R/torch_elgm.R:593 與 :599 將非二進位 R 純量放在張量運算左側，先被轉成 float32。
+  - torch 0.16.3 內部函數檢查：torch_special_* 共 109 個，torch_linalg_ldl_factor 與 torch_linalg_lu_factor 皆存在。
+  - g040 20 點 4 起點（Mac mini）：TMB nll 為 202.8369（gate FALSE）、202.1615（FALSE）、49.9154（TRUE，未重配停在假眾數）、202.4104（FALSE），極差 152.9，全停在 tau=0.000、sw=0.000。torch 4/4 全由 torch_quad_recheck() 擋下報錯（20 點停在 22.50、-101.07、-55.08、18.66，40 點皆約 203.09）。
+  - g040 同中心同 φ 的 20 點目標函數：center start 兩邊同為 222.487608、223.465285、221.566334；center tmb_fit（tau=0、sw=0 邊界）TMB 為 205.264389、1028.843731、NaN，torch 為 205.264270、1028.843731、NaN；center low_var 兩邊皆 NaN。
+- 判定：
+  - Z1b 稽核 §4 判為模式本身不穩，不是 torch 目標函數算錯，kill 未觸發。
+  - Z7 WIP 發現實質數值 bug（R 純量放左側造成 float32 截斷），待修後重驗 Z7-3。
+- 狀態：已驗證（Mac mini 實際跑過）。
