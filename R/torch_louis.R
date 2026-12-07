@@ -79,7 +79,7 @@ torch_hess_part <- function(out, sc, n_k, n_p, base_pt, graph) {
 }
 
 torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
-                            n_chunk = model$torch_control$chunks %||% 8L) {
+                            n_chunk = model$torch_control$chunks) {
   t_build <- proc.time()[[3]]
   n_threads <- model$torch_control$threads
   torch_local_threads(n_threads)
@@ -106,7 +106,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   stats$sec_gr <- 0
 
   shared <- new.env()
-  ch_all <- torch_chunks(prep, lay, shared, n_chunk)
+  ch_all <- torch_chunks(prep, lay, shared, n_chunk, n_t = q)
   chunks <- ch_all$chunks
   gl <- ch_all$glob
   scat <- new.env()
@@ -512,7 +512,8 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
 }
 
 # control = list(torch = list(chunks = , threads = ))：torch 引擎的設定（使用者決定放在 control，不用 options，
-# 這樣 ELGM、cut 會跟著模式傳下去）。chunks：按單位分幾批（預設 8，批數越多尖峰記憶體越小）；
+# 這樣 ELGM、cut 會跟著模式傳下去）。chunks：按單位分幾批（批數越多尖峰記憶體越小；沒寫 = NULL，建物件時依
+# 記憶體估計自動決定，torch_auto_chunks()，任務 Z1）；
 # threads：torch 的執行緒數（NULL = 不動）
 torch_control <- function(x) {
   if (is.null(x)) x <- list()
@@ -527,7 +528,7 @@ torch_control <- function(x) {
   for (nm in c("chunks", "threads")) {
     if (!is.null(x[[nm]]) && !is_count(x[[nm]])) stop("control$torch$", nm, " must be a positive integer", call. = FALSE)
   }
-  list(chunks = as.integer(x$chunks %||% 8L), threads = if (!is.null(x$threads)) as.integer(x$threads))
+  list(chunks = if (!is.null(x$chunks)) as.integer(x$chunks), threads = if (!is.null(x$threads)) as.integer(x$threads))
 }
 
 # louis_dispatch() 在 laplace_engine = "torch" 時呼叫。明確指定就不退回 TMB：做不到就報錯並說明原因。

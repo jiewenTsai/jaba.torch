@@ -3,6 +3,9 @@
 # 用法：JABA_SRC=<jaba.torch> taskset -c 8 bash run.sh d1_r6.R <N> <tmb|torch>
 n <- as.integer(commandArgs(trailingOnly = TRUE)[1])
 engine <- commandArgs(trailingOnly = TRUE)[2]
+# 任務 Z1：第 3 個引數是 torch 的批數（省略 = 套件預設）
+chunks_arg <- commandArgs(trailingOnly = TRUE)[3]
+ctrl_torch <- if (!is.na(chunks_arg)) list(chunks = as.integer(chunks_arg))
 suppressMessages(pkgload::load_all(Sys.getenv("JABA_SRC"), quiet = TRUE))
 status_kb <- function(key) as.numeric(gsub("[^0-9]", "", grep(paste0("^", key, ":"), readLines("/proc/self/status"), value = TRUE)))
 set.seed(20261207)
@@ -32,7 +35,7 @@ b <- jaba(m, data = dat)
 sec_build <- proc.time()[["elapsed"]] - t0
 t0 <- proc.time()[["elapsed"]]
 if (engine == "torch") torch::torch_set_num_threads(1L)
-fit <- jaba_ml(b, control = list(laplace_engine = engine))
+fit <- jaba_ml(b, control = c(list(laplace_engine = engine), if (!is.null(ctrl_torch)) list(torch = ctrl_torch)))
 sec_ml <- proc.time()[["elapsed"]] - t0
 t0 <- proc.time()[["elapsed"]]
 se <- sqrt(diag(vcov(fit)))
@@ -45,7 +48,7 @@ for (i in 1:5) {
   obj$gr(p + 0.001 * i)
 }
 sec_fg <- (proc.time()[["elapsed"]] - t0) / 5
-cat(sprintf("engine %s ", fit$laplace_engine))
+cat(sprintf("engine %s chunks %s ", fit$laplace_engine, if (is.na(chunks_arg)) "default" else chunks_arg))
 cat(sprintf("N %d build %.2f s ML %.2f s SE %.2f s fn+gr %.4f s peak %.3f GB nll %.10f conv %d decrement %.2e n_eval %s\n",
   n, sec_build, sec_ml, sec_se, sec_fg, status_kb("VmHWM") / 1e6, fit$nll, fit$convergence,
   fit$opt$newton_decrement %||% NA, paste(fit$opt$evaluations, collapse = "/")))
@@ -57,4 +60,4 @@ if (engine == "torch") {
     sum(it[, "n_floor"])))
 }
 saveRDS(list(n = n, engine = engine, nll = fit$nll, par = fit$par, se = se, sec_ml = sec_ml, sec_se = sec_se,
-  sec_fg = sec_fg, peak_gb = status_kb("VmHWM") / 1e6), sprintf("d1_r6_%s_%d.rds", engine, n))
+  sec_fg = sec_fg, peak_gb = status_kb("VmHWM") / 1e6), sprintf("d1_r6_%s_%d%s.rds", engine, n, if (is.na(chunks_arg)) "" else paste0("_c", chunks_arg)))

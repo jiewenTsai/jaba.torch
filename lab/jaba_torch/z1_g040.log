@@ -1,0 +1,5 @@
+jaba_ml: with 20 quadrature points per dimension the estimate would move NA joint SEs (-logLik 196.8690 with 10, 203.0865 with 20); refitting with 20 (set sr_adaptive to choose)
+tmb q 20 nll 203.511380 gate FALSE 
+jaba_ml: with 20 quadrature points per dimension the estimate would move 0.0057 joint SEs (-logLik 40.5584 with 10, 203.0866 with 20); refitting with 20 (set sr_adaptive to choose)
+torch: ERROR
+ jaba_ml: laplace_engine = "torch": the quadrature with 10 points failed at the estimate (-logLik 40.5584 with 10 points, 203.0866 with 20; often a variance near 0), and after refitting with 20 points -logLik is -197.0284 with 20 points and 203.0798 with 40. torch does not return these numbers; use laplace_engine = "tmb" 

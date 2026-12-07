@@ -533,8 +533,10 @@ default_bounds <- function(br, fixed, log_par, pd_par) {
 #'   no marginalized variables, a Laplace layer that is dense after the
 #'   quadrature variables are integrated out (models with one Laplace block
 #'   per unit should use `"tmb"`), and no `laplace_is`. Its settings go in
-#'   `control = list(torch = list(chunks = 8, threads = NULL))`: `chunks`
-#'   splits the units into that many batches (more chunks, less peak memory)
+#'   `control = list(torch = list(chunks = NULL, threads = NULL))`: `chunks`
+#'   splits the units into that many batches (more chunks, less peak memory;
+#'   the default `NULL` chooses it from an estimate of the memory, one batch
+#'   for small problems)
 #'   and `threads` is the number of torch threads while the torch layer
 #'   computes (`NULL` leaves it); the session's setting is restored afterwards.
 #'

@@ -1,0 +1,2 @@
+tmb q 10 nll 206.939953 gate TRUE 
+torch: returned nll 206.939032 diff to tmb -0.0009205227 
