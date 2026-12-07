@@ -1,0 +1,8 @@
+c4_p0 fn 4827.7851256274425 gr1 0.00033931397434550092
+c4_p1 fn 4828.9245448672573 gr1 10.381971469423849
+c1_p0 fn 4827.7851256274425 gr1 0.00033931397433306643
+c1_p1 fn 4828.9245448672573 gr1 10.381971469423837
+c4_p0 fn identical TRUE, max|gr diff| 8.88e-15 (before vs before2 jitter up to 1.8e-14)
+c4_p1 fn identical TRUE, max|gr diff| 7.11e-15 (before vs before2 jitter up to 1.8e-14)
+c1_p0 fn identical TRUE, max|gr diff| 2.53e-14 (before vs before2 jitter up to 1.8e-14)
+c1_p1 fn identical TRUE, max|gr diff| 3.55e-15 (before vs before2 jitter up to 1.8e-14)

@@ -166,11 +166,14 @@ t_fun <- list(
 }
 
 # ---- 讀產生的逐單位函數，把每一行分成「單位」或「全域」----
-torch_prepare <- function(model) {
+# ul：單位標記（unit_labels() 的結果）。NULL 時用 sr 的單位（求積模式，恰好一個 sr 變數）；
+# 純 Laplace 的模式（D1，R/torch_laplace.R）給 Laplace 變數的單位標記，可以沒有 sr
+torch_prepare <- function(model, ul = NULL) {
   lay <- model$layers
-  if (length(lay$sr) != 1) stop("jaba.torch: exactly one quadrature variable is supported")
+  if (is.null(ul) && length(lay$sr) != 1) stop("jaba.torch: exactly one quadrature variable is supported")
+  if (!is.null(ul) && length(lay$sr) > 0) stop("jaba.torch: quadrature variables need the adaptive engine")
   if (length(lay$marginalize) > 0) stop("jaba.torch: marginalized variables are not supported yet")
-  ul <- sr_unit_info(model)$ul
+  if (is.null(ul)) ul <- sr_unit_info(model)$ul
   n_unit <- ul$n_unit
   fu <- model$make_unit_f(ul$unit_gid, n_unit)
   ue <- environment(fu)
@@ -197,7 +200,56 @@ torch_prepare <- function(model) {
   if (any(!skip)) stop("jaba.torch: statements not handled:\n", paste(other_txt[!skip], collapse = "\n"))
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
   if (any(kinds != "identity")) stop("jaba.torch: only identity transforms in this prototype")
-  list(model = model, ue = ue, lines = lines, ul = ul, n_unit = n_unit)
+  list(model = model, ue = ue, lines = lines, ul = ul, n_unit = n_unit,
+    num_consts = torch_num_consts(lines, ue, names(model$idx)))
+}
+
+# 浮點陷阱：float64 張量乘 R 的 double 向量時，R torch 先把向量轉成 float32（實測 0.1 變成 0.1 + 1.5e-9），
+# 精度掉到 1e-8。在密度式子裡當「值」用的 double 常數（共變數、指示變數、cut 第二步當資料的 ψ̂）在求值器裡
+# 先換成 float64 張量；R 的純量不受影響（實測 x * 0.1 精確），不換。
+# 不換的：出現在索引位置的（ind[...] 裡的 ind，要留在 R），以及密度的 x 引數（資料，data_tensor() 自己轉）
+torch_num_consts <- function(lines, ue, skip = character()) {
+  ctx <- list(value = character(), other = character())
+  walk <- function(e, where) {
+    if (is.name(e)) {
+      nm <- as.character(e)
+      if (nzchar(nm)) ctx[[where]] <<- c(ctx[[where]], nm)
+      return(invisible())
+    }
+    if (!is.call(e)) return(invisible())
+    fn <- e[[1]]
+    args <- as.list(e)[-1]
+    if (identical(fn, as.name("[")) || identical(fn, as.name("[["))) {
+      walk(args[[1]], where)
+      for (a in args[-1]) if (!missing(a)) walk(a, "other")
+      return(invisible())
+    }
+    is_dens <- is.name(fn) && startsWith(as.character(fn), ".d_")
+    nms <- names(args) %||% rep("", length(args))
+    for (q in seq_along(args)) {
+      data_arg <- is_dens && (identical(nms[q], "x") || (q == 1 && !"x" %in% nms))
+      walk(args[[q]], if (data_arg) "other" else where)
+    }
+    if (!is.name(fn)) walk(fn, where)
+    invisible()
+  }
+  for (l in lines) walk(l$dens, "value")
+  nms <- setdiff(unique(ctx$value), unique(ctx$other))
+  nms <- setdiff(nms[!grepl("^\\.", nms)], skip)
+  # 只找模式自己的環境（逐單位函數到建模的常數環境），不往上找到 globalenv（同名的使用者物件不算）
+  find_const <- function(nm) {
+    e <- ue
+    while (!identical(e, globalenv()) && !identical(e, emptyenv()) && !identical(e, baseenv())) {
+      if (exists(nm, envir = e, inherits = FALSE)) return(get(nm, envir = e, inherits = FALSE))
+      e <- parent.env(e)
+    }
+    NULL
+  }
+  keep <- vapply(nms, \(nm) {
+    x <- find_const(nm)
+    is.double(x) && length(x) > 1 && length(dim(x)) <= 2
+  }, logical(1))
+  nms[keep]
 }
 
 # ψ 的排列：Laplace 變數依模式順序，pos 把變數的線性索引對到 ψ 的位置
@@ -234,10 +286,14 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
   for (nm in names(tdist)) assign(paste0(".d_", nm), tdist[[nm]], envir = env)
   for (nm in names(t_fun)) assign(nm, t_fun[[nm]], envir = env)
   for (v in lay$rnd) assign(v, structure(c(lay$info[[v]], list(st = st)), class = "jpsi"), envir = env)
-  sr_val <- model$ir$values[[sr]]
-  row <- rep(NA_integer_, length(sr_val))
-  row[model$idx[[sr]]] <- seq_along(model$idx[[sr]])
-  assign(sr, structure(list(row = row, st = st), class = "jnode"), envir = env)
+  for (nm in prep$num_consts) assign(nm, tt(get(nm, envir = prep$ue)), envir = env)
+  # 純 Laplace（D1）沒有求積變數：沒有 θ 節點，n_t = 1
+  if (length(sr) == 1) {
+    sr_val <- model$ir$values[[sr]]
+    row <- rep(NA_integer_, length(sr_val))
+    row[model$idx[[sr]]] <- seq_along(model$idx[[sr]])
+    assign(sr, structure(list(row = row, st = st), class = "jnode"), envir = env)
+  }
   lines <- prep$lines[line_ids]
   n_rows <- vapply(seq_along(lines), \(q) if (is.null(rows)) lines[[q]]$n else length(rows[[q]]), integer(1))
   if (!is.null(rows)) {
@@ -249,7 +305,7 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
   meta <- NULL
   eval_model <- function(psi, ph) {
     st$psi <- psi
-    st$n_t <- shared$u_t$shape[1]
+    st$n_t <- if (length(sr) == 1) shared$u_t$shape[1] else 1L
     st$n_g <- 0L
     st$n_u <- 0L
     st$n_x <- 0L
@@ -294,12 +350,17 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     meta = function() meta)
 }
 
-# 按單位切批：每一批是連續的單位，單位行只留那些單位的資料列；全域行另成一個求值器
+# 按單位切批：每一批是連續的單位，單位行只留那些單位的資料列；全域行另成一個求值器。
+# 一行裡有些列不屬於任何單位（單位編號 n_unit + 1，例如不連到任何 Laplace 元素的觀測）時，那些列放進全域求值器
+# （D1 之前這些列被漏掉；求積模式的 golden 沒有這種行，所以結果不變）
 torch_chunks <- function(prep, lay, shared, n_chunk) {
   n_unit <- prep$n_unit
   lines <- prep$lines
-  unit_ids <- which(!vapply(lines, \(l) l$glob, logical(1)))
-  glob_ids <- which(vapply(lines, \(l) l$glob, logical(1)))
+  has_unit <- vapply(lines, \(l) !l$glob, logical(1))
+  has_glob <- vapply(lines, \(l) l$glob || any(l$unit == n_unit + 1L), logical(1))
+  unit_ids <- which(has_unit)
+  glob_ids <- which(has_glob)
+  mixed <- has_unit & has_glob
   n_chunk <- max(1L, min(as.integer(n_chunk), n_unit))
   cid <- if (n_chunk == 1) rep(1L, n_unit) else cut(seq_len(n_unit), n_chunk, labels = FALSE)
   chunks <- lapply(seq_len(n_chunk), \(cc) {
@@ -309,6 +370,13 @@ torch_chunks <- function(prep, lay, shared, n_chunk) {
     ev <- torch_evaluator(prep, lay, shared, unit_ids, rows, unit_loc, length(units))
     list(units = units, ev = ev, n_p = length(units))
   })
-  glob <- if (length(glob_ids) > 0) torch_evaluator(prep, lay, shared, glob_ids)
+  glob <- if (length(glob_ids) > 0 && !any(mixed)) {
+    torch_evaluator(prep, lay, shared, glob_ids)
+  } else if (length(glob_ids) > 0) {
+    prep_g <- prep
+    for (li in which(mixed)) prep_g$lines[[li]]$glob <- TRUE
+    rows_g <- lapply(glob_ids, \(li) which(lines[[li]]$unit == n_unit + 1L))
+    torch_evaluator(prep_g, lay, shared, glob_ids, rows_g)
+  }
   list(chunks = chunks, glob = glob)
 }
