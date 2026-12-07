@@ -409,3 +409,31 @@
   - Claude 說明：ELGM 的後驗本身就是分配，但 jaba 只輸出摘要數字，沒有包成可以用的物件。
   - 使用者決定要記進設計：把後驗包成物件，提供 d/p/q/r 四個方法。這也是招牌菜 B 的前置工作，因為 B 要從模組 1 的後驗抽 ψ。
   - 已寫進 design.md 第 0 節。介面先請研究組比較 INLA 的 marginal 系列函數，再請使用者決定。
+
+### TE10 2026-12-07 實驗 研究組：後驗分配物件的介面草案、密度函數庫對照表（任務 J）
+- 設定：報告是 lab/research/review/distributions.md，小實驗在 taskJ/（draws_check、special_ad、upper_q）。核 7，只算數值。
+- 結果：
+  - 聯合抽樣：Claude 提的「先依格點權重抽 φ，再抽 ψ」只有 ψ 那一半可行。
+    - 乘積格點只能抽到節點。eight schools 的 mu 只有 5 個不同值，分位數區間 1.44 到 13.5，格點算的是 −1.95 到 16.9。
+    - 稀疏格點有負權重，根本不能抽：GLMM 407 個節點裡有 85 個是負的。
+    - aghq 和 INLA 都用這種原子抽法（讀過原始碼）。
+    - 研究組建議 φ 用 jaba 現有的 SIR：平均差 ≤ 0.08 SD，SD 比 0.97 到 1.07。
+    - ψ 在抽中的 φ 上，從 Laplace 常態抽，SIR 已經存下的眾數和 Cholesky 可以直接用。
+  - 介面草案：
+    - S3 類別 jaba_post，方法 jaba_dpost、ppost、qpost、rpost、tpost，加上 as_draws 和 as.mcmc。
+    - 核心是 components()：格點權重全非負時用節點（確定性），有負權重時改用 SIR。
+    - 模組 1 是乘積格點時，整個 cut 後驗不用抽樣。
+    - 預測 P-J1-1 到 P-J1-6，都附 kill 門檻。
+  - Jacobian：全部存在 u 尺度，用 jaba 現成的解析 dx_du 轉換。
+  - 找到 jaba 的錯：只有上界的參數，aghq_summary() 把 q025 和 q975 對調（taskJ/upper_q.log）。分叉版也有。
+  - 密度函數庫對照表涵蓋 45 個函數加 dmnorm_rows：
+    - P1 是 13 個心理計量測量密度，只需要 log_ndtr，加上自己寫的 log1mexp 和 log(F(a) − F(b)) 穩定版。
+    - P2 是 ELGM 的先驗，P3 是 GLM 族與存活，P4 是矩陣先驗和 gamma、beta 的 CDF。
+  - autograd 實測：
+    - 一階、二階都可以：lgamma、digamma、polygamma、mvlgamma、log_ndtr、ndtr、ndtri、logaddexp、logsumexp、xlogy、i0e、Cholesky + logdet。
+    - 不行：gammainc 對形狀參數不能微分，PyTorch 2.12 也一樣。
+    - 沒有：不完全 beta。所以 gamma、beta、t、負二項的 CDF 是缺口。golden 的 12 個設限案不受影響。
+  - torch_special_* 共 110 個都沒有匯出，只能用 getFromNamespace() 取。Claude 已更正 torch-limits.md §4。
+  - 研究組又踩到一次 2 * x$sum() 變單精度的陷阱，已記在 §2.3。
+- 判定：後驗物件的方向可行，但 φ 要用 SIR 抽，不能用格點原子抽樣。介面等使用者決定。
+- 狀態：已驗證（研究組跑過）。介面是草案。

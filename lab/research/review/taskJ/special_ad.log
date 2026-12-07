@@ -1,0 +1,24 @@
+lgamma(shape)                          ok   d1 rel 4.7e-13  d2 rel 1.7e-10
+digamma(shape)                         ok   d1 rel 1.7e-10  d2 rel 2.0e-10
+polygamma(1, shape)                    ok   d1 rel 2.0e-10  d2 rel 1.6e-11
+mvlgamma(df, p = 3)                    ok   d1 rel 4.7e-11  d2 rel 9.4e-11
+special_log_ndtr(eta) at -1            ok   d1 rel 8.5e-12  d2 rel 1.1e-11
+special_log_ndtr(eta) at -30           ok   d1 rel 1.7e-10  d2 rel 1.8e-07
+special_ndtr(eta)                      ok   d1 rel 3.7e-12  d2 rel 4.3e-12
+special_ndtri(p)                       ok   d1 rel 2.1e-10  d2 rel 1.2e-09
+logaddexp(0, eta)                      ok   d1 rel 1.3e-11  d2 rel 1.8e-12
+logsumexp(c(eta, 2eta, 0))             ok   d1 rel 2.9e-12  d2 rel 1.6e-11
+log1mexp: log(-expm1(-exp(eta)))       ok   d1 rel 1.7e-12  d2 rel 5.2e-12
+nnf_logsigmoid(eta)                    ok   d1 rel 1.3e-12  d2 rel 5.0e-13
+asinh/sinh (shash core)                ok   d1 rel 4.3e-12  d2 rel 1.4e-12
+erfc(x)                                ok   d1 rel 9.6e-12  d2 rel 7.5e-11
+special_xlogy(x, p)                    ok   d1 rel 2.1e-10  d2 rel 6.3e-10
+special_i0e(kappa)                     ok   d1 rel 3.0e-13  d2 rel 3.0e-12
+igamma: wrt x                          ok   d1 rel 4.6e-12  d2 rel 6.6e-12
+igamma: wrt shape a                    FAIL the derivative for 'igamma: input' is not implemented. Exception raised from not_implement
+special_gammainc: wrt shape a          FAIL the derivative for 'igamma: input' is not implemented. Exception raised from not_implement
+special_gammainc: wrt x                ok   d1 rel 4.6e-12  d2 rel 6.6e-12
+special_zeta(s, q)                     FAIL the derivative for 'zeta' is not implemented. Exception raised from not_implemented_base a
+abs (dald) at 0.3, times p             ok   d1 rel 6.0e-13  d2 rel 1.0e-12
+cholesky + logdet (2x2, entry)         ok   d1 rel 2.3e-11  d2 rel 3.5e-11
+exported?  FALSE FALSE FALSE FALSE 
