@@ -485,6 +485,19 @@ torch_laplace_engage <- function(model, control, start = NULL) {
     stop("jaba_ml: laplace_engine = \"torch\" needs libtorch (see torch::install_torch())", call. = FALSE)
   }
   par0 <- if (is.null(start)) model$obj$par else start
+  # 任務 Z7：control$torch$elgm = TRUE 時先試單一 ELGM 樣板；建不起來（範圍外或驗證不過）時發訊息、退回 D1
+  if (isTRUE(tc$elgm)) {
+    obj_e <- tryCatch(torch_elgm_obj(model, par0, n_threads = tc$threads), error = function(e) e)
+    if (!inherits(obj_e, "error")) {
+      model$tmb_obj <- model$obj
+      model$obj <- obj_e
+      model$laplace_engine <- "torch"
+      model$torch_control <- tc
+      return(model)
+    }
+    message("jaba_ml: the torch ELGM template cannot be used here (", conditionMessage(obj_e),
+      "); using the general torch path")
+  }
   obj <- tryCatch(torch_laplace_obj(model, par0, n_chunk = tc$chunks, n_threads = tc$threads),
     error = function(e) {
       stop("jaba_ml: laplace_engine = \"torch\" cannot be used here: ", sub("^jaba\\.torch: ", "", conditionMessage(e)),

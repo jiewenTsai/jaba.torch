@@ -1,7 +1,7 @@
 # L1：laplace_engine = "torch" 的分派與拒絕（工程組 TD05 第 2、3 條，plan_R_migration §2）
 test_that("control$torch is validated", {
   expect_equal(louis_control(list(laplace_engine = "torch"))$engine, "torch")
-  expect_equal(louis_control(list(torch = list(chunks = 4, threads = 2)))$torch, list(chunks = 4L, threads = 2L))
+  expect_equal(louis_control(list(torch = list(chunks = 4, threads = 2)))$torch, list(chunks = 4L, threads = 2L, elgm = FALSE))
   expect_null(louis_control(list())$torch$threads)
   # 任務 Z1：chunks 沒寫時是 NULL（建物件時依記憶體估計自動決定）
   expect_null(louis_control(list())$torch$chunks)

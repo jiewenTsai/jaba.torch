@@ -1,0 +1,51 @@
+
+Attaching package: ‘dplyr’
+
+The following objects are masked from ‘package:stats’:
+
+    filter, lag
+
+The following objects are masked from ‘package:base’:
+
+    intersect, setdiff, setequal, union
+
+
+Attaching package: ‘purrr’
+
+The following object is masked from ‘package:jaba’:
+
+    %||%
+
+
+== big ( N_pilot 1000 adaptive ) ==
+tape build (s): ML 0.49  posterior 0.47 
+(1) N0 tape ML vs OEM vs jaba N0 ML:
+           a          d
+tape 1.44429 -0.9004952
+oem  1.44429 -0.9004952
+                a          d
+tape_se 0.1487807 0.09480063
+oem_se  0.1487807 0.09480063
+(2) N0 grid posterior vs jaba N0 ELGM:
+# A tibble: 2 × 8
+  par      est     se    lo     hi       w     b s_between
+  <chr>  <dbl>  <dbl> <dbl>  <dbl>   <dbl> <dbl>     <dbl>
+1 a      1.46  0.150   1.18  1.77  0.0226      0         0
+2 d     -0.907 0.0954 -1.10 -0.723 0.00910     0         0
+# A tibble: 2 × 8
+  par         w     b    est    lo     hi     se s_between
+  <chr>   <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>     <dbl>
+1 a     0.0226      0  1.46   1.16  1.75  0.150          0
+2 d     0.00909     0 -0.907 -1.09 -0.720 0.0954         0
+(3) grid vs jaba stage-2 ELGM at 3 draws:
+# A tibble: 6 × 9
+   draw par   grid_mean jaba_mean grid_sd jaba_sd     d_mean   rel_sd jaba_sec
+  <int> <chr>     <dbl>     <dbl>   <dbl>   <dbl>      <dbl>    <dbl>    <dbl>
+1     1 a         1.44      1.44   0.149   0.149   0.0000746 0.000545    10.9 
+2     1 d        -0.900    -0.900  0.0953  0.0952 -0.0000296 0.000238    10.9 
+3     2 a         1.44      1.44   0.148   0.148   0.0000737 0.000537     9.92
+4     2 d        -0.939    -0.939  0.0973  0.0973 -0.0000310 0.000245     9.92
+5     3 a         1.46      1.46   0.150   0.150   0.0000747 0.000536     9.59
+6     3 d        -0.848    -0.848  0.0917  0.0917 -0.0000264 0.000206     9.59
+(4) grid 51 x 51 (+-8 SD) vs 121 x 121 (+-11 SD) at eta-hat: mean diff 7.94e-11  sd diff 3.2e-10  edge mass (51) 1.69e-10 
+    quantile diff lo 0.000717  hi 0.00106 

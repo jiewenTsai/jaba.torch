@@ -1,0 +1,2 @@
+laplace error: jaba_model: cut() needs the latent variable `theta` to be normal() for now (its structural part is replaced by normal(0, sd) in the measurement module). Fit the two modules yourself and give the estimates in `data` |  
+quadrature error: jaba_model: cut() needs the latent variable `theta` to be normal() for now (its structural part is replaced by normal(0, sd) in the measurement module). Fit the two modules yourself and give the estimates in `data` |  

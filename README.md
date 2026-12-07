@@ -10,6 +10,8 @@
 
 ## 先讀哪些
 
+2026-12-08 起，入口改成 `HANDOFF.md`（狀態、跑法、下一步）和 `design/leads.md`（線索總表）。下面是第一天的清單。
+
 1. `design/design.md`：設計圖。套件架構、後端契約、jaba 要開放的東西、介面選項、分階段與 kill 門檻、目前進度。
 2. `design/torch-limits.md`：torch 算不了或還不能算的模式和估計法，以及 R torch 上實測的特殊函數。
 3. `knowledge/results.md`：到目前為止的數字（E42 到 E53，加上這次 T1 的初步結果）。

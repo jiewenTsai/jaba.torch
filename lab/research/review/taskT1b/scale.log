@@ -1,0 +1,58 @@
+N   2000 | torch chunks = 1: fn 29.0 gr 13.0 ms, ratio fn+gr 4.3
+N   2000 | TMB fn 3.67 gr 5.22 ms | torch fn 148.5 gr 69.0 ms | ratio fn+gr 21.8 | per torch fn: newton steps 7.43, hess 22.86, inner solves 0.93
+Rprof by.total (top 30):
+                         total.pct self.pct
+"inner_chunk"                65.88     0.95
+"inner"                      65.88     0.00
+"tob$fn"                     65.88     0.00
+"chunk_fgh"                  59.72     0.95
+"<Anonymous>"                48.82    24.17
+"call_c_function"            35.55     2.37
+"tob$gr"                     34.12     0.00
+"do_call"                    27.96     1.90
+".d_dnorm"                   27.96     1.42
+"eval"                       27.96     0.00
+"fn"                         27.01     1.42
+"do.call"                    25.59     1.90
+"autograd_grad"              20.38     0.47
+"cpp_autograd_grad"          19.91    19.91
+"["                          16.11     0.00
+"[.jpsi"                     11.85     2.37
+"as_array.torch_tensor"      10.43     0.00
+"as_array"                   10.43     0.00
+"chunk_f"                     9.48     0.47
+"standardGeneric"             9.00     0.47
+"with_no_grad"                9.00     0.00
+"$"                           8.53     1.42
+"as_array_impl"               8.53     0.95
+"force"                       8.53     0.00
+"newton_dir_batch"            8.53     0.00
+"$.R7"                        7.11     0.95
+"apply"                       6.64     3.79
+"as.double.torch_tensor"      6.64     0.00
+"as.numeric"                  6.64     0.00
+"methods$initialize"          6.16     0.95
+Rprof by.self (top 15):
+                      self.pct total.pct
+"<Anonymous>"            24.17     48.82
+"cpp_autograd_grad"      19.91     19.91
+"create_fn_name"          4.74      4.74
+"Tensor_slice"            4.27      4.27
+"apply"                   3.79      6.64
+"call_c_function"         2.37     35.55
+"[.jpsi"                  2.37     11.85
+"torch_tensor_cpp"        2.37      4.27
+"do_call"                 1.90     27.96
+"do.call"                 1.90     25.59
+"find_method"             1.90      4.27
+"find_method.default"     1.90      2.37
+"is"                      1.90      2.37
+".d_dnorm"                1.42     27.96
+"fn"                      1.42     27.01
+N  10000 | torch chunks = 1: fn 89.5 gr 36.5 ms, ratio fn+gr 3.4
+N  10000 | TMB fn 13.17 gr 24.17 ms | torch fn 208.0 gr 94.5 ms | ratio fn+gr 8.3 | per torch fn: newton steps 7.43, hess 22.86, inner solves 0.93
+N  50000 | torch chunks = 1: fn 328.5 gr 157.5 ms, ratio fn+gr 2.4
+N  50000 | TMB fn 75.50 gr 131.50 ms | torch fn 519.5 gr 224.0 ms | ratio fn+gr 3.7 | per torch fn: newton steps 7.43, hess 22.86, inner solves 0.93
+Warning message:
+In Rprof(pf <- tempfile(), interval = 0.002) :
+  interval too short for this platform, using '0.010000'

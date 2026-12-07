@@ -520,15 +520,20 @@ torch_control <- function(x) {
   if (!is.list(x) || (length(x) > 0 && is.null(names(x)))) {
     stop("control$torch must be a named list, e.g. list(chunks = 8, threads = 1)", call. = FALSE)
   }
-  bad <- setdiff(names(x), c("chunks", "threads"))
+  bad <- setdiff(names(x), c("chunks", "threads", "elgm"))
   if (length(bad) > 0) {
-    stop("control$torch: unknown element ", paste(bad, collapse = ", "), " (use chunks and threads)", call. = FALSE)
+    stop("control$torch: unknown element ", paste(bad, collapse = ", "), " (use chunks, threads and elgm)", call. = FALSE)
   }
   is_count <- function(v) is.numeric(v) && length(v) == 1 && is.finite(v) && v >= 1 && v == round(v)
   for (nm in c("chunks", "threads")) {
     if (!is.null(x[[nm]]) && !is_count(x[[nm]])) stop("control$torch$", nm, " must be a positive integer", call. = FALSE)
   }
-  list(chunks = if (!is.null(x$chunks)) as.integer(x$chunks), threads = if (!is.null(x$threads)) as.integer(x$threads))
+  # 任務 Z7：elgm = TRUE 時純 Laplace 的模式先試單一 ELGM 樣板（R/torch_elgm.R），建不起來時退回 D1
+  if (!is.null(x$elgm) && !(is.logical(x$elgm) && length(x$elgm) == 1 && !is.na(x$elgm))) {
+    stop("control$torch$elgm must be TRUE or FALSE", call. = FALSE)
+  }
+  list(chunks = if (!is.null(x$chunks)) as.integer(x$chunks), threads = if (!is.null(x$threads)) as.integer(x$threads),
+    elgm = isTRUE(x$elgm))
 }
 
 # louis_dispatch() 在 laplace_engine = "torch" 時呼叫。明確指定就不退回 TMB：做不到就報錯並說明原因。

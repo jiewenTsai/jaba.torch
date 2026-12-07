@@ -1,0 +1,19 @@
+line widths: 1 6  rows: 10000 60000 
+Z1b grm K=6 N 10000 | measured 827 MB, estimate 723 MB, ratio est/measured 0.87 | budget 3.53 GB, auto chunks 1
+grm N 10000 rows 60000 k 10000 | RSS before 0.728 GB, peak 1.536 GB, increase 0.827 GB = 13777 bytes/row | auto estimate 0.480 GB (1 batch) | 1.2 s | fn 110575.396233 TMB 110575.396233
+line widths: 1 9  rows: 5000 30000 
+Z1b grm K=9 N 5000 | measured 528 MB, estimate 807 MB, ratio est/measured 1.53 | budget 3.60 GB, auto chunks 1
+grm N 5000 rows 30000 k 5000 | RSS before 0.694 GB, peak 1.210 GB, increase 0.528 GB = 17614 bytes/row | auto estimate 0.240 GB (1 batch) | 1.0 s | fn 73773.494553 TMB 73773.494553
+line widths: 1 1 1  rows: 10000 10000 60000 
+Z1b mirt2 N 10000 | measured 104 MB, estimate 80 MB, ratio est/measured 0.77 | budget 3.64 GB, auto chunks 1
+mirt2 N 10000 rows 60000 k 20000 | RSS before 0.772 GB, peak 0.874 GB, increase 0.104 GB = 1741 bytes/row | auto estimate 0.480 GB (1 batch) | 1.0 s | fn 37456.114000 TMB 37456.114000
+line widths: 1 6  rows: 10000 60000 
+Z1b pcm K=5 N 10000 | measured 213 MB, estimate 723 MB, ratio est/measured 3.40 | budget 3.49 GB, auto chunks 1
+pcm N 10000 rows 60000 k 10000 | RSS before 1.197 GB, peak 1.405 GB, increase 0.213 GB = 3542 bytes/row | auto estimate 0.480 GB (1 batch) | 0.9 s | fn 87971.771236 TMB 87971.771236
+line widths: 1 1 1  rows: 30000 30000 180000 
+Z1b sem N 30000 | measured 353 MB, estimate 240 MB, ratio est/measured 0.68 | budget 3.52 GB, auto chunks 1
+sem N 30000 rows 180000 k 60000 | RSS before 1.045 GB, peak 1.390 GB, increase 0.353 GB = 1959 bytes/row | auto estimate 1.440 GB (1 batch) | 2.4 s | fn 259556.361460 TMB 259556.361460
+Z1b sem N 10000 | measured 70 MB, estimate 80 MB, ratio est/measured 1.14 | budget 3.63 GB, auto chunks 1
+Z1b sem N 30000 | measured 337 MB, estimate 240 MB, ratio est/measured 0.71 | budget 3.52 GB, auto chunks 1
+Z1b sem N 50000 | measured 599 MB, estimate 400 MB, ratio est/measured 0.67 | budget 3.39 GB, auto chunks 1
+Z1b mirt2 N 30000 | measured 291 MB, estimate 240 MB, ratio est/measured 0.83 | budget 3.52 GB, auto chunks 1

@@ -1,0 +1,24 @@
+names in cut fit: model opt par nll convergence max_grad sec_fit refine_convergence n_nan_eval outer_hess quad_check rounds_settled adaptive_path quad_memory_gb quad_tape modular 
+                a        a        a         a         a         d        d
+cut      0.127700 -0.36151 0.288647 -0.334544  0.006595 -0.758433 0.867901
+cal_only 0.127700 -0.36151 0.288647 -0.334544  0.006595 -0.758433 0.867901
+both     0.108943 -0.27938 0.073084 -0.128881 -0.226428 -0.854942 0.745922
+                 d        d        d
+cut      -0.141030 0.224327 2.205890
+cal_only -0.141030 0.224327 2.205890
+both     -0.032548 0.258069 2.043427
+max |cut - cal_only| = 1.38234e-11   max |cut - both| = 0.2330229 
+stage1 nll 888.694150352050  cal-only nll 888.694150352047 
+stage1 coef names: log(a[1]) log(a[2]) log(a[3]) log(a[4]) log(a[5]) d[1] d[2] d[3] d[4] d[5] 
+                  log(aj)              dj
+cut_stage2 0.411908649384 -0.804979603215
+pilot_only 0.411908649384 -0.804979603215
+max |stage2 - pilot only| = 5.051515e-15 
+jaba cut() fit: a, d estimated from the measurement module only, then fixed; naive SEs (stage-1 uncertainty ignored)
+  module 1 uses only: y_op[cohort == 1] (1500 of 3000 values)
+  used in stage 2 only (with the cut parameters fixed, not to estimate them): the other values of y_op
+  stage 2 (below): -logLik of the full model with the cut parameters fixed
+jaba ML fit: -logLik 1971.756018, convergence 0, max |gradient| 1e-09, 0.31 s
+  parameters (estimated):            aj, dj
+  integrated out (quadrature, 10 pts): theta
+  summary() for estimates and standard errors

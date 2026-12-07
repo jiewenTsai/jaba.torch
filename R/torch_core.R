@@ -429,8 +429,38 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     }
     list(ll_pt = if (!is.null(ll_tn)) ll_tn$t(), glob = glob, reg = st$reg)
   }
+  # 任務 Z7（eng_Z7 §1.2）：只求第一行密度的一個引數 expr（樣板的探測用；每個引數各用一個新的求值器，因為快取依呼叫順序）。
+  # 回傳 R 的數值向量，長度 = 這一行的列數
+  eval_arg <- function(psi, ph, expr) {
+    st$psi <- psi
+    st$n_t <- 1L
+    st$n_g <- 0L
+    st$n_u <- 0L
+    st$n_x <- 0L
+    st$n_f <- 0L
+    st$reg <- list()
+    st$reg_k <- integer(0)
+    st$phi_flat <- list()
+    for (nm in names(ph)) {
+      dm <- dim(model$ir$values[[nm]])
+      if (length(dm) >= 2) {
+        st$phi_flat[[nm]] <- ph[[nm]]
+        assign(nm, structure(list(name = nm, dim = dm, st = st), class = "jphi"), envir = env)
+      } else {
+        assign(nm, ph[[nm]], envir = env)
+      }
+    }
+    st$line <- 1L
+    st$n_rows <- n_rows[1]
+    st$mode <- "unit"
+    v <- eval(expr, env)
+    v <- if (is_t(v)) as.numeric(v$detach()$reshape(-1L)) else as.numeric(v)
+    if (length(v) == 1 && n_rows[1] != 1) v <- rep(v, n_rows[1])
+    if (length(v) != n_rows[1]) stop("jaba.torch: an argument is not row-aligned")
+    v
+  }
   list(eval = eval_model, st = st, lines = lines, n_rows = n_rows, unit_t = unit_t, unit_loc = unit_loc,
-    meta = function() meta)
+    meta = function() meta, eval_arg = eval_arg)
 }
 
 # 一批：units 這些單位（升冪）的單位行求值器。任務 Z1b 的內層 active set 也用它建子批

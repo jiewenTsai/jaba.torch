@@ -1,0 +1,32 @@
+      model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+1 twopl3000 1e-08        0         0        24         24     0 9.55e-17     0
+   gmax_on gmax_off floor_on floor_off
+1 9.85e-09 9.85e-09        0         0
+    model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+2 sem5000 1e-08        0         0        12         12     0 3.82e-16     0
+  gmax_on gmax_off floor_on floor_off
+2   2e-15    2e-15        0         0
+  model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+3  g235 1e-08        0         0        12         12     0 1.64e-16     0
+   gmax_on gmax_off floor_on floor_off
+3 1.33e-15 1.33e-15        0         0
+  model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+4  g408 1e-08        6         0        30         30     0 7.73e-17     0
+   gmax_on gmax_off floor_on floor_off
+4 9.81e-09 9.81e-09        0         0
+      model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+5 twopl3000 1e-12        6         0        36         36     0 1.89e-16     0
+   gmax_on gmax_off floor_on floor_off
+5 9.96e-13 9.96e-13        0         0
+    model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+6 sem5000 1e-12        0         0        12         12     0 3.82e-16     0
+  gmax_on gmax_off floor_on floor_off
+6   2e-15    2e-15        0         0
+  model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+7  g235 1e-12        0         0        12         12     0 3.42e-16     0
+   gmax_on gmax_off floor_on floor_off
+7 1.33e-15 1.33e-15        0         0
+  model   tol n_sub_on n_sub_off newton_on newton_off f_rel    g_rel b_abs
+8  g408 1e-12        2         0        36         36     0 1.93e-17     0
+   gmax_on gmax_off floor_on floor_off
+8 9.85e-13 9.85e-13        0         0

@@ -1,0 +1,54 @@
+candidates: 101 
+   id method n_par n_free conv nu max_g  sec
+ g023     vi    45     36    0 NA    NA 1.86
+   id method n_par n_free conv      nu    max_g  sec
+ g235     ml    18     18    0 5.4e-06 2.17e-05 1.73
+   id method n_par n_free conv       nu    max_g   sec
+ g236     ml     3      3    0 9.85e-07 1.31e-05 0.401
+   id method n_par n_free conv       nu    max_g   sec
+ g239     ml     7      7    0 1.59e-06 1.91e-05 0.526
+   id method n_par n_free conv       nu    max_g sec
+ g240     ml     4      4    0 8.34e-06 0.000123 1.5
+   id method n_par n_free conv      nu    max_g   sec
+ g286     ml    18     18    0 5.4e-06 2.17e-05 0.385
+   id method n_par n_free conv       nu    max_g   sec
+ g287     ml     3      3    0 9.85e-07 1.31e-05 0.181
+   id method n_par n_free conv      nu    max_g   sec
+ g290     ml    18     18    0 5.4e-06 2.17e-05 0.384
+   id method n_par n_free conv       nu    max_g   sec
+ g291     ml     3      3    0 9.85e-07 1.31e-05 0.171
+   id method n_par n_free conv nu max_g  sec
+ g294     ml    18     18    0 NA  54.6 7.01
+   id method n_par n_free conv   nu max_g  sec
+ g295     ml     3      3    0 2.42  36.7 2.29
+   id method n_par n_free conv   nu max_g  sec
+ g296     ml    18     18    0 4.01  40.6 4.61
+   id method n_par n_free conv   nu max_g  sec
+ g297     ml     3      3    0 1.73  20.4 2.18
+   id method n_par n_free conv   nu max_g  sec
+ g298     ml    18     18    0 3.97  45.9 4.67
+   id method n_par n_free conv   nu max_g  sec
+ g299     ml     3      3    0 1.31  18.4 2.14
+   id method n_par n_free conv       nu    max_g   sec
+ g301     ml     5      5    0 2.76e-05 0.000134 0.044
+   id method n_par n_free conv       nu    max_g   sec
+ g302     ml     2      2    0 1.64e-05 0.000103 0.037
+   id method n_par n_free conv nu    max_g sec
+ g323     ml    42     42    0 NA 0.000214 8.4
+   id method n_par n_free conv nu max_g   sec
+ g331     ml     3      3    0 NA 0.629 0.032
+   id method n_par n_free conv nu max_g   sec
+ g423     vi    28     28    0 NA    NA 0.675
+   id method n_par n_free conv nu max_g   sec
+ g425     vi    28     28    0 NA    NA 0.439
+There were 50 or more warnings (use warnings() to see the first 50)
+
+judged 15  pass (nu <= 1e-5): 8  fail: 7  error: 6 
+   id method n_par n_free conv       nu    max_g   sec
+ g295     ml     3      3    0 2.42e+00 3.67e+01 2.291
+ g296     ml    18     18    0 4.01e+00 4.06e+01 4.612
+ g297     ml     3      3    0 1.73e+00 2.04e+01 2.183
+ g298     ml    18     18    0 3.97e+00 4.59e+01 4.670
+ g299     ml     3      3    0 1.31e+00 1.84e+01 2.136
+ g301     ml     5      5    0 2.76e-05 1.34e-04 0.044
+ g302     ml     2      2    0 1.64e-05 1.03e-04 0.037

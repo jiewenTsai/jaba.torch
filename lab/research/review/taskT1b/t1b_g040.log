@@ -1,0 +1,46 @@
+$expr
+{
+    b ~ normal(0, 5, dim = J)
+    gamma ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ laplace(normal(gamma * z, tau, dim = n_school))
+    theta ~ quadrature(normal(u[school], sw, dim = n))
+    y ~ bernoulli(logit = theta[person] - b[item])
+}
+
+$env
+<environment: 0x595bc22d7608>
+
+attr(,"class")
+[1] "jaba_dsl"
+jaba_ml: with 20 quadrature points per dimension the estimate would move NA joint SEs (-logLik 196.8690 with 10, 203.0865 with 20); refitting with 20 (set sr_adaptive to choose)
+engine tmb nll 203.511380 conv 1 max_grad 4167.729 
+       b        b        b        b        b    gamma      tau       sw 
+-0.04486  0.15595 -0.24567 -0.11160  0.72478  0.07967  0.00018  0.00000 
+engine torch nll 40.558385 conv 0 max_grad 9.259359e-11 
+       b        b        b        b        b    gamma      tau       sw 
+-0.04140  0.15940 -0.24219 -0.10813  0.72820  0.07470  0.00281  0.00010 
+TMB obj at torch par: 677.1142  torch obj at TMB par: 2777893832 
+TMB obj at TMB par: 203.5114  torch obj at torch par: 40.55839 
+NULL
+           q          nll       nll_2q     shift_se 
+1.000000e+01 4.055839e+01 2.030866e+02 5.695494e-03 
+
+x001 message:
+ jaba: laplace_engine = "torch" cannot be used here: statements not handled:
+.tr <- .tr_log(pars[["a"]], a, .tri[["a"]]) 
+{
+    for (r in 1:N) {
+        y[r] ~ dbern(ilogit(a * (theta[person[r]] - b[item[r]])))
+    }
+    for (p in 1:n) {
+        theta[p] ~ dnorm(0, sd = 1)
+    }
+    a ~ dlnorm(0, sdlog = 1)
+    for (i in 1:n_item) {
+        b[i] ~ dnorm(mu_b, sd = sigma_b)
+    }
+    mu_b ~ dnorm(0, sd = 3)
+    sigma_b ~ dunif(0, 5)
+}

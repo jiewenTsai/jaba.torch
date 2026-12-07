@@ -1,0 +1,8 @@
+seed 3 tiny: max f_rel 2.20e-16 at pt 9, max g_rel 1.71e-14 | stall stops 0, solves 15, solves with n_floor>0 0, max gmax 9.99e-13
+seed 3 rand: max f_rel 1.71e-11 at pt 1, max g_rel 1.02e-09 | stall stops 103, solves 15, solves with n_floor>0 1, max gmax 7.11e-07
+seed 5 tiny: max f_rel 0.00e+00 at pt 1, max g_rel 5.60e-15 | stall stops 0, solves 15, solves with n_floor>0 0, max gmax 9.99e-13
+seed 5 rand: max f_rel 2.20e-16 at pt 4, max g_rel 1.39e-14 | stall stops 0, solves 15, solves with n_floor>0 0, max gmax 9.99e-13
+seed 7 tiny: max f_rel 0.00e+00 at pt 1, max g_rel 3.42e-14 | stall stops 0, solves 15, solves with n_floor>0 0, max gmax 9.99e-13
+seed 7 rand: max f_rel 2.20e-16 at pt 1, max g_rel 1.80e-14 | stall stops 0, solves 15, solves with n_floor>0 0, max gmax 1.00e-12
+seed 9 tiny: max f_rel 6.58e-11 at pt 15, max g_rel 1.39e-08 | stall stops 1538, solves 15, solves with n_floor>0 2, max gmax 6.66e-07
+seed 9 rand: max f_rel 1.50e-11 at pt 3, max g_rel 4.63e-09 | stall stops 422, solves 15, solves with n_floor>0 2, max gmax 7.23e-07

@@ -1,0 +1,7 @@
+"id","layers","err","q","nll","nll_2q","dnll","shift_se","refit","note","sec"
+"g040","laplace+quad","",20,NA,NA,NA,NA,TRUE,"",14.146
+"g168","quad","",4,NA,NA,NA,2.2,TRUE,"",1.094
+"g194","quad","",20,NA,NA,NA,0.34,TRUE,"",0.331
+"g195","quad","",20,NA,NA,NA,0.34,TRUE,"",0.163
+"g197","quad","",20,NA,NA,NA,0.34,TRUE,"",0.166999999999998
+"g361","quad","",NA,NA,NA,NA,0.61,TRUE,"",1

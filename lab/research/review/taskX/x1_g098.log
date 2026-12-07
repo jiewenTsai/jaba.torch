@@ -1,0 +1,22 @@
+p (obj$par after the TMB fit): 0 0 1 
+same as fit$par? FALSE  max|p - fit$par| 0.686 
+rep 1: |gr tmb| max 1.047e+07 min 3.812; max abs diff 7.369e-05 (at element 2, |g| there 1.047e+07); rel to max|g| 7.04e-12; max elementwise rel 2e-09; fn rel 1.64e-12
+             [,1]        [,2]        [,3]
+tmb   1.42588e+01 -1.0466e+07 3.81208e+00
+torch 1.42588e+01 -1.0466e+07 3.81208e+00
+diff  1.50160e-08  7.3690e-05 7.63712e-09
+rep 1: |gr tmb| max 1.332e+07 min 83; max abs diff 1.727e-06 (at element 2, |g| there 1.332e+07); rel to max|g| 1.3e-13; max elementwise rel 1.59e-11; fn rel 4.38e-15
+             [,1]        [,2]         [,3]
+tmb   8.29995e+01 1.33215e+07 -5.64054e+02
+torch 8.29995e+01 1.33215e+07 -5.64054e+02
+diff  5.82162e-10 1.72667e-06 -8.97876e-09
+rep 2: |gr tmb| max 1.047e+07 min 3.812; max abs diff 1.903e-05 (at element 2, |g| there 1.047e+07); rel to max|g| 1.82e-12; max elementwise rel 6.63e-10; fn rel 4.67e-13
+             [,1]         [,2]        [,3]
+tmb   1.42588e+01 -1.04660e+07 3.81208e+00
+torch 1.42588e+01 -1.04660e+07 3.81208e+00
+diff  9.45692e-09 -1.90325e-05 2.07481e-09
+rep 2: |gr tmb| max 1.332e+07 min 83; max abs diff 1.727e-06 (at element 2, |g| there 1.332e+07); rel to max|g| 1.3e-13; max elementwise rel 1.59e-11; fn rel 4.38e-15
+             [,1]        [,2]         [,3]
+tmb   8.29995e+01 1.33215e+07 -5.64054e+02
+torch 8.29995e+01 1.33215e+07 -5.64054e+02
+diff  5.82162e-10 1.72667e-06 -8.97876e-09

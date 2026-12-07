@@ -36,3 +36,13 @@
 - 計時取 5 個彼此不同的新點，各點 fn 再 gr，取中位數。RTMB 同一輸入會回傳快取，torch 不會，但兩邊用同一套才公平。
 - 峰值用 /proc/self/status 的 VmHWM，階段前寫 5 到 /proc/self/clear_refs 歸零。
 - 單執行緒用 `taskset -c <核>`，4 執行緒用 `taskset -c 8-11` 加 `torch_set_num_threads(4)`。
+
+## 2026-12-08 補充
+
+- R torch 0.17 的 torch_tensor(暫存 R 矩陣)：當矩陣有一維是 1 時，會借用 R 的記憶體，GC 之後張量變成垃圾值（TE44）。分叉版的 tt()、tl() 一律 $clone()。
+- 浮點底停止會繞過 gmax 檢查。只要方向壞掉，就會回傳沒收斂的眾數（audit_Z1b §1）。待修：加 gmax 上限和警告。
+- R torch 的張量要等 R GC 才釋放，量記憶體峰值時要定期 gc()（TE47）。
+- special_*、LDL、LU 在 R torch 裡只有內部函數，要用 getFromNamespace 取（TE49）。集中寫在一個檔案，加測試。
+- R torch 沒有開放確定性演算法的開關（TE41）。
+- TorchScript 已棄用，不要當加速路線（TL09）。
+- R torch 很小的模式（單位數 < 30）每次求值是 0.01–0.03 s，主要是每個運算 13–19 µs 的呼叫開銷。樣板化在這種規模加速有限（Z7）。
