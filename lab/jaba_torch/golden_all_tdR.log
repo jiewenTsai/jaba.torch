@@ -1,0 +1,467 @@
+namespace of jaba(): jaba.torch from .. 
+g001   ok    start 1.71e-15 moved 0.00e+00    1.1 s  2PL in the embedded syntax gives the same fit as the wide BUGS model (
+g002   ok    start 1.20e-15 moved 3.42e-16    1.2 s  2PL in the embedded syntax gives the same fit as the wide BUGS model (
+g003   ok    start 9.68e-16 moved 4.14e-16    0.1 s  a discrete latent class (categorical |> enumerate()) gives the same fi
+g004   ok    start 9.68e-16 moved 4.14e-16    0.1 s  a discrete latent class (categorical |> enumerate()) gives the same fi
+g005   ok    start 2.00e-15 moved 2.44e-15    0.3 s  a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUG
+g006   ok    start 4.44e-16 moved 2.22e-16    0.3 s  a matrix of latent variables (dim = c(n, 2)) gives the same fit as BUG
+g007   ok    start 4.35e-16 moved 1.31e-15    0.1 s  ar1() with measurement error matches arima's ARMA(1, 1)
+g008   ok    start 1.17e-15 moved 5.87e-16    0.5 s  fix() and a three-factor CFA match lavaan (Holzinger-Swineford)
+g009   ok    start 1.12e-15 moved 9.38e-16    0.0 s  loglik() gives the same fit as the built-in distribution (Poisson)
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g010   ok    start 1.12e-15 moved 9.38e-16    0.0 s  loglik() gives the same fit as the built-in distribution (Poisson)
+g011   ok    start 2.01e-16 moved 6.24e-16    0.0 s  lower = truncates data and parameters
+g012   ok    start 3.77e-16 moved 1.88e-16    0.0 s  method pipes carry their settings: quadrature(points =), grid(nodes =)
+g013   ok    start 2.02e-16 moved 4.13e-16    0.1 s  min() and max() with two arguments are elementwise; pow() outside a re
+g014   ok    start 5.19e-16 moved 0.00e+00    0.0 s  multi_normal random intercepts and slopes match lme4 (sleepstudy)
+g015   ok    start 2.13e-16 moved 0.00e+00    0.0 s  Seeds in the embedded syntax gives the same fit as BUGS
+g016   ok    start 2.13e-16 moved 0.00e+00    0.0 s  Seeds in the embedded syntax gives the same fit as BUGS
+g017   ok    start 1.32e-15 moved 1.83e-15    0.0 s  statement order, design matrices, unused data and badly scaled data (s
+g018   ok    start 1.32e-15 moved 4.62e-16    0.0 s  statement order, design matrices, unused data and badly scaled data (s
+g019   ok    start 1.32e-15 moved 4.62e-16    0.0 s  statement order, design matrices, unused data and badly scaled data (s
+g020   ok    start 1.32e-15 moved 1.83e-15    0.0 s  statement order, design matrices, unused data and badly scaled data (s
+g021   ok    start 2.33e-15 moved 2.17e-15    0.0 s  statement order, design matrices, unused data and badly scaled data (s
+g022   ok    start 6.39e-16 moved 4.25e-16    0.1 s  vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS
+g023   ok    start 6.39e-16 moved 4.25e-16    0.2 s  vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS
+g024   ok    start 4.22e-16 moved 1.05e-15    0.0 s  inner mode, inner Hessian and joint density agree with each other
+g025   ok    start 1.27e-15 moved 1.81e-16    0.0 s  jaba_elgm() leaves the objective in its state at the posterior mode
+g026   ok    start 4.22e-16 moved 1.05e-15    0.0 s  parameter list, random index, map and full parameter vector
+g027   ok    start 4.22e-16 moved 1.05e-15    0.0 s  resetting the inner start sets the random effects to zero
+g028   ok    start 4.22e-16 moved 1.05e-15    0.0 s  state save and restore undo what fn() changes
+g029   ok    start 4.22e-16 moved 1.05e-15    0.0 s  the inner start is used and then restored
+g030   ok    start 3.94e-16 moved 3.94e-16    0.1 s  a per-person unknown with a known prior warns unless named in latent
+g031   ok    start 1.15e-15 moved 2.86e-16    0.1 s  a per-person unknown with a known prior warns unless named in latent
+g032   ok    start 1.15e-15 moved 2.86e-16    0.1 s  a per-person unknown with a known prior warns unless named in latent
+g033   ok    start 1.15e-15 moved 2.86e-16    0.1 s  jaba_ml(code, data, latent) is one step and matches mirt for the 2PL
+g034   ok    start 1.83e-15 moved 1.24e-15    0.0 s  regression without inits or layers equals lm()
+g035   ok    start 0.00e+00 moved 1.87e-16    0.0 s  the rows of a marginalized variable get the role marginalize
+g036   ok    start 2.01e-16 moved 6.00e-16    0.0 s  generated quantities get role gen and stay out of the objective
+g037   ok    start 5.20e-16 moved 1.30e-15    0.0 s  2PL: one sr level of persons, items in the outer layer
+g038   ok    start 0.00e+00 moved 1.53e-15    0.0 s  latent classes are an enumerated level
+g039   ok    start 1.55e-15 moved 1.67e-15    0.0 s  persons crossed with items: two level-1 groups, flagged as crossed
+g040   ok    start 2.16e-15 moved 7.62e-16    0.0 s  three-level model: students nested in schools
+g041   ok    start 1.25e-15 moved 2.50e-16    0.0 s  two factors per person form one two-dimensional unit
+g042   ok    start 4.81e-16 moved 0.00e+00    0.0 s  a point where the probability scale saturates is skipped, not reported
+g043   ok    start 6.27e-16 moved 5.02e-16    0.0 s  the oracle agrees with the generated objective (ML, Laplace layer)
+g044   ok    start 6.99e-16 moved 3.51e-16    0.0 s  the oracle includes the log Jacobian of log, simplex and pd parameters
+g045   ok    start 5.08e-16 moved 5.08e-16    0.0 s  the oracle includes the log Jacobian of log, simplex and pd parameters
+g046   ok    start 0.00e+00 moved 5.33e-16    0.0 s  the oracle includes the log Jacobian of log, simplex and pd parameters
+g047   ok    start 4.30e-15 moved 2.91e-15    0.0 s  the oracle includes the log Jacobian of log, simplex and pd parameters
+g048   ok    start 2.79e-15 moved 3.00e-15    0.0 s  unsupported models return a reason instead of a comparison
+g049   ok    start 1.15e-15 moved 2.86e-16    0.1 s  a 2PL without item priors starts the slopes at 1 and matches mirt
+g050   ok    start 7.60e-16 moved 3.47e-15    0.1 s  a random-intercept model without priors equals lmer and shows the prio
+g051   ok    start 1.80e-16 moved 1.81e-16    0.0 s  a sum over two ranges of one array is the full sum, not the diagonal
+g052   ok    start 2.00e-16 moved 2.19e-15    0.0 s  map: labels name the free elements and bounds follow them
+g053   ok    start 5.72e-16 moved 4.28e-16    0.0 s  marginalize sums only the missing classes and refuses a fully observed
+g054   ok    start 4.35e-16 moved 2.94e-16    0.0 s  missing data: scalar responses are skipped, other NA patterns stop wit
+g055   ok    start 2.04e-16 moved 2.05e-16    0.0 s  T() divides by F(U) - F(L), for data and for a half-t prior
+g056   ok    start 3.16e-15 moved 1.43e-15    0.0 s  T() divides by F(U) - F(L), for data and for a half-t prior
+g057   ok    start 1.38e-16 moved 4.13e-16    0.0 s  the Gibbs prior of a discrete parameter is added (non-uniform dcat)
+g058   ok    start 0.00e+00 moved 1.44e-15    0.1 s  2PL objective is finite at the start and has one parameter per item
+g059   ok    start 2.57e-16 moved 1.28e-16    0.0 s  a coarse sr grid on a centered effect with a small SD is flagged
+g060   ok    start 1.95e-15 moved 1.25e-15    0.0 s  a large-scale covariate is not mistaken for a runaway estimate
+g061   ok    start 1.37e-15 moved 1.77e-15    0.0 s  a likelihood ridge (one item: b and sigma) is reported as not identifi
+g062   ok    start 6.83e-16 moved 2.18e-15    0.0 s  a likelihood ridge (one item: b and sigma) is reported as not identifi
+g063   ok    start 6.84e-16 moved 6.85e-16    0.0 s  a softmax class-probability vector works inside marginalize
+g064   ok    start 6.84e-16 moved 6.85e-16    0.0 s  a softmax class-probability vector works inside marginalize
+g065   ok    start 1.28e-16 moved 1.28e-16    0.0 s  an SD estimated at 0 gets NA SE and a boundary warning, not an error
+g066   ok    start 1.59e-15 moved 1.16e-15    0.0 s  an sr grid range that is narrow for the estimated prior SD is reported
+g067   ok    start 1.73e-15 moved 3.04e-15    0.1 s  an sr grid range that is narrow for the estimated prior SD is reported
+g068   ok    start 3.91e-16 moved 0.00e+00    0.1 s  an sr grid range that the posterior outgrows is reported
+g069   ok    start 9.79e-16 moved 5.89e-16    0.3 s  an sr grid range that the posterior outgrows is reported
+g070   ok    start 3.91e-16 moved 3.93e-16    0.1 s  an sr grid range that the posterior outgrows is reported
+g071   ok    start 1.09e-15 moved 1.42e-15    0.0 s  BUGS/JAGS model text with T() truncation gives the same model as quote
+g072   ok    start 1.09e-15 moved 1.42e-15    0.0 s  BUGS/JAGS model text with T() truncation gives the same model as quote
+g073: jaba: could not parse the BUGS model text: <text>:1:1: unexpected '/'
+1: /
+    ^
+g073   FAIL  start NA moved NA    0.0 s  BUGS/JAGS model text with T() truncation gives the same model as quote
+g074   ok    start 4.80e-16 moved 1.60e-16    0.0 s  coef() and summary() label the scale of the estimate
+g075   ok    start 0.00e+00 moved 1.44e-15    0.1 s  coef() and summary() label the scale of the estimate
+g076   ok    start 8.76e-16 moved 1.63e-15    0.0 s  dbern(ilogit(eta)) is computed on the logit scale and stays finite for
+g077   ok    start 8.76e-16 moved 1.63e-15    0.0 s  dbern(ilogit(eta)) is computed on the logit scale and stays finite for
+g078   ok    start 2.15e-16 moved 2.16e-16    0.0 s  dcat_sum_one gives the same objective when probabilities sum to one
+g079   ok    start 2.15e-16 moved 2.16e-16    0.0 s  dcat_sum_one gives the same objective when probabilities sum to one
+g080   ok    start 1.78e-16 moved 3.56e-16    0.0 s  dpois(exp(eta)) and softmax dcat are computed on the log scale
+g081   ok    start 1.78e-16 moved 1.78e-16    0.0 s  dpois(exp(eta)) and softmax dcat are computed on the log scale
+g082   ok    start 1.57e-16 moved 9.39e-16    0.0 s  dpois(exp(eta)) and softmax dcat are computed on the log scale
+g083   ok    start 3.13e-16 moved 6.26e-16    0.0 s  dpois(exp(eta)) and softmax dcat are computed on the log scale
+g084   ok    start 0.00e+00 moved 1.44e-15    0.1 s  jaba_code prints the generated objective
+g085   ok    start 2.88e-16 moved 2.88e-16    0.0 s  marginalized model reports class probabilities that sum to one
+g086   ok    start 6.53e-16 moved 6.54e-16    0.0 s  model objects are garbage-collected (nothing keeps the build frame ali
+g087   ok    start 3.39e-15 moved 3.51e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g088   ok    start 3.27e-15 moved 3.51e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g089   ok    start 3.48e-15 moved 1.11e-16    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g090   ok    start 3.70e-15 moved 1.11e-16    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g091   ok    start 2.60e-15 moved 2.48e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g092   ok    start 2.47e-15 moved 2.35e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g093   ok    start 2.60e-15 moved 2.48e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g094   ok    start 2.47e-15 moved 2.35e-15    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g095   ok    start 3.48e-15 moved 1.11e-16    0.0 s  probit, cloglog and hand-written logistic links are computed on the et
+g096   ok    start 7.69e-16 moved 3.86e-16    0.0 s  separation in reference coding is reported for both coefficients
+g097   ok    start 0.00e+00 moved 4.35e-16    0.0 s  SEs with a Laplace layer do not depend on the scale of a covariate
+g098   ok    start 0.00e+00 moved 3.50e-15    0.0 s  SEs with a Laplace layer do not depend on the scale of a covariate
+g099   ok    start 0.00e+00 moved 1.44e-15    0.1 s  SR layer sums theta out inside the objective (not an outer or random p
+g100   ok    start 3.85e-16 moved 3.85e-16    0.1 s  sr memory estimate counts data per unit and random elements touched
+g101   ok    start 7.69e-16 moved 5.14e-16    0.0 s  summary names boundary estimates and keeps the other SEs
+g102   ok    start 1.63e-16 moved 4.90e-16    0.0 s  the outer Hessian is exact AD for sr-only models and matches numerical
+g103   ok    start 3.52e-16 moved 1.59e-15    0.0 s  unplaced, duplicated, misspelled and unstarted variables are refused w
+g104   ok    start 3.52e-16 moved 1.59e-15    0.0 s  unplaced, duplicated, misspelled and unstarted variables are refused w
+g105   ok    start 5.08e-16 moved 5.08e-16    0.0 s  ir_layer() picks the transform from the prior and the layers
+g106   ok    start 6.99e-16 moved 3.51e-16    0.0 s  ir_layer() picks the transform from the prior and the layers
+g107   ok    start 6.99e-16 moved 3.51e-16    0.0 s  bayes objective adds the priors of the fixed variables
+g108   ok    start 3.69e-16 moved 7.42e-16    0.0 s  ELGM and MCMC rebuild a likelihood-only model with its priors
+g109   ok    start 6.99e-16 moved 3.51e-16    0.0 s  ELGM and MCMC rebuild a likelihood-only model with its priors
+g110   ok    start 6.99e-16 moved 3.51e-16    0.0 s  ELGM and MCMC rebuild a likelihood-only model with its priors
+g111   ok    start 5.08e-16 moved 5.08e-16    0.0 s  pd_par Jacobian matches the numerical Jacobian of theta -> vech(W)
+g112   ok    start 0.00e+00 moved 5.33e-16    0.0 s  pd_par Jacobian matches the numerical Jacobian of theta -> vech(W)
+g113   ok    start 1.78e-15 moved 1.80e-15    0.0 s  jaba_elgm() names the parameters of a flat direction (a distribution w
+g114   ok    start 4.12e-16 moved 2.88e-15    0.0 s  jaba_elgm() reports the distance to the mode in joint SEs
+g115   ok    start 1.58e-15 moved 7.83e-16    0.0 s  univariate densities match nimble's calculate()
+g116   ok    start 2.48e-15 moved 1.44e-15    0.0 s  univariate densities match nimble's calculate()
+g117   ok    start 1.28e-15 moved 3.22e-16    0.0 s  univariate densities match nimble's calculate()
+g118   ok    start 9.78e-16 moved 8.47e-16    0.0 s  univariate densities match nimble's calculate()
+g119   ok    start 7.34e-16 moved 2.48e-16    0.0 s  univariate densities match nimble's calculate()
+g120   ok    start 1.45e-15 moved 0.00e+00    0.0 s  univariate densities match nimble's calculate()
+g121   ok    start 8.09e-16 moved 1.43e-15    0.0 s  univariate densities match nimble's calculate()
+g122   ok    start 1.49e-15 moved 1.50e-15    0.0 s  univariate densities match nimble's calculate()
+g123   ok    start 2.36e-16 moved 1.66e-15    0.0 s  univariate densities match nimble's calculate()
+g124   ok    start 1.54e-15 moved 1.91e-15    0.1 s  univariate densities match nimble's calculate()
+g125   ok    start 1.30e-15 moved 5.52e-16    0.0 s  univariate densities match nimble's calculate()
+g126   ok    start 1.20e-15 moved 0.00e+00    0.0 s  univariate densities match nimble's calculate()
+g127   ok    start 3.34e-15 moved 2.90e-15    0.0 s  univariate densities match nimble's calculate()
+g128   ok    start 0.00e+00 moved 1.44e-15    0.1 s  AD gradient matches numerical gradient (2PL, SR layer)
+g129   ok    start 2.88e-16 moved 2.88e-16    0.0 s  AD gradient matches numerical gradient (LCA, marginalized index)
+g130   ok    start 6.20e-16 moved 1.65e-15    0.0 s  log_edge() still finds an SD whose MLE is 0 after the curvature prescr
+g131   ok    start 4.12e-16 moved 2.88e-15    0.0 s  jaba_mcmc() reports MCSE, tau and the log-posterior check
+g132   ok    start 1.76e-15 moved 2.54e-15    0.0 s  tmbstan chains start apart (chain 1 at the mode)
+g133   ok    start 1.99e-15 moved 3.82e-15    0.0 s  dald: ML location equals quantreg::rq, and the density integrates to 1
+g134   ok    start 7.56e-16 moved 5.03e-16    0.0 s  dshash matches gamlss.dist SHASHo (density, regression ML, censoring C
+g135   ok    start 1.55e-15 moved 2.86e-15    0.0 s  dshash matches gamlss.dist SHASHo (density, regression ML, censoring C
+g136   ok    start 2.07e-15 moved 1.81e-15    0.0 s  a ddirch probability vector in fixed is estimated on the simplex
+g137   ok    start 1.28e-15 moved 6.40e-16    0.0 s  a ddirch probability vector in fixed is estimated on the simplex
+g138   ok    start 7.79e-16 moved 2.02e-16    0.0 s  ELGM quantiles: skewness-corrected grid moments agree with aghq margin
+g139   ok    start 7.79e-16 moved 2.02e-16    0.0 s  ELGM quantiles: skewness-corrected grid moments agree with aghq margin
+g140   ok    start 7.79e-16 moved 2.02e-16    0.0 s  ELGM quantiles: skewness-corrected grid moments agree with aghq margin
+g141   ok    start 7.79e-16 moved 2.02e-16    0.0 s  ELGM reports positive parameters on the original scale by posterior mo
+g142   ok    start 1.64e-15 moved 4.52e-16    0.0 s  ELGM with many outer parameters switches to the sparse grid and fills 
+g143   ok    start 7.79e-16 moved 2.02e-16    0.0 s  MH runs four chains and reports split R-hat
+g144   ok    start 7.79e-16 moved 2.02e-16    0.0 s  MH runs four chains and reports split R-hat
+g145   ok    start 3.87e-16 moved 7.73e-16    0.0 s  AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-u
+g146   ok    start 3.11e-16 moved 4.53e-16    0.0 s  AGHQ is accurate on transformed scales (Poisson-gamma: log; binomial-u
+g147   ok    start 6.99e-16 moved 3.51e-16    0.0 s  AGHQ is exact for a Gaussian posterior (conjugate normal mean)
+g148   ok    start 6.99e-16 moved 3.51e-16    0.0 s  AGHQ is exact for a Gaussian posterior (conjugate normal mean)
+g149   ok    start 6.99e-16 moved 3.51e-16    0.0 s  sparse grid size bounds mvQuad's count and large product grids are ref
+g150   ok    start 6.99e-16 moved 3.51e-16    0.0 s  sparse grid size bounds mvQuad's count and large product grids are ref
+g151   ok    start 6.99e-16 moved 3.51e-16    0.0 s  sparse grid size bounds mvQuad's count and large product grids are ref
+g152   ok    start 4.48e-16 moved 6.77e-16    0.0 s  sparse-grid AGHQ is exact for a Gaussian posterior in 3 dimensions
+g153   ok    start 3.61e-16 moved 1.08e-15    0.0 s  eight schools: the tail probe flags log(tau) and not mu
+g154: could not find function "sq_plus"
+g154   FAIL  start NA moved NA    0.0 s  jaba_register adds a deterministic function and a density
+g155   ok    start 1.85e-16 moved 5.57e-16    0.0 s  jaba_register adds a deterministic function and a density
+g156   ok    start 6.63e-16 moved 6.63e-16    0.0 s  SIR draws from jaba_elgm reproduce a skewed conjugate posterior
+g157   ok    start 1.65e-16 moved 1.65e-16    0.0 s  two SR layers integrate together whatever their order
+g158   ok    start 1.65e-16 moved 1.65e-16    0.0 s  two SR layers integrate together whatever their order
+g159   ok    start 1.01e-15 moved 8.64e-16    0.5 s  diverging adaptive rounds fall back to the fixed grid and name the run
+g160   ok    start 3.71e-16 moved 5.60e-16    0.2 s  a mixture with an sr effect inside marginalize equals the analytic dmn
+g161   ok    start 9.28e-16 moved 9.34e-16    0.0 s  a mixture with an sr effect inside marginalize equals the analytic dmn
+g162   ok    start 0.00e+00 moved 1.21e-15    0.0 s  joint marginalization of K dbern attributes equals the 2^K-profile dca
+g163   ok    start 0.00e+00 moved 1.01e-15    0.0 s  joint marginalization of K dbern attributes equals the 2^K-profile dca
+g164   ok    start 0.00e+00 moved 1.44e-15    0.1 s  Laplace for theta is worse than SR (regression record, not a pass cond
+g165   ok    start 1.15e-15 moved 2.86e-16    0.1 s  Laplace for theta is worse than SR (regression record, not a pass cond
+g166   ok    start 2.88e-16 moved 2.88e-16    0.0 s  marginalize equals brute-force summation over classes
+g167   ok    start 0.00e+00 moved 1.44e-15    0.1 s  SR equals direct midpoint-grid summation
+g168   ok    start 1.18e-15 moved 2.96e-15    0.0 s  2PL latent moments approach 0 and 1 as the points increase
+g169   ok    start 1.18e-15 moved 2.96e-15    0.1 s  2PL latent moments approach 0 and 1 as the points increase
+g170   ok    start 3.61e-16 moved 1.08e-15    0.0 s  ELGM checks: gradient, scaled Hessian condition, log p(y) by importanc
+g171   ok    start 3.61e-16 moved 1.08e-15    0.0 s  ELGM checks: gradient, scaled Hessian condition, log p(y) by importanc
+g172   ok    start 3.61e-16 moved 1.08e-15    0.0 s  ELGM finds the mode on the unconstrained scale when the original-scale
+g173   ok    start 3.61e-16 moved 1.08e-15    0.0 s  jaba_latent() averages the latent posterior over the outer posterior (
+g174   ok    start 3.61e-16 moved 1.08e-15    0.0 s  quantiles = "sir" takes means, SDs and quantiles from importance sampl
+g175   ok    start 1.46e-15 moved 7.94e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g176   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g177   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g178   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g179   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g180   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g181   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g182   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g183   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g184   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g185   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g186   ok    start 1.08e-15 moved 4.37e-16    0.0 s  Gibbs over a change point matches the closed-form posterior
+g187   ok    start 1.46e-15 moved 1.25e-15    0.0 s  Gibbs over a change point matches the closed-form posterior
+g188   ok    start 4.12e-16 moved 2.88e-15    0.0 s  MH matches the closed-form Poisson-gamma posterior
+g189   ok    start 1.30e-16 moved 1.16e-15    0.0 s  jaba_latent() uses nested quadrature for an ELGM fit of a three-layer 
+g190   ok    start 7.85e-16 moved 1.57e-15    0.3 s  nested jaba_casewise() gives the EAP, posterior SD and Kass-Steffey te
+g191   ok    start 8.81e-16 moved 1.17e-15   19.6 s  options(jaba.inner_rule = "stroud7") beats the product rule with 3 poi
+g192   ok    start 3.57e-16 moved 5.36e-16    2.4 s  summary() does not build the AD Hessian of a grid sum over 3-dimension
+g193   ok    start 6.29e-16 moved 0.00e+00    1.2 s  summary() does not build the AD Hessian of a grid sum over 3-dimension
+g194   ok    start 2.88e-15 moved 1.80e-15    0.4 s  ELGM and MH on HPV match the brute-force posterior
+g195   ok    start 8.16e-16 moved 4.02e-16    0.0 s  one Newton step from the extrapolated mode matches the exact inner sol
+g196   ok    start 5.21e-16 moved 0.00e+00    0.0 s  Seeds: the re-centred objective equals integrate() over each plate
+g197   ok    start 8.16e-16 moved 4.02e-16    0.0 s  the Bayesian outer layer re-centres the inner quadrature at each value
+g198   ok    start 1.81e-15 moved 1.81e-15    0.0 s  checkConsistency() works on a jaba model
+g199   ok    start 1.46e-15 moved 1.17e-15    0.0 s  jaba's own densities simulate: ordinal, SHASH, asymmetric Laplace, pro
+g200   ok    start 2.79e-15 moved 1.18e-15    0.0 s  latent classes that are summed out are drawn by the IR engine (LCA)
+g201   ok    start 3.14e-15 moved 9.66e-16    0.0 s  models simulate() cannot draw from give a clear error
+g202: jaba: unknown distribution dreadonly(); add it with jaba_register(dist = )
+g202   FAIL  start NA moved NA    0.0 s  RTMB returning the data unchanged is caught, not passed off as a draw
+g203   ok    start 1.15e-15 moved 2.61e-15    0.0 s  RTMB returning the data unchanged is caught, not passed off as a draw
+g204   ok    start 1.12e-15 moved 9.38e-16    0.0 s  simulate() draws at the fit's parameters even after the same obj was f
+g205   ok    start 4.93e-16 moved 1.48e-15    0.0 s  simulate() draws grid-integrated latent variables (sr, adaptive) from 
+g206   ok    start 1.81e-15 moved 1.81e-15    0.0 s  simulate() draws grid-integrated latent variables (sr, adaptive) from 
+g207   ok    start 1.81e-15 moved 1.81e-15    0.0 s  simulate() redraws the data and the random effects at the estimate
+g208   ok    start 2.20e-15 moved 2.61e-16    0.1 s  the IR engine draws multivariate normal rows with the model's covarian
+g209   ok    start 1.81e-15 moved 1.81e-15    0.0 s  the IR engine draws the same distribution as RTMB's simulate()
+g210   ok    start 0.00e+00 moved 5.75e-16    0.0 s  the IR engine uses the estimated default cut points (jaba_c1_cut, gaps
+g211   ok    start 1.42e-15 moved 1.24e-15    0.0 s  truncated data are drawn inside the bounds (IR engine; RTMB would igno
+g212   ok    start 1.77e-16 moved 5.31e-16    0.1 s  a step of 0.5 warns for 40 items, not for 20
+g213   ok    start 7.41e-16 moved 9.26e-16    0.1 s  a step of 0.5 warns for 40 items, not for 20
+g214   ok    start 4.12e-16 moved 2.88e-15    0.0 s  jaba_stan() with laplace = TRUE and no inner layer falls back to FALSE
+g215   ok    start 1.47e-15 moved 3.89e-15    0.0 s  a skewed binomial likelihood on the logit scale is flagged (Wald too n
+g216   ok    start 1.66e-15 moved 1.68e-15    0.0 s  an exactly quadratic -logLik gives ratio 1 and no flag
+g217   ok    start 5.60e-16 moved 4.48e-16    0.0 s  2PL (sr): case-wise scores and EAP equal mirt
+g218   ok    start 1.87e-15 moved 8.48e-16    0.1 s  IPCR finds a group difference in one item's intercept
+g219   ok    start 1.37e-15 moved 7.84e-16    0.1 s  jaba_casewise() adds the Kass-Steffey term for the uncertainty of the 
+g220   ok    start 1.91e-16 moved 1.34e-15    0.0 s  jaba_casewise() adds the Kass-Steffey term for the uncertainty of the 
+g221   ok    start 1.52e-16 moved 1.21e-15    0.1 s  jaba_casewise() uses the points of an adaptive fit by default, so the 
+g222   ok    start 2.63e-15 moved 3.94e-15    0.0 s  latent classes (marginalize): per-person log-likelihoods and scores eq
+g223   ok    start 9.92e-16 moved 2.47e-15    0.0 s  nested latent variables: the units are the upper level
+g224   ok    start 2.34e-15 moved 1.05e-15    0.0 s  random intercept (random): per-cluster log-likelihoods and scores equa
+g225   ok    start 2.29e-16 moved 3.44e-16    5.3 s  sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid
+g226   ok    start 1.14e-16 moved 4.58e-16   20.9 s  sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid
+g227   ok    start 1.14e-16 moved 0.00e+00    0.0 s  sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid
+g228   ok    start 1.14e-16 moved 0.00e+00    0.0 s  sr_adaptive: adaptive Gauss-Hermite equals the fine fixed grid
+g229   ok    start 6.26e-16 moved 1.27e-16    0.0 s  dinterval censoring (left, interval, right) matches survreg
+g230   ok    start 1.67e-15 moved 1.19e-15    0.0 s  Cox regression as a counting-process Poisson model equals coxph (Bresl
+g231   ok    start 4.29e-16 moved 4.29e-16    0.5 s  cut() in BUGS code gives the same fit as the embedded syntax
+g232   FAIL  start 5.01e-15 moved 1.71e-10    0.8 s  cut() in BUGS code gives the same fit as the embedded syntax
+g233   ok    start 1.87e-16 moved 1.50e-15    0.2 s  cut() in BUGS code gives the same fit as the embedded syntax
+g234   FAIL  start 5.01e-15 moved 1.71e-10   13.5 s  cut() in BUGS code gives the same fit as the embedded syntax
+g235   ok    start 4.75e-16 moved 0.00e+00    0.2 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g236   ok    start 1.60e-15 moved 1.60e-15    0.1 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g237   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g238   ok    start 1.60e-15 moved 1.60e-15    3.3 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g239   ok    start 4.29e-16 moved 4.29e-16    0.2 s  cut() on a correctly specified multilevel Rasch gives the full-model e
+g240   FAIL  start 5.01e-15 moved 1.71e-10    0.7 s  cut() on a correctly specified multilevel Rasch gives the full-model e
+g241   ok    start 1.87e-16 moved 1.50e-15    0.1 s  cut() on a correctly specified multilevel Rasch gives the full-model e
+g242   FAIL  start 5.01e-15 moved 1.71e-10   12.7 s  cut() on a correctly specified multilevel Rasch gives the full-model e
+g243   ok    start 1.18e-15 moved 5.91e-16    0.4 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g244   ok    start 1.55e-15 moved 1.72e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g245   ok    start 3.32e-15 moved 3.85e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g246   ok    start 3.51e-16 moved 1.40e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g247   ok    start 4.24e-14 moved 4.81e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g248   ok    start 4.36e-15 moved 4.19e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g249   ok    start 1.93e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g250   ok    start 8.76e-16 moved 5.26e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g251   ok    start 2.10e-15 moved 2.97e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g252   ok    start 7.52e-15 moved 6.47e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g253   ok    start 1.05e-15 moved 1.05e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g254   ok    start 1.05e-15 moved 1.22e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g255   ok    start 2.80e-15 moved 1.75e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g256   ok    start 1.02e-14 moved 9.72e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g257   ok    start 1.43e-14 moved 1.30e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g258   ok    start 4.88e-15 moved 4.71e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g259   ok    start 7.32e-15 moved 7.50e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g260   ok    start 1.38e-15 moved 2.59e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g261   ok    start 0.00e+00 moved 1.40e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g262   ok    start 5.27e-16 moved 8.79e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g263   ok    start 2.63e-15 moved 8.77e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g264   ok    start 1.40e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g265   ok    start 1.22e-15 moved 7.00e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g266   ok    start 3.86e-15 moved 3.68e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g267   ok    start 1.93e-15 moved 3.33e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g268   ok    start 4.72e-15 moved 4.72e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g269   ok    start 1.41e-14 moved 1.40e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g270   ok    start 1.74e-16 moved 1.74e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g271   ok    start 5.77e-15 moved 8.21e-15    0.2 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g272   ok    start 1.21e-15 moved 2.94e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g273   ok    start 1.93e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g274   ok    start 1.03e-14 moved 8.54e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g275   ok    start 2.28e-14 moved 2.36e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g276   ok    start 1.36e-14 moved 1.34e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g277   ok    start 5.74e-15 moved 6.61e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g278   ok    start 4.37e-15 moved 2.97e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g279   ok    start 2.81e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g280   ok    start 1.32e-14 moved 1.46e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g281   ok    start 1.75e-16 moved 1.58e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g282   ok    start 3.68e-15 moved 5.26e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g283   ok    start 1.58e-15 moved 2.98e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g284   ok    start 1.17e-15 moved 2.94e-16    0.2 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g285: attempt to apply non-function
+g285   ok    start 0.00e+00 moved 0.00e+00    7.9 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g286   ok    start 4.75e-16 moved 0.00e+00    0.4 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g287   ok    start 1.60e-15 moved 1.60e-15    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g288   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g289   ok    start 1.60e-15 moved 1.60e-15    3.0 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g290   ok    start 4.75e-16 moved 0.00e+00    0.2 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g291   ok    start 1.60e-15 moved 1.60e-15    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g292   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g293   ok    start 1.60e-15 moved 1.60e-15   16.9 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g294   ok    start 1.97e-15 moved 8.95e-16    4.8 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g295   ok    start 3.58e-16 moved 1.79e-16    1.5 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g296   ok    start 1.97e-15 moved 8.95e-16    3.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g297   ok    start 1.08e-15 moved 1.26e-15    1.4 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g298   ok    start 1.97e-15 moved 8.95e-16    3.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g299   ok    start 5.39e-16 moved 1.08e-15    1.2 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g300   FAIL  start 4.36e-16 moved 1.05e-10    1.3 s  nested quadrature gives the per-school log-likelihoods of a three-laye
+g301   ok    start 1.53e-16 moved 1.07e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g302   ok    start 5.29e-16 moved 1.06e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g303   ok    start 1.53e-16 moved 1.53e-16    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g304   ok    start 5.29e-16 moved 1.06e-15    0.3 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g305   ok    start 5.29e-16 moved 1.06e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g306   ok    start 1.59e-15 moved 1.76e-16    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g307   ok    start 7.05e-16 moved 1.76e-16    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g308   ok    start 5.29e-16 moved 1.41e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g309   ok    start 3.52e-16 moved 1.23e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g310   ok    start 0.00e+00 moved 8.81e-16    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g311   ok    start 1.06e-15 moved 1.06e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g312   ok    start 0.00e+00 moved 1.23e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g313   ok    start 8.81e-16 moved 1.59e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g314   ok    start 3.06e-15 moved 2.12e-15    0.0 s  beta_proportion matches glmmTMB beta_family
+g315   ok    start 0.00e+00 moved 1.04e-15    0.1 s  latent class regression with categorical(logit =) and enumerate() matc
+g316   ok    start 1.42e-16 moved 1.42e-16    0.0 s  negative_binomial matches glm.nb and glmmTMB nbinom2
+g317   ok    start 4.05e-16 moved 1.35e-16    0.1 s  negative_binomial matches glm.nb and glmmTMB nbinom2
+g318   ok    start 3.98e-16 moved 1.33e-15    0.0 s  ordinal mixed model matches clmm; LLTM is at least as good as glmer
+g319   ok    start 1.91e-16 moved 3.81e-16    0.4 s  ordinal mixed model matches clmm; LLTM is at least as good as glmer
+g320   ok    start 1.33e-16 moved 2.67e-16    0.0 s  weibull with censor() matches survreg; logistic matches optim
+g321   ok    start 1.15e-16 moved 3.47e-16    0.0 s  weibull with censor() matches survreg; logistic matches optim
+g322   ok    start 6.61e-16 moved 2.43e-15    0.0 s  zero_inflated_poisson matches glmmTMB with ziformula = ~1
+g323   ok    start 8.98e-16 moved 8.97e-16    5.2 s  HGRM with discrimination, DIF and latent mean and SD moderated by log 
+g324   ok    start 1.91e-15 moved 1.27e-16    9.2 s  RT-IRT with cross-loadings of time on ability matches birt
+g325   ok    start 2.22e-15 moved 1.23e-16   29.0 s  RT-IRT with SHASH time residuals matches birt
+g326   ok    start 2.44e-15 moved 2.18e-15   11.1 s  RT-IRT with the time SD moderated by ability matches birt
+g327   ok    start 1.45e-15 moved 1.81e-15    7.4 s  RT-IRT with times right-censored at a time limit matches birt
+g328   ok    start 4.31e-16 moved 5.75e-16    2.8 s  two-class mixture Rasch with enumerate() and quadrature() matches Gaus
+g329   ok    start 7.35e-16 moved 1.84e-15    6.9 s  van der Linden RT-IRT with correlated ability and speed matches birt
+g330   ok    start 1.10e-15 moved 1.10e-15    2.9 s  a random item slope in a CCREM matches glmer (VerbAgg)
+g331   ok    start 3.31e-15 moved 2.98e-15    0.0 s  asymmetric_laplace() gives the rq quantile regression
+g332   ok    start 3.12e-14 moved 5.18e-13    0.7 s  categorical(logit =) is the nominal response model of mirt (Science)
+g333   ok    start 1.29e-16 moved 1.31e-16    0.0 s  censor(upper =) on a log-normal time matches survreg
+g334   ok    start 1.17e-16 moved 4.71e-16    0.3 s  lkj_corr() fixes factor variances at 1 (HS CFA equals lavaan std.lv)
+g335   ok    start 4.13e-16 moved 2.76e-15    0.0 s  ordered_probit(scale =) is the HETOP model of ordinal::clm with a scal
+g336   ok    start 6.05e-16 moved 4.54e-16    2.0 s  partial_credit(disc = a[item, ]) is the TPPCM (CDM::data.Students)
+g337   ok    start 1.74e-15 moved 1.61e-16    0.0 s  shash() matches a direct optim of the SHASH density
+g338   ok    start 2.21e-16 moved 2.21e-16    1.5 s  crossed random persons and items with DIF match glmer; school-level IR
+g339   ok    start 1.60e-15 moved 6.32e-11    1.9 s  crossed random persons and items with DIF match glmer; school-level IR
+g340   ok    start 5.13e-15 moved 6.56e-11    1.7 s  crossed random persons and items with DIF match glmer; school-level IR
+g341   ok    start 2.26e-15 moved 1.55e-15    0.4 s  GRM, GPCM and PCM in the embedded syntax match mirt (Science)
+g342   FAIL  start 6.13e-14 moved 1.05e-10    0.7 s  GRM, GPCM and PCM in the embedded syntax match mirt (Science)
+g343   FAIL  start 5.90e-15 moved 3.38e-10    0.5 s  GRM, GPCM and PCM in the embedded syntax match mirt (Science)
+g344   ok    start 4.03e-16 moved 8.00e-16    0.0 s  LCA in the embedded syntax matches poLCA (carcinoma, 3 classes)
+g345   ok    start 0.00e+00 moved 1.37e-15    0.6 s  normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models
+g346   ok    start 5.13e-16 moved 8.55e-16    0.8 s  normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models
+g347   ok    start 1.56e-16 moved 3.14e-16    0.5 s  normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models
+g348   ok    start 1.56e-16 moved 3.14e-16    0.5 s  normal-ogive 2PL and DINA in the embedded syntax equal the BUGS models
+g349   ok    start 2.22e-16 moved 1.00e-15    0.1 s  EFA: ML fit, geomin rotation and delta-method SEs match lavaan::efa
+g350   ok    start 2.05e-15 moved 2.58e-15    0.0 s  fit indices match lavaan for a one-factor CFA, complete and with missi
+g351   ok    start 2.85e-15 moved 2.09e-15    0.0 s  fit indices match lavaan for a one-factor CFA, complete and with missi
+g352   ok    start 1.10e-15 moved 2.41e-15    0.0 s  fit indices with covariates use the conditional saturated model (lavaa
+g353   ok    start 4.49e-16 moved 3.37e-16    0.0 s  integer unit weights equal duplicated clusters
+g354   ok    start 9.08e-16 moved 9.08e-16    0.0 s  integer unit weights equal duplicated clusters
+g355   ok    start 4.49e-16 moved 3.37e-16    0.0 s  integer unit weights equal duplicated clusters
+g356   ok    start 7.76e-16 moved 1.16e-15    0.0 s  jaba_casewise() works after a fit with the atomic tape
+g357   ok    start 4.38e-16 moved 1.33e-15    0.0 s  jaba_delta() and jaba_wald() match the closed forms from lm
+g358   ok    start 4.38e-16 moved 1.33e-15    0.0 s  jaba_delta() and jaba_wald() refuse non-finite values and bad argument
+g359   ok    start 8.26e-16 moved 2.31e-15    0.0 s  the atomic tape is not used under a Laplace layer
+g360   ok    start 2.08e-16 moved 2.08e-16    0.0 s  the memory estimate counts each element's own data (missing responses 
+g361   ok    start 4.37e-16 moved 5.81e-16    0.1 s  the memory-saving (atomic) quadrature tape gives the expanded tape's f
+g362   ok    start 1.53e-15 moved 2.60e-15    0.0 s  the quadrature memory estimate counts grid evaluations and warns when 
+g363   ok    start 4.49e-16 moved 3.37e-16    0.0 s  unit weights of 1 give the ML fit (lmer)
+g364   ok    start 4.38e-16 moved 1.33e-15    0.0 s  vcov() equals the covariance attached to summary()
+g365   ok    start 1.22e-16 moved 2.46e-16    0.0 s  weighted SEs include data that belong to no unit
+g366   ok    start 1.22e-16 moved 2.46e-16    0.0 s  weighted SEs include data that belong to no unit
+g367   ok    start 1.22e-16 moved 2.46e-16    0.0 s  weighted SEs include data that belong to no unit
+g368   ok    start 1.22e-16 moved 2.46e-16    0.0 s  weighted SEs include data that belong to no unit
+g369   ok    start 3.38e-16 moved 0.00e+00    0.0 s  a fit with adaptive quadrature can be restarted from its estimate
+g370   ok    start 2.93e-16 moved 5.88e-16    0.0 s  a missing binary outcome with no dependents is skipped
+g371   ok    start 4.03e-16 moved 2.72e-16    0.0 s  a partly observed binary predictor is summed over its two values
+g372   ok    start 1.47e-16 moved 5.89e-16    0.0 s  a partly observed dcat predictor is summed over its classes
+g373   ok    start 1.41e-16 moved 0.00e+00    0.1 s  latent variables of one cluster are not split between quadrature and L
+g374   ok    start 0.00e+00 moved 5.18e-16    0.0 s  a partly missing covariate in random or sr is integrated out (matches 
+g375   ok    start 5.14e-16 moved 3.46e-16    0.0 s  a partly missing covariate in random or sr is integrated out (matches 
+g376   ok    start 1.89e-15 moved 0.00e+00    0.0 s  a vector with some elements fixed by a declaration and the rest estima
+g377   ok    start 8.29e-16 moved 1.78e-15    0.0 s  zero-inflated Poisson via marginalize on a single dbern node equals th
+g378   ok    start 1.13e-16 moved 1.13e-16    0.3 s  MNLFA (moderated 2PL with anchor item) matches the mnlfa package
+g379   ok    start 6.18e-16 moved 6.17e-16    0.0 s  cut points without priors get an ordered default and per-item cuts vec
+g380   ok    start 6.18e-16 moved 1.65e-15    0.0 s  dordlogit with fixed effects equals clm
+g381   ok    start 1.66e-16 moved 1.81e-15    0.0 s  dordprobit with fixed effects equals clm with a probit link
+g382   ok    start 2.77e-15 moved 7.38e-16    0.0 s  jaba(method = ) estimates in one step and checks its arguments
+g383   ok    start 5.23e-16 moved 1.74e-16    0.1 s  random judge intercepts by quadrature equal clmm with nAGQ = 20
+g384   ok    start 0.00e+00 moved 1.44e-15    0.1 s  2PL ML matches mirt (LSAT7)
+g385   ok    start 6.46e-16 moved 8.65e-16    0.2 s  blavaan2bugs CFA matches lavaan (HolzingerSwineford1939)
+g386   ok    start 1.09e-15 moved 2.75e-16    0.0 s  a Laplace SE survives data on a tiny scale, and one adaptive point mea
+g387   ok    start 5.21e-16 moved 1.40e-15    0.0 s  a Laplace SE survives data on a tiny scale, and one adaptive point mea
+g388   ok    start 0.00e+00 moved 5.86e-16    0.0 s  a Laplace SE survives data on a tiny scale, and one adaptive point mea
+g389   ok    start 0.00e+00 moved 5.86e-16    0.0 s  a Laplace SE survives data on a tiny scale, and one adaptive point mea
+g390   ok    start 1.75e-15 moved 2.17e-15    0.0 s  a mixture stuck at the one-class saddle warns, and n_starts finds the 
+g391   ok    start 1.75e-15 moved 2.17e-15    0.0 s  a mixture stuck at the one-class saddle warns, and n_starts finds the 
+g392   ok    start 3.76e-15 moved 3.10e-15    0.0 s  a partly defined deterministic variable and an unindexed pi are handle
+g393   ok    start 7.54e-16 moved 1.01e-15    0.0 s  a posterior mode on a bound does not break jaba_elgm(), MH or jaba_cas
+g394   ok    start 1.46e-15 moved 1.82e-15    0.0 s  a posterior mode on a bound does not break jaba_elgm(), MH or jaba_cas
+g395   ok    start 3.31e-16 moved 3.33e-16    0.0 s  a truncated latent variable is not integrated outside its support
+g396   ok    start 1.77e-15 moved 8.27e-16    0.0 s  a variance estimated at 0 on the log scale is reported, and collinear 
+g397   ok    start 2.81e-15 moved 6.63e-16    0.0 s  a variance estimated at 0 on the log scale is reported, and collinear 
+g398   ok    start 2.99e-16 moved 2.27e-15    0.0 s  named bounds apply to the named variable only, and prior bounds show i
+g399   ok    start 1.73e-15 moved 8.72e-16    0.0 s  named bounds apply to the named variable only, and prior bounds show i
+g400   ok    start 1.43e-15 moved 2.21e-15    0.0 s  a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc
+g401   ok    start 4.98e-16 moved 1.25e-16    0.0 s  a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc
+g402   ok    start 4.98e-16 moved 1.25e-16    0.0 s  a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc
+g403   ok    start 1.43e-15 moved 2.21e-15    0.0 s  anova gives the likelihood-ratio test of nested fits
+g404   ok    start 1.43e-15 moved 1.43e-15    0.0 s  anova gives the likelihood-ratio test of nested fits
+g405   ok    start 1.43e-15 moved 2.21e-15    0.0 s  clear errors for common slips
+g406   ok    start 1.43e-15 moved 2.21e-15    0.0 s  clear errors for common slips
+g407   ok    start 1.50e-16 moved 4.49e-16    0.1 s  derived symmetric matrices list their lower triangle
+g408   ok    start 1.43e-15 moved 1.95e-15    0.0 s  explicit layers take starting values from the priors and loop sizes fr
+g409   ok    start 1.43e-15 moved 2.21e-15    0.0 s  explicit layers take starting values from the priors and loop sizes fr
+g410   ok    start 1.43e-15 moved 2.21e-15    0.0 s  functions for posterior results refuse a jaba_ml fit with a hint
+g411   ok    start 1.43e-15 moved 2.21e-15    0.0 s  latent accepts the printed method names
+g412   ok    start 1.43e-15 moved 2.21e-15    0.0 s  latent accepts the printed method names
+g413   ok    start 1.43e-15 moved 2.21e-15    0.0 s  latent accepts the printed method names
+g414   ok    start 1.43e-15 moved 2.21e-15    0.0 s  nobs counts independent units and BIC uses it
+g415   ok    start 1.43e-15 moved 2.21e-15    0.0 s  original-scale summary gives positive parameters log-scale intervals
+g416   ok    start 6.80e-16 moved 3.40e-16    0.0 s  original-scale table keeps SEs of other parameters when a SD is at 0
+g417   ok    start 3.64e-15 moved 3.28e-15    0.1 s  between-item factors use 1-D marginal nodes and sigma points for the d
+g418   ok    start 6.32e-16 moved 2.11e-16    0.0 s  for a Gaussian model the ELBO, estimates and SEs equal ML
+g419   ok    start 1.43e-15 moved 2.21e-15    0.0 s  for a logit GLMM the ELBO is below the log-likelihood
+g420   ok    start 1.43e-15 moved 2.21e-15    0.0 s  for a logit GLMM the ELBO is below the log-likelihood
+g421   ok    start 1.88e-15 moved 1.07e-15    0.0 s  jaba_vi refuses models without continuous latent variables and too man
+g422   ok    start 9.56e-16 moved 1.14e-15    0.0 s  jaba_vi refuses models without continuous latent variables and too man
+g423   ok    start 1.62e-16 moved 4.86e-16    0.1 s  jaba(method = "vi") equals jaba_vi()
+g424   ok    start 1.62e-16 moved 4.86e-16    0.0 s  jaba(method = "vi") equals jaba_vi()
+g425   ok    start 1.62e-16 moved 4.86e-16    0.1 s  jaba(method = "vi") equals jaba_vi()
+g426   ok    start 3.36e-15 moved 3.95e-15    0.0 s  Newton, L-BFGS-B and nlminb reach the same ELBO and SEs
+g427   ok    start 9.56e-16 moved 1.14e-15    0.0 s  two latent variables per unit use the within-unit covariance of q
+x001   ok    start 5.34e-16 moved 1.78e-16    0.0 s  a slope shared by all blocks is not supported by louis
+x002   ok    start 5.34e-16 moved 1.78e-16    0.0 s  control checks laplace_engine and louis_max_block and keeps them from 
+x003   ok    start 7.80e-16 moved 3.90e-16    0.1 s  jaba_ml gives the same fit with louis and TMB
+x004   ok    start 5.34e-16 moved 1.78e-16    0.0 s  louis changes the quadrature centre without retaping
+x005   ok    start 5.34e-16 moved 1.78e-16    0.0 s  louis gives TMB's objective and gradient (item slopes inside the block
+x006   ok    start 5.34e-16 moved 1.78e-16    0.0 s  louis re-centred values equal TMB's re-centred tape with exact centres
+x007   ok    start 7.80e-16 moved 3.90e-16    0.1 s  louis re-centres each outer value at the posterior moments, closer to 
+x008   ok    start 7.80e-16 moved 3.90e-16    0.1 s  moment centring brings a coarse grid closer to a fine one than the joi
+x009   ok    start 5.34e-16 moved 1.78e-16    0.0 s  the importance-sampling correction of the Laplace layer matches TMB's 
+rtmb: 426 of 436 pass (tol 1e-10)
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/result_rtmb_20261207_193325.csv 
+namespace jaba loaded: TRUE 

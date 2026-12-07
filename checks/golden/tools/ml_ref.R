@@ -23,6 +23,10 @@ suppressMessages(pkgload::load_all(jaba_src, quiet = TRUE))
 options(jaba.internal_bugs = TRUE)
 ns_jaba <- environment(jaba)
 build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
+# golden 裡有 jaba_cut() 內部的模組呼叫（jaba(<jaba_model>, constants = list(), ...)，g235 到 g303 等 60 案）。
+# jaba 07d6907 之後 jaba() 拒收內嵌語法配 constants 等建模引數，jaba_cut() 自己改呼叫 jaba_build_code()；
+# 重播也照做：有 jaba_build_code 就直接呼叫它（jaba() 收到 BUGS 碼時本來就轉給它，其餘引數相同）
+jaba_entry <- if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba
 out_dir <- file.path(gdir, "ml_ref", run_tag)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 reg <- utils::read.csv(file.path(gdir, "registry.csv"), stringsAsFactors = FALSE)
@@ -114,11 +118,11 @@ for (id in ids) {
     setTimeLimit(elapsed = time_limit, transient = TRUE)
     if (start_shift != 0) {
       if (!is.null(case$seed)) assign(".Random.seed", case$seed, envir = globalenv())
-      b <- suppressWarnings(suppressMessages(do.call(jaba, build_args(case$args), quote = TRUE)))
+      b <- suppressWarnings(suppressMessages(do.call(jaba_entry, build_args(case$args), quote = TRUE)))
       a$start <- unname(b$obj$par) + start_shift
     }
     if (!is.null(case$seed)) assign(".Random.seed", case$seed, envir = globalenv())
-    suppressWarnings(suppressMessages(do.call(jaba, a, quote = TRUE)))
+    suppressWarnings(suppressMessages(do.call(jaba_entry, a, quote = TRUE)))
   }, error = function(e) e)
   setTimeLimit(elapsed = Inf)
   sec_fit <- proc.time()[["elapsed"]] - t0

@@ -23,6 +23,10 @@ cat("namespace of jaba():", environmentName(environment(jaba)), "from", jaba_src
 options(jaba.internal_bugs = TRUE)
 ns_jaba <- environment(jaba)
 build_formals <- names(formals(if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba))
+# golden 裡有 jaba_cut() 內部的模組呼叫（jaba(<jaba_model>, constants = list(), ...)，g235 到 g303 等 60 案）。
+# jaba 07d6907 之後 jaba() 拒收內嵌語法配 constants 等建模引數，jaba_cut() 自己改呼叫 jaba_build_code()；
+# 重播也照做：有 jaba_build_code 就直接呼叫它（jaba() 收到 BUGS 碼時本來就轉給它，其餘引數相同）
+jaba_entry <- if (exists("jaba_build_code", envir = ns_jaba)) get("jaba_build_code", envir = ns_jaba) else jaba
 if (backend == "torch") {
   source(file.path(root, "lab", "jaba_torch", "jt_load.R"))
   torch::torch_set_num_threads(1L)
@@ -67,7 +71,7 @@ replay <- function(case, mode) {
     a <- c(a[unnamed], a[keep])
     if (mm %in% c("bayes", "mcmc", "stan")) a$bayes <- TRUE
   }
-  do.call(jaba, a, quote = TRUE)
+  do.call(jaba_entry, a, quote = TRUE)
 }
 
 one_rtmb <- function(r) {
