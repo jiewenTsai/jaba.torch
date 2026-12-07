@@ -1,0 +1,264 @@
+# D1：純 Laplace 的模式走 torch（工程組，2026-12-07，TD22 任務 R）
+
+這份分兩段。§0 到 §3 是實作之前寫的設計、預測與 kill 門檻，commit 之後不改（研究組審完、使用者定案後如有修改，另加一節寫明改了什麼）。§5 起是結果，跑完才寫。
+
+## 0. 現況與名詞
+
+- **純 Laplace 的模式**：有 Laplace 層（`model$layers$random` 不空），沒有適應性求積（`sr_adaptive` 是 NULL），也沒有邊際化。
+  - 例子：θ 或因素直接寫 `|> laplace()` 的 SEM，cut 與 SAM 的兩個模組大多是這種。
+  - jaba 在 `jaba_build_code()` 建模時就用 `RTMB::MakeADFun(random = ...)` 把 Laplace 層交給 TMB。現在的掛鉤 `louis_dispatch()` 在 `adaptive_obj()` 裡，碰不到這種模式。
+  - 所以 `laplace_engine = "torch"` 目前由 `torch_needs_quadrature()` 報錯。
+- **現有的 torch 物件**（`torch_louis_obj()`）不適用：
+  - 它的結構是「每人一維 θ 的適應性求積 × 全域稠密的 ψ Laplace」。
+  - 純 Laplace 的 SEM 正好相反：Laplace 元素全部屬於單位（每人 2 維一塊），沒有求積。
+  - 用稠密的 ψ 硬算會落到 TD05 第 3 條的情形（C1，稠密比 TMB 慢 6 倍以上）。
+- **與 T1b 的關係**：
+  - D1 要的核心是「逐單位區塊的批次 Laplace」：Hessian 存成 [n_unit, d, d]，用批次 Cholesky 解。
+  - 這也是 T1b（求積單位裡的區塊對角 Laplace）的核心。
+  - D1 先在沒有求積的情形做出這個核心，T1b 再把它接到求積裡。
+
+### 0.1 golden 盤點（已驗證：`d1_scan.R`、`d1_scan.csv`、`d1_cases.R`、`d1_cases.csv`）
+
+**整體**
+
+- golden 裡 `torch_layers = "laplace"` 的案例有 124 個。逐案建模，cut 案例的兩個模組各記一列。
+- 每列記下：
+  - k（Laplace 元素數）；
+  - 單位數與最大單位維度（依 Laplace 變數的單位標記）；
+  - 有沒有跨單位的 Laplace 元素；
+  - 逐單位函數能不能照 `torch_prepare()` 的規則讀。
+
+**D1 範圍內：93 案**
+
+- 單位 1 維的 75 案，2 維的 18 案。
+- 沒有跨單位元素，k ≤ 602。
+- 依 Mplus 類別：MOD（cut/SAM）72 案、M16 2 案、其他 19 案。
+- 這 93 案在 `ml_ref/full`（a5f2cd6，TMB）都 ML 成功，conv 都是 0。
+
+**D1 範圍外：31 案**（研究組審的時候可以逐條挑）
+
+| 原因 | 案數 | 歸到哪一期 |
+|---|---|---|
+| 潛在變數的 log 變換 | 21 | T3a |
+| 潛在變數的 pd 變換 | 3 | T3a |
+| 分配要 CDF（g220、g243） | 2 | T4 |
+| 逐單位函數有讀不了的敘述（for 迴圈、`R[cbind()]`、決定性的 `u_slope[]`） | 3 | T3a |
+| 單一單位 340 維、稠密（g338） | 1 | 不做（TMB） |
+| 掃描時建模失敗（g022，vi 案例） | 1 | 不適用 |
+
+**範圍內的 cut 案例**
+
+- g238（SAM，預設 se）、g289（se = "sandwich"）、g293（se = "md"）、g304（預設 se）。
+- g242、g234 是 SR + Laplace，不屬於 D1，屬於 T2a-2。
+
+**TMB ML 在 1 秒以上的範圍內案例**
+
+- g238 1.2 秒、g289 7.5 秒、g293 46.9 秒、g294 9.7 秒、g295 3.1 秒、g296 6.3 秒、g297 2.6 秒、g298 6.3 秒、g299 3.0 秒。
+- 其餘 84 案的中位數是 0.05 秒。
+
+**盤點時順便發現的 golden 工具問題**（已修，見 §4）
+
+- 60 案是 jaba_cut() 內部的模組呼叫（`jaba(<jaba_model>, constants = list(), ...)`）。
+- TD-O 跟進 07d6907 之後，`run_golden.R` 重播這 60 案會報錯：jaba() 不收 constants。
+- 修好後這 61 個 id 全部通過（`golden_cutmodules_tdR.log`）。
+- TD-O 的 n:20 抽樣沒抽到這些案，所以當時沒發現。
+
+### 0.2 TMB 基準（已驗證：`d1_tmb_base.R`、`d1_tmb_base.log`，核 8）
+
+- 模式：兩因素 SEM，也就是 g238 的模式拿掉 cut，純 Laplace，每人 2 維。
+- 資料：模擬 N 人 × 6 題，`jaba_ml()` 走 TMB。
+
+| N | 建模 | ML | SE | fn + gr 一次 | 峰值 |
+|---|---|---|---|---|---|
+| 301 | 0.58 秒 | 0.11 秒 | 0.04 秒 | 2.0 ms | 0.52 GB |
+| 2000 | 0.95 秒 | 0.47 秒 | 0.19 秒 | 8.8 ms | 0.57 GB |
+| 10000 | 3.26 秒 | 2.48 秒 | 2.10 秒 | 44 ms | 0.87 GB |
+
+- jaba.torch 載入時 libtorch 就已經載入了（載入後 RSS 0.478 GB，做一次 autograd 後 0.486 GB）。所以 torch 本身沒有額外的固定記憶體成本。
+
+## 1. 設計
+
+### 1.1 掛鉤的位置
+
+**和使用者說的「建模時」不同，請研究組和使用者確認**
+
+掛鉤放在估計的入口：`ml_one()` 原本呼叫 `torch_needs_quadrature()` 的地方。建模（`jaba_build_code()`）照舊建 TMB 物件。理由有三：
+
+1. `jaba_build_code()` 沒有 control，而 `laplace_engine` 是估計設定。
+   - 要在建模時就決定，得在建模函數加一個引數。
+   - cut 的 `run()` 也要分別傳給「只建模」與「估計」兩種呼叫。
+2. 建模時的 TMB 物件另有用處：
+   - golden 重播（fn_start、fn_moved 的參考值是 TMB 的）；
+   - `make_unit_f`、單位標記都從建模結果取。
+3. torch 物件只在估計時用得到。放在估計的入口，只建模（method = NULL）的呼叫就不會建它。
+
+**代價**
+
+- 估計時 TMB 與 torch 兩個物件同時在記憶體裡。
+- §0.2 的 N 10000，TMB 物件連資料約 0.4 GB。§3 的記憶體預測已經算進去。
+
+**入口做的事**
+
+- 判斷條件：`laplace_engine == "torch"`，而且是純 Laplace。
+- 這時 `model$obj <- torch_laplace_obj(model, par0)`。
+- 之後的 `check_start_objective()`、`outer_nlminb()`、`newton_check()`、`fit$model$obj`、`vcov()` 都用 torch 物件。
+- 一次配適裡不混用兩個引擎的數字（P-M2）。
+- `fit$laplace_engine` 記成 "torch"。
+
+### 1.2 torch 物件：`torch_laplace_obj()`（新檔 R/torch_laplace.R）
+
+**單位**
+
+- 用 `unit_labels(ir, random, character(), idx)` 取單位標記，每個 Laplace 元素屬於一個單位。
+- 依單位維度 d 分組，同一組一起批次計算。
+- 以下情形在建物件時就報錯，錯誤訊息寫原因：
+  - 有跨單位的元素（盤點裡沒有）；
+  - 有 d > 8 的單位（g338）。
+
+**求值**
+
+- 沿用 `torch_prepare()`、`torch_evaluator()` 讀逐單位函數（`make_unit_f`）的方式。
+- 兩處要一般化：
+  - 允許 sr 為空：沒有 θ 節點，n_t = 1，log_c = 0；
+  - 單位改用 Laplace 變數的單位標記。
+- Laplace 元素當成一個長度 k 的張量 b，可以求導。
+
+**內層 Newton**
+
+- 所有單位同時做，批次計算。
+- 梯度：對 Σ ℓ 反傳一次。因為各單位可分，得到的就是各單位的梯度。
+- Hessian 區塊：做 d 次反傳。第 j 次對「每個單位第 j 個元素的梯度總和」求導，得到每個單位區塊的第 j 欄。
+  - 單位間沒有交叉項，所以次數和單位數無關。
+- 每個單位的步長：用 `linalg_cholesky_ex` 解，每塊各自回報 info。
+- 阻尼：照 `torch_louis_obj()` 的 newton_dir 規則，逐元素 Marquardt，失敗時退回共同尺度。差別是逐單位判斷，一個單位失敗不拖累其他單位。
+- 停止條件：每個單位的 max|g| ≤ 1e-8，和 torch_louis 的 inner_tol 相同。
+- 浮點極限停止的記錄方式也和 torch_louis 相同：每次求解記一列 itrace。
+
+**函數值**
+
+J(φ) = −Σ_u [ℓ_u(b̂_u, φ) + (d_u/2) log 2π − ½ log det H_u] − ℓ_glob(φ)
+
+- 這和 TMB 的 Laplace 近似是同一個式子。
+- golden 在固定 φ 比 TMB 的 fn，門檻 1e-10。
+
+**梯度**
+
+- 用隱函數微分，一次反傳做完。
+- 在 b̂ 建計算圖，b̂ 是可求導的葉節點。
+- 先用 create_graph 算出：g_b = ∂f/∂b、H 的各區塊、L = chol(H)、½ log det H = Σ log diag L。
+- 再求 a = ∂(½ log det H)/∂b（三階導數），批次解出 w_u = H_u⁻¹ a_u，然後把 w 從計算圖切開（detach）。
+- dJ/dφ 等於 [f + ½ log det H − Σ g_b·w] 對 φ 的梯度。
+  - 第三項就是 ½ (∂ log det H/∂b)ᵀ db̂/dφ，其中 db̂/dφ = −H⁻¹ ∂g_b/∂φ。
+
+**其他**
+
+- 分批：單位分成 `control$torch$chunks` 批。每批各建自己的計算圖、反傳完就丟，用來壓低記憶體。
+- `control$torch$threads`、fork 保護（`torch_state$used`）、`caps`：都照 TD-P 之後的規則。
+- `caps$laplace_is` 與逐單位分數都是 FALSE（逐單位分數在 T4）。
+
+### 1.3 SE
+
+- TMB 的純 Laplace 物件沒有 obj$he()，所以 `ad_hessian()` 回 NULL，`outer_hessian()` 對 gr 做 `scaled_hessian()` 中央差分。
+- torch 物件走同一條路。兩邊的差分演算法相同，差別只在 gr 的值。
+
+### 1.4 cut
+
+**估計設定**
+
+- `est_args` 本來就把 control 傳給兩步，所以兩步都會走 1.1 的入口。
+
+**修正 SE 的交叉 Hessian H₂₁**
+
+- `cut_corrected_cov()` 用 `run(mods$joint, ...)` 只建模，`joint$obj` 是 TMB 物件。
+- 第二步用 torch 時，joint 也要換成 `torch_laplace_obj()`，否則 H₂₁ 是 TMB 算的（P-M2）。
+
+**se 的限制**
+
+- 規則：torch 配 cut 時，se 只能明寫 "corrected" 或 "naive"。
+- "auto"、"sandwich"、"md" 要逐單位分數（`jaba_casewise()`，T4），一律在第一步之前就報錯。做法和 TD-P 第 2 項相同，不讓使用者等配適完才知道。
+- 預設 "auto" 在 20 個單位以上會選 sandwich 或 MD，所以 g238、g304 照預設跑會報錯；比較時改用 se = "corrected"（TD-Q 的 CUT_SE）。
+- g289（sandwich）、g293（md）照 P-M2 要報錯。
+
+### 1.5 不在 D1 範圍
+
+- ELGM（`jaba_elgm()`）用在純 Laplace 的模式：`freeze_adaptive()` 照舊由 `torch_needs_quadrature()` 報錯，留給 T2a-2。
+- 範圍外的 31 案：用 "torch" 時要報錯，訊息寫原因（變換、CDF、敘述、維度）。
+- 逐單位分數（casewise）、cut 的 sandwich 與 MD：T4。
+
+### 1.6 實作步驟（每步一個 commit）
+
+1. 一般化 `torch_prepare()` 與 `torch_evaluator()`，允許沒有 sr、改用 Laplace 單位。
+   - 求積模式的 fn 必須和現在逐位相同：TPPCM 固定中心 4827.7851256274425，加上 test-torch-* 全過。
+2. `torch_laplace_obj()`：內層 Newton、fn、gr。
+   - 單元測試：用小 SEM 和 TMB 比固定 φ 的 fn 與 gr。
+3. `ml_one()` 的入口、`torch_needs_quadrature()` 改寫、cut 的 joint 與 se 規則；加測試。
+4. 跑 §2 的檢核（`d1_check.R`）。
+
+## 2. 檢核怎麼跑
+
+**引擎比較（使用者 TD22 的規則）**
+
+- 兩邊都先過眾數閘門：conv = 0，而且 Newton decrement ≤ 1e-5。
+  - decrement 用 `newton_decrement(g, h)`，h 是 `outer_hessian()`，兩邊用同一個函數算。
+- 在同一個眾數比，門檻 1e-8：
+  - 取 TMB 的 p̂，兩個物件在 p̂ 各算 fn 與 gr；
+  - 另外比各自 ML 的 nll、par、SE。
+- 沒過閘門的一方：照實記下，不拿來判精度。
+
+**範圍內 93 案**
+
+- 重播方式同 ml_ref：method 一律改成 "ml"。
+- cut 案例用 CUT_SE=corrected；g289、g293 照原樣，預期報錯。
+- 每案各跑 TMB 與 torch，加 golden 兩個探測點（obj$par 與 1.01 p + 0.01）的固定 φ fn 和 gr。
+
+**範圍外 31 案**
+
+- 只檢查「指定 torch 時報錯，而且訊息寫原因」。
+
+**計時**
+
+- 合成 SEM 的 N 301、2000、10000，和 §0.2 同一份程式碼，只多 `control = list(laplace_engine = "torch")`。
+- 計時只用核 8，9 空著；不計時的檢核放在核 10。
+
+**可重現性**
+
+- 範圍內任取 5 案（含 g238），torch 跑兩次。
+
+## 3. 預測與 kill（實作之前寫，commit 之後不改）
+
+| 編號 | 預測 | kill |
+|---|---|---|
+| R1 固定 φ | 93 案、兩個探測點，torch 對 TMB：fn 相對差最大 ≤ 1e-12，gr 絕對差最大 ≤ 1e-8。理由：內層停在 max\|g\| ≤ 1e-8，fn 的誤差約 g²/H ≈ 1e-16，剩下的是捨入 | 任一案 fn 相對差 > 1e-8，或 gr 絕對差 > 1e-6 |
+| R2 眾數閘門與同一眾數 | TMB 在 93 案都過閘門（ml_ref 的 conv 都是 0；decrement 還沒量，這部分是推論），torch 也全過。在 TMB 的 p̂，fn 相對差 ≤ 1e-12。各自 ML 的 nll 相對差 ≤ 1e-9，par 絕對差 ≤ 1e-5（外層路徑不同，nlminb 的容忍） | TMB 過閘門而 torch 沒過；或同一眾數的 fn 相對差 > 1e-8 |
+| R3 SE（P-M1、P-M3） | 範圍內各案 SE 相對差 ≤ 1e-6，兩邊用同一個差分演算法。g238 用 se = "corrected"，對 RTMB 的 ml_ref（CUT_SE=corrected）點估計 < 1e-8、修正 SE < 1e-6；對 lavaan 的容忍同 jaba 測試（beta 1e-4、SE 1%） | SE 相對差 > 1e-4；或 g238 點估計 > 1e-6、修正 SE > 1e-4，或超過 lavaan 容忍 |
+| R4 報錯 | g289、g293 在第一步之前報錯，訊息提到 se 與 T4（逐單位分數）。cut 用預設 se 時也報錯，訊息建議 se = "corrected"。範圍外 31 案各自報錯，訊息寫原因。沒有一案默默改用 TMB 或回數字 | 任一案回數字，或默默用 TMB |
+| R5 內層 Newton | 常態模式（內層是二次式）每次求解平均 ≤ 2 步；logit 等其他模式平均 ≤ 6 步。最多步數 ≤ 50。最後眾數那一次沒有浮點極限停止 | 有求解超過 50 步，或最後眾數那次有浮點極限停止 |
+| R6 時間、記憶體（合成 SEM，N 10000，核 8） | TMB：ML 2.48 秒、fn + gr 44 ms、峰值 0.87 GB。預測 torch 的 fn + gr 100 到 250 ms（每次 fn 要 1 到 2 步內層，每步 1 次梯度加 2 次 Hessian 反傳；gr 多 1 次三階反傳；6 萬列資料），ML 時間比 2 到 6 倍（中心 3.5）。**預測會超過使用者給 T1b 的 2 倍門檻。** 峰值 0.8 到 1.2 GB，對 TMB 是 0.9 到 1.4 倍，含同時留著的 TMB 物件 | 照使用者給 T1b 的規則：時間 > 2 倍，或記憶體 > 1.5 倍 |
+| R7 golden 大小的時間（只報告） | TMB 每次 fn + gr 1 到 2 ms；torch 每次固定開銷約 10 到 30 ms（每個 autograd 運算 10 到 20 µs，一次 fn 有幾百個運算）。所以 ML 時間 5 到 20 倍，但每案多出的時間 ≤ 10 秒。g238 預測 torch 5 到 15 秒（TMB 1.2 秒） | 只報告；任一案比 TMB 多 60 秒以上才算異常，要找原因 |
+| R8 可重現 | 5 案各跑兩次，兩次都過閘門，nll 差 ≤ 1e-12（同一個行程、同一個執行緒數，內層從同一個起點開始，沒有外層格點）。T2a-1 的 4e-11 是 ELGM 的暖啟動差異經外層放大，D1 只有 ML，沒有那條路徑 | 兩次 nll 差 > 1e-8 |
+
+**R6 預測會 kill，提出來給使用者決定**
+
+- D1 的目的是讓 cut、SAM 進 torch 的管線（招牌菜 B 用到 SEM 上，TE15），不是求快。
+- 我建議 R6 如果 kill，處理方式是：
+  - 純 Laplace 的 "torch" 維持只在明寫時才用，auto 永遠不選；
+  - D1 照樣合併；
+  - 速度的問題交給 T1b 與 T2b（批次化外層格點）。
+- 如果使用者要照 T1b 的規則 kill 掉整個 D1，那就不合併，招牌菜 B 在 SEM 上只能用 TMB 的 Laplace。
+- 這一點要在實作前先定。
+
+**以下任一條 kill，D1 就不合併**：R1、R2、R3、R4、R5。
+
+## 4. 這次一起修的檢核工具（已驗證）
+
+**`checks/run_golden.R`、`checks/golden/tools/ml_ref.R` 改用 `jaba_build_code()` 重播**
+
+- 有 jaba_build_code 時直接呼叫它；a5f2cd6 快照沒有，照舊用 jaba。
+- 原因：jaba 07d6907 之後，jaba() 拒收「內嵌語法配 constants」，而 golden 裡 jaba_cut() 的模組呼叫就是這個形式。
+- 修完：g022 加 60 個 cut 模組案，61 / 61 通過（`golden_cutmodules_tdR.log`）。
+- golden 全部重跑（`golden_all_tdR.log`）：426 / 436 通過。
+  - 沒過的 10 案用 a5f2cd6 快照本身重播，結果相同，所以是原本就有的，不是分叉版造成的。
+  - g073、g154、g202：案例不獨立，模式是暫存檔，或要先 jaba_register。
+  - g232、g234、g240、g242：moved 1.71e-10。
+  - g300、g342：1.05e-10；g343：3.38e-10。
+  - 這和 design §7.1 記的「RTMB 自己重跑就有 7/427 案差 1e-10 到 3.4e-10」是同一類。

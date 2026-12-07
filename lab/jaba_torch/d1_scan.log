@@ -1,0 +1,149 @@
+g007 model  k   150 units     1 dim 150 glob    0 sr 0 statements: for (.q in seq_len(nrow(.rows5))) {     .k <- .rows5$decl[.q
+g008 model  k   903 units   301 dim  3 glob    0 sr 0 statements: .tr <- .tr_pd(pars[["Phi"]], Phi, .tri[["Phi"]]); transform: pd
+g014 model  k    36 units    18 dim  2 glob    0 sr 0 statements: .tr <- .tr_pd(pars[["Sigma"]], Sigma, .tri[["Sigma"]]); transform: pd
+g015 model  k    21 units    21 dim  1 glob    0 sr 0 ok
+g016 model  k    21 units    21 dim  1 glob    0 sr 0 ok
+g022 error  k    NA units    NA dim NA glob   NA sr NA build: attempt to apply non-function
+g023 model  k    21 units    21 dim  1 glob    0 sr 0 ok
+g024 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g025 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g026 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g027 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g028 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g029 model  k     6 units     6 dim  1 glob    0 sr 0 ok
+g032 model  k  1000 units  1000 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["a"]], a, .tri[["a"]]); transform: log
+g043 model  k    10 units    10 dim  1 glob    0 sr 0 ok
+g065 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g086 model  k   100 units   100 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["a"]], a, .tri[["a"]]); transform: log
+g097 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g098 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g130 model  k    15 units    15 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["su"]], su, .tri[["su"]]); transform: log
+g165 model  k  1000 units  1000 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["a"]], a, .tri[["a"]]); transform: log
+g198 model  k   200 units   200 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["sig"]], sig, .tri[["sig"]]); transform: log
+g207 model  k   200 units   200 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["sig"]], sig, .tri[["sig"]]); transform: log
+g209 model  k   200 units   200 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["sig"]], sig, .tri[["sig"]]); transform: log
+g219 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g220 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g223 model  k    80 units    20 dim  4 glob    0 sr 0 statements: .tr <- .tr_log(pars[["su"]], su, .tri[["su"]]); transform: log
+g224 model  k    30 units    30 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["su"]], su, .tri[["su"]]); transform: log
+g235 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g236 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g237 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g238 stage1 k   602 units   301 dim  2 glob    0 sr 0 ok
+g238 stage2 k   602 units   301 dim  2 glob    0 sr 0 ok
+g243 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g244 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g245 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g246 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g247 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g248 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g249 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g250 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g251 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g252 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g253 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g254 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g255 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g256 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g257 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g258 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g259 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g260 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g261 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g262 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g263 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g264 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g265 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g266 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g267 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g268 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g269 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g270 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g271 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g272 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g273 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g274 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g275 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g276 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g277 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g278 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g279 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g280 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g281 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g282 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g283 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g284 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g286 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g287 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g288 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g289 stage1 k   602 units   301 dim  2 glob    0 sr 0 ok
+g289 stage2 k   602 units   301 dim  2 glob    0 sr 0 ok
+g290 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g291 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g292 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g293 stage1 k   602 units   301 dim  2 glob    0 sr 0 ok
+g293 stage2 k   602 units   301 dim  2 glob    0 sr 0 ok
+g294 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g295 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g296 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g297 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g298 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g299 model  k   602 units   301 dim  2 glob    0 sr 0 ok
+g301 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g302 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g303 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g304 stage1 k    50 units    50 dim  1 glob    0 sr 0 ok
+g304 stage2 k    50 units    50 dim  1 glob    0 sr 0 ok
+g305 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g306 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g307 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g308 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g309 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g310 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g311 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g312 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g313 model  k    50 units    50 dim  1 glob    0 sr 0 ok
+g317 model  k    20 units    20 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["phi"]], phi, .tri[["phi"]]); transform: log
+g318 model  k     9 units     9 dim  1 glob    0 sr 0 ok
+g319 model  k   316 units   316 dim  1 glob    0 sr 0 ok
+g330 model  k   364 units     1 dim 364 glob    0 sr 0 statements: u_slope[.i11_i] <- s_slope * (r * z[cbind(item[.i11_i], 1)] 
+g334 model  k   903 units   301 dim  3 glob    0 sr 0 statements: R[cbind(3L, 3L)] <- 1
+g338 model  k   340 units     1 dim 340 glob    0 sr 0 ok
+g349 model  k   602 units   301 dim  2 glob    0 sr 0 statements: .tr <- .tr_log(pars[["s"]], s, .tri[["s"]]); transform: log
+g350 model  k   300 units   300 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["sf"]], sf, .tri[["sf"]]); transform: log
+g351 model  k   300 units   300 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["sf"]], sf, .tri[["sf"]]); transform: log
+g352 model  k    50 units    50 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["s"]], s, .tri[["s"]]); transform: log
+g373 model  k    90 units    30 dim  3 glob    0 sr 0 statements: .tr <- .tr_log(pars[["s_w"]], s_w, .tri[["s_w"]]); transform: log
+g374 model  k    10 units    10 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["s"]], s, .tri[["s"]]); transform: log
+g385 model  k   903 units   301 dim  3 glob    0 sr 0 statements: .tr <- .tr_pd(pars[["ibpsi"]], ibpsi, .tri[["ibpsi"]]); transform: pd
+g386 model  k    40 units    40 dim  1 glob    0 sr 0 ok
+g387 model  k    40 units    40 dim  1 glob    0 sr 0 ok
+g389 model  k   150 units   150 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["tau"]], tau, .tri[["tau"]]); transform: log
+g393 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g394 model  k    30 units    30 dim  1 glob    0 sr 0 ok
+g396 model  k    30 units    30 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["tau"]], tau, .tri[["tau"]]); transform: log
+g408 model  k    40 units    40 dim  1 glob    0 sr 0 ok
+g409 model  k    40 units    40 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["tau"]], tau, .tri[["tau"]]); transform: log
+g411 model  k    40 units    40 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["tau"]], tau, .tri[["tau"]]); transform: log
+g416 model  k   200 units   200 dim  1 glob    0 sr 0 statements: .tr <- .tr_log(pars[["tau"]], tau, .tri[["tau"]]); transform: log

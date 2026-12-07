@@ -1,0 +1,3 @@
+N 301 build 0.58 s ML 0.11 s SE 0.04 s fn+gr 0.0020 s peak 0.515 GB nll 2255.9147518662 conv 0 decrement NA n_eval 33/18
+N 2000 build 0.95 s ML 0.47 s SE 0.19 s fn+gr 0.0088 s peak 0.565 GB nll 15118.4285987888 conv 0 decrement NA n_eval 19/5
+N 10000 build 3.26 s ML 2.48 s SE 2.10 s fn+gr 0.0442 s peak 0.870 GB nll 75565.4456658232 conv 0 decrement NA n_eval 19/4

@@ -1,0 +1,86 @@
+namespace of jaba(): jaba.torch from .. 
+g022   ok    start 6.39e-16 moved 4.25e-16    0.7 s  vi() runs jaba_vi() with its settings, as jaba(method = "vi") on BUGS
+g235   ok    start 4.75e-16 moved 0.00e+00    1.0 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g236   ok    start 1.60e-15 moved 1.60e-15    0.2 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g237   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut() matches lavaan::sam() (global SAM, two measurement blocks) on Ho
+g243   ok    start 1.18e-15 moved 5.91e-16    0.3 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g244   ok    start 1.55e-15 moved 1.72e-16    0.3 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g245   ok    start 3.32e-15 moved 3.85e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g246   ok    start 3.51e-16 moved 1.40e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g247   ok    start 4.24e-14 moved 4.81e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g248   ok    start 4.36e-15 moved 4.19e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g249   ok    start 1.93e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g250   ok    start 8.76e-16 moved 5.26e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g251   ok    start 2.10e-15 moved 2.97e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g252   ok    start 7.52e-15 moved 6.47e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g253   ok    start 1.05e-15 moved 1.05e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g254   ok    start 1.05e-15 moved 1.22e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g255   ok    start 2.80e-15 moved 1.75e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g256   ok    start 1.02e-14 moved 9.72e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g257   ok    start 1.43e-14 moved 1.30e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g258   ok    start 4.88e-15 moved 4.71e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g259   ok    start 7.32e-15 moved 7.50e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g260   ok    start 1.38e-15 moved 2.59e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g261   ok    start 0.00e+00 moved 1.40e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g262   ok    start 5.27e-16 moved 8.79e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g263   ok    start 2.63e-15 moved 8.77e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g264   ok    start 1.40e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g265   ok    start 1.22e-15 moved 7.00e-16    0.2 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g266   ok    start 3.86e-15 moved 3.68e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g267   ok    start 1.93e-15 moved 3.33e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g268   ok    start 4.72e-15 moved 4.72e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g269   ok    start 1.41e-14 moved 1.40e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g270   ok    start 1.74e-16 moved 1.74e-16    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g271   ok    start 5.77e-15 moved 8.21e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g272   ok    start 1.21e-15 moved 2.94e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g273   ok    start 1.93e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g274   ok    start 1.03e-14 moved 8.54e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g275   ok    start 2.28e-14 moved 2.36e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g276   ok    start 1.36e-14 moved 1.34e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g277   ok    start 5.74e-15 moved 6.61e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g278   ok    start 4.37e-15 moved 2.97e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g279   ok    start 2.81e-15 moved 2.28e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g280   ok    start 1.32e-14 moved 1.46e-14    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g281   ok    start 1.75e-16 moved 1.58e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g282   ok    start 3.68e-15 moved 5.26e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g283   ok    start 1.58e-15 moved 2.98e-15    0.1 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g284   ok    start 1.17e-15 moved 2.94e-16    0.2 s  cut() with method = "bayes" gives the exact cut posterior of a normal 
+g286   ok    start 4.75e-16 moved 0.00e+00    0.2 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g287   ok    start 1.60e-15 moved 1.60e-15    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g288   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g290   ok    start 4.75e-16 moved 0.00e+00    0.4 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g291   ok    start 1.60e-15 moved 1.60e-15    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g292   ok    start 8.90e-16 moved 5.40e-16    0.1 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g294   ok    start 1.97e-15 moved 8.95e-16    5.2 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g295   ok    start 3.58e-16 moved 1.79e-16    1.7 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g296   ok    start 1.97e-15 moved 8.95e-16    3.4 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g297   ok    start 1.08e-15 moved 1.26e-15    1.3 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g298   ok    start 1.97e-15 moved 8.95e-16    3.2 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g299   ok    start 5.39e-16 moved 1.08e-15    1.5 s  cut(se = "sandwich") matches the bootstrap of the two-step estimator (
+g301   ok    start 1.53e-16 moved 1.07e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g302   ok    start 5.29e-16 moved 1.06e-15    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+g303   ok    start 1.53e-16 moved 1.53e-16    0.0 s  V3: the Laplace cut (delta method through refits of stage 2) equals th
+rtmb: 61 of 61 pass (tol 1e-10)
+written /home/jw/Documents/ClaudePlayUbuntu/lab20261207-jaba.torch/jaba.torch/checks/golden/result_rtmb_20261207_192907.csv 
+namespace jaba loaded: TRUE 
