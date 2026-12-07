@@ -734,7 +734,7 @@ ml_one <- function(model, start, control, check_grid, weights) {
     return(blavaan_two_stage(model, control = control))
   }
   if (!is.null(model$sr_adaptive)) return(adaptive_ml(model, start = start, control = control))
-  torch_needs_quadrature(control, "jaba_ml")
+  torch_needs_quadrature(model, control, "jaba_ml")
   obj <- model$obj
   par0 <- if (is.null(start)) obj$par else start
   check_start_objective(model, par0, "jaba_ml")

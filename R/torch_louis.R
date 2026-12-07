@@ -537,12 +537,13 @@ torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
     error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
 }
 
-# 純 Laplace 的模式（沒有 quadrature()）的 Laplace 層在 jaba() 建模時就交給 TMB，louis_dispatch() 碰不到。
-# 指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）
-torch_needs_quadrature <- function(control, caller) {
-  if (identical(control$laplace_engine, "torch")) {
-    stop(caller, ": laplace_engine = \"torch\" needs a quadrature() layer; for models with only a Laplace ",
-      "layer, use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)
+# 沒有適應性求積的模式（純 Laplace，或固定格點）的 Laplace 層在 jaba() 建模時就交給 TMB，louis_dispatch() 碰不到。
+# 指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）。adaptive_ml() 內部每輪的固定格點估計
+# （skip_grid_check = TRUE）不算：那裡的 Laplace 層已經是 torch 物件
+torch_needs_quadrature <- function(model, control, caller) {
+  if (identical(control$laplace_engine, "torch") && is.null(model$sr_adaptive) && !isTRUE(model$skip_grid_check)) {
+    stop(caller, ": laplace_engine = \"torch\" needs an adaptive quadrature() layer; for other models ",
+      "use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)
   }
   invisible(TRUE)
 }

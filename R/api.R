@@ -59,7 +59,7 @@ as_bayes <- function(model, caller) {
 # 這樣 ML 與貝氏用同一種內層積分，不會改成 Laplace
 freeze_adaptive <- function(model, start = NULL, control = list()) {
   if (is.null(model$sr_adaptive)) {
-    torch_needs_quadrature(control, "jaba")
+    torch_needs_quadrature(model, control, "jaba")
     return(list(model = model, start = start))
   }
   fit <- adaptive_ml(model, start = start, control = control)
