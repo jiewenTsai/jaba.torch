@@ -1,0 +1,16 @@
+    id engine      nll  nll_ref  q   nll_2q     shift_se err          d_2q
+1 g339    tmb 2837.239 2837.239 10 2837.239 2.100622e-05  NA -1.413689e-05
+    id engine      nll  nll_ref  q   nll_2q     shift_se err          d_2q
+1 g340    tmb 2837.239 2837.239 10 2837.239 2.100622e-05  NA -1.413689e-05
+    id engine      nll  nll_ref q   nll_2q     shift_se err         d_2q
+1 g359    tmb 164.8688 164.8688 5 164.8675 0.0001745297  NA -0.001294592
+    id engine      nll  nll_ref  q   nll_2q     shift_se err          d_2q
+1 g189    tmb 181.1244 181.1244 10 181.1244 8.740998e-05  NA -3.038769e-06
+    id engine      nll  nll_ref  q   nll_2q     shift_se err          d_2q
+1 g190    tmb 181.1244 181.1244 10 181.1244 8.740998e-05  NA -3.038769e-06
+    id engine       nll   nll_ref  q    nll_2q     shift_se          d_2q err
+1 g339    tmb 2837.2389 2837.2389 10 2837.2389 2.100622e-05 -1.413689e-05  NA
+2 g340    tmb 2837.2389 2837.2389 10 2837.2389 2.100622e-05 -1.413689e-05  NA
+3 g359    tmb  164.8688  164.8688  5  164.8675 1.745297e-04 -1.294592e-03  NA
+4 g189    tmb  181.1244  181.1244 10  181.1244 8.740998e-05 -3.038769e-06  NA
+5 g190    tmb  181.1244  181.1244 10  181.1244 8.740998e-05 -3.038769e-06  NA

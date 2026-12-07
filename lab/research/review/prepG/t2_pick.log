@@ -1,0 +1,89 @@
+method 分布：
+# A tibble: 4 × 2
+  method     n
+  <chr>  <int>
+1 bayes     45
+2 ml        99
+3 vi         3
+4 <NA>     289
+
+ELGM 類： 66 
+# A tibble: 66 × 11
+   id    method mplus                       lap_class n_par sr    random torch_scan      sec_call stability                            test                                                                      
+   <chr> <chr>  <chr>                       <chr>     <dbl> <chr> <chr>  <chr>              <dbl> <chr>                                <chr>                                                                     
+ 1 g025  <NA>   其他（非 Mplus 心理計量類） C1            2 <NA>  u      ok                0.0240 穩定                                 "jaba_elgm() leaves the objective in its state at the posterior mode"     
+ 2 g108  <NA>   其他（非 Mplus 心理計量類） C0            1 <NA>  <NA>   ok                0.0110 穩定（平移無效）                     "ELGM and MCMC rebuild a likelihood-only model with its priors"           
+ 3 g109  <NA>   其他（非 Mplus 心理計量類） C0            1 <NA>  <NA>   ok                0.0350 穩定（平移無效）                     "ELGM and MCMC rebuild a likelihood-only model with its priors"           
+ 4 g110  <NA>   其他（非 Mplus 心理計量類） C0            1 <NA>  <NA>   ok                0.0140 穩定（平移無效）                     "ELGM and MCMC rebuild a likelihood-only model with its priors"           
+ 5 g113  <NA>   其他（非 Mplus 心理計量類） C0            2 <NA>  <NA>   ok                0.0160 穩定（平移無效）                     "jaba_elgm() names the parameters of a flat direction (a distributio..."  
+ 6 g114  <NA>   其他（非 Mplus 心理計量類） C0            1 <NA>  <NA>   ok                0.0440 穩定                                 "jaba_elgm() reports the distance to the mode in joint SEs"               
+ 7 g138  <NA>   其他（非 Mplus 心理計量類） C0            3 <NA>  <NA>   ok                0.0160 穩定                                 "ELGM quantiles: skewness-corrected grid moments agree with aghq mar..."  
+ 8 g139  <NA>   其他（非 Mplus 心理計量類） C0            3 <NA>  <NA>   ok                0.0160 穩定                                 "ELGM quantiles: skewness-corrected grid moments agree with aghq mar..."  
+ 9 g140  <NA>   其他（非 Mplus 心理計量類） C0            3 <NA>  <NA>   ok                0.0170 穩定                                 "ELGM quantiles: skewness-corrected grid moments agree with aghq mar..."  
+10 g141  <NA>   其他（非 Mplus 心理計量類） C0            3 <NA>  <NA>   ok                0.0190 穩定                                 "ELGM reports positive parameters on the original scale by posterior..."  
+11 g142  <NA>   其他（非 Mplus 心理計量類） C0            7 <NA>  <NA>   ok                0.0160 穩定                                 "ELGM with many outer parameters switches to the sparse grid and fil..."  
+12 g156  <NA>   其他（非 Mplus 心理計量類） C0            1 <NA>  <NA>   ok                0.0140 穩定                                 "SIR draws from jaba_elgm reproduce a skewed conjugate posterior"         
+13 g170  <NA>   其他（非 Mplus 心理計量類） C0            2 theta <NA>   ok                0.0280 不穩定（超過門檻）                   "ELGM checks: gradient, scaled Hessian condition, log p(y) by import..."  
+14 g171  <NA>   其他（非 Mplus 心理計量類） C0            2 theta <NA>   ok                0.0260 不穩定（超過門檻）                   "ELGM checks: gradient, scaled Hessian condition, log p(y) by import..."  
+15 g172  <NA>   其他（非 Mplus 心理計量類） C0            2 theta <NA>   ok                0.0260 不穩定（超過門檻）                   "ELGM finds the mode on the unconstrained scale when the original-sc..."  
+16 g189  <NA>   M14                         C1            8 theta u      cdf               0.0600 穩定                                 "jaba_latent() uses nested quadrature for an ELGM fit of a three-lay..."  
+17 g194  bayes  其他（非 Mplus 心理計量類） C0            2 u     <NA>   scatter_ok        0.337  穩定                                 "ELGM and MH on HPV match the brute-force posterior"                      
+18 g243  bayes  MOD（cut/SAM）              C1            5 <NA>  theta  cdf               0.569  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+19 g244  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.497  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+20 g245  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.187  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+21 g246  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.162  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+22 g247  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.146  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+23 g248  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.144  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+24 g249  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.146  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+25 g250  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.157  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+26 g251  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.157  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+27 g252  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.157  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+28 g253  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.149  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+29 g254  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.147  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+30 g255  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.156  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+31 g256  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.175  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+32 g257  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.167  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+33 g258  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.153  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+34 g259  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.151  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+35 g260  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.144  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+36 g261  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.155  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+37 g262  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.155  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+38 g263  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.148  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+39 g264  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.149  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+40 g265  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.148  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+41 g266  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.16   穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+42 g267  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.159  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+43 g268  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.164  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+44 g269  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.157  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+45 g270  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.153  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+46 g271  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.147  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+47 g272  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.161  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+48 g273  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.161  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+49 g274  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.150  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+50 g275  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.148  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+51 g276  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.149  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+52 g277  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.161  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+53 g278  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.161  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+54 g279  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.160  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+55 g280  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.147  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+56 g281  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.155  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+57 g282  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.169  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+58 g283  bayes  MOD（cut/SAM）              C1            2 <NA>  theta  ok                0.163  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+59 g284  bayes  MOD（cut/SAM）              C1            5 <NA>  theta  ok                0.387  穩定                                 "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+60 g285  bayes  MOD（cut/SAM）              <NA>         NA <NA>  <NA>   not_scanned      17.9    校準不適用（參考值有，平移起點失敗） "cut() with method = \"bayes\" gives the exact cut posterior of a norm..."
+61 g382  bayes  其他（非 Mplus 心理計量類） C0            6 <NA>  <NA>   level_recursion   0.0720 穩定                                 "jaba(method = ) estimates in one step and checks its arguments"          
+62 g393  <NA>   其他（非 Mplus 心理計量類） C1            3 <NA>  u      ok                0.0210 穩定                                 "a posterior mode on a bound does not break jaba_elgm(), MH or jaba_..."  
+63 g394  <NA>   其他（非 Mplus 心理計量類） C1            3 <NA>  u      ok                0.0220 穩定                                 "a posterior mode on a bound does not break jaba_elgm(), MH or jaba_..."  
+64 g400  <NA>   M2                          C0            3 u     <NA>   ok                0.0270 穩定                                 "a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc"                  
+65 g401  <NA>   M2                          C0            3 u     <NA>   ok                0.0250 穩定                                 "a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc"                  
+66 g402  <NA>   M2                          C0            3 u     <NA>   ok                0.0260 穩定                                 "a jaba_ml fit can be passed to jaba_elgm and jaba_mcmc"                  
+
+cut 類： 6 
+# A tibble: 5 × 4
+  test                                                                                           lap_class method     n
+  <chr>                                                                                          <chr>     <chr>  <int>
+1 "V3: the Laplace cut (delta method through refits of stage 2) equals the corrected covar..."   C1        ml         1
+2 "cut() in BUGS code gives the same fit as the embedded syntax"                                 C1        ml         1
+3 "cut() matches lavaan::sam() (global SAM, two measurement blocks) on HolzingerSwineford1939"   C1        ml         1
+4 "cut() on a correctly specified multilevel Rasch gives the full-model estimates and SEs"       C1        ml         1
+5 "cut(se = \"sandwich\") matches the bootstrap of the two-step estimator (HolzingerSwinefor..." C1        ml         2

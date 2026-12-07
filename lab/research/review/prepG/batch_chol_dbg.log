@@ -1,0 +1,2 @@
+dtypes: Double Double Float 
+R 239.495832251717  torch(2*...) 239.495834350586  torch(...*2) 239.495832251717  slogdet 239.495832251717

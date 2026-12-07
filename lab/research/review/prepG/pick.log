@@ -1,0 +1,30 @@
+# A tibble: 27 × 15
+   id    mplus                       n_par n_lap n_comp max_block sr    random  marginalize torch_scan torch_dens              methods sec_fit peak_gb stability           
+   <chr> <chr>                       <dbl> <dbl>  <dbl>     <dbl> <chr> <chr>   <lgl>       <chr>      <chr>                   <chr>     <dbl>   <dbl> <chr>               
+ 1 g008  M1                             30   903    301         3 <NA>  eta     NA          mvn        .d_dmnorm_rows .d_dnorm ML       1.30     0.426 穩定                
+ 2 g014  M1                              6    36     18         2 <NA>  u       NA          mvn        .d_dmnorm_rows .d_dnorm ML ELGM  0.176    0.433 穩定                
+ 3 g015  其他（非 Mplus 心理計量類）     5    21     21         1 <NA>  b       NA          ok         .d_dbin_logit .d_dnorm  ML ELGM  0.0630   0.405 穩定                
+ 4 g032  其他（非 Mplus 心理計量類）    10  1000   1000         1 <NA>  theta   NA          ok         .d_dbern_logit .d_dnorm ML ELGM  1.24     0.447 穩定                
+ 5 g040  M14                             8     6      6         1 theta u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM 30.6      0.585 不穩定（收斂碼不同）
+ 6 g043  其他（非 Mplus 心理計量類）     3    10     10         1 <NA>  u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.0490   0.557 穩定                
+ 7 g165  其他（非 Mplus 心理計量類）    10  1000   1000         1 <NA>  theta   NA          ok         .d_dbern_logit .d_dnorm ML ELGM  1.21     0.439 穩定                
+ 8 g189  M14                             8    25     25         1 theta u       NA          cdf        .d_dbern_logit .d_dnorm ML ELGM  0.540    0.398 穩定                
+ 9 g190  M14                             8    25     25         1 theta u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.517    0.588 穩定                
+10 g223  M14                             4    80     20         4 <NA>  u t     NA          ok         .d_dnorm                ML ELGM  0.0690   0.505 穩定                
+11 g224  M14                             3    30     30         1 <NA>  u       NA          ok         .d_dnorm                ML ELGM  0.0420   0.592 穩定                
+12 g317  其他（非 Mplus 心理計量類）     4    20     20         1 <NA>  u       NA          ok         .d_dnegbin .d_dnorm     ML ELGM  0.156    0.939 穩定                
+13 g319  其他（非 Mplus 心理計量類）     6   316    316         1 <NA>  theta   NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.769    0.939 穩定                
+14 g334  M1                             30   903    301         3 <NA>  eta     NA          mvn        .d_dmnorm_rows .d_dnorm ML       0.556    0.933 穩定                
+15 g339  M14                             9    30     30         1 theta u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  3.29     0.945 穩定                
+16 g340  M14                             9    30     30         1 theta u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  3.35     0.802 穩定                
+17 g349  M7                             35   602    301         2 <NA>  f       NA          scatter_ok .d_dnorm                ML       0.538    0.944 穩定                
+18 g350  M1                             12   300    300         1 <NA>  z       NA          scatter_ok .d_dnorm                ML       0.163    0.802 穩定                
+19 g351  M1                             12   300    300         1 <NA>  z       NA          scatter_ok .d_dnorm                ML       0.147    0.944 穩定                
+20 g352  M1                              7    50     50         1 <NA>  y1      NA          ok         .d_dnorm                ML ELGM  0.0640   0.802 穩定                
+21 g359  M2                              5    10     10         1 theta v       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.290    0.944 穩定                
+22 g373  M14                             9    90     30         3 <NA>  w u1 u0 NA          ok         .d_dnorm                ML ELGM  0.190    0.944 不穩定（超過門檻）  
+23 g374  M1                              5    10     10         1 <NA>  x       NA          ok         .d_dnorm                ML ELGM  0.0490   0.802 穩定                
+24 g385  M1                             30   903    301         3 <NA>  eta     NA          row_loop   .d_dmnorm .d_dnorm      ML       1.23     0.493 穩定                
+25 g389  M16                             3   150    150         1 <NA>  u       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.0630   0.944 穩定                
+26 x003  M2                              8     6      1         6 theta b       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  5.22     0.816 穩定                
+27 x005  M2                              8     6      1         6 theta b       NA          ok         .d_dbern_logit .d_dnorm ML ELGM  0.989    0.816 穩定                
