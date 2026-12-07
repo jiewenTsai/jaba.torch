@@ -1,0 +1,14 @@
+exported: Distribution FALSE  MixtureSameFamily FALSE 
+probs [k] only: sample() -> error (gather dimension) 
+class: jaba_LatentMarginal torch_MixtureSameFamily torch_Distribution R6 
+batch_shape: 3  event_shape: 0 
+log_prob max err 2.2e-16; cdf max err 1.1e-16; mean err 5.6e-17
+icdf round trip |cdf(icdf(0.975)) - 0.975| = 1.1e-16
+sample shape: 20000 x 3 ; requires_grad: FALSE 
+sample mean err / sd: 0.010
+rsample of the mixture:  
+negative weights: built; log_prob = -0.918938533204673 
+LaplaceNormal class: jaba_LaplaceNormal torch_Distribution R6 ; has_rsample: TRUE 
+d E[psi^2] / d phi (same random numbers): autograd 1.09972434, finite difference 1.09972434, rel err 1.3e-11
+sample() under no_grad: requires_grad = FALSE 
+MixtureSameFamily(Categorical, jaba_LaplaceNormal) built; batch_shape 2; log_prob(0) = -1.4951 -0.6865 

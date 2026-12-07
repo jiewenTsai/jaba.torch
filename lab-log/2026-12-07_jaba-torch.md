@@ -460,3 +460,26 @@
   - jaba.torch 也移除使用者端的 BUGS 前端，只留內嵌語法。等 jaba 的移除 commit 出來再跟。
   - 研究組的 golden 案例很多是 BUGS 碼寫的，BUGS 讀取器要留給內部測試，跟 jaba 一樣。
 - FORK.md 已更新。
+
+### TE11 2026-12-07 實驗 研究組：torch 風格的後驗物件草案（任務 K）
+- 設定：distributions.md §4（原本的 S3 草案留在 §1.4 當對照），實驗在 taskK/，核 7。
+- 結果（研究組已驗證）：
+  - R torch 0.17 的基底類別是 R6 的 Distribution（類別名 torch_Distribution），可以繼承。
+    - 代價：Distribution、Normal、MixtureSameFamily、constraint_* 都沒有匯出，要用 getFromNamespace() 取。
+    - 子類別必須設 lock_objects = FALSE。
+  - 繼承 MixtureSameFamily 再補上 icdf、mean、variance，誤差 ≤ 2e-16。自己寫的 LaplaceNormal 也能放進 distr_mixture_same_family 當分量。
+  - R torch 的 MixtureSameFamily 有兩個陷阱，jaba.torch 要自己擋：
+    - 權重沒展開成 [N, K] 時，log_prob 照算，但 sample 報錯。
+    - 負權重會被默默夾到接近 0，log 密度從 −1.521 變成 −1.424，沒有警告。所以稀疏格點要另寫 jaba_SignedMixture。
+  - Laplace 常態可以重參數化：在眾數上多做一步帶梯度的 Newton，就能取得隱函數導數。梯度和差分的相對誤差 1.3e-11。
+  - 和 cut 的關係（推論）：cut 本身是 detach()，不需要 rsample。cut 後驗的變異數 E Var + J Σ₁₁ Jᵀ 可以用同一套梯度算，等於兩步修正 SE 的貝氏版，可以拿來交叉檢查招牌菜 B。
+- 研究組的建議：
+  - 回傳型別：預設回 float64 張量，用 as_array、as_draws_df、as_draws_rvars、as.mcmc 轉成 R 數值。要加測試，掃過所有方法的回傳型別。
+  - SIR 抽的 φ 不能重參數化：post$has_rsample = FALSE，post$reparam 逐欄標示，sample() 一律不帶梯度。要梯度就走 post$conditional(phi)$rsample()。
+  - 以 torch 風格為本體，另加四個一行的 S3 包裝（jaba_dpost 等），讓不熟 R6 的 R 使用者也能用。
+  - P-J1-1 到 P-J1-6 的門檻不改。新增 P-K-1 到 P-K-4：
+    - 回傳型別
+    - 真實 C1 案例上 rsample 的梯度
+    - 梯度版的 cut 變異數
+    - torch 改版後繼承還能不能用。失敗就改成不繼承，自己寫同名方法。
+- 狀態：已驗證（研究組跑過）。介面等使用者確認。
