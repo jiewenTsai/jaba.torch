@@ -1,0 +1,6 @@
+ml_big_torch.rds dnll 1.237e-10  dpar 1.548e-07  dse 3.433e-08  sec_fit 741.2  peak 5.499
+ml_big_torch_diag.rds dnll 1.310e-10  dpar 1.483e-07  dse 3.207e-08  sec_fit 587.9  peak 5.386
+small: rtmb nll 4827.7851256232 4827.7851256232 4827.7851256232  torch_diag 4827.7851256237  dnll 4.929e-10 sec 85.3
+small rtmb sec 99.459 60.378 108.4 
+small diag steps 412 solves 114 
+big diag steps 585 solves 154 mean 3.798701 
