@@ -1,0 +1,7 @@
+    id engine      nll  nll_ref  q   nll_2q     shift_se err          d_2q
+1 x003  louis 578.4971 578.4971 10 578.4971 2.748528e-05  NA -2.080497e-06
+    id engine     nll nll_ref  q  nll_2q     shift_se err          d_2q
+1 x005  louis 311.023 311.023 10 311.023 0.0001213371  NA -1.000221e-06
+    id engine      nll  nll_ref  q   nll_2q     shift_se          d_2q err
+1 x003  louis 578.4971 578.4971 10 578.4971 2.748528e-05 -2.080497e-06  NA
+2 x005  louis 311.0230 311.0230 10 311.0230 1.213371e-04 -1.000221e-06  NA

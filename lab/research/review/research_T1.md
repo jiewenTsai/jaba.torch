@@ -139,6 +139,11 @@
 
 - `jt_louis.R:158` 是 `torch_zeros(c(k, k))`。`newton_dir` 對 k × k 做 chol（`:183`），fn 對 k × k 取 determinant（`:268`），gr 用 `solve(st$h)`（`:279`）。`jaba_louis$n_block = 1L, block_size = k`（`:424`）也寫明了。
 - jaba 的 louis 是**區塊**對角（`louis_plan()`，`n_block` 個區塊，`louis_max_block` 預設 12）。
+  - **勘誤（任務 G，2026-12-07，讀 a5f2cd6 快照 `R/louis.R` 後更正）**：上面這句說錯了。
+    - louis 的「區塊」只用在逐列導數的著色（CPR，`louis.R:12-14`、`louis_blocks()`）。
+    - Hessian 是稠密的 n_xl × n_xl 矩陣（`louis.R:400`），Cholesky、行列式、反矩陣也都對整個 k × k 做（`:447`、`:573`、`:592`）。
+    - C1 在 jaba 的 auto 下走 TMB 的稀疏 Laplace，不走 louis。
+    - 所以 jaba 沒有「區塊對角的 louis」可以照抄，T1b 的批次線性代數是新寫的。詳見 `prep_T1b_T2a.md` §1.2。
 - TPPCM 隨機題目的 k = 60，稠密沒差。但 E51 的結構清點說：
   - 心理計量模式裡 θ 放 `laplace()` 的 22 個，20 個是 C1（每人一塊，1 到 3 維）。
   - k = N × d，N 2000、d 2 時 k = 4000：

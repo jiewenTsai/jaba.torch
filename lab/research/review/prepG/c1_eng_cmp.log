@@ -1,0 +1,31 @@
+List of 10
+ $ tag        : chr "tmb_n200"
+ $ arm        : chr "tmb"
+ $ n          : num [1:2] 200 10
+ $ k          : num 400
+ $ sec_fit    : num 5.49
+ $ peak_fit_gb: num 0.736
+ $ nll        : num 1164
+ $ convergence: int 0
+ $ engine     : chr "tmb"
+ $ backend    : logi NA
+List of 11
+ $ tag        : chr "torch_n200"
+ $ arm        : chr "torch"
+ $ n          : num [1:2] 200 10
+ $ k          : num 400
+ $ sec_fit    : num 34
+ $ peak_fit_gb: num 1.67
+ $ nll        : num 1164
+ $ convergence: int 0
+ $ engine     : chr "louis"
+ $ backend    : chr "torch"
+ $ jt_objs    : num [1:2, 1:9] 83 2 62 1 188 4 99 3 193 3 ...
+  ..- attr(*, "dimnames")=List of 2
+dnll -2.6583e-06  max dpar 7.299e-06
+           b[1]       b[2]        b[3]       b[4]       b[5]      b[6]
+tmb   0.7043775 -0.9721205 -0.06075195 -0.1123626 -0.9721205 -2.593357
+torch 0.7043747 -0.9721244 -0.06075504 -0.1123657 -0.9721244 -2.593365
+            b[7]      b[8]      b[9]      b[10]   sigma_u
+tmb   -0.7475057 -1.309317 0.2549556 -0.4231083 0.6331670
+torch -0.7475094 -1.309321 0.2549526 -0.4231115 0.6331667
