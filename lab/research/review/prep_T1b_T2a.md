@@ -170,7 +170,10 @@
    - log p(y) 差 0，後驗摘要表每個數字差 0。
    - 推論：兩次都走 louis。理由是 `louis.R:887–901` 的 auto 條件：bayes = TRUE、Laplace 元素 60 個（log_a、b 各 10 × 3）、稠密。這三條 TPPCM 都符合，auto 本來就會選 louis。
    - 如果兩次都走 TMB，louis 與 TMB 應該差在求積誤差的量級（§0 第 3 點），不會逐位相同。
-   - 要確認，得在 ELGM 結果上直接呼叫 `is_louis()`，這一輪沒做。在確認之前，**P-T2-1 的參考值暫用這一列，標「推論為 louis」**。
+   - **任務 I 已確認（已驗證，`taskI/engine_check.R`、`.log`）**：用同一個 TPPCM 400 × 10，對 `louis_dispatch` 加 trace，並在 `freeze_adaptive()` 與 `jaba_elgm(k = 1)` 的結果上呼叫 `is_louis()`。
+     - auto 和 control 強制 louis 兩種設定下，`louis_dispatch` 都呼叫 2 次、都回傳 louis 物件，`is_louis(obj)` 都是 TRUE。
+     - 所以上表兩列 TPPCM 都是 **louis**。P-T2-1 的參考值可以直接用，不再是「推論」。
+     - k = 1 時兩種設定的 log p(y) 差 6.3e-8（−4844.710551613 對 −4844.710551550）。729 點時則逐位相同。這個差異的來源沒有追。
 2. **層 A 的 RTMB 基準約 650 到 680 秒，約每個格點 0.9 秒**（已驗證，單核）。
    - 這是 torch 要比的數字。
    - 2000 × 20 的 ELGM 沒有跑。推論：每點的成本至少放大 10 倍（人數 5 倍、題數 2 倍），外層維度若仍 ≤ 6，總時間約 2 小時以上。這不適合當單核的檢核案，只拿來計時。
