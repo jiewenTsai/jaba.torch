@@ -1,0 +1,27 @@
+== parent/child threads: 1 keep
+parent: threads 1, sum -12536.6806
+mclapply done in 0.37 s
+child 1 pid 3212809 threads 1 gsum 666474.906 sec 0.14
+child 2 pid 3212810 threads 1 gsum 666474.906 sec 0.17
+child 3 pid 3212821 threads 1 gsum 666474.906 sec 0.20
+child 4 pid 3212822 threads 1 gsum 666474.906 sec 0.16
+exit 0
+== parent/child threads: 4 keep
+parent: threads 4, sum -15725.9129
+exit 124
+== parent/child threads: 4 1
+parent: threads 4, sum 28773.0407
+mclapply done in 0.80 s
+child 1 pid 3213654 threads 1 gsum 667177.228 sec 0.36
+child 2 pid 3213658 threads 1 gsum 667177.228 sec 0.35
+child 3 pid 3213678 threads 1 gsum 667177.228 sec 0.32
+child 4 pid 3213682 threads 1 gsum 667177.228 sec 0.32
+exit 0
+== parent/child threads: 1 4
+parent: threads 1, sum 14854.3289
+mclapply done in 0.33 s
+child 1 pid 3213756 threads 4 gsum 666552.042 sec 0.12
+child 2 pid 3213757 threads 4 gsum 666552.042 sec 0.15
+child 3 pid 3213780 threads 4 gsum 666552.042 sec 0.16
+child 4 pid 3213781 threads 4 gsum 666552.042 sec 0.13
+exit 0

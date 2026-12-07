@@ -1,0 +1,20 @@
+== parent/child threads: 4 keep (ulimit -v 16000000)
+parent: threads 4, sum 11131.0320
+exit 124
+== parent/child threads: 4 keep (ulimit -v 16000000)
+parent: threads 4, sum -3453.5375
+exit 124
+== parent/child threads: 4 keep (ulimit -v 16000000)
+parent: threads 4, sum 22307.4487
+exit 124
+== parent/child threads: 1 keep (ulimit -v 16000000)
+parent: threads 1, sum 6147.9539
+mclapply done in 0.35 s
+child 1 pid 3215736 threads 1 gsum 668229.401 sec 0.15
+child 2 pid 3215737 threads 1 gsum 668229.401 sec 0.16
+child 3 pid 3215749 threads 1 gsum 668229.401 sec 0.13
+child 4 pid 3215751 threads 1 gsum 668229.401 sec 0.15
+exit 0
+== parent/child threads: 2 keep (ulimit -v 16000000)
+parent: threads 2, sum 5638.6469
+exit 124

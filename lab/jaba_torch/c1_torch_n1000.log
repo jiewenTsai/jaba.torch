@@ -1,0 +1,26 @@
+Terminated
+Command exited with non-zero status 143
+	Command being timed: "taskset -c 10 bash run.sh t1b_c1.R torch 1000 torch_n1000"
+	User time (seconds): 689.01
+	System time (seconds): 14.48
+	Percent of CPU this job got: 90%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 12:55.50
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 5928876
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 22
+	Minor (reclaiming a frame) page faults: 10600959
+	Voluntary context switches: 12073
+	Involuntary context switches: 54250
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 16
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 143
+工程組 17:13:06 手動終止：已跑 12 分 48 秒，RSS 4.7 GB，未完成（TMB 臂 18.4 s）

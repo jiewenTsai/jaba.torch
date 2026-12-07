@@ -1,0 +1,25 @@
+eigen(H1): 1618000 -618000 
+H1, diag_only: no step                                         PASS
+$step
+[1] 9.99998e-13 9.99998e-07
+
+$tau
+[1] 1
+
+$scale
+[1] "max"
+
+H1, default: step from the fallback (scale = max)              PASS
+H1, max only: same step as the default                         PASS
+$step
+[1] 9.065657e-17 5.555556e-02
+
+$tau
+[1] 10
+
+$scale
+[1] "diag"
+
+H2 (SD at the bound, indefinite): diag scale, no fallback      PASS
+PD H: plain Newton (tau 0, diag)                               PASS
+5 of 5 pass

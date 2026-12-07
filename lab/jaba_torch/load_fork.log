@@ -1,0 +1,12 @@
+load_all ok in 3.3 s; namespace jaba.torch; exports 24; jaba loaded as a namespace too: FALSE
+internal functions the prototype needs:
+  eng_par_list       TRUE
+  sr_unit_info       TRUE
+  unit_quadrature    TRUE
+  eng_last_par       TRUE
+  eng_random_index   TRUE
+  eng_inner_hessian  TRUE
+  louis_dispatch     TRUE
+  eng_dense_block    TRUE
+  match_method       TRUE
+small Rasch ML: nll 640.4702295263, convergence 0

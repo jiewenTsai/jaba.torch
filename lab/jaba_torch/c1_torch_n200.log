@@ -1,0 +1,41 @@
+torch_n200: torch ML 34.0 s, nll 1163.67675812053, peak 1.67 GB, engine louis/torch
+List of 12
+ $ tag        : chr "torch_n200"
+ $ arm        : chr "torch"
+ $ n          : num [1:2] 200 10
+ $ k          : num 400
+ $ sec_fit    : num 34
+ $ peak_fit_gb: num 1.67
+ $ nll        : num 1164
+ $ par        : Named num [1:11] 0.7044 -0.9721 -0.0608 -0.1124 -0.9721 ...
+  ..- attr(*, "names")= chr [1:11] "b[1]" "b[2]" "b[3]" "b[4]" ...
+ $ convergence: int 0
+ $ engine     : chr "louis"
+ $ backend    : chr "torch"
+ $ jt_objs    : num [1:2, 1:9] 83 2 62 1 188 4 99 3 193 3 ...
+  ..- attr(*, "dimnames")=List of 2
+  .. ..$ : NULL
+  .. ..$ : chr [1:9] "n_fn" "n_gr" "n_hess" "n_inner" ...
+	Command being timed: "taskset -c 11 bash run.sh t1b_c1.R torch 200 torch_n200"
+	User time (seconds): 37.39
+	System time (seconds): 1.09
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:38.51
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1670284
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 25
+	Minor (reclaiming a frame) page faults: 665953
+	Voluntary context switches: 11625
+	Involuntary context switches: 12015
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 24
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
