@@ -20,12 +20,13 @@
     - R/louis.R `louis_dispatch()`：engine == "torch" 時交給 `torch_dispatch()`（R/torch_louis.R）。auto 永遠不選 torch。
       torch_dispatch 明確指定就不退回 TMB：沒有 Laplace 層、`jaba.louis_shared`、沒裝 libtorch、ψ 不稠密（C1，ψ ≥ 10 且
       `eng_dense_block()` 為 FALSE）、torch_prepare 不支援的模式，都 stop 並寫原因。
+      沒有 Laplace 層（只有求積）時回 NULL 照原路走（jaba 的 "louis" 在這裡報錯，torch 不跟；研究組 P-T2a-9 層 C）。
     - R/louis.R `louis_recentred()`：回傳多帶 `caps = lo$caps`。`laplace_is_correction()`：`caps$laplace_is` 為 FALSE 時直接報錯
       （jaba 的 louis 物件沒有 caps，行為不變）。torch 物件 `caps = list(laplace_is = FALSE, shared = FALSE, casewise = FALSE)`。
     - R/casewise.R `adaptive_ml()`：`model$torch_control`（control 有給就換，同 louis_max_block 的規則）；
       `fit$laplace_engine` 多一個值 "torch"（`obj$jaba_louis$backend == "torch"`）。
     - R/casewise.R `unit_score_hessian()`：`model$laplace_engine == "torch"` 時報錯（研究組 P-M2，不混用 torch 與 RTMB 的數字）。
-    - R/jaba.R `ml_one()`、R/api.R `freeze_adaptive()`：沒有適應性 quadrature 層的模式指定 "torch" 時報錯
+    - R/jaba.R `ml_one()`、R/api.R `freeze_adaptive()`：有 Laplace 層、但沒有適應性 quadrature 層的模式指定 "torch" 時報錯
       （`torch_needs_quadrature()`），不默默用 TMB。adaptive_ml() 內部每輪的固定格點估計（skip_grid_check）不算。
       D1 的建模掛鉤做好後改寫。
     - R/api.R `jaba_mcmc(method = "stan")`：laplace_engine "torch" 也報錯（同 "louis"）。

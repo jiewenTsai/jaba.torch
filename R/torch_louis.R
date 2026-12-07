@@ -518,10 +518,12 @@ torch_control <- function(x) {
   list(chunks = as.integer(x$chunks %||% 8L), threads = if (!is.null(x$threads)) as.integer(x$threads))
 }
 
-# louis_dispatch() 在 laplace_engine = "torch" 時呼叫。明確指定就不退回 TMB：做不到就報錯並說明原因
+# louis_dispatch() 在 laplace_engine = "torch" 時呼叫。明確指定就不退回 TMB：做不到就報錯並說明原因。
+# 沒有 Laplace 層（只有求積，例如 2PL）時沒有 Laplace 引擎可選，回 NULL 照原路走，結果和 RTMB 逐位相同
+# （研究組 P-T2a-9 的層 C；jaba 的 "louis" 在這裡報錯，torch 不跟）
 torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
   fail <- function(why) stop("jaba: laplace_engine = \"torch\" cannot be used here: ", why, call. = FALSE)
-  if (length(model$layers$random) == 0) fail("there is no Laplace layer")
+  if (length(model$layers$random) == 0) return(NULL)
   if (isTRUE(getOption("jaba.louis_shared"))) fail("options(jaba.louis_shared = TRUE) is not supported")
   if (!torch::torch_is_installed()) fail("libtorch is not installed (see torch::install_torch())")
   # ψ 的 Hessian 積掉 θ 之後不稠密（C1：每人一塊）：稠密的 torch 版比 TMB 的稀疏 Laplace 慢 6 倍以上，
@@ -537,11 +539,13 @@ torch_dispatch <- function(model, par, q, lap, lp, hess, start, pos, mode) {
     error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
 }
 
-# 沒有適應性求積的模式（純 Laplace，或固定格點）的 Laplace 層在 jaba() 建模時就交給 TMB，louis_dispatch() 碰不到。
-# 指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）。adaptive_ml() 內部每輪的固定格點估計
-# （skip_grid_check = TRUE）不算：那裡的 Laplace 層已經是 torch 物件
+# 有 Laplace 層、但沒有適應性求積的模式（純 Laplace，或固定格點）的 Laplace 層在 jaba() 建模時就交給 TMB，
+# louis_dispatch() 碰不到。指定 torch 時報錯，不默默用 TMB（D1：建模時另開掛鉤，排在 T1b 之後）。
+# adaptive_ml() 內部每輪的固定格點估計（skip_grid_check = TRUE）不算：那裡的 Laplace 層已經是 torch 物件。
+# 沒有 Laplace 層的模式（例如 eight schools）不報錯：沒有 Laplace 引擎可選
 torch_needs_quadrature <- function(model, control, caller) {
-  if (identical(control$laplace_engine, "torch") && is.null(model$sr_adaptive) && !isTRUE(model$skip_grid_check)) {
+  if (identical(control$laplace_engine, "torch") && length(model$layers$random) > 0 && is.null(model$sr_adaptive) &&
+    !isTRUE(model$skip_grid_check)) {
     stop(caller, ": laplace_engine = \"torch\" needs an adaptive quadrature() layer; for other models ",
       "use laplace_engine = \"tmb\" (not supported yet)", call. = FALSE)
   }
