@@ -1,0 +1,7 @@
+"id","mplus","lap_class","ok","nll","n_par","convergence","se_finite","engine","sec_fit","sec_se","peak_gb","na_class","error"
+"g234","MOD（cut/SAM）","C1",TRUE,2086.81032416005,4,0,TRUE,"tmb",17.35,0,2.654188,NA,NA
+"g238","MOD（cut/SAM）","C1",TRUE,2524.14376740668,3,0,TRUE,NA,4.021,0,1.149376,NA,NA
+"g242","MOD（cut/SAM）","C1",TRUE,2086.81032416005,4,0,TRUE,"tmb",14.473,0,2.682764,NA,NA
+"g289","MOD（cut/SAM）","C1",TRUE,2524.14376740668,3,0,TRUE,NA,3.34,0,1.185324,NA,NA
+"g293","MOD（cut/SAM）","C1",TRUE,2524.14376740668,3,0,TRUE,NA,19,0,3.878304,NA,NA
+"g304","MOD（cut/SAM）","C1",TRUE,317.323239290709,2,0,TRUE,NA,0.390999999999998,0,0.982388,NA,NA

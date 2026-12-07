@@ -1,0 +1,27 @@
+g234 ok    nll 2086.8103241600 conv 0 fit 17.7 s se 0.0 s peak 2.65 GB 
+g238 ok    nll 2524.1437674067 conv 0 fit 0.9 s se 0.0 s peak 0.68 GB 
+g242 ok    nll 2086.8103241600 conv 0 fit 1.8 s se 0.0 s peak 0.65 GB 
+g289 ok    nll 2524.1437674067 conv 0 fit 3.7 s se 0.0 s peak 1.14 GB 
+Registered S3 methods overwritten by 'jaba':
+  method               from      
+  anova.jaba_fit       jaba.torch
+  coef.jaba_bayes      jaba.torch
+  coef.jaba_fit        jaba.torch
+  fitted.jaba_fit      jaba.torch
+  logLik.jaba_fit      jaba.torch
+  nobs.jaba_fit        jaba.torch
+  print.jaba_bayes     jaba.torch
+  print.jaba_bugs      jaba.torch
+  print.jaba_cut       jaba.torch
+  print.jaba_cut_bayes jaba.torch
+  print.jaba_fit       jaba.torch
+  print.jaba_model     jaba.torch
+  print.jaba_vi        jaba.torch
+  residuals.jaba_fit   jaba.torch
+  simulate.jaba_fit    jaba.torch
+  summary.jaba_bayes   jaba.torch
+  summary.jaba_fit     jaba.torch
+  vcov.jaba_bayes      jaba.torch
+  vcov.jaba_fit        jaba.torch
+g293 ok    nll 2524.1437674067 conv 0 fit 20.7 s se 0.0 s peak 4.36 GB 
+g304 ok    nll 317.3232392907 conv 0 fit 0.1 s se 0.0 s peak 1.19 GB 
