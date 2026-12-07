@@ -122,3 +122,9 @@ kill 成立，初稿有三列標錯，上面的表已經改正：
 - L3：Matrix 經由 LinkingTo 開放 55 個 cholmod 函數，可以用，但沒有選擇性反矩陣。TMB 是自己寫 SupernodalInverseSubset，而且只到一階，授權是 GPL-2，要注意。
 - 初稿漏掉的 Mplus 功能：MLM、MLMV、MLF、WLS 家族本身、COMPLEX 加權、THREELEVEL、CROSSCLASSIFIED、ESEM、alignment、多重插補和 PV、MONTECARLO 積分、bootstrap、BSEM。
 - AOTInductor 實測（TE45）：在 L0 型 kernel 上只快約 1.5 倍，沒達到 3 倍門檻。熱點迴圈還沒測。
+
+## 9. 交叉隨機效果改走 Schur 消去（2026-12-08，TD44、TD45）
+
+- 第 2 節表中「交叉隨機效果用 L3 或留在 jaba」改成：先用 Schur 補數消去做精確 Laplace，L0 就能做（Z8）。
+- 消去人之後，剩下大小只跟題數或評分者數有關的稠密矩陣 S，用稠密 Cholesky。log det H = Σ log det D_p + log det S。
+- L3（CHOLMOD）只剩兩邊都很大或三向以上交叉時需要。這類模式留給 jaba，所以 L3 目前不做。
