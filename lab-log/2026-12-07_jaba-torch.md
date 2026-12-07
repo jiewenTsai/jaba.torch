@@ -1138,3 +1138,33 @@
 - 可以借鏡，但不急：
   - d ≤ 3 時用閉式反矩陣。
   - 用信賴域正則化取代回溯阻尼，比較兩者的收斂次數。
+
+### TL06 2026-12-07 文獻 NumPyro、PyMC 原始碼審查（Claude 自己讀）
+- 來源：shallow clone 到 scratchpad。各 repo 最新 commit：
+  - numpyro fc7691c（2026-11-17）
+  - pymc 2175bce（2026-12-06）
+  - pymc-extras 745236e（2026-12-03）
+  - pytensor 1f34550（2026-12-07）
+- 預先定的 kill：和 TL05 相同，看是否有「外層可微的巢狀 Laplace + 批次區塊 Hessian」。
+- NumPyro（已讀）：
+  - AutoLaplaceApproximation 對全部潛在變數做一次 Hessian（autoguide.py:2162-2232），和 Pyro 一樣不是巢狀。
+  - grep 不到 cut、SMI，也不到求積。只找到 stop_gradient 散在各處，沒有模組化推論的 API。
+- PyMC 本體：grep 不到 cut 或模組化推論。
+- pymc-extras（已讀）：有實驗中的 INLA。
+  - inference/INLA/inla.py：fit_INLA。外層 θ 用 pm.sample（NUTS）抽樣，不是格點。檔案裡會發 experimental 警告。
+  - model/marginal/distributions/laplace.py：MarginalLaplaceRV 是把潛在高斯場用 Laplace 積掉的巢狀 Laplace。
+    - 內層眾數用 pytensor.tensor.optimize.minimize 求，預設 L-BFGS-B，tol 1e-8。
+    - Hessian 用 pytensor.gradient.hessian 算整塊稠密矩陣。
+    - log det 用 Cholesky 算。
+  - pytensor/tensor/optimize.py:426-571：眾數對外層參數的梯度用隱函數定理算。
+- 判定：部分到 kill。
+  - pymc-extras 已經有外層可微的巢狀 Laplace，所以「巢狀 Laplace + 隱函數梯度」不是我們的新東西。
+  - log det 對外層的梯度應該可以由符號圖自動得到（推論，沒有實測）。
+  - 它沒有的部分：
+    - 每個單位各一塊的批次區塊 Hessian。它是整塊稠密的，grep 不到 sparse 或 block。
+    - 內層 θ 的適應性求積。
+    - 外層的 ELGM 格點。
+    - cut、SMI。
+    - 眾數品質閘門。
+  - 它要求潛在場是高斯先驗，用精度矩陣 Q 表示。
+- 對定位的影響：jaba.torch 可以主張的新東西，縮小到四項：三層巢狀（加上求積）、確定性的 cut 和 SMI 路徑、批次區塊、眾數品質閘門。「巢狀 Laplace 可微」不能當成新貢獻。
