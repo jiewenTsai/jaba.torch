@@ -1400,3 +1400,32 @@
   - 加 GC 壓力測試。
   - 重跑 golden 和 R1，並判斷 Z1 之前的結果有沒有受影響。
 - 之後要考慮回報給 mlverse/torch，需要使用者同意，因為那是對外的動作。
+
+### TE45 2026-12-08 實驗 AOTInductor 路線：Python 編譯，R 載入（使用者同意試）
+- 問題：PyTorch 2.8 用 AOTInductor 編譯的 fn+gr，能不能在 R 用 R torch 附的 libtorch 2.8 載入？數值對不對？速度和記憶體如何？
+- 設定（腳本複製到 lab/jaba_torch/aoti_probe/）：
+  - 模式：2PL 邊際概似，GH 求積 Q = 21，J = 20，float64。
+  - Python 端：venv 裝 torch 2.8.0+cpu。fn+gr 用 torch.func.grad_and_value 寫，make_fx 展開成 aten 圖，再 torch.export，N 設成動態維度。最後 aoti_compile_and_package。
+  - R 端：Rcpp 墊片連結 R torch 的 libtorch_cpu、libtorch、libc10，呼叫 AOTIModelPackageLoader。y 快取在 C++，每次只傳參數。
+  - 對照組：R torch eager 加 autograd_grad，同一個公式。
+  - 環境：核 11 單執行緒，每個設定一個獨立行程。
+- 過程中的失敗：
+  - 直接 export 含 torch.func 的模組，報 AssertionError（FakeTensor）。
+  - make_fx 時常數當 buffer，報「convert all Tensors to FakeTensors」。
+  - 把常數改成輸入後就成功了。
+- 結果（已驗證）：
+  - 編譯：Python export 加 AOTI 21.3 s，產物 twopl.pt2 454 KB。R 墊片第一次編譯 13 s。
+  - 數值：AOTI 和 eager 的 fn 相對差在 N 10000 是 4.0e-15，N 50000 是 2.2e-14。gr 最大相對差分別是 9.8e-14 和 5.7e-13。
+  - 每次 fn+gr：
+    - N 10000：AOTI 6.76 ms，eager 10.46 ms，1.55 倍。
+    - N 50000：AOTI 33.2 ms，eager 48.5 ms，1.46 倍。
+  - 行程峰值記憶體：
+    - N 10000：AOTI 0.185 GB，eager 0.822 GB。
+    - N 50000：AOTI 0.219 GB，eager 1.211 GB。
+    - 注意：兩個行程載入的東西不同，AOTI 沒有載入 R torch 的 R 套件，所以只能算約略的比較。
+- 判定：
+  - 路線可行，數值達到 R1 等級。
+  - 在 L0 型的 kernel（少數大運算）上只快約 1.5 倍，沒達到 TE43 定的 3 倍。L0 kernel 不值得走 AOTI。
+  - 記憶體明顯比較少，但比較的條件不對等。
+  - 還沒測的是熱點迴圈（內層 Newton，很多小運算）。jit_trace 小測在那裡快 4 倍（TE42）。
+- 狀態：已驗證。
