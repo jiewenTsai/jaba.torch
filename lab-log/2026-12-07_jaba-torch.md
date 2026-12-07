@@ -1341,3 +1341,11 @@
   - vmap 和前向 AD 缺了層級管理，用 torch::: 硬接風險高，不建議。
   - 稀疏 Cholesky 和 CPU 稀疏求解，libtorch 本身就沒有，R torch 開不開放都一樣。
 - 狀態：上面的數字已驗證，推論部分沒有跑過。
+
+### TL09 2026-12-08 文獻 TorchScript 已經棄用（使用者提醒，補正 TE42）
+- 來源：PyTorch 2.9 和 2.10 的官方文件，jit 頁有警告「TorchScript is deprecated, please use torch.export instead」（docs.pytorch.org/docs/2.9/jit.html、docs/2.10/_sources/jit.rst.txt，2026-12-08 用 WebSearch 查）。沒有找到移除的日期。
+- 本機（已驗證）：R torch 0.17.0 附的 libtorch，從 libtorch_cpu.so 的字串看是 2.8.0。
+- 推論：
+  - 替代品 torch.export、torch.compile 要靠 Python 前端，R 用不到。在 R 裡，TorchScript 是唯一的圖編譯路徑。
+  - R torch 每一版綁定固定的 libtorch，所以短期還能用。等將來 libtorch 移除 TorchScript，R torch 的 jit 功能可能跟著失效。
+- 對 TE42 的修正：jit 只能當可選的加速層，eager 路徑一定要保持完整，並且當對照答案。不存 TorchScript 檔當作交付格式。長期比較穩的是 C++ 擴充，因為 ATen 的 C++ API 沒有棄用。
