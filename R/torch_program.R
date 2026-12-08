@@ -97,7 +97,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         par_vec <- c(par_vec, raw_th)
         par_names <- c(par_names, rep(v, length(raw_th)))
         entries[[v]] <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx,
-          free_pos = pos, fix_idx = integer(0), fix_const_idx = integer(0))
+          free_pos = pos, free_pos_t = tl(pos), fix_idx = integer(0), fix_const_idx = integer(0))
       } else {
         # 支援 |> fix() 的 factor 遮罩
         sel <- !is.na(fm)
@@ -124,7 +124,9 @@ torch_prog_phi_spec <- function(ir, map = list()) {
           integer(0)
         }
         entries[[v]] <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx,
-          sel = sel, free_pos = free_map_pos, fix_local = fix_local, fix_const_idx = fix_c_idx,
+          sel = sel, free_pos = free_map_pos,
+          free_pos_t = if (any(sel)) tl(free_map_pos) else NULL,
+          fix_local = fix_local, fix_const_idx = fix_c_idx,
           all_raw = as.numeric(val0))
       }
       # 若變數中還有未估計到的元素（例如部份元素是資料），補進常數區
@@ -143,14 +145,14 @@ torch_prog_phi_spec <- function(ir, map = list()) {
       par_vec <- c(par_vec, raw_th)
       par_names <- c(par_names, rep(v, length(raw_th)))
       entries[[v]] <- list(kind = "simplex", n_tot = n_tot, dims = dims,
-        blocks = info$blocks, free_pos = pos, val0 = as.numeric(val0))
+        blocks = info$blocks, free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
     } else if (kind == "pd") {
       raw_th <- value_tr$pd$forward(val0, info, v)
       pos <- length(par_vec) + seq_along(raw_th)
       par_vec <- c(par_vec, raw_th)
       par_names <- c(par_names, rep(v, length(raw_th)))
       entries[[v]] <- list(kind = "pd", n_tot = n_tot, dims = dims,
-        blocks = info$blocks, free_pos = pos, val0 = as.numeric(val0))
+        blocks = info$blocks, free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
     } else {
       stop("torch_program: unsupported transform kind `", kind, "` on `", v, "`", call. = FALSE)
     }
@@ -166,7 +168,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
       e <- entries[[v]]
       if (e$kind %in% c("identity", "log", "logit")) {
         if (is.null(e$sel)) {
-          th <- p_t$index_select(1L, tl(e$free_pos))
+          th <- p_t$index_select(1L, e$free_pos_t)
           if (e$kind == "log") {
             vals <- torch::torch_exp(th)
             if (bayes) jac_t <- jac_t + torch::torch_sum(th)
@@ -184,7 +186,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
           ord <- integer(0)
           parts <- list()
           if (any(e$sel)) {
-            th_free <- p_t$index_select(1L, tl(e$free_pos))
+            th_free <- p_t$index_select(1L, e$free_pos_t)
             if (e$kind == "log") {
               vals_free <- torch::torch_exp(th_free)
               if (bayes) jac_t <- jac_t + torch::torch_sum(th_free)
@@ -214,7 +216,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         }
         ph[[v]] <- full
       } else if (e$kind == "simplex") {
-        th_all <- p_t$index_select(1L, tl(e$free_pos))
+        th_all <- p_t$index_select(1L, e$free_pos_t)
         off <- 0L
         if (length(e$blocks) == 1L && length(e$blocks[[1L]]) == e$n_tot &&
             identical(as.integer(e$blocks[[1L]]), seq_len(e$n_tot))) {
@@ -236,7 +238,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
           ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, tl(order(out_pos)))
         }
       } else if (e$kind == "pd") {
-        th_all <- p_t$index_select(1L, tl(e$free_pos))
+        th_all <- p_t$index_select(1L, e$free_pos_t)
         off <- 0L
         out_parts <- list()
         out_pos <- integer(0)
@@ -441,14 +443,13 @@ torch_program <- function(ir, map = list()) {
     torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
   }))
   static_env <- torch_prog_static_env(ir)
+  math_env <- torch_prog_math_env()
+  static_parent <- list2env(static_env, parent = math_env)
+  dists <- make_t_dist(list(n_x = 0L, xcache = list()))
 
   eval_total <- function(p_t, u_list = NULL) {
     up <- phi_spec$unpack(p_t)
-    st <- list(n_x = 0L, xcache = list())
-    dists <- make_t_dist(st)
-    math_env <- torch_prog_math_env()
-
-    var_env <- list2env(static_env, parent = math_env)
+    var_env <- new.env(parent = static_parent)
     for (v in names(up$ph)) {
       dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
       var_env[[v]] <- jtp_arr(up$ph[[v]], dims)
@@ -480,7 +481,8 @@ torch_program <- function(ir, map = list()) {
     unpack = phi_spec$unpack,
     par_list = phi_spec$par_list,
     eval_total = eval_total,
-    meta = list(ir = ir, steps = steps, static_env = static_env)
+    meta = list(ir = ir, steps = steps, static_env = static_env,
+      math_env = math_env, static_parent = static_parent, dists = dists)
   )
 }
 
@@ -559,26 +561,33 @@ torch_outer_obj <- function(prog, he_mode = "auto") {
 
 #' End-to-end pure torch builder from jaba_model() without touching RTMB
 #' @noRd
-jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE) {
+jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL) {
   if (!inherits(dsl, "jaba_dsl")) {
     stop("jaba_torch_program: `dsl` must come from jaba_model()", call. = FALSE)
   }
-  tr <- jaba.ir::dsl_translate(dsl, data)
-  constants <- tr$constants %||% list()
-  for (v in names(tr$data)) {
-    if (!is.null(constants[[v]])) constants[[v]] <- tr$data[[v]] else data[[v]] <- tr$data[[v]]
+  if (!is.null(compiled)) {
+    tr <- compiled$tr
+    ir <- compiled$ir
+    data_used <- compiled$data_used
+    dat_all <- compiled$dat_all
+  } else {
+    tr <- jaba.ir::dsl_translate(dsl, data)
+    constants <- tr$constants %||% list()
+    for (v in names(tr$data)) {
+      if (!is.null(constants[[v]])) constants[[v]] <- tr$data[[v]] else data[[v]] <- tr$data[[v]]
+    }
+    used <- all.names(tr$code)
+    data_used <- data[names(data) %in% used]
+    const_used <- constants[names(constants) %in% used]
+    for (v in names(tr$fix)) {
+      fv <- tr$fix[[v]]
+      x <- inits[[v]] %||% fv
+      x[!is.na(fv)] <- fv[!is.na(fv)]
+      inits[[v]] <- x
+    }
+    dat_all <- c(data_used, const_used)
+    ir <- jaba.ir::ir_compile(tr$code, dat_all, inits = inits)
   }
-  used <- all.names(tr$code)
-  data_used <- data[names(data) %in% used]
-  const_used <- constants[names(constants) %in% used]
-  for (v in names(tr$fix)) {
-    fv <- tr$fix[[v]]
-    x <- inits[[v]] %||% fv
-    x[!is.na(fv)] <- fv[!is.na(fv)]
-    inits[[v]] <- x
-  }
-  dat_all <- c(data_used, const_used)
-  ir <- jaba.ir::ir_compile(tr$code, dat_all, inits = inits)
 
   # 使用既有 auto_layers() 依 IR 自動分層與設定 log_par / pd_par，並補齊起始值
   latent_vars <- unlist(tr$latent, use.names = FALSE) %||% character()
