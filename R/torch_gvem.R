@@ -219,7 +219,7 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     if (!is_grouped || length(lat_vars) != 1L || S <= 1L || length(block_steps) == 0L) return(NULL)
     lat_v <- lat_vars[1L]
     if (!isTRUE(lat_specs[[lat_v]]$full)) return(NULL)
-    if (any(vapply(block_steps, \(sp) sp$trunc_add != 0, logical(1)))) return(NULL)
+    if (any(vapply(block_steps, \(sp) isTRUE(sp$trunc_add != 0), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
     if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
     n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))

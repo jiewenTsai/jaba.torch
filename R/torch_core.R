@@ -48,6 +48,10 @@ t_log <- function(v) if (is_t(v)) torch_log(v) else log(v)
 
 # ---- torch 版密度（名稱同 jaba 的 vec_dist）----
 data_tensor <- function(st, x, long = FALSE) {
+  # 純 torch 路徑傳進來的是張量（as_jtp_t）：直接轉型、不進快取
+  if (is_t(x)) {
+    return(if (long) x$to(dtype = torch_long()) else x$to(dtype = dt64()))
+  }
   st$n_x <- st$n_x + 1L
   k <- st$n_x
   ca <- if (k <= length(st$xcache)) st$xcache[[k]]
@@ -71,6 +75,16 @@ t_pcm_core <- function(st, x, eta, discs, cuts) {
   z <- list(eta * 0)
   for (k in seq_along(cuts)) z[[k + 1]] <- z[[k]] + discs[[k]] * (eta - cuts[[k]])
   t_logit_pick(st, x, z)
+}
+
+# 把 (K) 或 (N, K) 的張量拆成 K 個欄（每個是純量或長度 N 向量）
+t_cols <- function(v) {
+  vt <- if (is_t(v)) v else tt(v)
+  if (vt$ndim <= 1L) {
+    lapply(seq_len(max(1L, vt$numel())), \(k) vt$reshape(c(-1L))[k])
+  } else {
+    lapply(seq_len(vt$shape[2L]), \(k) vt[, k])
+  }
 }
 
 make_t_dist <- function(st) {
@@ -111,8 +125,22 @@ make_t_dist <- function(st) {
     dbin_logit = function(x, size, eta) {
       xv <- data_tensor(st, x)
       nv <- data_tensor(st, size)
-      lc <- data_tensor(st, lchoose(size, x))
+      lc <- if (is_t(x) || is_t(size)) {
+        torch::torch_lgamma(nv + 1) - torch::torch_lgamma(xv + 1) - torch::torch_lgamma(nv - xv + 1)
+      } else {
+        data_tensor(st, lchoose(size, x))
+      }
       lc + xv * eta - nv * nnf_softplus(eta)
+    },
+    # 部分給分（PCM／GPCM）：cut 是 (K) 或 (N, K)，disc 是純量或 (N)
+    dpcm = function(x, eta, cut, disc) {
+      cuts <- t_cols(cut)
+      dv <- if (is_t(disc)) disc else tt(disc)
+      t_pcm_core(st, x, eta, rep(list(dv), length(cuts)), cuts)
+    },
+    # 兩參數部分給分（TPPCM）：disc 與 cut 都是 (K) 或 (N, K)
+    dtppcm = function(x, eta, cut, disc) {
+      t_pcm_core(st, x, eta, t_cols(disc), t_cols(cut))
     },
     dtppcm_cols = function(x, eta, ...) {
       a <- list(...)

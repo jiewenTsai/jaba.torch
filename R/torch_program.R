@@ -345,6 +345,59 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
       n_tot = n_tot))
   }
 
+  # 設限資料（dinterval）：t 缺失的列換成 log P(lo < y <= hi)
+  if (identical(d$dist, "dinterval")) {
+    d_args <- as.list(d$rhs)[-1L]
+    t_expr <- d_args[[1L]]
+    c_expr <- d_args[[2L]]
+    y_var <- all.vars(t_expr)[1L]
+    yk <- which(vapply(ir$decls, \(dd) identical(dd$type, "stoch") && identical(all.vars(dd$lhs)[1L], y_var), logical(1L)))[1L]
+    if (is.na(yk)) stop("torch_program: dinterval() target `", y_var, "` has no `~` declaration", call. = FALSE)
+    dy <- ir$decls[[yk]]
+    y_idx <- as.list(dy$lhs)[-(1:2)]
+    y_dims <- ir$vars[[y_var]]$dims %||% length(ir$values[[y_var]])
+    idx_names <- colnames(grid)
+    env_vals <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+    obs_y <- ir$observed[[y_var]]
+
+    is_na <- logical(nrow(grid))
+    lo <- numeric(nrow(grid))
+    hi <- numeric(nrow(grid))
+    for (r in seq_len(nrow(grid))) {
+      for (ax in seq_along(idx_names)) env_vals[[idx_names[ax]]] <- as.integer(grid[r, ax])
+      y_sub <- lapply(as.list(t_expr)[-(1:2)], \(e) as.integer(eval(e, env_vals)))
+      y_elem <- ir_linear_index(y_sub, y_dims)
+      if (!isTRUE(obs_y[y_elem])) {
+        is_na[r] <- TRUE
+        cval <- as.numeric(eval(d$lhs, env_vals))
+        cuts <- as.numeric(eval(c_expr, env_vals))
+        lo[r] <- if (cval == 0) -Inf else cuts[cval]
+        hi[r] <- if (cval >= length(cuts)) Inf else cuts[cval + 1L]
+      }
+    }
+    na_pos <- which(is_na)
+    if (length(na_pos) == 0L) return(NULL)
+
+    sub_y <- stats::setNames(as.list(t_expr)[-(1:2)], vapply(y_idx, as.character, character(1L)))
+    sub_na <- if (ncol(grid) > 0L) {
+      stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[na_pos, j])), colnames(grid))
+    } else {
+      list()
+    }
+    y_args_raw <- ir_dist_args(dy)
+    y_args_v <- lapply(y_args_raw, \(ae) {
+      ae_sub <- do.call(substitute, list(ae, sub_y))
+      vectorize_expr_torch(expand_ranges(ae_sub, const_env), sub_na)
+    })
+    return(list(
+      type = "censor", target = d$target, y_dist = dy$dist, y_args = y_args_v,
+      lo = lo[na_pos], hi = hi[na_pos],
+      lo_t = tt(lo[na_pos]), hi_t = tt(hi[na_pos]),
+      is_left = is.infinite(lo[na_pos]), is_right = is.infinite(hi[na_pos]),
+      na_pos = na_pos, na_pos_t = tl(na_pos), n_active = nrow(grid), trunc_add = 0
+    ))
+  }
+
   # stoch 宣告
   lhs_v <- prep_expr(d$lhs)
   args_raw <- ir_dist_args(d)
@@ -420,8 +473,45 @@ torch_prog_static_env <- function(ir) {
   static_env
 }
 
+# R 的循環規則翻成 torch 廣播（任務 golden 對拍：g315、g323、g332、g335）：
+# - (N, K) 矩陣 op 長度 N 向量：R 沿欄循環，向量對齊每一列 → 向量補成 (N, 1)
+# - 長度 N 的迴圈向量 op 長度 K 的常數範圍（如 k01[1:2] * eta[i]、cut[1:3] / s[g[i]]）：
+#   向量化後兩邊都是 1D 但長度不同 → 外積成 (N, K)，較長的一邊當列（迴圈索引）
+t_bcast <- function(a, b) {
+  a <- as_jtp_t(a)
+  b <- as_jtp_t(b)
+  da <- a$ndim
+  db <- b$ndim
+  if (da == 2L && db == 1L) {
+    nb <- b$shape[1L]
+    if (nb > 1L && nb == a$shape[1L]) b <- b$unsqueeze(2L)
+  } else if (da == 1L && db == 2L) {
+    na <- a$shape[1L]
+    if (na > 1L && na == b$shape[1L]) a <- a$unsqueeze(2L)
+  } else if (da == 1L && db == 1L) {
+    na <- a$shape[1L]
+    nb <- b$shape[1L]
+    if (na > 1L && nb > 1L && na != nb) {
+      if (na > nb) {
+        a <- a$unsqueeze(2L)
+        b <- b$unsqueeze(1L)
+      } else {
+        a <- a$unsqueeze(1L)
+        b <- b$unsqueeze(2L)
+      }
+    }
+  }
+  list(a, b)
+}
+
 # 純 torch 數學環境（供 torch_program 與 torch_enum_obj 共用）
 torch_prog_math_env <- function() {
+  bin_op <- function(f) {
+    function(a, b) {
+      ab <- t_bcast(a, b)
+      f(ab[[1L]], ab[[2L]])
+    }
+  }
   list2env(list(
     ilogit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
     expit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
@@ -430,20 +520,77 @@ torch_prog_math_env <- function() {
       torch::torch_log(pt) - torch::torch_log(1 - pt)
     },
     phi = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
+    iprobit = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
+    pnorm = function(q, mean = 0, sd = 1) {
+      torchkit::t_log_ndtr((as_jtp_t(q) - as_jtp_t(mean)) / as_jtp_t(sd))$exp()
+    },
+    probit = function(p) {
+      pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
+      tt(sqrt(2)) * torch::torch_erfinv(tt(2) * pt - tt(1))
+    },
     icloglog = function(x) -torch::torch_expm1(-torch::torch_exp(as_jtp_t(x))),
-    inprod = function(a, b) torch::torch_sum(as_jtp_t(a) * as_jtp_t(b), dim = -1L),
+    cloglog = function(p) torch::torch_log(-torch::torch_log1p(-as_jtp_t(p))),
+    inprod = function(a, b) {
+      ab <- t_bcast(a, b)
+      torch::torch_sum(ab[[1L]] * ab[[2L]], dim = -1L)
+    },
     exp = function(x) torch::torch_exp(as_jtp_t(x)),
     log = function(x) torch::torch_log(as_jtp_t(x)),
+    log1p = function(x) torch::torch_log1p(as_jtp_t(x)),
+    expm1 = function(x) torch::torch_expm1(as_jtp_t(x)),
     sqrt = function(x) torch::torch_sqrt(as_jtp_t(x)),
     abs = function(x) torch::torch_abs(as_jtp_t(x)),
-    pow = function(a, b) as_jtp_t(a)^as_jtp_t(b),
-    `+` = function(a, b) if (missing(b)) as_jtp_t(a) else as_jtp_t(a) + as_jtp_t(b),
-    `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else as_jtp_t(a) - as_jtp_t(b),
-    `*` = function(a, b) as_jtp_t(a) * as_jtp_t(b),
-    `/` = function(a, b) as_jtp_t(a) / as_jtp_t(b),
-    `^` = function(a, b) as_jtp_t(a)^as_jtp_t(b),
+    sign = function(x) torch::torch_sign(as_jtp_t(x)),
+    lgamma = function(x) torch::torch_lgamma(as_jtp_t(x)),
+    gamma = function(x) torch::torch_exp(torch::torch_lgamma(as_jtp_t(x))),
+    lfactorial = function(x) torch::torch_lgamma(as_jtp_t(x) + tt(1)),
+    lchoose = function(n, k) {
+      nk <- t_bcast(n, k)
+      torch::torch_lgamma(nk[[1L]] + tt(1)) - torch::torch_lgamma(nk[[2L]] + tt(1)) -
+        torch::torch_lgamma(nk[[1L]] - nk[[2L]] + tt(1))
+    },
+    tanh = function(x) torch::torch_tanh(as_jtp_t(x)),
+    atanh = function(x) torch::torch_atanh(as_jtp_t(x)),
+    sin = function(x) torch::torch_sin(as_jtp_t(x)),
+    cos = function(x) torch::torch_cos(as_jtp_t(x)),
+    step = function(x) (as_jtp_t(x) >= 0)$to(dtype = dt64()),
+    nimStep = function(x) (as_jtp_t(x) >= 0)$to(dtype = dt64()),
+    equals = function(a, b) {
+      ab <- t_bcast(a, b)
+      (ab[[1L]] == ab[[2L]])$to(dtype = dt64())
+    },
+    nimEquals = function(a, b) {
+      ab <- t_bcast(a, b)
+      (ab[[1L]] == ab[[2L]])$to(dtype = dt64())
+    },
+    # max()/min()：兩個引數逐元素（同 jaba 的 vec_fun），一個引數是全體最大／最小
+    max = function(a, b) {
+      if (missing(b)) return(torch::torch_max(as_jtp_t(a)))
+      ab <- t_bcast(a, b)
+      torch::torch_maximum(ab[[1L]], ab[[2L]])
+    },
+    min = function(a, b) {
+      if (missing(b)) return(torch::torch_min(as_jtp_t(a)))
+      ab <- t_bcast(a, b)
+      torch::torch_minimum(ab[[1L]], ab[[2L]])
+    },
+    pmax = function(a, b) {
+      ab <- t_bcast(a, b)
+      torch::torch_maximum(ab[[1L]], ab[[2L]])
+    },
+    pmin = function(a, b) {
+      ab <- t_bcast(a, b)
+      torch::torch_minimum(ab[[1L]], ab[[2L]])
+    },
+    pow = bin_op(function(a, b) a^b),
+    `+` = function(a, b) if (missing(b)) as_jtp_t(a) else bin_op(function(x, y) x + y)(a, b),
+    `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else bin_op(function(x, y) x - y)(a, b),
+    `*` = bin_op(function(a, b) a * b),
+    `/` = bin_op(function(a, b) a / b),
+    `^` = bin_op(function(a, b) a^b),
     sum = function(x) torch::torch_sum(as_jtp_t(x)),
     prod = function(x) torch::torch_prod(as_jtp_t(x)),
+    mean = function(x) torch::torch_mean(as_jtp_t(x)),
     cbind = function(...) structure(list(...), class = "jtp_cbind"),
     c = function(...) {
       xs <- lapply(list(...), as_jtp_t)
@@ -490,6 +637,43 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
       var_env[[sp$target]] <- jtp_arr(upd, dims)
     }
     return(NULL)
+  }
+  if (identical(sp$type, "censor")) {
+    arg_vals <- lapply(sp$y_args, \(ae) as_jtp_t(eval(ae, var_env)))
+    t_log_cdf <- function(dist, a, x_t) {
+      switch(dist,
+        dnorm = torchkit::t_log_ndtr((x_t - a$mean) / a$sd),
+        dlnorm = torchkit::t_log_ndtr((torch::torch_log(torch::torch_clamp(x_t, min = 1e-300)) - a$meanlog) / a$sdlog),
+        dlogis = -torch::nnf_softplus(-(x_t - a$location) / a$scale),
+        dexp = torch::torch_log(torch::torch_clamp(-torch::torch_expm1(-a$rate * x_t), min = 1e-300)),
+        dweib = torch::torch_log(torch::torch_clamp(-torch::torch_expm1(-(x_t / a$scale)^a$shape), min = 1e-300)),
+        stop("torch_program: dinterval() censoring does not support distribution `", dist, "` yet", call. = FALSE)
+      )
+    }
+    t_log_sf <- function(dist, a, x_t) {
+      switch(dist,
+        dnorm = torchkit::t_log_ndtr(-(x_t - a$mean) / a$sd),
+        dlnorm = torchkit::t_log_ndtr(-(torch::torch_log(torch::torch_clamp(x_t, min = 1e-300)) - a$meanlog) / a$sdlog),
+        dlogis = -torch::nnf_softplus((x_t - a$location) / a$scale),
+        dexp = -a$rate * x_t,
+        dweib = -(x_t / a$scale)^a$shape,
+        stop("torch_program: dinterval() censoring does not support distribution `", dist, "` yet", call. = FALSE)
+      )
+    }
+    lp_c <- if (all(sp$is_left)) {
+      t_log_cdf(sp$y_dist, arg_vals, sp$hi_t)
+    } else if (all(sp$is_right)) {
+      t_log_sf(sp$y_dist, arg_vals, sp$lo_t)
+    } else {
+      f_hi <- t_log_cdf(sp$y_dist, arg_vals, sp$hi_t)
+      f_lo <- t_log_cdf(sp$y_dist, arg_vals, sp$lo_t)
+      lp_int <- f_hi + torch::torch_log(torch::torch_clamp(-torch::torch_expm1(f_lo - f_hi), min = 1e-300))
+      lp_r <- t_log_sf(sp$y_dist, arg_vals, sp$lo_t)
+      out_c <- torch::torch_where(tt(sp$is_left)$to(dtype = torch::torch_bool()), f_hi, lp_int)
+      torch::torch_where(tt(sp$is_right)$to(dtype = torch::torch_bool()), lp_r, out_c)
+    }
+    if (length(sp$na_pos) == sp$n_active) return(lp_c)
+    return(torch::torch_zeros(sp$n_active, dtype = dt64())$scatter(1L, sp$na_pos_t, lp_c))
   }
   x_val <- as_jtp_t(eval(sp$lhs, var_env))
   arg_vals <- lapply(sp$args, \(ae) as_jtp_t(eval(ae, var_env)))
