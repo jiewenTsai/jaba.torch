@@ -517,86 +517,7 @@ loop_size_names <- function(code) {
 }
 
 # 分層的輸入檢查：名稱存在、各層互斥、log_par／pd_par 屬於 fixed、
-# 影響資料的隨機節點都有放進某一層（否則會被當成常數，固定在 inits 的值）
-check_layers <- function(ir, data, fixed, random, sr, marginalize, log_par, pd_par) {
-  var_names <- names(ir$vars)
-  layers <- list(fixed = fixed, random = random, sr = sr, marginalize = marginalize, log_par = log_par,
-    pd_par = pd_par)
-  for (lay in names(layers)) {
-    bad <- setdiff(layers[[lay]], var_names)
-    if (length(bad) > 0) {
-      stop(sprintf("jaba: `%s` names %s, which is not a variable of the BUGS code. Variables: %s",
-        lay, paste(bad, collapse = ", "), paste(sort(setdiff(var_names, names(data))), collapse = ", ")),
-        call. = FALSE)
-    }
-  }
-  # 邊際化的變數若有觀測值，那些人的類別已知，不能再對它加總（之前會靜靜地全部加總）
-  # 邊際化的變數可以部分觀測（缺失的類別預測變項）：觀測到的單位只取那一類（見 marg_mask()）。
-  # 全部觀測到時沒有東西可加總
-  obs_marg <- intersect(marginalize, names(data))
-  full_marg <- obs_marg[vapply(obs_marg, \(v) !anyNA(data[[v]]), logical(1))]
-  if (length(full_marg) > 0) {
-    stop(sprintf(paste0("jaba: `marginalize` variable %s is fully observed in `data`, so there is nothing to sum ",
-      "over; remove it from `marginalize`"), paste(full_marg, collapse = ", ")), call. = FALSE)
-  }
-  main <- layers[c("fixed", "random", "sr", "marginalize")]
-  for (a in 1:3) {
-    for (b in (a + 1):4) {
-      both <- intersect(main[[a]], main[[b]])
-      if (length(both) > 0) {
-        stop(sprintf("jaba: %s is in both `%s` and `%s`; put each variable in one layer",
-          paste(both, collapse = ", "), names(main)[a], names(main)[b]), call. = FALSE)
-      }
-    }
-  }
-  for (lay in c("log_par", "pd_par")) {
-    outside <- setdiff(layers[[lay]], fixed)
-    if (length(outside) > 0) {
-      stop(sprintf("jaba: `%s` must be a subset of `fixed`; %s is not in `fixed`", lay,
-        paste(outside, collapse = ", ")), call. = FALSE)
-    }
-  }
-  both_tr <- intersect(log_par, pd_par)
-  if (length(both_tr) > 0) stop("jaba: ", paste(both_tr, collapse = ", "), " is in both `log_par` and `pd_par`",
-    call. = FALSE)
-  placed <- unlist(main)
-  target_of <- vapply(ir$decls, `[[`, character(1), "target")
-  stoch_vars <- unique(target_of[unique(ir$row_decl[ir$row_stoch & !ir$row_obs])])
-  loose <- setdiff(stoch_vars, c(placed, names(data)))
-  # 不影響資料的節點（例如預測用的 y_new）不必分層：它們的密度積分為 1
-  role <- ir_row_role(ir)
-  affects_data <- vapply(loose, \(v) any(role[ir_latent_rows(ir, v)] == "latent"), logical(1))
-  loose <- loose[affects_data]
-  if (length(loose) > 0) {
-    stop(sprintf(paste0("jaba: %s has a prior in the BUGS code but is in no layer, so it would be held ",
-      "at its inits value. Put it in `fixed`, `random`, `sr` or `marginalize`, or pass it in `constants` ",
-      "if it is meant to be known"), paste(loose, collapse = ", ")), call. = FALSE)
-  }
-  # 只有部分元素有先驗的變數（b[1] ~ dnorm(...)，但模型也用到 b[2]）：沒有先驗的元素不是節點，
-  # 會靜靜地固定在 inits 的值，印出來卻還是「estimated」
-  rhs_only <- ir_undefined_reads(ir)
-  rhs_var <- sub("\\[.*$", "", rhs_only)
-  half <- rhs_only[rhs_var %in% intersect(placed, stoch_vars)]
-  if (length(half) > 0) {
-    stop(sprintf(paste0("jaba: %s %s used in the model but %s no prior, while other elements of %s do. ",
-      "Without a prior it would be held at its inits value. Give every element a prior (for example in a loop), ",
-      "or pass the known elements as data"), paste(utils::head(half, 5), collapse = ", "),
-      if (length(half) > 1) "are" else "is", if (length(half) > 1) "have" else "has",
-      paste(unique(sub("\\[.*$", "", half)), collapse = ", ")), call. = FALSE)
-  }
-  # 決定性變數也一樣：mu[1] <- a，但模型也用到 mu[2]。沒有定義的元素會是 0（實測：收斂碼 0、沒有警告）
-  determ_vars <- unique(target_of[unique(ir$row_decl[!ir$row_stoch])])
-  # 其餘元素是待估參數（a[1] <- 1 而 a[2:J] 在 fixed）的不算
-  half_d <- rhs_only[rhs_var %in% setdiff(determ_vars, c(names(data), placed))]
-  if (length(half_d) > 0) {
-    stop(sprintf(paste0("jaba: %s %s used in the model but never defined, while other elements of %s are ",
-      "defined with <-. Undefined elements would be 0. Define every element that is used (for example in a ",
-      "loop), or pass the known elements as data"), paste(utils::head(half_d, 5), collapse = ", "),
-      if (length(half_d) > 1) "are" else "is", paste(unique(sub("\\[.*$", "", half_d)), collapse = ", ")),
-      call. = FALSE)
-  }
-  invisible(TRUE)
-}
+# check_layers() 由 jaba.ir 提供
 
 # 潛在變數 v 的隨機宣告（定義它沒有觀測到的元素的宣告）
 latent_decls <- function(ir, v) unique(ir$row_decl[ir_latent_rows(ir, v)])
@@ -868,43 +789,7 @@ censor_lines <- function(ir, lv, cenv, mz, vars_est, unit_gid = NULL, unit_dim =
   out
 }
 
-# 資料裡的 NA。只有「沒有下游的純量反應」可以直接略過（等於 FIML 下刪掉那一格）。
-# 其他情形之前會讓目標函數變 NA 而沒有說明：
-#   - 多變量節點（dmnorm 的一列）部分缺失；
-#   - 缺失的元素還影響其他節點（缺失的共變數或中介變數）。
-check_missing <- function(ir, data, layer_vars) {
-  for (nm in setdiff(names(data), layer_vars)) {
-    x <- data[[nm]]
-    if (!is.numeric(x) || !anyNA(x)) next
-    if (is.null(ir$vars[[nm]])) next
-    d <- ir$def[[nm]]
-    rows <- if (is.null(d)) integer() else sort(unique(d[!is.na(d)]))
-    stoch_rows <- rows[ir$row_stoch[rows]]
-    if (length(stoch_rows) == 0) {
-      stop("jaba: data `", nm, "` has missing values but is not modeled (no `", nm, " ~ ...` declaration). ",
-        "Model it, or remove the rows with missing values.", call. = FALSE)
-    }
-    obs <- ir$observed[[nm]]
-    elems <- split(seq_along(d), factor(d, levels = stoch_rows))
-    part <- stoch_rows[vapply(elems, \(e) length(e) > 1 && any(obs[e]) && !all(obs[e]), logical(1))]
-    if (length(part) > 0) {
-      stop("jaba: multivariate data node ", ir_row_name(ir, part[1]), " is partly missing; this is not supported. ",
-        "Write the rows as conditional univariate declarations, or remove them.", call. = FALSE)
-    }
-    na_rows <- stoch_rows[!ir$row_obs[stoch_rows]]
-    if (length(na_rows) == 0) next
-    deps <- ir_dependents(ir, na_rows, self = FALSE, stoch_only = TRUE)
-    # 設限：缺失值只連到 dinterval 節點，由 censor_lines() 換成區間機率
-    dep_dist <- vapply(ir$decls[ir$row_decl[deps]], \(dd) dd$dist, character(1))
-    deps <- deps[dep_dist != "dinterval"]
-    if (length(deps) > 0) {
-      stop("jaba: missing values of `", nm, "` (for example ", ir_row_name(ir, na_rows[1]), ") affect other nodes (",
-        ir_row_name(ir, deps[1]), "). Put `", nm, "` in `random` or `sr` so its missing elements are integrated out, ",
-        "or remove the rows.", call. = FALSE)
-    }
-  }
-  invisible(TRUE)
-}
+# check_missing() 由 jaba.ir 提供
 
 # 支撐為正的分配（預設下界、sr 格點的支撐檢查）
 positive_dists <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dchisq", "dpar", "dhalfflat", "dpc_sd", "dpc_prec")
