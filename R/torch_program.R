@@ -16,7 +16,11 @@ as_jtp_t <- function(x) {
 `[.jtp_arr` <- function(x, i, j, ...) {
   dims <- x$dims
   to_long_t <- function(v) {
-    if (is_t(v)) v$to(dtype = torch::torch_long()) else tl(as.integer(v))
+    if (is_t(v)) {
+      if (v$dtype == torch::torch_long()) v else v$to(dtype = torch::torch_long())
+    } else {
+      tl(as.integer(v))
+    }
   }
   if (missing(j)) {
     if (missing(i)) return(x$t)

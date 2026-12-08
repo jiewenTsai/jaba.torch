@@ -117,16 +117,17 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
     Y0_mat <- as.matrix(tab0)
   }
 
-  # 編譯只在 J_eff 題目上求值的步驟
+  # 編譯只在 JC = J_eff * n_class 題目×類別上一次向量化求值的步驟
+  JC <- J_eff * n_class
   const_env <- list2env(ir$inputs, parent = baseenv())
   item_steps <- lapply(block_k, \(k) {
     d <- ir$decls[[k]]
-    sub_j <- stats::setNames(list(seq_len(J_eff)), colnames(d$grid)[1L])
-    prep_j <- function(e) vectorize_expr(expand_ranges(e, const_env), sub_j)
+    sub_jc <- stats::setNames(list(seq_len(JC)), colnames(d$grid)[1L])
+    prep_jc <- function(e) vectorize_expr(expand_ranges(e, const_env), sub_jc)
     if (d$type == "determ") {
-      return(list(type = "determ", target = d$target, rhs = prep_j(d$rhs)))
+      return(list(type = "determ", target = d$target, rhs = prep_jc(d$rhs)))
     }
-    args_v <- lapply(ir_dist_args(d), prep_j)
+    args_v <- lapply(ir_dist_args(d), prep_jc)
     dist_name <- d$dist
     if (identical(dist_name, "dbern") && is.call(args_v$prob) &&
         identical(args_v$prob[[1L]], as.name("ilogit"))) {
@@ -136,30 +137,31 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
     list(type = "stoch", dist = dist_name, args = args_v)
   })
 
-  state_z_j <- if (isTRUE(mz$multi)) {
+  state_z_jc <- if (isTRUE(mz$multi)) {
     n_attr <- ncol(mz$state_tab)
-    lapply(seq_len(n_class), \(c) {
-      mat_c <- matrix(rep(mz$state_tab[c, ], each = J_eff), nrow = J_eff, ncol = n_attr)
-      jtp_arr(tt(as.numeric(mat_c)), c(J_eff, n_attr))
-    })
+    mat_jc <- do.call(rbind, lapply(seq_len(n_class), \(c) {
+      matrix(rep(mz$state_tab[c, ], each = J_eff), nrow = J_eff, ncol = n_attr)
+    }))
+    jtp_arr(tt(as.numeric(mat_jc)), c(JC, n_attr))
   } else {
-    lapply(seq_len(n_class), \(c) jtp_arr(tl(rep(as.integer(c), J_eff)), J_eff))
+    jtp_arr(tl(rep(seq_len(n_class), each = J_eff)), JC)
   }
 
-  item_overrides <- list()
-  item_overrides[[item_var]] <- jtp_arr(tl(u_items), J_eff)
+  item_overrides_jc <- list()
+  item_overrides_jc[[item_var]] <- jtp_arr(tl(rep(u_items, times = n_class)), JC)
   if (length(person_vars) == 1L) {
-    item_overrides[[person_vars[1L]]] <- jtp_arr(tl(seq_len(J_eff)), J_eff)
+    item_overrides_jc[[person_vars[1L]]] <- jtp_arr(tl(seq_len(JC)), JC)
   }
 
   list(
     Y1_t = tt(as.numeric(Y1_mat))$view(c(J_eff, n_grp))$t()$contiguous(),
     Y0_t = tt(as.numeric(Y0_mat))$view(c(J_eff, n_grp))$t()$contiguous(),
     J_eff = J_eff,
+    JC = JC,
     determ_steps = Filter(\(s) s$type == "determ", item_steps),
     y_step = Filter(\(s) s$type == "stoch", item_steps)[[1L]],
-    state_z_j = state_z_j,
-    item_overrides = item_overrides
+    state_z_jc = state_z_jc,
+    item_overrides_jc = item_overrides_jc
   )
 }
 
@@ -233,6 +235,13 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
   }
 
   fastpath <- torch_enum_item_fastpath(ir, mz, block_k, block_steps, in_mz, static_env)
+  item_static_parent <- if (!is.null(fastpath)) {
+    ov <- fastpath$item_overrides_jc
+    ov[[mz$z]] <- fastpath$state_z_jc
+    list2env(ov, parent = static_parent)
+  } else {
+    NULL
+  }
 
   eval_log_joint_mat <- function(p_t) {
     up <- prog$unpack(p_t)
@@ -252,10 +261,6 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
     }
 
     if (!is.null(fastpath)) {
-      lp1_cols <- vector("list", n_class)
-      lp0_cols <- vector("list", n_class)
-      item_base_env <- list2env(fastpath$item_overrides, parent = base_env)
-
       if (!is.null(z_homog)) {
         if (identical(z_homog$dist, "dcat")) {
           p_z <- torch::torch_clamp(as_jtp_t(eval(z_homog$expr, base_env)), min = 1e-15)
@@ -279,28 +284,27 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
         lp_z_mat <- torch::torch_stack(z_cols, dim = 2L)
       }
 
-      for (c in seq_len(n_class)) {
-        c_env <- new.env(parent = item_base_env)
-        c_env[[mz$z]] <- fastpath$state_z_j[[c]]
-        for (sp in fastpath$determ_steps) {
-          val <- as_jtp_t(eval(sp$rhs, c_env))
-          dims_j <- if (val$ndim > 1L) as.integer(val$shape) else fastpath$J_eff
-          c_env[[sp$target]] <- jtp_arr(val, dims_j)
-        }
-        ysp <- fastpath$y_step
-        if (identical(ysp$dist, "dbern_logit")) {
-          eta_c <- as_jtp_t(eval(ysp$args$eta, c_env))
-          lp1_cols[[c]] <- -torch::nnf_softplus(-eta_c)
-          lp0_cols[[c]] <- -torch::nnf_softplus(eta_c)
-        } else {
-          p_c <- torch::torch_clamp(as_jtp_t(eval(ysp$args$prob, c_env)), min = 1e-15, max = 1 - 1e-15)
-          lp1_cols[[c]] <- torch::torch_log(p_c)
-          lp0_cols[[c]] <- torch::torch_log(1 - p_c)
-        }
+      # 單次向量化求值全部 J_eff * n_class 項目×類別機率，完全消除 R for(c in 1:C) 迴圈
+      c_env <- new.env(parent = item_static_parent)
+      for (v in names(up$ph)) {
+        c_env[[v]] <- base_env[[v]]
+      }
+      for (sp in fastpath$determ_steps) {
+        val <- as_jtp_t(eval(sp$rhs, c_env))
+        dims_jc <- if (val$ndim > 1L) as.integer(val$shape) else fastpath$JC
+        c_env[[sp$target]] <- jtp_arr(val, dims_jc)
+      }
+      ysp <- fastpath$y_step
+      if (identical(ysp$dist, "dbern_logit")) {
+        eta_jc <- as_jtp_t(eval(ysp$args$eta, c_env))
+        log_p1 <- (-torch::nnf_softplus(-eta_jc))$view(c(n_class, fastpath$J_eff))$t()
+        log_p0 <- (-torch::nnf_softplus(eta_jc))$view(c(n_class, fastpath$J_eff))$t()
+      } else {
+        p_jc <- torch::torch_clamp(as_jtp_t(eval(ysp$args$prob, c_env)), min = 1e-15, max = 1 - 1e-15)
+        log_p1 <- torch::torch_log(p_jc)$view(c(n_class, fastpath$J_eff))$t()
+        log_p0 <- torch::torch_log(1 - p_jc)$view(c(n_class, fastpath$J_eff))$t()
       }
 
-      log_p1 <- torch::torch_stack(lp1_cols, dim = 2L)
-      log_p0 <- torch::torch_stack(lp0_cols, dim = 2L)
       ll_obs_mat <- torch::torch_matmul(fastpath$Y1_t, log_p1) + torch::torch_matmul(fastpath$Y0_t, log_p0)
       return(list(
         outer_ll = outer_ll,

@@ -142,10 +142,12 @@ jaba_check <- function(model, data, inits = list()) {
     }
   }
 
-  # 5. 混合模式對稱性檢查（自動建議打破對稱的起始值）
+  # 5. 混合模式對稱性檢查（僅在尚有未給定 inits 的未知參數時才跑 marg_setup）
   symmetry_inits <- list()
   marg_vars <- c(tr$latent$marginalize, tr$latent$sum) %||% character()
-  if (length(marg_vars) > 0L) {
+  need_sym <- setdiff(names(Filter(\(v) !isTRUE(v$data), ir$vars)),
+    c(names(inits), marg_vars))
+  if (length(marg_vars) > 0L && length(need_sym) > 0L) {
     mz <- jaba.ir::marg_setup(ir, marg_vars[1L])
     if (!isTRUE(mz$multi)) {
       C <- mz$n_class
