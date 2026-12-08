@@ -175,12 +175,22 @@ make_t_dist <- function(st) {
       xv * t_log(lm) - lm - torch::torch_lgamma(xv + 1)
     },
     dcat = function(x, prob) {
-      pr <- if (is_t(x)) prob else if (is_t(prob)) prob else tt(prob)
       pr <- if (is_t(prob)) prob else tt(prob)
       p_pos <- 0.5 * (pr + torch::torch_sqrt(pr * pr + 1e-30))
       lp <- torch_log(p_pos) - torch_log(torch_sum(pr))
       xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
       lp$index_select(1L, xi)
+    },
+    dcatlogit = function(x, z) {
+      zt <- if (is_t(z)) z else tt(z)
+      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+      if (zt$ndim == 1L) {
+        lp <- zt - torch_logsumexp(zt, dim = 1L)
+        lp$index_select(1L, xi)
+      } else {
+        lp <- zt - torch_logsumexp(zt, dim = 2L, keepdim = TRUE)
+        lp$gather(2L, xi$unsqueeze(2L))$squeeze(2L)
+      }
     },
     dmnorm = function(x, mean, cov) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
