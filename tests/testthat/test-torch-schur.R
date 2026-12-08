@@ -176,7 +176,6 @@ test_that("L4: golden crossed pure-Laplace cases g338 and g330 match TMB R1", {
   skip_if_not(file.exists(reg_path), "golden registry not present")
   torch::torch_set_num_threads(1L)
 
-  withr::local_options(jaba.internal_bugs = TRUE)
   reg <- read.csv(reg_path, stringsAsFactors = FALSE)
   ns_fork <- environment(jaba)
   build_formals <- names(formals(jaba_build_code))
@@ -193,7 +192,7 @@ test_that("L4: golden crossed pure-Laplace cases g338 and g330 match TMB R1", {
     b <- c(a[which(nms == "" | is.na(nms))], a[keep])
     b$method <- NULL
     b$control <- NULL
-    m <- do.call(jaba, b)
+    m <- do.call(jaba_build_code, b)
 
     obj <- torch_laplace_obj(m)
     expect_identical(obj$jaba_torch_laplace$backend, "torch_schur")

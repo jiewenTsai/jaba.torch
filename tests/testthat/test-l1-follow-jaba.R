@@ -23,9 +23,8 @@ test_that("the DataEval readers of louis cannot reach the tapes", {
   expect_identical(parent.env(le), emptyenv())
 })
 
-# jaba c92881c（BUGS 讀取器，內部路徑）
+# 內部 IR 測試：資料矩陣逐列索引
 test_that("a data matrix indexed by loop variables is read row by row, not as a cross product", {
-  withr::local_options(jaba.internal_bugs = TRUE)
   x <- matrix(1:6, 2, 3)
   expect_equal(ir_elementwise_bracket(x, c(1, 2, 2), c(1, 3, 2)), c(1L, 6L, 4L))
   expect_equal(ir_elementwise_bracket(x, 2, 1:3), c(2L, 4L, 6L))
@@ -48,7 +47,7 @@ test_that("a data matrix indexed by loop variables is read row by row, not as a 
   n_p <- 200
   sid <- matrix(c(1, 2, 3, 3, 4, 5), 3, 2)
   y <- matrix(rbinom(n_p * 3, 1, 0.5), n_p, 3)
-  b <- jaba(code, constants = list(P = n_p, J = 3, S = 5, sid = sid), data = list(y = y),
+  b <- jaba_build_code(code, constants = list(P = n_p, J = 3, S = 5, sid = sid), data = list(y = y),
     inits = list(beta = rep(0, 5)), fixed = "beta", sr = "z")
   decl <- b$ir$decls[[which(vapply(b$ir$decls, `[[`, character(1), "target") == "eta")]]
   beta_ref <- decl$refs[[which(vapply(decl$refs, `[[`, character(1), "var") == "beta")]]
