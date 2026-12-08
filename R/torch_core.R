@@ -226,7 +226,7 @@ make_t_dist <- function(st) {
       L <- linalg_cholesky(cv)
       logdet <- 2 * torch_sum(torch_log(torch_diagonal(L)))
       sol <- torch::torch_cholesky_solve(diff$unsqueeze(-1L), L)$squeeze(-1L)
-      -0.5 * k * log2pi - 0.5 * logdet - 0.5 * torch_sum(diff * sol)
+      -0.5 * (k * log2pi + logdet) - 0.5 * torch_sum(diff * sol, dim = -1L)
     }
   )
 }
