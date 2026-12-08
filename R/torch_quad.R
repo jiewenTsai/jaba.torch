@@ -26,7 +26,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   d_u <- as.integer(sr_elem_counts[1L])
   if (d_u > 5L) {
-    stop("torch_quad_obj: quadrature supports d_u <= 5; for higher dimensions use jaba_gvem() or |> laplace()", call. = FALSE)
+    stop("torch_quad_obj: quadrature supports d_u <= 5; for higher dimensions use jaba_gva() or |> laplace()", call. = FALSE)
   }
   sr_v <- sr_vars[1L]
   sr_dims <- ir$vars[[sr_v]]$dims %||% length(ir$values[[sr_v]])
