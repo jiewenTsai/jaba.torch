@@ -178,6 +178,206 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     w_list <- rep(list(tt(1 / S)), S)
   }
 
+  # 預先切分外層宣告與潛在區塊宣告，供 S-batch 張量化加速與 VE-step 略過外層運算
+  row_in_obj <- ir$layer$row_in_obj
+  need_det <- ir$layer$need_det
+  static_env <- prog$meta$static_env
+  static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
+
+  lat_rows <- ir_var_rows(ir, lat_vars)
+  row_unit <- rep(NA_integer_, ir_n_rows(ir))
+  row_unit[lat_rows] <- ul$elem_unit
+  child <- ir_adjacency(ir, "down")
+  frontier <- lat_rows
+  while (length(frontier) > 0L) {
+    to <- unlist(child[frontier], use.names = FALSE)
+    from <- rep(frontier, lengths(child[frontier]))
+    new <- is.na(row_unit[to])
+    if (any(new)) {
+      row_unit[to[new]] <- row_unit[from[new]]
+      frontier <- unique(to[new])
+    } else {
+      frontier <- integer(0)
+    }
+  }
+  in_lat <- !is.na(row_unit)
+  need_det_lat <- need_det | in_lat
+  lat_decls <- unique(ir$row_decl[in_lat])
+  outer_k <- ir$order[!ir$order %in% lat_decls]
+  block_k <- ir$order[ir$order %in% lat_decls]
+
+  outer_steps <- Filter(Negate(is.null), lapply(outer_k, \(k) {
+    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
+  }))
+  block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
+    torch_prog_compile_decl(ir$decls[[k]], ir, k, in_lat, need_det_lat)
+  }))
+
+  # 編譯期偵測：單一分組潛在變數時，將全部 S 個求積／MC 樣本一次張量化成 (S * n_unit, d_u)
+  torch_gvem_s_batch <- function() {
+    if (!is_grouped || length(lat_vars) != 1L || S <= 1L || length(block_steps) == 0L) return(NULL)
+    lat_v <- lat_vars[1L]
+    if (!isTRUE(lat_specs[[lat_v]]$full)) return(NULL)
+    if (any(vapply(block_steps, \(sp) sp$trunc_add != 0, logical(1)))) return(NULL)
+    grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
+    if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
+    n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))
+    if (max(n_rows_k) * S > 500000L) return(NULL)
+    for (k in block_k) {
+      if (sum(in_lat[ir_decl_rows(ir, k)]) != ir$decls[[k]]$n_rows) return(NULL)
+    }
+    other_n <- setdiff(unique(n_rows_k), n_unit)
+    if (length(other_n) > 1L) return(NULL)
+    n_obs <- if (length(other_n) == 1L) other_n[1L] else n_unit
+
+    collect_syms <- function(e) {
+      if (is.symbol(e)) return(as.character(e))
+      if (!is.call(e)) return(character(0))
+      unlist(lapply(as.list(e)[-1L], collect_syms), use.names = FALSE)
+    }
+    find_lat_row_idx_syms <- function(e, target) {
+      if (!is.call(e)) return(character(0))
+      out <- character(0)
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && identical(e[[2L]], as.name(target))) {
+        # 只取第一維（列／單位索引）；第二維（如 dim_of[item[i]]）不位移
+        out <- c(out, collect_syms(e[[3L]]))
+      }
+      for (a in as.list(e)[-1L]) out <- c(out, find_lat_row_idx_syms(a, target))
+      out
+    }
+    find_any_idx_syms <- function(e) {
+      if (!is.call(e)) return(character(0))
+      out <- character(0)
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L) {
+        for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
+      }
+      for (a in as.list(e)[-1L]) out <- c(out, find_any_idx_syms(a))
+      out
+    }
+
+    determ_targets <- vapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      if (identical(d$type, "determ")) d$target else NA_character_
+    }, character(1))
+    determ_targets <- determ_targets[!is.na(determ_targets)]
+    grid_cols <- unique(vapply(grids, \(g) colnames(g)[1L], character(1)))
+
+    all_syms <- unique(unlist(lapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
+      unlist(lapply(exprs, collect_syms), use.names = FALSE)
+    }), use.names = FALSE))
+    ext_syms <- setdiff(all_syms, c(grid_cols, lat_v, determ_targets))
+
+    lat_row_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
+      unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, lat_v)), use.names = FALSE)
+    }), use.names = FALSE)), grid_cols)
+
+    any_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
+      unlist(lapply(exprs, find_any_idx_syms), use.names = FALSE)
+    }), use.names = FALSE)), grid_cols)
+
+    s_overrides <- list()
+    for (nm in ext_syms) {
+      is_param <- nm %in% names(ir$vars) && !isTRUE(ir$vars[[nm]]$data)
+      if (is_param) {
+        dm <- ir$vars[[nm]]$dims %||% length(ir$values[[nm]])
+        if (length(ir$values[[nm]]) != 1L && (dm[1L] %in% c(n_unit, n_obs))) return(NULL)
+        next
+      }
+      val <- if (nm %in% names(ir$inputs)) ir$inputs[[nm]] else if (nm %in% names(ir$vars)) ir$values[[nm]] else NULL
+      if (is.null(val)) next
+      if (!is.null(dim(val))) {
+        if (dim(val)[1L] %in% c(n_unit, n_obs) && n_unit != 1L) return(NULL)
+        next
+      }
+      len_v <- length(val)
+      if (!len_v %in% c(n_unit, n_obs)) next
+      if (nm %in% lat_row_idx_syms && len_v == n_obs) {
+        shifted <- rep(as.integer(val), times = S) + rep((seq_len(S) - 1L) * n_unit, each = n_obs)
+        s_overrides[[nm]] <- jtp_arr(tl(shifted), S * n_obs)
+      } else if (nm %in% any_idx_syms) {
+        s_overrides[[nm]] <- jtp_arr(tl(rep(as.integer(val), times = S)), S * len_v)
+      } else {
+        s_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = S)), S * len_v)
+      }
+    }
+
+    vectorize_expr_s <- function(e, sub) {
+      if (is.name(e)) {
+        nm <- as.character(e)
+        if (nm %in% names(sub)) return(sub[[nm]])
+        return(e)
+      }
+      if (!is.call(e)) return(e)
+      if (identical(e[[1L]], as.name("["))) {
+        var <- e[[2L]]
+        raw_idx <- as.list(e)[-(1:2)]
+        has_loop <- length(sub) > 0L && any(vapply(raw_idx, \(ix) any(all.vars(ix) %in% names(sub)), logical(1)))
+        idx <- lapply(raw_idx, vectorize_expr_s, sub = sub)
+        if (length(idx) == 1L || !has_loop) return(as.call(c(list(as.name("["), var), idx)))
+        return(as.call(list(as.name("["), var, as.call(c(list(as.name("cbind")), idx)))))
+      }
+      as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vectorize_expr_s, sub = sub)))
+    }
+
+    const_env <- list2env(ir$inputs, parent = baseenv())
+    s_steps <- list()
+    for (k in block_k) {
+      d <- ir$decls[[k]]
+      sub_s <- stats::setNames(list(seq_len(S * d$n_rows)), colnames(d$grid)[1L])
+      prep_s <- function(e) vectorize_expr_s(expand_ranges(e, const_env), sub_s)
+      if (d$type == "determ") {
+        s_steps[[length(s_steps) + 1L]] <- list(
+          type = "determ", target = d$target, rhs = prep_s(d$rhs), n_tot = S * d$n_rows
+        )
+      } else {
+        args_v <- lapply(ir_dist_args(d), prep_s)
+        dist_name <- d$dist
+        if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
+          fn_nm <- as.character(args_v$prob[[1L]])
+          if (identical(fn_nm, "ilogit") || identical(fn_nm, "expit")) {
+            dist_name <- "dbern_logit"
+            args_v <- list(eta = args_v$prob[[2L]])
+          } else if (identical(fn_nm, "iprobit") || identical(fn_nm, "phi")) {
+            dist_name <- "dbern_probit"
+            args_v <- list(eta = args_v$prob[[2L]])
+          } else if (identical(fn_nm, "icloglog")) {
+            dist_name <- "dbern_cloglog"
+            args_v <- list(eta = args_v$prob[[2L]])
+          }
+        }
+        s_steps[[length(s_steps) + 1L]] <- list(
+          type = "stoch", dist = dist_name, lhs = prep_s(d$lhs),
+          args = args_v, n_rows = d$n_rows
+        )
+      }
+    }
+
+    list(
+      lat_v = lat_v,
+      lat_dims_s = if (d_u == 1L) S * n_unit else c(S * n_unit, d_u),
+      s_static_parent = list2env(s_overrides, parent = static_parent),
+      steps = s_steps
+    )
+  }
+
+  s_batch <- torch_gvem_s_batch()
+
+  # 預先堆疊全部 S 個樣本張量 (S, n_unit, d_u) 與權重 (S)
+  if (rule_used == "gh") {
+    eps_all_t <- tt(as.numeric(t(Z)))$view(c(S, 1L, d_u))$expand(c(S, n_unit, d_u))$contiguous()
+    w_all_t <- tt(w_vec)
+  } else {
+    eps_all_t <- torch::torch_stack(eps_list, dim = 1L)
+    w_all_t <- tt(rep(1 / S, S))
+  }
+
   # 變分參數 (mu_t, var_t)，全程維持 float64
   use_full <- (cov == "full" && d_u > 1L)
   mu_t <- torch::torch_zeros(c(n_unit, d_u), dtype = dt64(), requires_grad = TRUE)
@@ -188,6 +388,10 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     sample_u <- function(mu, vr, eps_s) {
       sd_t <- torch::torch_exp(torch::torch_clamp(vr, min = -6, max = 3))
       mu + sd_t * eps_s
+    }
+    sample_u_all <- function(mu, vr) {
+      sd_t <- torch::torch_exp(torch::torch_clamp(vr, min = -6, max = 3))
+      mu$unsqueeze(1L) + sd_t$unsqueeze(1L) * eps_all_t
     }
     entropy_q <- function(vr) {
       torch::torch_sum(torch::torch_clamp(vr, min = -6, max = 3)) + ent_const
@@ -206,12 +410,61 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
       e_exp <- if (eps_s$shape[1L] == 1L) eps_s$expand(c(n_unit, d_u)) else eps_s
       mu + torch::torch_matmul(L, e_exp$unsqueeze(3L))$squeeze(3L)
     }
+    sample_u_all <- function(mu, vr) {
+      L <- build_L(vr)$L
+      mu$unsqueeze(1L) + torch::torch_matmul(L$unsqueeze(1L), eps_all_t$unsqueeze(4L))$squeeze(4L)
+    }
     entropy_q <- function(vr) {
       torch::torch_sum(build_L(vr)$log_d) + ent_const
     }
   }
 
+  eval_s_batch <- function(ph_env, mu, vr) {
+    u_2d <- sample_u_all(mu, vr)$reshape(c(S * n_unit, d_u))
+    u_flat <- if (d_u == 1L) u_2d$reshape(c(-1L)) else u_2d$t()$contiguous()$reshape(c(-1L))
+    s_env <- new.env(parent = s_batch$s_static_parent)
+    for (nm in names(ph_env)) s_env[[nm]] <- ph_env[[nm]]
+    s_env[[s_batch$lat_v]] <- jtp_arr(u_flat, s_batch$lat_dims_s)
+
+    e_ll <- tt(0)
+    for (sp in s_batch$steps) {
+      if (identical(sp$type, "determ")) {
+        val <- as_jtp_t(eval(sp$rhs, s_env))
+        dm_s <- if (val$ndim > 1L) as.integer(val$shape) else sp$n_tot
+        s_env[[sp$target]] <- jtp_arr(val, dm_s)
+      } else {
+        lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
+        if (!is.null(lp_rows)) {
+          lp_s <- torch::torch_sum(lp_rows$view(c(S, sp$n_rows)), dim = 2L)
+          e_ll <- e_ll + torch::torch_sum(w_all_t * lp_s)
+        }
+      }
+    }
+    -e_ll
+  }
+
   neg_elbo <- function(p_t, mu, vr) {
+    if (!is.null(s_batch)) {
+      up <- prog$unpack(p_t)
+      base_env <- new.env(parent = static_parent)
+      ph_env <- list()
+      for (v in names(up$ph)) {
+        dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+        arr <- jtp_arr(up$ph[[v]], dims)
+        base_env[[v]] <- arr
+        ph_env[[v]] <- arr
+      }
+      outer_ll <- tt(0)
+      for (sp in outer_steps) {
+        lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+        if (!is.null(lp)) {
+          outer_ll <- outer_ll + torch::torch_sum(lp)
+          if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
+        }
+      }
+      if (!is.null(up$jac_t)) outer_ll <- outer_ll + up$jac_t
+      return(eval_s_batch(ph_env, mu, vr) - outer_ll - entropy_q(vr))
+    }
     e_nll <- tt(0)
     for (s in seq_len(S)) {
       e_nll <- e_nll + w_list[[s]] * eval_joint(p_t, sample_u(mu, vr, eps_list[[s]]))
@@ -241,11 +494,26 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
   for (it in seq_len(max_iter)) {
     # 1. VE-step: 固定外層參數，對 (mu_t, var_t) 最小化 -ELBO
     p_det <- tt(par_cur)
-    for (es in seq_len(e_steps)) {
-      opt_ve$zero_grad()
-      loss_ve <- neg_elbo(p_det, mu_t, var_t)
-      loss_ve$backward()
-      opt_ve$step()
+    if (!is.null(s_batch)) {
+      up_ve <- prog$unpack(p_det)
+      ph_env_ve <- list()
+      for (v in names(up_ve$ph)) {
+        dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+        ph_env_ve[[v]] <- jtp_arr(up_ve$ph[[v]]$detach(), dims)
+      }
+      for (es in seq_len(e_steps)) {
+        opt_ve$zero_grad()
+        loss_ve <- eval_s_batch(ph_env_ve, mu_t, var_t) - entropy_q(var_t)
+        loss_ve$backward()
+        opt_ve$step()
+      }
+    } else {
+      for (es in seq_len(e_steps)) {
+        opt_ve$zero_grad()
+        loss_ve <- neg_elbo(p_det, mu_t, var_t)
+        loss_ve$backward()
+        opt_ve$step()
+      }
     }
 
     # 2. VM-step: 固定變分參數，對外層參數用 nlminb 最小化 -ELBO
