@@ -36,7 +36,7 @@ test_that("log_mix() and stukel() math sugar work cleanly with exact FD gradient
   expect_true(is.finite(obj_st$fn(p_zero)))
   expect_true(all(is.finite(obj_st$gr(p_zero))))
 
-  # 2. Standalone loglik(log_mix(...)) (no dummy needed in data!) + native shash()
+  # 2. Single-outcome and joint multi-outcome mixture() match manual loglik(log_mix(...)) to machine precision
   dat_m <- list(y = y, logrt = logrt, p = g$p, i = g$i, N = N, J = J)
   m_lm <- jaba({
     b ~ normal(0, 3, dim = J)
@@ -54,11 +54,43 @@ test_that("log_mix() and stukel() math sugar work cleanly with exact FD gradient
       0.5 * log(2 * 3.141592653589793) - log(sig_d) - 0.5 * ((logrt - mu_d) / sig_d)^2
     loglik(log_mix(pi_eng, ll1, ll2))
   })
-  obj_lm <- as_objective(m_lm, dat_m, bayes = FALSE)
+  m_mix <- jaba({
+    b ~ normal(0, 3, dim = J)
+    lam ~ normal(3, 2, dim = J)
+    sig ~ pc_sd(1, 0.01)
+    mu_d ~ normal(2, 2)
+    sig_d ~ pc_sd(1, 0.01)
+    pi_eng ~ beta(2, 2)
+    guess ~ beta(1, 1)
+    th ~ normal(0, 1, dim = N) |> integrate(points = 9)
+    mixture(pi_eng,
+      {
+        y ~ bernoulli(logit = th[p] - b[i])
+        logrt ~ normal(lam[i], sig)
+      },
+      {
+        y ~ bernoulli(p = guess)
+        logrt ~ normal(mu_d, sig_d)
+      }
+    )
+  })
+  obj_lm <- as_objective(m_lm, dat_m, bayes = FALSE, adaptive = FALSE)
+  obj_mix <- as_objective(m_mix, dat_m, bayes = FALSE, adaptive = FALSE)
   p1 <- obj_lm$par
-  g1 <- obj_lm$gr(p1)
-  expect_true(is.finite(obj_lm$fn(p1)))
-  expect_true(all(is.finite(g1)))
+  expect_lt(abs(obj_lm$fn(p1) - obj_mix$fn(p1)), 1e-10)
+  expect_lt(max(abs(obj_lm$gr(p1) - obj_mix$gr(p1))), 1e-10)
+
+  m_mix1 <- jaba({
+    lam ~ normal(3, 2, dim = J)
+    sig ~ pc_sd(1, 0.01)
+    mu_d ~ normal(2, 2)
+    sig_d ~ pc_sd(1, 0.01)
+    pi_eng ~ beta(2, 2)
+    logrt ~ mixture(pi_eng, normal(lam[i], sig), normal(mu_d, sig_d))
+  })
+  obj_mix1 <- as_objective(m_mix1, dat_m, bayes = FALSE)
+  expect_true(is.finite(obj_mix1$fn(obj_mix1$par)))
+  expect_true(all(is.finite(obj_mix1$gr(obj_mix1$par))))
 
   # 3. Native shash() prior inside jaba({})
   m_sh <- jaba({

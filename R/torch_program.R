@@ -549,7 +549,7 @@ torch_prog_math_env <- function() {
       f(ab[[1L]], ab[[2L]])
     }
   }
-  list2env(list(
+  env <- list2env(list(
     ilogit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
     expit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
     logit = function(p) {
@@ -673,6 +673,16 @@ torch_prog_math_env <- function() {
       torch::torch_cat(lapply(xs, \(v) if (v$ndim == 0L) v$unsqueeze(1L) else v), dim = 1L)
     }
   ), parent = baseenv())
+  dists_lpdf <- make_t_dist(list(n_x = 0L, xcache = list()))
+  for (dnm in names(dists_lpdf)) {
+    local({
+      fn <- dists_lpdf[[dnm]]
+      env[[paste0("lpdf_", dnm)]] <- function(...) {
+        do.call(fn, lapply(list(...), as_jtp_t))
+      }
+    })
+  }
+  env
 }
 
 # 精確對應每個潛在變數宣告列所屬的獨立單位（支援 N x K 矩陣，不會產生長度截斷警告）
