@@ -1788,3 +1788,14 @@
   - `K-PO-5`（`jaba_post()` 整合與轉換器）：`g015`（$k=1$）對 `fit$summary` 差 `0.00e+00`、`g023`（$k=3$）差 `<= 2.11e-15`、`include_latent = TRUE` 對 `jaba_latent()` 差 `<= 9.16e-16`、`grid = "sparse"` 有限；`test-torch-post.R` **145 / 145 PASS**、`test-torch-t2a2.R` **22 / 22 PASS**、`test-torch-elgm.R` **19 / 19 PASS**。
 - 判定：5/5 項 kill 門檻全部 PASS，Phase 4 PO 正式過關，可推進 Phase 5（招牌菜 B+C 正式整合）。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE64 2026-12-08 09:50 實驗 Layer 1 IR 升級（`TD50` Phase 1）：統一 `identity`/`log` 參數變換、`.jac`、`dunif`/`dlnorm` 與三引擎接線（eng_IR_L1.md）
+- 問題：依 `TD50` 第一層 IR 規劃，打通固定參數 `log` 變換、`bayes = TRUE` 之 `.jac`（含 `map` 固定／共用參數）與 `dunif`／`dlnorm` 密度至 `torch_d1`、`torch_elgm` 與 `torch_schur`，解鎖 `g223`（Z8）、T1b `log` 變換案與 T2a-2 `jaba_elgm()`。
+- 設定：事前設計與門檻鎖定於 `lab/jaba_torch/eng_IR_L1.md` §1–§3；於 `R/torch_core.R` 新增 `dunif`、`dlnorm`、`torch_ir_check_transforms()`、`torch_ir_phi_spec()` 與 `torch_ir_unpack_phi()`，並接線至 `R/torch_laplace.R`、`R/torch_schur.R` 與 `R/torch_elgm.R`（含 `grad_closed` 鏈鎖律與 `scores()`）；Mac mini 單執行緒實測（`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`、`torch_set_num_threads(1L)`）。
+- 結果（已驗證）：
+  - **Z8 Schur-Arrow（`z8_r1_mac.R`）**：**16 / 16 PASS**（`max c1 = 7.541e-12`、`max c2 = 5.068e-10`），`g223` 達 `c1 = 1.654e-16`、`c2 = 1.882e-15`。
+  - **T1b Golden C1 `jaba_ml()`（`ir_l1_verify_mac.R`）**：`g032`、`g389`、`g373`、`g025` 於 `torch_d1` 與 `torch_elgm` 全數 **PASS**（`dnll <= 5.29e-08`）；`g350`、`g349` 因含確定性陣列賦值（`lam[.i2_j] <- ...`、`lam[cbind(1, 2)] <- 0`）誠實拒絕；`g008`（`pd`）誠實拒絕。
+  - **T2a-2 `jaba_elgm()`（`ir_l1_verify_mac.R`）**：`g043`、`g097`（`dunif`，`<= 1.98e-07`）、`g032`（`log` + `.jac` + `dlnorm`，`<= 3.12e-07`）、`g223`（`log` + `.jac` + `torch_schur`，`<= 7.88e-10`）全數 **PASS**。
+  - **單元測試**：`test-torch-ir-layer1.R`（41/41）、`test-torch-laplace.R`（39/39）、`test-torch-elgm.R`（19/19）、`test-torch-schur.R`（27/27）、`test-torch-t2a2.R`（22/22）、`test-torch-post.R`（145/145），合計 **293 / 293 PASS**（0 FAIL、0 ERR、0 SKIP）。
+- 判定：Layer 1 IR 升級全面過關，納入本機 commit，可推進 Phase 5（招牌菜 B+C 正式整合）。
+- 狀態：已驗證（Mac mini 實際跑過）。
