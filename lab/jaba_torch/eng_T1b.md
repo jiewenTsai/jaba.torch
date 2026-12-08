@@ -97,3 +97,13 @@
 3. **線性記憶體擴展（`P-T1b-6` $\le 2.3\times$）**：**PASS** — 全部 9 組 $10000 \to 20000$ 倍率介於 `1.177x–1.652x`。
 4. **時間（TD38 只記錄；`P-T1b-1` 診斷 $\le 2\times$ TMB）**：**PASS（重大利多）** — `torch_elgm` 單點 `fn + gr` 為 TMB 的 **`0.247x–0.710x`**（比 TMB 快 **1.4×–4.1×**），且完整 `jaba_ml()` wall time 於 `twopl 20k/50k` 與 `grm_k5 10k/20k` 亦全面快於 TMB（如 `twopl 50k` `7.75s` vs `19.18s`、`grm_k5 20k` `19.12s` vs `36.68s`），為 Phase 5（B+C）提供強勁速度基礎。
 
+### 4.4 研究組稽核修正與重測（`torch_elgm_build` 記憶體優化）
+
+依研究組對 `TE60` 之獨立讀碼稽核，確認 `torch_elgm` 在 `quad_points == 1` 下並未建立二階反傳圖（走 `with_no_grad(grad_closed)`），峰值 RSS 主要來自建置期 `torch_elgm_build()`：
+
+- **已實施優化（`R/torch_elgm.R`）**：`arg_fun()` 包入 `torch::with_no_grad()`、移除 `probe_linear()` 與 `probe_scale()` 內全量 `a_i` list 與稠密 `dep`/`nz` 矩陣、將單非零項目 `tb$xs` 壓縮為稀疏 1D `(xs_val, xs_idx)` 並補 `gc(FALSE)`。`test-torch-elgm.R` **19 / 19 PASS**。
+- **重測結果（`t1b_synth_mac.csv`）**：
+  - `sem N=10000` `torch_elgm` 峰值 RSS 由 `3050.62 MB`（`2.432x`）降至 **`2453.61 MB`**（**`2.067x`**，省 **597 MB**）；`sem N=20000` 由 `4026.75 MB`（`2.357x`）降至 **`3883.64 MB`**（**`2.252x`**）；`twopl N=20000` 由 `3660.86 MB` 降至 **`3529.86 MB`**（`2.945x`）；`twopl N=50000` 為 `4330.62 MB`（`2.121x`），同時速度更進一步提升至 TMB 的 **`0.230x–0.700x`**（`twopl 50k` 單點 `0.053s` vs TMB `0.230s`，快 **4.3×**）。
+  - 儘管建置期 R 矩陣消除已省下約 130–600 MB，但因 `probe_linear()` 仍須在 `torch_evaluator()` 上反覆對全量 $n_r$ 列數值求值與配置 libtorch 緩衝池，`torch_elgm` 峰值仍維持在 TMB 的 `2.07x–2.95x`。此實測直接驗證研究組在 `TD50` 所提之根本解法：**由第一層 IR 靜態吐出稀疏設計索引，徹底取代建置期數值探測（`probe_linear()`）**。
+
+

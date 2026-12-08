@@ -54,7 +54,14 @@ test_that("P-K-1: all distribution classes and methods return float64 tensors an
   expect_f64_tensor(sm$log_prob(c(-0.5, 0.2, 1.0)))
   expect_f64_tensor(sm$cdf(c(-0.5, 0.2, 1.0)))
   expect_f64_tensor(sm$icdf(c(0.1, 0.5, 0.9)))
-  expect_f64_tensor(sm$sample(10L))
+  expect_error(sm$sample(10L), "sir_weights")
+  sm_sir_1 <- jaba_signed_mixture(
+    weights = c(0.6, 0.5, -0.1),
+    locs = c(-1.0, 0.5, 2.0),
+    scales = c(0.6, 0.8, 0.5),
+    sir_weights = c(0.55, 0.45, 0.0)
+  )
+  expect_f64_tensor(sm_sir_1$sample(10L))
   expect_error(sm$rsample(5L), "does not support")
 
   # 3. jaba_latent_marginal（批次 N = 4）
@@ -78,7 +85,7 @@ test_that("P-K-1: all distribution classes and methods return float64 tensors an
   expect_f64_tensor(om$mean)
   expect_f64_tensor(om$variance)
   expect_f64_tensor(om$stddev)
-  expect_f64_tensor(om$log_prob(c(-0.5, 0.5)))
+  expect_error(om$log_prob(c(-0.5, 0.5)), "no continuous `log_prob\\(\\)`")
   expect_f64_tensor(om$cdf(c(-0.5, 0.5)))
   expect_f64_tensor(om$icdf(c(0.2, 0.8)))
   expect_f64_tensor(om$sample(10L))
@@ -88,6 +95,7 @@ test_that("P-K-1: all distribution classes and methods return float64 tensors an
     phi_nodes = matrix(c(-1.0, 0.0, 1.0, 0.2, 0.5, 0.8), nrow = 3L, ncol = 2L),
     phi_weights = c(0.25, 0.5, 0.25),
     phi_names = c("mu", "tau"),
+    phi_scales = list(0.2, 0.1),
     psi_names = "theta",
     psi_locs = list(theta = locs4),
     psi_scales = list(theta = sds4),
@@ -101,7 +109,8 @@ test_that("P-K-1: all distribution classes and methods return float64 tensors an
   expect_f64_tensor(post$variance)
   expect_f64_tensor(post$stddev)
   expect_f64_tensor(post$sample(8L))
-  expect_f64_tensor(post$log_prob(c(0.0, 0.5)))
+  # K-PO-2: d_phi > 1 無 joint_log_prob_fn 時不可偷渡獨立假設
+  expect_error(post$log_prob(c(0.0, 0.5)), "joint `log_prob\\(\\)`")
   expect_error(post$rsample(5L), "conditional")
   expect_s3_class(post$marginal("mu"), "jaba_outer_marginal")
   expect_s3_class(post$marginal("theta"), "jaba_latent_marginal")
@@ -141,8 +150,14 @@ test_that("K-SM-1: jaba_signed_mixture handles negative weights accurately with 
   err_rt <- max(abs(torch::as_array(sm$cdf(qs)) - ps))
   expect_lt(err_rt, 1e-6)
 
-  # 抽樣走正權重 SIR 分量，不報錯且回傳 float64
-  samp <- sm$sample(200L)
+  # K-PO-4: 含負權重且未提供 sir_weights 時 sample() 必須明確報錯，不得靜默 clamp(min = 0)
+  expect_error(sm$sample(200L), "sir_weights")
+
+  sm_sir <- jaba_signed_mixture(
+    weights = w, locs = locs, scales = sds,
+    sir_weights = c(0.5, 0.5, 0.0)
+  )
+  samp <- sm_sir$sample(200L)
   expect_f64_tensor(samp)
   expect_true(all(is.finite(torch::as_array(samp))))
 })
@@ -435,4 +450,87 @@ test_that("B+C PoC (c) / K-TMC-1: free third-order mean correction (-v) improves
 
   expect_lt(mae_tmc, mae_raw)
   expect_lt(abs(exc_tmc - exc_exact), abs(exc_raw - exc_exact))
+})
+
+test_that("Phase 4 (K-PO-1..K-PO-5): discrete outer sample SD, psi_tril cov, jaba_post() & converters", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  # 1) K-PO-1: 離散 k = 5 格點無 KDE 膨脹，sample SD 吻合 $stddev
+  torch::torch_manual_seed(101L)
+  gh <- elgm_gh(5L)
+  w_gh <- gh$w / sqrt(pi)
+  x_gh <- sqrt(2) * gh$x
+  om_k5 <- jaba_outer_marginal(nodes = x_gh, weights = w_gh)
+  sd_target <- as.numeric(om_k5$stddev$item())
+  samp_k5 <- torch::as_array(om_k5$sample(4000L))
+  expect_lt(abs(stats::sd(samp_k5) - sd_target) / sd_target, 0.05)
+
+  # 2) K-PO-3: psi_tril 保留多維潛在變數組內相關性 (rho = 0.7)
+  rho <- 0.7
+  l_mat <- matrix(c(1.0, rho, 0.0, sqrt(1 - rho^2)), nrow = 2L, ncol = 2L)
+  tril_arr <- array(l_mat, dim = c(2L, 2L, 1L))
+  tril_arr <- aperm(tril_arr, c(3L, 1L, 2L)) # [G=1, d=2, d=2]
+  post_cov <- jaba_posterior(
+    phi_nodes = matrix(0.0, nrow = 1L, ncol = 1L),
+    phi_weights = 1.0,
+    phi_names = "mu",
+    psi_names = "u",
+    psi_locs = list(u = matrix(c(0.0, 0.0), nrow = 2L, ncol = 1L)),
+    psi_scales = list(u = matrix(c(1.0, 1.0), nrow = 2L, ncol = 1L)),
+    psi_tril = list(u = tril_arr),
+    phi_scales = list(0.1)
+  )
+  torch::torch_manual_seed(202L)
+  z_draw <- torch::as_array(post_cov$sample(4000L))
+  cor_emp <- stats::cor(z_draw[, 2L], z_draw[, 3L])
+  expect_lt(abs(cor_emp - rho), 0.05)
+
+  # 3) K-PO-5: jaba_post(fit) 整合真實 jaba_elgm() (k = 1, k = 3, sparse, include_latent = TRUE)
+  set.seed(303L)
+  n_g <- 20L
+  g_idx <- rep(seq_len(n_g), each = 4L)
+  y_n <- 1.0 + rnorm(n_g, 0, 0.7)[g_idx] + rnorm(length(g_idx), 0, 0.5)
+  m_ri <- jaba_model({
+    mu ~ normal(0, 5)
+    tau ~ half_normal(2)
+    sigma ~ half_normal(2)
+    u ~ laplace(normal(0, tau, dim = n_g))
+    y ~ normal(mu + u[g], sigma)
+  })
+  dat_ri <- list(y = y_n, g = g_idx, n_g = n_g)
+
+  fit_k1 <- suppressMessages(jaba_elgm(m_ri, dat_ri, k = 1L, control = list(laplace_engine = "torch")))
+  post_k1 <- jaba_post(fit_k1, include_latent = TRUE)
+  expect_s3_class(post_k1, "jaba_posterior")
+  expect_identical(post_k1$psi_names, "u")
+  expect_lt(max(abs(as.numeric(post_k1$mean)[1:3] - fit_k1$summary$mean)), 1e-6)
+  expect_lt(max(abs(as.numeric(post_k1$stddev)[1:3] - fit_k1$summary$sd)), 1e-6)
+
+  # 驗證 latent marginal mean 與 jaba_latent(q = 1) 一致
+  fit_tmb_k1 <- suppressMessages(jaba_elgm(m_ri, dat_ri, k = 1L, control = list(laplace_engine = "tmb")))
+  lat_ref <- suppressMessages(jaba_latent(fit_tmb_k1))
+  u_marg <- post_k1$marginal("u")
+  expect_lt(max(abs(as.numeric(u_marg$mean) - lat_ref$mean)), 1e-6)
+  expect_lt(max(abs(as.numeric(u_marg$stddev) - lat_ref$sd)), 1e-6)
+
+  # k = 3 product grid 與 sparse grid (含負權重保護)
+  fit_k3 <- suppressMessages(jaba_elgm(m_ri, dat_ri, k = 3L, control = list(laplace_engine = "torch")))
+  post_k3 <- jaba_post(fit_k3)
+  expect_true(all(is.finite(as.numeric(post_k3$mean))))
+  expect_true(all(is.finite(as.numeric(post_k3$stddev))))
+
+  fit_sp <- suppressMessages(jaba_elgm(m_ri, dat_ri, k = 2L, grid = "sparse", control = list(laplace_engine = "torch")))
+  post_sp <- jaba_post(fit_sp)
+  expect_true(all(is.finite(as.numeric(post_sp$mean))))
+  expect_true(all(is.finite(as.numeric(post_sp$stddev))))
+
+  # 生態系轉換器：as_matrix_post, as_draws_df_post, as_mcmc_post
+  mat_k1 <- as_matrix_post(post_k1, n = 50L)
+  expect_equal(dim(mat_k1), c(50L, 3L + n_g))
+  df_k1 <- as_draws_df_post(post_k1, n = 50L, par = c("mu", "tau"))
+  expect_true(is.data.frame(df_k1))
+  expect_true(all(c("mu", "tau") %in% names(df_k1)))
+  mc_k1 <- as_mcmc_post(post_k1, n = 50L, par = c("mu", "tau"))
+  expect_equal(nrow(as.matrix(mc_k1)), 50L)
 })
