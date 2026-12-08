@@ -178,6 +178,8 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
   row_in_obj <- ir$layer$row_in_obj
   need_det <- ir$layer$need_det
   static_env <- prog$meta$static_env
+  static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
 
   outer_k <- ir$order[!ir$order %in% c(mz$z_decl, mz$block_decl)]
   block_k <- ir$order[ir$order %in% mz$block_decl]
@@ -192,6 +194,19 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
   z_step <- torch_prog_compile_decl(ir$decls[[mz$z_decl]], ir, mz$z_decl, in_mz, need_det_mz)
   z_rows_active <- ir_decl_rows(ir, mz$z_decl)[which(in_mz[ir_decl_rows(ir, mz$z_decl)])]
   z_u_idx_t <- tl(mz$label[z_rows_active])
+
+  # 編譯期偵測：均質類別先驗（c ~ categorical(pi) 不依賴受試者索引），只需算一次 length-C 向量
+  z_decl <- ir$decls[[mz$z_decl]]
+  z_homog <- NULL
+  if (!isTRUE(mz$multi) && z_step$dist %in% c("dcat", "dcatlogit") && z_step$trunc_add == 0 &&
+      ncol(z_decl$grid) == 1L) {
+    z_grid_col <- colnames(z_decl$grid)[1L]
+    z_arg <- if (identical(z_step$dist, "dcat")) ir_dist_args(z_decl)$prob else ir_dist_args(z_decl)$z
+    if (!z_grid_col %in% all.vars(z_arg)) {
+      const_env_z <- list2env(ir$inputs, parent = baseenv())
+      z_homog <- list(dist = z_step$dist, expr = expand_ranges(z_arg, const_env_z))
+    }
+  }
 
   block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
     sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_mz, need_det_mz)
@@ -221,11 +236,7 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
 
   eval_log_joint_mat <- function(p_t) {
     up <- prog$unpack(p_t)
-    st <- list(n_x = 0L, xcache = list())
-    dists <- make_t_dist(st)
-    math_env <- torch_prog_math_env()
-
-    base_env <- list2env(static_env, parent = math_env)
+    base_env <- new.env(parent = static_parent)
     for (v in names(up$ph)) {
       dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
       base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
@@ -241,21 +252,34 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
     }
 
     if (!is.null(fastpath)) {
-      z_cols <- vector("list", n_class)
       lp1_cols <- vector("list", n_class)
       lp0_cols <- vector("list", n_class)
       item_base_env <- list2env(fastpath$item_overrides, parent = base_env)
 
-      for (c in seq_len(n_class)) {
-        z_env <- new.env(parent = base_env)
-        z_env[[mz$z]] <- state_z[[c]]
-        lp_z_rows <- torch_prog_eval_step(z_step, z_env, dists, ir)
-        z_cols[[c]] <- if (isTRUE(mz$multi)) {
-          torch::torch_zeros(n_grp, dtype = dt64())$index_add(1L, z_u_idx_t, lp_z_rows)
+      if (!is.null(z_homog)) {
+        if (identical(z_homog$dist, "dcat")) {
+          p_z <- torch::torch_clamp(as_jtp_t(eval(z_homog$expr, base_env)), min = 1e-15)
+          lp_z_mat <- torch::torch_log(p_z / torch::torch_sum(p_z))$unsqueeze(1L)
         } else {
-          lp_z_rows
+          z_l <- as_jtp_t(eval(z_homog$expr, base_env))
+          lp_z_mat <- (z_l - torch::torch_logsumexp(z_l, dim = 1L))$unsqueeze(1L)
         }
+      } else {
+        z_cols <- vector("list", n_class)
+        for (c in seq_len(n_class)) {
+          z_env <- new.env(parent = base_env)
+          z_env[[mz$z]] <- state_z[[c]]
+          lp_z_rows <- torch_prog_eval_step(z_step, z_env, dists, ir)
+          z_cols[[c]] <- if (isTRUE(mz$multi)) {
+            torch::torch_zeros(n_grp, dtype = dt64())$index_add(1L, z_u_idx_t, lp_z_rows)
+          } else {
+            lp_z_rows
+          }
+        }
+        lp_z_mat <- torch::torch_stack(z_cols, dim = 2L)
+      }
 
+      for (c in seq_len(n_class)) {
         c_env <- new.env(parent = item_base_env)
         c_env[[mz$z]] <- fastpath$state_z_j[[c]]
         for (sp in fastpath$determ_steps) {
@@ -275,13 +299,12 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
         }
       }
 
-      lp_z_mat <- torch::torch_stack(z_cols, dim = 2L)
       log_p1 <- torch::torch_stack(lp1_cols, dim = 2L)
       log_p0 <- torch::torch_stack(lp0_cols, dim = 2L)
       ll_obs_mat <- torch::torch_matmul(fastpath$Y1_t, log_p1) + torch::torch_matmul(fastpath$Y0_t, log_p0)
       return(list(
         outer_ll = outer_ll,
-        log_joint_mat = lp_z_mat + ll_obs_mat,
+        log_joint_mat = ll_obs_mat + lp_z_mat,
         jac_t = up$jac_t
       ))
     }

@@ -187,7 +187,8 @@ jaba_check <- function(model, data, inits = list()) {
     ok = TRUE,
     layers = tr$latent,
     symmetry_inits = symmetry_inits,
-    warnings = warn_msgs
+    warnings = warn_msgs,
+    compiled = list(tr = tr, ir = ir, data_used = data_used, dat_all = c(data_used, const_used))
   ), class = "jaba_check_result"))
 }
 
@@ -206,12 +207,20 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
                          adaptive = TRUE, he_mode = c("auto", "exact", "none")) {
   he_mode <- match.arg(he_mode)
   chk <- jaba_check(model, data, inits = inits)
+  compiled <- chk$compiled
   if (length(chk$symmetry_inits) > 0L) {
     for (nm in names(chk$symmetry_inits)) {
-      if (is.null(inits[[nm]])) inits[[nm]] <- chk$symmetry_inits[[nm]]
+      if (is.null(inits[[nm]])) {
+        inits[[nm]] <- chk$symmetry_inits[[nm]]
+        if (!any(compiled$ir$row_obs[jaba.ir::ir_var_rows(compiled$ir, nm)])) {
+          compiled$ir$values[[nm]] <- as.numeric(inits[[nm]])
+        } else {
+          compiled <- NULL
+        }
+      }
     }
   }
-  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes)
+  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
   lay <- prog$meta$ir$layer$vars
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
