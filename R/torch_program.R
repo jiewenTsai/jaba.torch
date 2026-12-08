@@ -15,24 +15,33 @@ as_jtp_t <- function(x) {
 #' @export
 `[.jtp_arr` <- function(x, i, j, ...) {
   dims <- x$dims
-  t_flat <- x$t$t()$contiguous()$view(c(-1L))
-  # 注意：1D 張量直接用 index_select；2D cbind(i, j) 用扁平 column-major 索引
+  to_long_t <- function(v) {
+    if (is_t(v)) v$to(dtype = torch::torch_long()) else tl(as.integer(v))
+  }
   if (missing(j)) {
     if (missing(i)) return(x$t)
-    if (is.matrix(i)) {
-      # cbind(r, c, ...) 逐列元素索引（column-major）
-      stride <- c(1L, cumprod(dims[-length(dims)]))
-      flat <- rep(1L, nrow(i))
-      for (ax in seq_len(ncol(i))) {
-        flat <- flat + (as.integer(i[, ax]) - 1L) * stride[ax]
+    if (inherits(i, "jtp_cbind") || is.matrix(i)) {
+      cols <- if (inherits(i, "jtp_cbind")) {
+        unclass(i)
+      } else {
+        lapply(seq_len(ncol(i)), \(ax) unlist(i[, ax], use.names = FALSE))
       }
-      return(x$t$reshape(c(-1L))$index_select(1L, tl(flat)))
+      stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
+      flat_t <- to_long_t(cols[[1L]])
+      if (length(cols) > 1L) {
+        for (ax in seq_along(cols)[-1L]) {
+          flat_t <- flat_t + (to_long_t(cols[[ax]]) - 1L) * stride[ax]
+        }
+      }
+      flat_t <- flat_t$to(dtype = torch::torch_long())
+      return(x$t$reshape(c(-1L))$index_select(1L, flat_t))
     }
-    idx <- as.integer(i)
+    idx_t <- to_long_t(i)
+    if (idx_t$ndim == 0L) idx_t <- idx_t$unsqueeze(1L)
     if (length(dims) == 1L) {
-      return(x$t$index_select(1L, tl(idx)))
+      return(x$t$index_select(1L, idx_t))
     }
-    return(x$t$reshape(c(-1L))$index_select(1L, tl(idx)))
+    return(x$t$reshape(c(-1L))$index_select(1L, idx_t))
   }
   # 2D 索引 x[i, j]（可能是 x[i, ] 整列切片，或 x[i, k]）
   if (missing(i)) i <- seq_len(dims[1L])
@@ -320,18 +329,8 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
     lhs = lhs_v, args = args_v, trunc_add = trunc_add)
 }
 
-#' Compile a jaba IR directly into a pure-torch program (no RTMB)
-#' @noRd
-torch_program <- function(ir, map = list()) {
-  phi_spec <- torch_prog_phi_spec(ir, map = map)
-  row_in_obj <- ir$layer$row_in_obj
-  need_det <- ir$layer$need_det
-
-  steps <- Filter(Negate(is.null), lapply(ir$order, \(k) {
-    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
-  }))
-
-  # 預先將資料與常數轉為 float64 / long 張量（編譯期完成，避免 fn() 期重覆配置）
+# 編譯期把資料與常數轉為 float64 jtp_arr（供 torch_program 與 torch_enum_obj 共用）
+torch_prog_static_env <- function(ir) {
   static_env <- list()
   for (nm in names(ir$inputs)) {
     val <- ir$inputs[[nm]]
@@ -350,37 +349,79 @@ torch_program <- function(ir, map = list()) {
       static_env[[nm]] <- jtp_arr(tt(as.numeric(val)), dims)
     }
   }
+  static_env
+}
+
+# 純 torch 數學環境（供 torch_program 與 torch_enum_obj 共用）
+torch_prog_math_env <- function() {
+  list2env(list(
+    ilogit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
+    expit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
+    logit = function(p) {
+      pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
+      torch::torch_log(pt) - torch::torch_log(1 - pt)
+    },
+    phi = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
+    exp = function(x) torch::torch_exp(as_jtp_t(x)),
+    log = function(x) torch::torch_log(as_jtp_t(x)),
+    sqrt = function(x) torch::torch_sqrt(as_jtp_t(x)),
+    abs = function(x) torch::torch_abs(as_jtp_t(x)),
+    pow = function(a, b) as_jtp_t(a)^as_jtp_t(b),
+    `+` = function(a, b) if (missing(b)) as_jtp_t(a) else as_jtp_t(a) + as_jtp_t(b),
+    `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else as_jtp_t(a) - as_jtp_t(b),
+    `*` = function(a, b) as_jtp_t(a) * as_jtp_t(b),
+    `/` = function(a, b) as_jtp_t(a) / as_jtp_t(b),
+    `^` = function(a, b) as_jtp_t(a)^as_jtp_t(b),
+    sum = function(x) torch::torch_sum(as_jtp_t(x)),
+    prod = function(x) torch::torch_prod(as_jtp_t(x)),
+    cbind = function(...) structure(list(...), class = "jtp_cbind"),
+    c = function(...) {
+      xs <- lapply(list(...), as_jtp_t)
+      torch::torch_cat(lapply(xs, \(v) if (v$ndim == 0L) v$unsqueeze(1L) else v), dim = 1L)
+    }
+  ), parent = baseenv())
+}
+
+# 評估單一編譯步驟；回傳 NULL（determ）或每列對數密度向量（stoch）
+torch_prog_eval_step <- function(sp, var_env, dists, ir) {
+  if (sp$type == "determ") {
+    val <- as_jtp_t(eval(sp$rhs, var_env))
+    dims <- ir$vars[[sp$target]]$dims %||% sp$n_tot
+    if (sp$full) {
+      var_env[[sp$target]] <- jtp_arr(val, dims)
+    } else {
+      cur <- as_jtp_t(var_env[[sp$target]] %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))
+      upd <- cur$scatter(1L, tl(sp$elems), val)
+      var_env[[sp$target]] <- jtp_arr(upd, dims)
+    }
+    return(NULL)
+  }
+  x_val <- as_jtp_t(eval(sp$lhs, var_env))
+  arg_vals <- lapply(sp$args, \(ae) as_jtp_t(eval(ae, var_env)))
+  fn_dist <- dists[[sp$dist]]
+  if (is.null(fn_dist)) {
+    stop("torch_program: distribution `", sp$dist, "` is not supported yet", call. = FALSE)
+  }
+  do.call(fn_dist, c(list(x_val), arg_vals))
+}
+
+#' Compile a jaba IR directly into a pure-torch program (no RTMB)
+#' @noRd
+torch_program <- function(ir, map = list()) {
+  phi_spec <- torch_prog_phi_spec(ir, map = map)
+  row_in_obj <- ir$layer$row_in_obj
+  need_det <- ir$layer$need_det
+
+  steps <- Filter(Negate(is.null), lapply(ir$order, \(k) {
+    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
+  }))
+  static_env <- torch_prog_static_env(ir)
 
   eval_total <- function(p_t, u_list = NULL) {
     up <- phi_spec$unpack(p_t)
     st <- list(n_x = 0L, xcache = list())
     dists <- make_t_dist(st)
-
-    math_env <- list2env(list(
-      ilogit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
-      expit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
-      logit = function(p) {
-        pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
-        torch::torch_log(pt) - torch::torch_log(1 - pt)
-      },
-      phi = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
-      exp = function(x) torch::torch_exp(as_jtp_t(x)),
-      log = function(x) torch::torch_log(as_jtp_t(x)),
-      sqrt = function(x) torch::torch_sqrt(as_jtp_t(x)),
-      abs = function(x) torch::torch_abs(as_jtp_t(x)),
-      pow = function(a, b) as_jtp_t(a)^as_jtp_t(b),
-      `+` = function(a, b) if (missing(b)) as_jtp_t(a) else as_jtp_t(a) + as_jtp_t(b),
-      `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else as_jtp_t(a) - as_jtp_t(b),
-      `*` = function(a, b) as_jtp_t(a) * as_jtp_t(b),
-      `/` = function(a, b) as_jtp_t(a) / as_jtp_t(b),
-      `^` = function(a, b) as_jtp_t(a)^as_jtp_t(b),
-      sum = function(x) torch::torch_sum(as_jtp_t(x)),
-      prod = function(x) torch::torch_prod(as_jtp_t(x)),
-      c = function(...) {
-        xs <- lapply(list(...), as_jtp_t)
-        torch::torch_cat(lapply(xs, \(v) if (v$ndim == 0L) v$unsqueeze(1L) else v), dim = 1L)
-      }
-    ), parent = baseenv())
+    math_env <- torch_prog_math_env()
 
     var_env <- list2env(static_env, parent = math_env)
     for (v in names(up$ph)) {
@@ -396,24 +437,8 @@ torch_program <- function(ir, map = list()) {
 
     ll <- tt(0)
     for (sp in steps) {
-      if (sp$type == "determ") {
-        val <- as_jtp_t(eval(sp$rhs, var_env))
-        dims <- ir$vars[[sp$target]]$dims %||% sp$n_tot
-        if (sp$full) {
-          var_env[[sp$target]] <- jtp_arr(val, dims)
-        } else {
-          cur <- as_jtp_t(var_env[[sp$target]] %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))
-          upd <- cur$scatter(1L, tl(sp$elems), val)
-          var_env[[sp$target]] <- jtp_arr(upd, dims)
-        }
-      } else {
-        x_val <- as_jtp_t(eval(sp$lhs, var_env))
-        arg_vals <- lapply(sp$args, \(ae) as_jtp_t(eval(ae, var_env)))
-        fn_dist <- dists[[sp$dist]]
-        if (is.null(fn_dist)) {
-          stop("torch_program: distribution `", sp$dist, "` is not supported yet", call. = FALSE)
-        }
-        lp <- do.call(fn_dist, c(list(x_val), arg_vals))
+      lp <- torch_prog_eval_step(sp, var_env, dists, ir)
+      if (!is.null(lp)) {
         ll <- ll + torch::torch_sum(lp)
         if (sp$trunc_add != 0) ll <- ll + sp$trunc_add
       }
@@ -430,7 +455,7 @@ torch_program <- function(ir, map = list()) {
     unpack = phi_spec$unpack,
     par_list = phi_spec$par_list,
     eval_total = eval_total,
-    meta = list(ir = ir, steps = steps)
+    meta = list(ir = ir, steps = steps, static_env = static_env)
   )
 }
 
