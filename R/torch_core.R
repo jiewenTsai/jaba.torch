@@ -88,6 +88,21 @@ make_t_dist <- function(st) {
       lx <- t_log(x)
       -0.5 * ((lx - meanlog) / sdlog)^2 - lx - t_log(sdlog) - 0.5 * log2pi
     },
+    dexp = function(x, rate) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      t_log(rate) - rate * x
+    },
+    dpc_sd = function(x, u, alpha) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      lam <- -t_log(alpha) / u
+      t_log(lam) - lam * x
+    },
+    dpc_prec = function(x, u, alpha) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      lam <- -t_log(alpha) / u
+      sx <- if (is_t(x)) x$sqrt() else sqrt(x)
+      t_log(lam / 2) - 1.5 * t_log(x) - lam / sx
+    },
     dbern_logit = function(x, size = 1, eta) {
       xv <- data_tensor(st, x)
       xv * eta - nnf_softplus(eta)
