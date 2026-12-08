@@ -79,6 +79,15 @@ make_t_dist <- function(st) {
       if (!is_t(x)) x <- data_tensor(st, x)
       -0.5 * ((x - mean) / sd)^2 - t_log(sd) - 0.5 * log2pi
     },
+    dunif = function(x, min, max) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      0 * x - t_log(max - min)
+    },
+    dlnorm = function(x, meanlog, sdlog) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      lx <- t_log(x)
+      -0.5 * ((lx - meanlog) / sdlog)^2 - lx - t_log(sdlog) - 0.5 * log2pi
+    },
     dbern_logit = function(x, size = 1, eta) {
       xv <- data_tensor(st, x)
       xv * eta - nnf_softplus(eta)
@@ -290,11 +299,14 @@ torch_prepare <- function(model, ul = NULL) {
   })
   other <- stmts[!is_llu]
   other_txt <- vapply(other, \(s) paste(deparse(s, width.cutoff = 500), collapse = " "), character(1))
-  skip <- grepl(paste0("^(\\.ll|\\.jac|\\.llu) <- (0|numeric)|RTMB::AD\\(\\.init|^\\.tr <- \\.tr_identity|",
+  skip <- grepl(paste0("^(\\.ll|\\.jac|\\.llu) <- (0|numeric)|RTMB::AD\\(\\.init|^\\.tr <- \\.tr_(identity|log)|",
     "<- \\.tr\\$x$|\\.jac \\+ \\.tr\\$jac|\\.put_random|^\\.llu$"), other_txt)
   if (any(!skip)) stop("jaba.torch: statements not handled:\n", paste(other_txt[!skip], collapse = "\n"))
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
-  if (any(kinds != "identity")) stop("jaba.torch: only identity transforms in this prototype")
+  bad_kinds <- setdiff(unique(kinds), c("identity", "log"))
+  if (length(bad_kinds) > 0) {
+    stop("jaba.torch: transforms (", paste(bad_kinds, collapse = ", "), ") are not supported yet")
+  }
   # 密度都要有 torch 版（make_t_dist()）；沒有的話求值時會掉到 RTMB 的函數，錯誤訊息看不懂（任務 Y）
   dens_used <- unique(unlist(lapply(lines, \(l) grep("^\\.d_", all.names(l$dens), value = TRUE))))
   no_torch <- setdiff(sub("^\\.d_", "", dens_used), names(make_t_dist(NULL)))
@@ -303,6 +315,154 @@ torch_prepare <- function(model, ul = NULL) {
   }
   list(model = model, ue = ue, lines = lines, ul = ul, n_unit = n_unit,
     num_consts = torch_num_consts(lines, ue, names(model$idx)))
+}
+
+# ---- Layer 1 IR：參數空間變換（identity / log）與 Jacobian 規格 ----
+torch_ir_supported_kinds <- c("identity", "log")
+
+torch_ir_check_transforms <- function(model) {
+  kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
+  bad <- setdiff(unique(kinds), torch_ir_supported_kinds)
+  if (length(bad) > 0L) {
+    return(sprintf("transforms of fixed variables (%s) are not supported yet",
+      paste(bad, collapse = ", ")))
+  }
+  NULL
+}
+
+# 統一組裝 φ（外層自由參數 + map/常數），對 log 參數記錄索引與 multiplicity（供 .jac）
+torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) stop(why, call. = FALSE)) {
+  par_names <- names(par)
+  n_par <- length(par)
+  base <- eng_par_list(tmb, par)
+  map <- eng_map(tmb)
+  tr_plan <- ir$layer$transform %||% list()
+  bayes <- isTRUE(ir$layer$bayes)
+
+  const <- numeric(0)
+  phi_pos <- list()
+  is_log_p <- logical(n_par)
+  jac_mult <- numeric(n_par)
+  jac_const <- 0
+
+  for (v in phi_vars) {
+    bv <- as.numeric(base[[v]])
+    tr <- tr_plan[[v]]
+    kind <- if (is.null(tr)) "identity" else tr$kind
+    if (!kind %in% torch_ir_supported_kinds) {
+      fail(sprintf("transform `%s` on `%s` is not supported yet", kind, v))
+    }
+    tr_idx <- if (kind == "log") as.integer(tr$info$idx) else integer(0)
+
+    ix <- integer(length(bv))
+    pos_p <- which(par_names == v)
+    fm <- map[[v]]
+    if (is.null(fm)) {
+      if (length(pos_p) > 0L) {
+        if (length(pos_p) != length(bv)) fail(sprintf("cannot line up the free elements of `%s`", v))
+        ix <- pos_p
+      } else {
+        ix <- n_par + length(const) + seq_along(bv)
+        bv_const <- bv
+        if (length(tr_idx) > 0L) {
+          bv_const[tr_idx] <- exp(bv[tr_idx])
+          jac_const <- jac_const + sum(bv[tr_idx])
+        }
+        const <- c(const, bv_const)
+      }
+    } else {
+      sel <- !is.na(fm)
+      lev <- as.integer(factor(fm[sel]))
+      if (length(pos_p) != max(c(0L, lev))) fail(sprintf("cannot line up the map of `%s`", v))
+      ix[sel] <- pos_p[lev]
+      fix_j <- which(!sel)
+      if (length(fix_j) > 0L) {
+        ix[fix_j] <- n_par + length(const) + seq_along(fix_j)
+        bv_fix <- bv[fix_j]
+        fix_tr <- intersect(fix_j, tr_idx)
+        if (length(fix_tr) > 0L) {
+          m_tr <- match(fix_tr, fix_j)
+          bv_fix[m_tr] <- exp(bv[fix_tr])
+          jac_const <- jac_const + sum(bv[fix_tr])
+        }
+        const <- c(const, bv_fix)
+      }
+    }
+
+    if (length(tr_idx) > 0L) {
+      for (j in tr_idx) {
+        p_pos <- ix[j]
+        if (p_pos <= n_par) {
+          is_log_p[p_pos] <- TRUE
+          jac_mult[p_pos] <- jac_mult[p_pos] + 1
+        }
+      }
+    }
+    phi_pos[[v]] <- ix
+  }
+
+  phi_idx <- lapply(phi_pos, tl)
+  id_p_idx <- which(!is_log_p)
+  log_p_idx <- which(is_log_p)
+  log_jac_idx <- which(jac_mult > 0)
+  log_jac_mult <- jac_mult[log_jac_idx]
+
+  # 供 torch_elgm_build 探測用的受限尺度初始 z0（含 log 位置標記）
+  p0 <- unname(as.numeric(par))
+  p0_tr <- p0
+  if (length(log_p_idx) > 0L) p0_tr[log_p_idx] <- exp(p0[log_p_idx])
+  z0_tr <- c(p0_tr, const)
+  is_log_z <- rep(FALSE, length(z0_tr))
+  if (length(log_p_idx) > 0L) is_log_z[log_p_idx] <- TRUE
+
+  list(
+    n_par = n_par,
+    par_names = par_names,
+    bayes = bayes,
+    phi_pos = phi_pos,
+    phi_idx = phi_idx,
+    const = const,
+    const_t = tt(const),
+    z0_tr = z0_tr,
+    is_log_z = is_log_z,
+    id_p_idx = id_p_idx,
+    log_p_idx = log_p_idx,
+    all_log = length(log_p_idx) > 0L && length(id_p_idx) == 0L,
+    id_p_idx_t = if (length(id_p_idx) > 0L) tl(id_p_idx) else NULL,
+    log_p_idx_t = if (length(log_p_idx) > 0L) tl(log_p_idx) else NULL,
+    inv_perm_t = if (length(log_p_idx) > 0L && length(id_p_idx) > 0L) tl(order(c(id_p_idx, log_p_idx))) else NULL,
+    log_jac_idx = log_jac_idx,
+    log_jac_idx_t = if (length(log_jac_idx) > 0L) tl(log_jac_idx) else NULL,
+    log_jac_mult = log_jac_mult,
+    log_jac_mult_t = if (length(log_jac_idx) > 0L) tt(log_jac_mult) else NULL,
+    jac_const = jac_const
+  )
+}
+
+# 將未受限向量 p_t 解包為受限尺度 z（供求值器）、ph（具名清單）與 jac_t（bayes = TRUE 時的對數 Jacobian）
+torch_ir_unpack_phi <- function(p_t, spec) {
+  if (length(spec$log_p_idx) == 0L) {
+    p_tr <- p_t
+  } else if (spec$all_log) {
+    p_tr <- torch::torch_exp(p_t)
+  } else {
+    p_tr <- torch_cat(list(
+      p_t$index_select(1L, spec$id_p_idx_t),
+      torch::torch_exp(p_t$index_select(1L, spec$log_p_idx_t))
+    ))$index_select(1L, spec$inv_perm_t)
+  }
+  z <- torch_cat(list(p_tr, spec$const_t))
+  ph <- lapply(spec$phi_idx, \(ix) z$index_select(1L, ix))
+  jac_t <- NULL
+  if (isTRUE(spec$bayes)) {
+    if (length(spec$log_jac_idx) > 0L) {
+      jac_t <- torch_sum(p_t$index_select(1L, spec$log_jac_idx_t) * spec$log_jac_mult_t)
+      if (spec$jac_const != 0) jac_t <- jac_t + spec$jac_const
+    } else if (spec$jac_const != 0) {
+      jac_t <- tt(spec$jac_const)
+    }
+  }
+  list(p_t = p_t, z = z, ph = ph, jac_t = jac_t)
 }
 
 # 浮點陷阱：float64 張量乘 R 的 double 向量時，R torch 先把向量轉成 float32（實測 0.1 變成 0.1 + 1.5e-9），

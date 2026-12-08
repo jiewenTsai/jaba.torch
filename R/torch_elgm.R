@@ -37,35 +37,16 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
   prep <- tryCatch(torch_prepare(model, ul), error = function(e) fail(sub("^jaba\\.torch: ", "", conditionMessage(e))))
   lay <- torch_layout(prep)
   k <- lay$k
-  # φ 的排列：同 torch_laplace_obj()
+  # φ 的排列與 Layer 1 IR 變換（z0 為受限尺度）
   par_names <- names(par)
   n_par <- length(par)
   base <- eng_par_list(tmb, par)
   map <- eng_map(tmb)
   phi_vars <- setdiff(names(base), rnd)
-  const <- numeric(0)
-  phi_pos <- list()
-  for (v in phi_vars) {
-    bv <- as.numeric(base[[v]])
-    ix <- n_par + length(const) + seq_along(bv)
-    const <- c(const, bv)
-    pos_p <- which(par_names == v)
-    fm <- map[[v]]
-    if (is.null(fm)) {
-      if (length(pos_p) > 0) {
-        if (length(pos_p) != length(bv)) fail(sprintf("cannot line up the free elements of `%s`", v))
-        ix <- pos_p
-      }
-    } else {
-      sel <- !is.na(fm)
-      lev <- as.integer(factor(fm[sel]))
-      if (length(pos_p) != max(c(0L, lev))) fail(sprintf("cannot line up the map of `%s`", v))
-      ix[sel] <- pos_p[lev]
-    }
-    phi_pos[[v]] <- ix
-  }
-  phi_idx <- lapply(phi_pos, tl)
-  z0 <- c(unname(as.numeric(par)), const)
+  ir_spec <- torch_ir_phi_spec(phi_vars, tmb, model$ir, par = par, fail = fail)
+  phi_pos <- ir_spec$phi_pos
+  phi_idx <- ir_spec$phi_idx
+  z0 <- ir_spec$z0_tr
   n_phi <- length(z0)
   tail_val <- numeric(0)
   for (v in rnd) {
@@ -178,9 +159,12 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     old <- if (exists(".Random.seed", globalenv())) get(".Random.seed", globalenv())
     on.exit(if (!is.null(old)) assign(".Random.seed", old, globalenv()), add = TRUE)
     set.seed(20261208)
+    log_z_idx <- which(ir_spec$is_log_z)
     for (t in 1:2) {
       b1 <- rand_b()
-      z1 <- z0 + stats::runif(n_phi, -0.3, 0.3)
+      dz <- stats::runif(n_phi, -0.3, 0.3)
+      z1 <- z0 + dz
+      if (length(log_z_idx) > 0L) z1[log_z_idx] <- z0[log_z_idx] * exp(dz[log_z_idx])
       v <- f(b1, z1)
       w <- recon(b1, z1)
       if (any(!is.finite(w)) || max(abs(v - w) / (1 + abs(v))) > 1e-12) {
@@ -301,7 +285,8 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
   if (length(blocks) == 0) fail("no rows belong to the latent units")
   gc(FALSE)
   list(blocks = blocks, n_unit = n_unit, d = d, dims = dims, k = k, e_mat = e_mat, z0 = z0, n_par = n_par,
-    n_phi = n_phi, phi_pos = phi_pos, phi_idx = phi_idx, psi_build = psi_build, tail_val = tail_val, prep = prep,
+    n_phi = n_phi, phi_pos = ir_spec$phi_pos, phi_idx = phi_idx, ir_spec = ir_spec,
+    psi_build = psi_build, tail_val = tail_val, prep = prep,
     lay = lay, glob_needed = glob_needed, par_names = par_names, map = map, tmb = tmb, rnd = rnd, model = model)
 }
 
@@ -486,10 +471,11 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
   any_pad <- any(pad > 0)
   pad_diag <- if (any_pad) torch::torch_diag_embed(pad_t)
   dims_t <- tt(dims)
-  const_t <- tt(bd$z0[-seq_len(n_par)])
+  ir_spec <- bd$ir_spec
   phi_full <- function(p, grad = FALSE) {
     pt <- tt(unname(as.numeric(p)))$requires_grad_(grad)
-    list(p_t = pt, phi = torch_cat(list(pt, const_t)))
+    up <- torch_ir_unpack_phi(pt, ir_spec)
+    list(p_t = up$p_t, phi = up$z, jac_t = up$jac_t)
   }
   # 全域行（與單位行裡不屬於任何單位的列）：D1 的全域求值器
   gl <- if (bd$glob_needed) torch_chunks(bd$prep, bd$lay, new.env(), 1L)$glob
@@ -680,7 +666,11 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     st <- inner(p)
     if (!st$ok) return(NaN)
     v <- st$val
-    if (!is.null(gl)) v <- v + as.numeric(with_no_grad(glob_val(phi_full(p)$phi)))
+    if (!is.null(gl) || isTRUE(ir_spec$bayes)) {
+      pf <- phi_full(p, grad = FALSE)
+      if (!is.null(gl)) v <- v + as.numeric(with_no_grad(glob_val(pf$phi)))
+      if (isTRUE(ir_spec$bayes) && !is.null(pf$jac_t)) v <- v - as.numeric(with_no_grad(pf$jac_t))
+    }
     v
   }
   # 外層梯度與每單位分數共用的 S = Σ L_u − vᵀ ∂_z f，v = H⁻¹ ∂_z Σ L_u（切斷）。phi：[n_phi] 或 [U, n_phi]
@@ -782,10 +772,16 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     if (!st$ok) return(matrix(NaN, 1, length(p)))
     if (quad_points == 1 && !isTRUE(getOption("jaba.torch_elgm_autograd"))) {
       g_out <- with_no_grad(grad_closed(st, p))
+      if (length(ir_spec$log_p_idx) > 0L) {
+        g_out[ir_spec$log_p_idx] <- g_out[ir_spec$log_p_idx] * exp(as.numeric(p)[ir_spec$log_p_idx])
+      }
       if (!is.null(gl)) {
         pf <- phi_full(p, grad = TRUE)
         gg <- autograd_grad(glob_val(pf$phi), list(pf$p_t), allow_unused = TRUE)[[1]]
         g_out <- g_out + as.numeric(undef0(gg, pf$p_t))
+      }
+      if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
+        g_out[ir_spec$log_jac_idx] <- g_out[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
       }
       return(matrix(g_out, 1))
     }
@@ -793,6 +789,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     s_tot <- implicit_s(pf$phi, st$z)
     gv <- glob_val(pf$phi)
     if (!is.null(gv)) s_tot <- s_tot + gv
+    if (isTRUE(ir_spec$bayes) && !is.null(pf$jac_t)) s_tot <- s_tot - pf$jac_t
     gg <- autograd_grad(s_tot, list(pf$p_t), allow_unused = TRUE)[[1]]
     matrix(as.numeric(undef0(gg, pf$p_t)), 1)
   }
@@ -804,6 +801,10 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     s_tot <- implicit_s(phi_m, st$z)
     sc <- as.matrix(undef0(autograd_grad(s_tot, list(phi_m), allow_unused = TRUE)[[1]], phi_m))
     out <- sc[, seq_len(n_par), drop = FALSE]
+    if (length(ir_spec$log_p_idx) > 0L) {
+      scale_p <- exp(as.numeric(p)[ir_spec$log_p_idx])
+      out[, ir_spec$log_p_idx] <- sweep(out[, ir_spec$log_p_idx, drop = FALSE], 2L, scale_p, `*`)
+    }
     colnames(out) <- bd$par_names
     out
   }

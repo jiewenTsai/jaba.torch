@@ -21,11 +21,8 @@ torch_laplace_why <- function(model) {
   if (length(lay$sr) > 0) return("it has quadrature variables (use quadrature() with adaptive points)")
   if (length(lay$marginalize) > 0) return("marginalized (discrete) variables are not supported yet")
   if (is.null(model$make_unit_f) || is.null(model$ir)) return("it was not built from jaba_model() or BUGS code")
-  kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
-  if (any(kinds != "identity")) {
-    return(sprintf("transforms of latent variables (%s) are not supported yet (T3a)",
-      paste(unique(kinds[kinds != "identity"]), collapse = ", ")))
-  }
+  tr_err <- torch_ir_check_transforms(model)
+  if (!is.null(tr_err)) return(tr_err)
   NULL
 }
 
@@ -62,28 +59,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
   base <- eng_par_list(tmb, par)
   map <- eng_map(tmb)
   phi_vars <- setdiff(names(base), rnd)
-  const <- numeric(0)
-  phi_idx <- list()
-  for (v in phi_vars) {
-    bv <- as.numeric(base[[v]])
-    ix <- n_par + length(const) + seq_along(bv)
-    const <- c(const, bv)
-    pos_p <- which(par_names == v)
-    fm <- map[[v]]
-    if (is.null(fm)) {
-      if (length(pos_p) > 0) {
-        if (length(pos_p) != length(bv)) fail(sprintf("cannot line up the free elements of `%s`", v))
-        ix <- pos_p
-      }
-    } else {
-      sel <- !is.na(fm)
-      lev <- as.integer(factor(fm[sel]))
-      if (length(pos_p) != max(c(0L, lev))) fail(sprintf("cannot line up the map of `%s`", v))
-      ix[sel] <- pos_p[lev]
-    }
-    phi_idx[[v]] <- tl(ix)
-  }
-  const_t <- tt(const)
+  ir_spec <- torch_ir_phi_spec(phi_vars, tmb, model$ir, par = par, fail = fail)
   # Laplace 變數裡沒有估計的元素（不在 idx 裡）：放在 ψ 後面的常數尾巴
   tail_val <- numeric(0)
   for (v in rnd) {
@@ -130,8 +106,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
 
   phi_t <- function(p, grad = FALSE) {
     p_t <- tt(unname(as.numeric(p)))$requires_grad_(grad)
-    z <- torch_cat(list(p_t, const_t))
-    list(p_t = p_t, ph = lapply(phi_idx, \(ix) z$index_select(1L, ix)))
+    torch_ir_unpack_phi(p_t, ir_spec)
   }
   # 一批在 b 的 f_u（= −ℓ_u）、∇f（長度 k）、各維度組的 Hessian 區塊（f 的，[n_d, d, d]）。
   # graph = TRUE 時保留計算圖（外層梯度用），回傳張量；否則回傳切斷的張量
@@ -390,7 +365,12 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     stats$n_fn <- stats$n_fn + 1L
     st <- inner(p)
     if (!st$ok) return(NaN)
-    st$f + st$half_ld - k / 2 * log(2 * pi)
+    v <- st$f + st$half_ld - k / 2 * log(2 * pi)
+    if (isTRUE(ir_spec$bayes)) {
+      pt <- phi_t(p, grad = FALSE)
+      if (!is.null(pt$jac_t)) v <- v - as.numeric(pt$jac_t)
+    }
+    v
   }
   gr <- function(p = par) {
     torch_local_threads(n_threads)
@@ -426,6 +406,9 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       pt <- phi_t(p, grad = TRUE)
       jg <- -gl$eval(psi_full(tt(st$b)), pt$ph)$glob
       g_p <- g_p + as.numeric(undef0(autograd_grad(jg, list(pt$p_t), allow_unused = TRUE)[[1]], pt$p_t))
+    }
+    if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
+      g_p[ir_spec$log_jac_idx] <- g_p[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
     }
     matrix(g_p, 1)
   }

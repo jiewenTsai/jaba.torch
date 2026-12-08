@@ -393,7 +393,7 @@ schur_prepare <- function(model, ul) {
   fu <- model$make_unit_f(ul$unit_gid, n_unit)
   ue <- environment(fu)
   stmts <- as.list(body(fu))[-1]
-  skip_pat <- paste0("^(\\.ll|\\.jac|\\.llu) <- (0|numeric)|RTMB::AD\\(\\.init|^\\.tr <- \\.tr_identity|",
+  skip_pat <- paste0("^(\\.ll|\\.jac|\\.llu) <- (0|numeric)|RTMB::AD\\(\\.init|^\\.tr <- \\.tr_(identity|log)|",
     "<- \\.tr\\$x$|\\.jac \\+ \\.tr\\$jac|\\.put_random|^\\.llu$")
   defs <- list()
   lines <- list()
@@ -434,8 +434,8 @@ schur_prepare <- function(model, ul) {
     }
     stop("jaba.torch schur: statements not handled:\n", txt, call. = FALSE)
   }
-  kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
-  if (any(kinds != "identity")) stop("jaba.torch schur: only identity transforms are supported", call. = FALSE)
+  tr_err <- torch_ir_check_transforms(model)
+  if (!is.null(tr_err)) stop("jaba.torch schur: ", tr_err, call. = FALSE)
   dens_used <- unique(unlist(lapply(lines, \(l) grep("^\\.d_", all.names(l$dens), value = TRUE))))
   no_torch <- setdiff(sub("^\\.d_", "", dens_used), names(make_t_dist(NULL)))
   if (length(no_torch) > 0L) {
@@ -465,34 +465,13 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
   lay <- torch_layout(prep)
   k <- lay$k
 
-  # 外層參數 φ 排列（同 torch_laplace_obj）
+  # 外層參數 φ 排列（Layer 1 IR 統一規格，含 identity / log 與 .jac）
   par_names <- names(par)
   n_par <- length(par)
   base <- eng_par_list(tmb, par)
   map <- eng_map(tmb)
   phi_vars <- setdiff(names(base), rnd)
-  const <- numeric(0)
-  phi_idx <- list()
-  for (v in phi_vars) {
-    bv <- as.numeric(base[[v]])
-    ix <- n_par + length(const) + seq_along(bv)
-    const <- c(const, bv)
-    pos_p <- which(par_names == v)
-    fm <- map[[v]]
-    if (is.null(fm)) {
-      if (length(pos_p) > 0L) {
-        if (length(pos_p) != length(bv)) fail(sprintf("cannot line up the free elements of `%s`", v))
-        ix <- pos_p
-      }
-    } else {
-      sel <- !is.na(fm)
-      lev <- as.integer(factor(fm[sel]))
-      if (length(pos_p) != max(c(0L, lev))) fail(sprintf("cannot line up the map of `%s`", v))
-      ix[sel] <- pos_p[lev]
-    }
-    phi_idx[[v]] <- tl(ix)
-  }
-  const_t <- tt(const)
+  ir_spec <- torch_ir_phi_spec(phi_vars, tmb, model$ir, par = par, fail = fail)
 
   # Laplace 常數尾巴
   tail_val <- numeric(0)
@@ -510,8 +489,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
 
   phi_t <- function(p, grad = FALSE) {
     p_t <- tt(unname(as.numeric(p)))$requires_grad_(grad)
-    z <- torch_cat(list(p_t, const_t))
-    list(p_t = p_t, ph = lapply(phi_idx, \(ix) z$index_select(1L, ix)))
+    torch_ir_unpack_phi(p_t, ir_spec)
   }
 
   # 建構稀疏基底向量：ψ_0、ψ_{p, 1..d_p}、ψ_{i, 1..d_i}
@@ -1384,7 +1362,12 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     stats$n_fn <- stats$n_fn + 1L
     st <- inner(p)
     if (!isTRUE(st$ok)) return(NaN)
-    st$f_total + st$half_ld - k / 2 * log(2 * pi)
+    v <- st$f_total + st$half_ld - k / 2 * log(2 * pi)
+    if (isTRUE(ir_spec$bayes)) {
+      pt <- phi_t(p, grad = FALSE)
+      if (!is.null(pt$jac_t)) v <- v - as.numeric(pt$jac_t)
+    }
+    v
   }
 
   # ---- 補丁 4：外層隱函數梯度（修正後路線 B，零 Cholesky 圖）----
@@ -1549,6 +1532,9 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
         gg <- autograd_grad(jg, list(pt$p_t), allow_unused = TRUE)[[1]]
         g_p_out <- g_p_out + as.numeric(undef0(gg, pt$p_t))
       }
+    }
+    if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
+      g_p_out[ir_spec$log_jac_idx] <- g_p_out[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
     }
     matrix(g_p_out, 1L)
   }
