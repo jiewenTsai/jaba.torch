@@ -1846,3 +1846,12 @@
   - 全數 9 份 `testthat` 套件合計：**358 / 358 PASS**（0 FAIL、0 ERR、0 SKIP）。
 - 判定：三層軟解耦與契約定型全面完成，已推送至 `origin/main`，隨時可依確認之第二層套件名稱建立 `jaba.ir` 與第二層獨立 GitHub repo。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE69 2026-12-08 13:18 實驗 `TD50` Phase 3 — 第二層獨立套件 `torchkit` 抽離與 `jaba.torch` `Imports` 接線
+- 問題：依 `design/layer2_pkg_spec.md` 將第二層（`torch_internal.R`、`torch_densities.R`、`torch_post.R`）正式抽離為獨立 R 套件與私有 GitHub repo `jiewenTsai/torchkit`，並讓 `jaba.torch` 改由 `DESCRIPTION` (`Imports` + `Remotes`) 與 `NAMESPACE` (`import(torchkit)`) 依賴它。
+- 設定：於 `/Users/mini25/Documents/ClaudePlay/torchkit` 建立獨立 R 套件（`DESCRIPTION`、`NAMESPACE`、`tests/testthat/`），實測 `testthat::test_local()`、`R CMD INSTALL` 並以 `gh repo create torchkit --private --push` 推送至 GitHub；同時於 `jaba.torch` 移除重複的第二層檔案並接上 `import(torchkit)`。
+- 結果（已驗證）：
+  - `torchkit` 獨立測試：**455 / 455 PASS**（0 FAIL、0 ERR、0 SKIP），`R CMD INSTALL` 成功，已推送至 `https://github.com/jiewenTsai/torchkit`（`483e36b`）。
+  - `jaba.torch` 全數 9 份 `testthat` 套件（接用已安裝之 `torchkit`）：合計 **352 / 352 PASS**（0 FAIL、0 ERR、0 SKIP），含 `test-layer2-isolation.R`（13/13）、`test-layer1-contract.R`（12/12）與 `test-torch-post.R`（145/145）。
+- 判定：第二層獨立套件化正式完成並推送上 GitHub，下一步可依 `design/jaba_ir_spec.md` 抽離第一層 `jaba.ir`。
+- 狀態：已驗證（Mac mini 實際跑過）。
