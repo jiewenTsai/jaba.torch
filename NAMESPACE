@@ -50,6 +50,7 @@ export(jaba_vi)
 export(jaba_wald)
 export(post_class)
 import(RTMB)
+import(torchkit)
 importFrom(stats,
   anova,
   coef,
