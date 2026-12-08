@@ -1132,10 +1132,7 @@ jaba_posterior <- function(
 
 # ---- Phase 4 (PO): jaba_elgm() 正式整合與生態系轉換器 ----
 
-jaba_post <- function(fit, include_latent = FALSE) {
-  if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
-    stop("jaba_post: requires a `jaba_bayes` result from `jaba_elgm()`", call. = FALSE)
-  }
+elgm_nodes_and_weights <- function(fit) {
   model <- fit$model
   tr <- outer_transform(model$lower, model$upper)
   nw <- if (inherits(fit$quad, "aghq")) aghq::get_nodesandweights(fit$quad) else fit$quad$nodesandweights
@@ -1148,7 +1145,6 @@ jaba_post <- function(fit, include_latent = FALSE) {
   for (g in seq_len(n_g)) {
     phi_mat[g, ] <- tr$to_x(as.numeric(u_mat[g, ]))
   }
-
   lw <- log(abs(nw$weights)) + nw$logpost_normalized
   sg <- sign(nw$weights)
   ok <- is.finite(lw) & is.finite(sg) & (abs(nw$weights) > 0)
@@ -1156,6 +1152,56 @@ jaba_post <- function(fit, include_latent = FALSE) {
   w_raw <- numeric(n_g)
   w_raw[ok] <- sg[ok] * exp(lw[ok] - top)
   w_norm <- w_raw / sum(w_raw)
+  list(phi_nodes = phi_mat, w = w_norm)
+}
+
+jaba_post_from_cut <- function(fit) {
+  md <- fit$modular
+  if (!identical(md$method, "cut_elgm_deterministic")) {
+    stop("jaba_post: `jaba_cut_bayes` must be fitted with `cut(mode = \"deterministic\")`", call. = FALSE)
+  }
+  jaba_posterior(
+    phi_nodes = md$cond_mean,
+    phi_weights = md$w1,
+    phi_names = md$par_names,
+    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j])
+  )
+}
+
+jaba_post_from_smi <- function(fit, eta) {
+  if (!is.numeric(eta) || length(eta) != 1L || !is.finite(eta) || eta < 0 || eta > 1) {
+    stop("jaba_post: `eta` must be a single number in [0, 1]", call. = FALSE)
+  }
+  md <- fit$fit$modular
+  w_eta <- smi_reweight(md$w1, md$log_ml_2, eta)
+  jaba_posterior(
+    phi_nodes = md$cond_mean,
+    phi_weights = w_eta,
+    phi_names = md$par_names,
+    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j])
+  )
+}
+
+jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
+  if (inherits(fit, "jaba_cut_bayes")) {
+    return(jaba_post_from_cut(fit))
+  }
+  if (inherits(fit, "jaba_smi")) {
+    return(jaba_post_from_smi(fit, eta = eta %||% fit$eta[1L]))
+  }
+  if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
+    stop("jaba_post: requires a `jaba_bayes` (from `jaba_elgm()`), `jaba_cut_bayes`, or `jaba_smi` result",
+      call. = FALSE)
+  }
+  if (isTRUE(tmc) && !isTRUE(include_latent)) {
+    stop("jaba_post: `tmc = TRUE` requires `include_latent = TRUE`", call. = FALSE)
+  }
+  model <- fit$model
+  nw_info <- elgm_nodes_and_weights(fit)
+  phi_mat <- nw_info$phi_nodes
+  w_norm <- nw_info$w
+  d_phi <- ncol(phi_mat)
+  n_g <- nrow(phi_mat)
 
   phi_names <- fit$summary$par %||% names(model$obj$par) %||% paste0("phi", seq_len(d_phi))
   phi_scales <- if (isTRUE(fit$k == 1L) && !is.null(fit$summary$sd)) as.list(fit$summary$sd) else NULL
@@ -1174,6 +1220,10 @@ jaba_post <- function(fit, include_latent = FALSE) {
     }
     obj_use <- model$obj
     tmb_use <- model$tmb_obj %||% model$obj
+    use_tmc <- isTRUE(tmc)
+    if (use_tmc && !is.function(obj_use$env$tmc_shift)) {
+      stop("jaba_post: `tmc = TRUE` requires a torch Laplace backend (laplace_engine = \"torch\")", call. = FALSE)
+    }
     psi_names <- as.character(rnd)
     psi_locs <- stats::setNames(vector("list", length(psi_names)), psi_names)
     psi_scales <- stats::setNames(vector("list", length(psi_names)), psi_names)
@@ -1186,24 +1236,41 @@ jaba_post <- function(fit, include_latent = FALSE) {
       phi_g <- as.numeric(phi_eval_mat[g, ])
       names(phi_g) <- names(obj_use$par)
       pl <- obj_use$env$parList(phi_g)
+      tm <- if (use_tmc) obj_use$env$tmc_shift(phi_g) else NULL
+      off_tm <- 0L
       for (nm in psi_names) {
-        psi_locs[[nm]][, g] <- as.numeric(pl[[nm]][model$idx[[nm]]])
+        n_el <- length(model$idx[[nm]])
+        loc_g <- as.numeric(pl[[nm]][model$idx[[nm]]])
+        if (!is.null(tm) && !is.null(tm$shift)) {
+          loc_g <- loc_g + tm$shift[off_tm + seq_len(n_el)]
+        }
+        psi_locs[[nm]][, g] <- loc_g
+        off_tm <- off_tm + n_el
       }
-      h_inv_diag <- tryCatch({
-        invisible(tmb_use$fn(phi_g))
-        h_sp <- tmb_use$env$spHess(tmb_use$env$last.par, random = TRUE)
-        Matrix::diag(Matrix::solve(h_sp))
-      }, error = function(e) NULL)
-      if (!is.null(h_inv_diag) && length(h_inv_diag) > 0L) {
+      if (!is.null(tm) && !is.null(tm$sd)) {
         off <- 0L
         for (nm in psi_names) {
           n_el <- length(model$idx[[nm]])
-          psi_scales[[nm]][, g] <- sqrt(pmax(as.numeric(h_inv_diag[off + seq_len(n_el)]), 1e-12))
+          psi_scales[[nm]][, g] <- tm$sd[off + seq_len(n_el)]
           off <- off + n_el
         }
       } else {
-        for (nm in psi_names) {
-          psi_scales[[nm]][, g] <- 1e-3
+        h_inv_diag <- tryCatch({
+          invisible(tmb_use$fn(phi_g))
+          h_sp <- tmb_use$env$spHess(tmb_use$env$last.par, random = TRUE)
+          Matrix::diag(Matrix::solve(h_sp))
+        }, error = function(e) NULL)
+        if (!is.null(h_inv_diag) && length(h_inv_diag) > 0L) {
+          off <- 0L
+          for (nm in psi_names) {
+            n_el <- length(model$idx[[nm]])
+            psi_scales[[nm]][, g] <- sqrt(pmax(as.numeric(h_inv_diag[off + seq_len(n_el)]), 1e-12))
+            off <- off + n_el
+          }
+        } else {
+          for (nm in psi_names) {
+            psi_scales[[nm]][, g] <- 1e-3
+          }
         }
       }
     }

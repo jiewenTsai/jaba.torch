@@ -11,9 +11,9 @@
 # Rosseel & Loh (2024, Psychological Methods)。這裡略去兩步分數的共變異（同一份資料時的交叉項，doc3 §3.2 的 C），
 # 和 lavaan::sam(se = "twostep") 相同。
 
-# cut() 的設定：se（method = "ml"）；draws、feedback、seed（method = "bayes"）
+# cut() 的設定：se（method = "ml"）；draws、feedback、seed、mode（method = "bayes"）
 # from：模組 1 只用哪些觀測（jaba.torch 任務 2，TD28 語法 (b)；jaba 沒有。lab/jaba_torch/eng_U1_cut_from.md）
-cut_args <- c("se", "draws", "feedback", "seed", "from")
+cut_args <- c("se", "draws", "feedback", "seed", "from", "mode")
 
 # 模式裡有沒有 |> cut()
 dsl_has_cut <- function(model) {
@@ -285,6 +285,10 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     stop("jaba_model: cut(feedback =) is TRUE or FALSE", call. = FALSE)
   }
   seed <- setting("seed", 1)
+  mode <- setting("mode", "mc")
+  if (!is.character(mode) || length(mode) != 1L || !mode %in% c("mc", "deterministic")) {
+    stop("jaba_model: cut(mode =) must be \"mc\" or \"deterministic\"", call. = FALSE)
+  }
   # from 不求值：所有 cut() 寫的要是同一個式子，沒寫的沿用
   from_expr <- unique(Filter(Negate(is.null), lapply(sp[is_cut], \(x) x$cut$from)))
   if (length(unique(vapply(from_expr, deparse1, character(1)))) > 1) {
@@ -443,7 +447,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     structure(list(expr = b, env = model$env), class = "jaba_dsl")
   }
   out <- list(m1 = mk(body1), m2 = mk(body2), joint = mk(body_joint), full = mk(body_full), psi = psi,
-    se = se, draws = draws, feedback = feedback, seed = seed, latent = info,
+    se = se, draws = draws, feedback = feedback, seed = seed, mode = mode, latent = info,
     added = unlist(lapply(info, `[[`, "added")))
   # 沒寫 from 時不加欄位（和改前的物件相同）
   if (!is.null(from)) out$from <- from
@@ -1059,6 +1063,9 @@ jaba_pbmi <- function(fit, n_boot = 200, seed = 1, level = 0.95) {
 #     目標分布在這個方向很散，常態玩具例的 ESS 25.3／40、多層 Rasch 24.5／50。
 # 兩種情形的 ESS 都混進了「單位慣例」，不只是回饋。jaba 的 ELGM 本來就能直接算完整後驗，所以改成直接比較 β。
 cut_bayes <- function(mods, data, start_of, run) {
+  if (identical(mods$mode, "deterministic")) {
+    return(cut_bayes_deterministic(mods, data, start_of, run))
+  }
   t0 <- proc.time()[["elapsed"]]
   psi <- mods$psi
   n_draw <- as.integer(mods$draws)
@@ -1120,6 +1127,158 @@ cut_bayes <- function(mods, data, start_of, run) {
   out
 }
 
+# 確定性 cut 後驗（Phase 5）：對模組 1 的 ELGM 格點節點與帶號權重逐節點配適模組 2，
+# 以 jaba_latent_marginal / jaba_signed_mixture 嚴格解析合成（零 MC 雜訊），並記錄 log_ml_2 供 jaba_smi() 使用
+cut_bayes_deterministic <- function(mods, data, start_of, run) {
+  t0 <- proc.time()[["elapsed"]]
+  psi <- mods$psi
+  fit_b <- function(m, d, inits) run(m, d, inits, "bayes")
+  fit1 <- fit_b(mods$m1, cut_data1(mods, data), start_of(mods$m1))
+  nw_info <- elgm_nodes_and_weights(fit1)
+  phi_nodes <- nw_info$phi_nodes
+  w1 <- nw_info$w
+  n_g <- nrow(phi_nodes)
+  if (n_g < 2L) {
+    stop("jaba: cut(mode = \"deterministic\") requires Stage 1 ELGM quadrature with at least 2 nodes (k >= 2)",
+      call. = FALSE)
+  }
+
+  psi_list <- lapply(seq_len(n_g), \(g) bayes_values(fit1, phi_nodes[g, ])[psi])
+  psi_mat <- do.call(rbind, lapply(psi_list, flat_values))
+  warm2 <- start_of(mods$m2)
+  stage2 <- vector("list", n_g)
+  fails <- character()
+  for (g in seq_len(n_g)) {
+    d_g <- c(data, psi_list[[g]])
+    f2 <- tryCatch(suppressMessages(fit_b(mods$m2, d_g, warm2)), error = function(e) e)
+    if (inherits(f2, "error")) {
+      fails <- c(fails, conditionMessage(f2))
+      next
+    }
+    warm2 <- utils::modifyList(warm2, bayes_values(f2, f2$mode))
+    stage2[[g]] <- f2[c("summary", "log_ml", "method", "sec", "polish")]
+  }
+
+  ok <- !vapply(stage2, is.null, logical(1))
+  if (sum(ok) < 2L) {
+    stop(sprintf("jaba: cut(mode = \"deterministic\"): stage 2 failed at %d of %d stage-1 nodes (%s)",
+      sum(!ok), n_g, fails[1]), call. = FALSE)
+  }
+  if (any(!ok)) {
+    warning(sprintf("jaba: cut(mode = \"deterministic\"): stage 2 failed at %d of %d stage-1 nodes and these are dropped; first error: %s",
+      sum(!ok), n_g, fails[1]), call. = FALSE)
+  }
+
+  w1_ok <- w1[ok]
+  w1_ok <- w1_ok / sum(w1_ok)
+  st2_ok <- stage2[ok]
+  n_ok <- length(st2_ok)
+  par_names <- st2_ok[[1L]]$summary$par
+  p2 <- length(par_names)
+  cond_mean <- matrix(0, nrow = n_ok, ncol = p2, dimnames = list(NULL, par_names))
+  cond_sd <- matrix(0, nrow = n_ok, ncol = p2, dimnames = list(NULL, par_names))
+  log_ml_2 <- numeric(n_ok)
+  for (g in seq_len(n_ok)) {
+    cond_mean[g, ] <- st2_ok[[g]]$summary$mean
+    cond_sd[g, ] <- st2_ok[[g]]$summary$sd
+    log_ml_2[g] <- st2_ok[[g]]$log_ml
+  }
+
+  mix_res <- cut_det_mixture_summary(w1_ok, cond_mean, cond_sd, par_names)
+  feedback <- NULL
+  if (mods$feedback) {
+    full <- suppressMessages(fit_b(mods$full, data, start_of(mods$full)))
+    feedback <- list(table = cut_compare(mix_res$summary, full$summary), full = full)
+  }
+
+  out <- list(
+    model = NULL,
+    method = sprintf("cut posterior (deterministic): stage 1 %s; stage 2 at %d quadrature nodes",
+      fit1$method, n_ok),
+    summary = mix_res$summary,
+    draws = NULL,
+    sec = proc.time()[["elapsed"]] - t0,
+    modular = list(
+      method = "cut_elgm_deterministic",
+      psi = psi,
+      stage1 = fit1,
+      psi_draws = psi_mat[ok, , drop = FALSE],
+      psi_nodes = phi_nodes[ok, , drop = FALSE],
+      w1 = w1_ok,
+      cond_mean = cond_mean,
+      cond_sd = cond_sd,
+      log_ml_2 = log_ml_2,
+      par_names = par_names,
+      n_nodes = n_ok,
+      between_share = mix_res$between_share,
+      stage2 = st2_ok,
+      added = mods$added,
+      feedback = feedback,
+      module1 = mods$m1,
+      module2 = mods$m2
+    )
+  )
+  if (!is.null(mods$from)) out$modular$from <- cut_from_info(mods$from)
+  class(out) <- c("jaba_cut_bayes", "jaba_bayes")
+  out$summary_orig <- cut_det_orig_summary(mix_res$summary, w1_ok, cond_mean, cond_sd)
+  out
+}
+
+# 由帶號/正權重與條件常態 (cond_mean, cond_sd) 解析合成邊際摘要與 between_share
+cut_det_mixture_summary <- function(w, cond_mean, cond_sd, par_names) {
+  p <- length(par_names)
+  has_neg <- any(w < 0)
+  ctor <- if (has_neg) jaba_signed_mixture else jaba_latent_marginal
+  m_out <- numeric(p)
+  sd_out <- numeric(p)
+  q025 <- numeric(p)
+  q500 <- numeric(p)
+  q975 <- numeric(p)
+  share <- numeric(p)
+  names(share) <- par_names
+  for (j in seq_len(p)) {
+    mix_j <- ctor(weights = w, locs = cond_mean[, j], scales = cond_sd[, j])
+    mj <- as.numeric(mix_j$mean$item())
+    sj <- as.numeric(mix_j$stddev$item())
+    m_out[j] <- mj
+    sd_out[j] <- sj
+    q025[j] <- as.numeric(mix_j$icdf(0.025)$item())
+    q500[j] <- as.numeric(mix_j$icdf(0.5)$item())
+    q975[j] <- as.numeric(mix_j$icdf(0.975)$item())
+    bvar <- sum(w * (cond_mean[, j] - mj)^2)
+    share[j] <- if (sj > 0) max(0, min(1, bvar / (sj^2))) else 0
+  }
+  sm <- data.frame(
+    par = par_names, mean = m_out, sd = sd_out,
+    q025 = q025, q500 = q500, q975 = q975,
+    row.names = NULL
+  )
+  list(summary = sm, between_share = share)
+}
+
+cut_det_orig_summary <- function(sm, w, cond_mean, cond_sd) {
+  is_log <- grepl("^log\\(", sm$par)
+  if (!any(is_log)) return(NULL)
+  par_orig <- sub("^log\\((.*)\\)$", "\\1", sm$par[is_log])
+  idx <- which(is_log)
+  m1 <- numeric(length(idx))
+  sd1 <- numeric(length(idx))
+  for (ii in seq_along(idx)) {
+    j <- idx[ii]
+    mu_g <- cond_mean[, j]
+    s2_g <- cond_sd[, j]^2
+    ex_g <- exp(mu_g + 0.5 * s2_g)
+    ex2_g <- exp(2 * mu_g + 2 * s2_g)
+    m1[ii] <- sum(w * ex_g)
+    sd1[ii] <- sqrt(pmax(sum(w * ex2_g) - m1[ii]^2, 0))
+  }
+  data.frame(
+    par = par_orig, mean = m1, sd = sd1,
+    q025 = exp(sm$q025[is_log]), q500 = exp(sm$q500[is_log]), q975 = exp(sm$q975[is_log]),
+    row.names = NULL
+  )
+}
+
 # 外層的一個點（obj$par 的尺度）→ 模式裡的值（jaba_values() 的清單）
 bayes_values <- function(fit, x) {
   fake <- structure(list(model = fit$model, par = stats::setNames(as.vector(x), names(fit$model$obj$par))),
@@ -1160,7 +1319,11 @@ print.jaba_cut_bayes <- function(x, digits = 4, ...) {
   cat(sprintf("jaba cut() posterior: %s from the measurement module only (no feedback from the structural part)\n",
     paste(md$psi, collapse = ", ")))
   cut_from_print(md$from)
-  cat(sprintf("  %d stage-1 draws x %d stage-2 draws each\n", md$n_draw, md$n_within))
+  if (identical(md$method, "cut_elgm_deterministic")) {
+    cat(sprintf("  %d stage-1 quadrature nodes (deterministic, 0 MC noise)\n", md$n_nodes))
+  } else {
+    cat(sprintf("  %d stage-1 draws x %d stage-2 draws each\n", md$n_draw, md$n_within))
+  }
   if (length(md$added) > 0) {
     cat(sprintf("  added by jaba for the scale set in stage 1: %s\n", paste(md$added, collapse = ", ")))
     cut_marker_note(md$added)

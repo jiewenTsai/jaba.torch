@@ -434,6 +434,37 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     }
     pl
   }
+  env$tmc_shift <- function(p = par) {
+    torch_local_threads(n_threads)
+    st <- inner(p)
+    if (!isTRUE(st$ok)) return(NULL)
+    w <- torch_zeros(k, dtype = dt64())
+    hinv_diag <- torch_zeros(k, dtype = dt64())
+    pt <- phi_t(p, grad = FALSE)
+    for (ch in chunks) {
+      ev <- chunk_fgh(ch, st$b, pt$ph, graph = TRUE)
+      half_ld <- NULL
+      for (gi in seq_along(ch$groups)) {
+        l <- linalg_cholesky(ev$hs[[gi]])
+        s <- torch_sum(torch_log(torch_diagonal(l, dim1 = 2L, dim2 = 3L)))
+        half_ld <- if (is.null(half_ld)) s else half_ld + s
+      }
+      a <- undef0(autograd_grad(half_ld, list(ev$b_t), allow_unused = TRUE)[[1]], ev$b_t)
+      with_no_grad({
+        for (gi in seq_along(ch$groups)) {
+          grp <- ch$groups[[gi]]
+          h_g <- ev$hs[[gi]]$detach()
+          a_g <- a$index_select(1L, grp$e_t)$reshape(c(-1L, grp$d, 1L))
+          w_g <- torch::linalg_solve(h_g, a_g)$reshape(-1L)
+          w <- w$index_add(1L, grp$e_t, w_g)
+          eye_g <- torch_eye(grp$d, dtype = dt64())$unsqueeze(1L)$expand(c(h_g$shape[1L], -1L, -1L))
+          hd_g <- torch_diagonal(torch::linalg_solve(h_g, eye_g), dim1 = 2L, dim2 = 3L)$reshape(-1L)
+          hinv_diag <- hinv_diag$index_add(1L, grp$e_t, hd_g)
+        }
+      })
+    }
+    list(shift = -as.numeric(w), sd = sqrt(pmax(as.numeric(hinv_diag), 1e-12)))
+  }
   stats$sec_build <- proc.time()[[3]] - t_build
   torch_state$used <- TRUE
   obj <- list(par = par, fn = fn, gr = gr, env = env, jaba_laplace = TRUE, with_tol = with_tol,
