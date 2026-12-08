@@ -96,13 +96,13 @@ jaba_register <- function(dist = list(), fun = list()) {
 #' @return An object of class `jaba_model`; with `method`, the fit (`jaba_fit`
 #'   or `jaba_bayes`).
 #' @export
-jaba <- function(code, data = list(), inits = list(), lower = NULL, upper = NULL, bayes = FALSE,
-                 silent = TRUE, method = NULL, ...) {
+jaba_rtmb_build <- function(code, data = list(), inits = list(), lower = NULL, upper = NULL, bayes = FALSE,
+                            silent = TRUE, method = NULL, ...) {
   if (!inherits(code, "jaba_dsl")) {
     what <- if (inherits(code, "jaba_model")) {
       "`code` is already a built model; pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()"
     } else {
-      "`code` must be a model written with jaba_model() (legacy BUGS syntax is not accepted)"
+      "`code` must be a model written with jaba() (legacy BUGS syntax is not accepted)"
     }
     stop("jaba: ", what, call. = FALSE)
   }
@@ -112,13 +112,28 @@ jaba <- function(code, data = list(), inits = list(), lower = NULL, upper = NULL
     "map", "dcat_sum_one", "sr_adaptive", "latent")
   bad <- intersect(names(list(...)), build_only)
   if (length(bad) > 0) {
-    stop(sprintf(paste0("jaba: %s %s not an argument of jaba(); in jaba_model(), choose how an unknown is ",
+    stop(sprintf(paste0("jaba: %s %s not an argument of jaba(); in jaba(), choose how an unknown is ",
       "integrated with a pipe such as |> quadrature() or |> laplace(), fix values with |> fix(), and give ",
       "sizes and constants in `data`"), paste0("`", bad, "`", collapse = ", "),
       if (length(bad) == 1) "is" else "are"), call. = FALSE)
   }
   jaba_build_code(code, data = data, inits = inits, lower = lower, upper = upper, bayes = bayes,
     silent = silent, method = method, ...)
+}
+
+#' Define a jaba model blueprint (luz-style: `jaba({ ... }) |> fit(data)`)
+#'
+#' @param code A `{ ... }` model block (recommended), or (legacy RTMB) a `jaba_dsl` object.
+#' @param data,... Legacy RTMB arguments forwarded to [jaba_rtmb_build()].
+#' @return A `jaba_dsl` object when called with `{ ... }`.
+#' @export
+jaba <- function(code, data = list(), ...) {
+  expr_sub <- substitute(code)
+  if (is.call(expr_sub) && identical(expr_sub[[1L]], as.name("{")) &&
+      missing(data) && length(list(...)) == 0L) {
+    return(structure(list(expr = expr_sub, env = parent.frame()), class = "jaba_dsl"))
+  }
+  jaba_rtmb_build(code, data = data, ...)
 }
 
 # 內部建模函數：jaba() 的完整引數。內嵌語法翻成標準形式的式子後也走這裡；BUGS 碼（quote({ ... })、

@@ -185,6 +185,9 @@ jaba_check <- function(model, data, inits = list()) {
 
   invisible(structure(list(
     ok = TRUE,
+    model = model,
+    data = data,
+    inits = inits,
     layers = tr$latent,
     symmetry_inits = symmetry_inits,
     warnings = warn_msgs,
@@ -341,6 +344,44 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml"), inits = list(
     objective = obj,
     elapsed = elapsed
   ), class = "jaba_torch_fit")
+}
+
+#' @importFrom generics fit
+#' @export
+generics::fit
+
+#' Fit a jaba model blueprint using pure torch (luz-style: `jaba({ ... }) |> fit(data)`)
+#'
+#' @param object A model blueprint from [jaba()] or [jaba_model()].
+#' @param data Named list or data.frame of data.
+#' @param method One of `"elgm"` (default), `"map"`, or `"ml"`.
+#' @param inits Optional named list of starting values.
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`).
+#' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
+#' @param points Optional inner quadrature points per dimension for `|> integrate()`.
+#' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
+#' @param lower,upper Optional box bounds passed to [stats::nlminb()].
+#' @param control Control list passed to [stats::nlminb()].
+#' @param ... Unused; for S3 method compatibility.
+#' @return An object of class `jaba_torch_fit`.
+#' @export
+fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml"), inits = list(),
+                         k = 3L, grid = c("sparse", "product"), points = NULL,
+                         adaptive = TRUE, lower = NULL, upper = NULL,
+                         control = list(iter.max = 1000L, eval.max = 2000L), ...) {
+  jaba_fit(object, data = data, method = method, inits = inits, k = k, grid = grid,
+    points = points, adaptive = adaptive, lower = lower, upper = upper, control = control)
+}
+
+#' @rdname fit.jaba_dsl
+#' @export
+fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml"),
+                                  k = 3L, grid = c("sparse", "product"), points = NULL,
+                                  adaptive = TRUE, lower = NULL, upper = NULL,
+                                  control = list(iter.max = 1000L, eval.max = 2000L), ...) {
+  jaba_fit(object$model, data = object$data, method = method, inits = object$inits,
+    k = k, grid = grid, points = points, adaptive = adaptive,
+    lower = lower, upper = upper, control = control)
 }
 
 #' @export
