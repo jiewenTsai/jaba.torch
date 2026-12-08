@@ -142,6 +142,31 @@ make_t_dist <- function(st) {
       idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
       torch_gather(zz, -1L, idx)$squeeze(-1L)
     },
+    dordlogit = function(x, eta, cut) {
+      ct <- if (is_t(cut)) cut else tt(cut)
+      cuts <- if (ct$ndim == 1L) {
+        lapply(seq_len(ct$shape[1L]), \(k) ct[k])
+      } else {
+        lapply(seq_len(ct$shape[2L]), \(k) ct[, k])
+      }
+      k_max <- length(cuts) + 1L
+      sp <- function(v) nnf_softplus(v)
+      lp <- vector("list", k_max)
+      lp[[1L]] <- -sp(-(cuts[[1L]] - eta))
+      lp[[k_max]] <- -sp(cuts[[k_max - 1L]] - eta)
+      if (k_max > 2L) {
+        for (k in seq_len(k_max)[-c(1L, k_max)]) {
+          a <- cuts[[k]] - eta
+          b <- cuts[[k - 1L]] - eta
+          lp[[k]] <- a + torch_log(-torch_expm1(b - a)) - sp(a) - sp(b)
+        }
+      }
+      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
+      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+      shp <- zz$shape
+      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+      torch_gather(zz, -1L, idx)$squeeze(-1L)
+    },
     dbeta = function(x, shape1, shape2) {
       if (!is_t(x)) x <- data_tensor(st, x)
       s1 <- if (is_t(shape1)) shape1 else tt(shape1)
