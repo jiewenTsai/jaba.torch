@@ -263,6 +263,7 @@ jaba_laplace_normal_cls <- R6::R6Class(
               create_graph = FALSE
             )[[1L]]
             v_vec <- torch::torch_cholesky_solve(a_vec$unsqueeze(3L), lt0$detach())$squeeze(3L)
+            # 註：tmc_shift 為 detached（不含 -d v / d phi 外層梯度）
             shift_t <- (-v_vec)$detach()
           }
           self$tmc_shift <- post_ensure_f64(if (was_1d) shift_t$squeeze(2L) else shift_t)
@@ -513,6 +514,7 @@ jaba_signed_mixture_cls <- R6::R6Class(
       private$.scales <- post_ensure_f64(s_b)
       self$has_negative_weights <- as.logical((private$.weights < td_scalar(0))$any()$item())
 
+      private$.has_neg_weights <- as.logical((w_t < td_scalar(0))$any()$item())
       if (!is.null(sir_weights)) {
         sw_t <- post_as_f64(sir_weights)
         sm_t <- post_as_f64(if (is.null(sir_locs)) locs else sir_locs)
@@ -522,9 +524,12 @@ jaba_signed_mixture_cls <- R6::R6Class(
         private$.sir_weights <- post_ensure_f64(sw_pos / torch::torch_sum(sw_pos, dim = -1L, keepdim = TRUE))
         private$.sir_locs <- post_ensure_f64(sb[[2L]])
         private$.sir_scales <- post_ensure_f64(sb[[3L]])
+      } else if (!private$.has_neg_weights) {
+        private$.sir_weights <- private$.weights
+        private$.sir_locs <- private$.locs
+        private$.sir_scales <- private$.scales
       } else {
-        w_pos <- private$.weights$clamp(min = 0)
-        private$.sir_weights <- post_ensure_f64(w_pos / torch::torch_sum(w_pos, dim = -1L, keepdim = TRUE))
+        private$.sir_weights <- NULL
         private$.sir_locs <- private$.locs
         private$.sir_scales <- private$.scales
       }
@@ -543,6 +548,10 @@ jaba_signed_mixture_cls <- R6::R6Class(
     },
 
     sample = function(sample_shape = integer(0)) {
+      if (is.null(private$.sir_weights)) {
+        stop("jaba.torch: cannot sample from a signed mixture with negative weights without `sir_weights`",
+          call. = FALSE)
+      }
       shp <- post_norm_shape(sample_shape)
       torch::with_no_grad({
         idx <- post_cat_sample(private$.sir_weights, shp)
@@ -576,6 +585,13 @@ jaba_signed_mixture_cls <- R6::R6Class(
 
     icdf = function(value) {
       p <- post_as_f64(value)
+      if (private$.has_neg_weights && private$.locs$dim() == 1L) {
+        locs_sorted <- torch::torch_sort(private$.locs)[[1L]]
+        cdf_vals <- as.numeric(torch::as_array(self$cdf(locs_sorted)))
+        if (any(diff(cdf_vals) < -1e-10)) {
+          warning("jaba.torch: signed mixture CDF is non-monotone at component locations", call. = FALSE)
+        }
+      }
       eight <- td_scalar(8)
       lo <- (private$.locs - private$.scales * eight)$amin(dim = -1L)
       hi <- (private$.locs + private$.scales * eight)$amax(dim = -1L)
@@ -607,6 +623,7 @@ jaba_signed_mixture_cls <- R6::R6Class(
     .sir_weights = NULL,
     .sir_locs = NULL,
     .sir_scales = NULL,
+    .has_neg_weights = FALSE,
     .batch_shape = integer(0),
     .event_shape = integer(0)
   )
@@ -687,33 +704,55 @@ jaba_outer_marginal_cls <- R6::R6Class(
     has_rsample = FALSE,
     reparam = NULL,
 
-    initialize = function(nodes, weights, scales = NULL, sir_weights = NULL) {
+    initialize = function(nodes, weights, scales = NULL, sir_weights = NULL, log_pdf_fn = NULL) {
       x_t <- post_as_f64(nodes)$reshape(-1L)
       w_t <- post_as_f64(weights)$reshape(-1L)
       w_t <- w_t / torch::torch_sum(w_t)
       private$.nodes <- post_ensure_f64(x_t)
       private$.weights <- post_ensure_f64(w_t)
+      private$.log_pdf_fn <- log_pdf_fn
+      private$.has_neg_weights <- as.logical((w_t < td_scalar(0))$any()$item())
 
-      mu <- torch::torch_sum(w_t * x_t)
-      v_raw <- (torch::torch_sum(w_t * (x_t - mu) * (x_t - mu)))$clamp(min = 1e-30)
-      private$.grid_mean <- post_ensure_f64(mu)
-      private$.grid_var <- post_ensure_f64(v_raw)
-
-      if (is.null(scales)) {
-        k_n <- max(1, as.numeric(x_t$shape[1L]))
-        # 節點平滑核寬度（確保 log_prob / cdf / icdf 連續平滑可逆）
-        bw <- torch::torch_sqrt(v_raw) * td_scalar(1.06 * k_n^(-0.2))
-        bw <- bw$clamp(min = 1e-6)
-        sc_t <- torch::torch_full_like(x_t, as.numeric(bw$item()))
-      } else {
+      if (!is.null(scales)) {
         sc_t <- post_as_f64(scales)$expand_as(x_t)
+        private$.mix <- jaba_signed_mixture(
+          weights = w_t,
+          locs = x_t,
+          scales = sc_t,
+          sir_weights = sir_weights
+        )
+        private$.grid_mean <- private$.mix$mean
+        private$.grid_var <- private$.mix$variance
+      } else {
+        mu <- torch::torch_sum(w_t * x_t)
+        v_raw <- (torch::torch_sum(w_t * (x_t - mu) * (x_t - mu)))$clamp(min = 1e-30)
+        private$.grid_mean <- post_ensure_f64(mu)
+        private$.grid_var <- post_ensure_f64(v_raw)
+        private$.mix <- NULL
+        private$.sir_weights <- if (!is.null(sir_weights)) {
+          sw <- post_as_f64(sir_weights)$reshape(-1L)$clamp(min = 0)
+          post_ensure_f64(sw / torch::torch_sum(sw))
+        } else if (!private$.has_neg_weights) {
+          private$.weights
+        } else {
+          NULL
+        }
+        # 排序節點供離散 CDF / ICDF 分段線性內插使用（無 KDE 膨脹）
+        x_r <- as.numeric(torch::as_array(x_t))
+        w_r <- as.numeric(torch::as_array(w_t))
+        ord <- order(x_r)
+        xs <- x_r[ord]
+        ws <- w_r[ord]
+        # 合併相同 x 節點之權重（如多維乘積格點投影至 1D 邊際）
+        ux <- unique(xs)
+        uw <- if (length(ux) < length(xs)) {
+          as.numeric(tapply(ws, match(xs, ux), sum))
+        } else {
+          ws
+        }
+        private$.nodes_sorted <- ux
+        private$.cdf_sorted <- cumsum(uw)
       }
-      private$.mix <- jaba_signed_mixture(
-        weights = w_t,
-        locs = x_t,
-        scales = sc_t,
-        sir_weights = sir_weights
-      )
       private$.batch_shape <- integer(0)
       private$.event_shape <- integer(0)
       self$reparam <- torch::torch_tensor(FALSE, dtype = torch::torch_bool())
@@ -725,19 +764,76 @@ jaba_outer_marginal_cls <- R6::R6Class(
     },
 
     sample = function(sample_shape = integer(0)) {
-      private$.mix$sample(sample_shape)
+      if (!is.null(private$.mix)) {
+        return(private$.mix$sample(sample_shape))
+      }
+      if (is.null(private$.sir_weights)) {
+        stop("jaba.torch: cannot sample from a discrete signed grid with negative weights without `sir_weights`",
+          call. = FALSE)
+      }
+      shp <- post_norm_shape(sample_shape)
+      torch::with_no_grad({
+        idx <- post_cat_sample(private$.sir_weights, shp)
+        out <- private$.nodes$index_select(1L, idx$reshape(-1L))
+        post_ensure_f64(if (length(shp) == 0L) out$squeeze(1L) else out$reshape(shp))
+      })
     },
 
     log_prob = function(value) {
-      private$.mix$log_prob(value)
+      if (!is.null(private$.mix)) {
+        return(private$.mix$log_prob(value))
+      }
+      if (!is.null(private$.log_pdf_fn)) {
+        return(post_ensure_f64(private$.log_pdf_fn(post_as_f64(value))))
+      }
+      stop(
+        "jaba.torch: discrete outer marginal without `scales` or `log_pdf_fn` has no continuous `log_prob()`; ",
+        "use `cdf()`, `sample()`, or supply `scales`",
+        call. = FALSE
+      )
     },
 
     cdf = function(value) {
-      private$.mix$cdf(value)
+      if (!is.null(private$.mix)) {
+        return(private$.mix$cdf(value))
+      }
+      val_t <- post_as_f64(value)
+      xs <- private$.nodes_sorted
+      cs <- private$.cdf_sorted
+      if (length(xs) == 1L) {
+        return(post_ensure_f64((val_t >= td_scalar(xs[1L]))$to(dtype = torch::torch_float64())))
+      }
+      span <- max(1e-6, xs[length(xs)] - xs[1L]) * 0.05
+      x_pad <- c(xs[1L] - span, xs)
+      c_pad <- c(0, cs)
+      xr <- as.numeric(torch::as_array(val_t))
+      out_r <- stats::approx(x_pad, c_pad, xout = xr, yleft = 0, yright = 1, ties = "ordered")$y
+      out_t <- post_as_f64(out_r)
+      if (val_t$dim() > 0L) out_t <- out_t$reshape(val_t$shape) else out_t <- out_t$squeeze(1L)
+      post_ensure_f64(out_t)
     },
 
     icdf = function(value) {
-      private$.mix$icdf(value)
+      if (!is.null(private$.mix)) {
+        return(private$.mix$icdf(value))
+      }
+      if (private$.has_neg_weights && any(diff(private$.cdf_sorted) < -1e-10)) {
+        warning("jaba.torch: discrete signed grid CDF is non-monotone", call. = FALSE)
+      }
+      p_t <- post_as_f64(value)
+      xs <- private$.nodes_sorted
+      cs <- private$.cdf_sorted
+      if (length(xs) == 1L) {
+        return(post_ensure_f64(torch::torch_full_like(p_t, xs[1L])))
+      }
+      span <- max(1e-6, xs[length(xs)] - xs[1L]) * 0.05
+      x_pad <- c(xs[1L] - span, xs)
+      c_pad <- c(0, cs)
+      pr <- as.numeric(torch::as_array(p_t))
+      out_r <- stats::approx(c_pad, x_pad, xout = pr, rule = 2, ties = "ordered")$y
+      out_t <- post_as_f64(out_r)
+      if (p_t$dim() > 0L) out_t <- out_t$reshape(p_t$shape) else out_t <- out_t$squeeze(1L)
+      post_ensure_f64(out_t)
     }
   ),
   active = list(
@@ -750,6 +846,11 @@ jaba_outer_marginal_cls <- R6::R6Class(
   private = list(
     .nodes = NULL,
     .weights = NULL,
+    .sir_weights = NULL,
+    .log_pdf_fn = NULL,
+    .has_neg_weights = FALSE,
+    .nodes_sorted = NULL,
+    .cdf_sorted = NULL,
     .grid_mean = NULL,
     .grid_var = NULL,
     .mix = NULL,
@@ -758,12 +859,13 @@ jaba_outer_marginal_cls <- R6::R6Class(
   )
 )
 
-jaba_outer_marginal <- function(nodes, weights, scales = NULL, sir_weights = NULL) {
+jaba_outer_marginal <- function(nodes, weights, scales = NULL, sir_weights = NULL, log_pdf_fn = NULL) {
   jaba_outer_marginal_cls$new(
     nodes = nodes,
     weights = weights,
     scales = scales,
-    sir_weights = sir_weights
+    sir_weights = sir_weights,
+    log_pdf_fn = log_pdf_fn
   )
 }
 
@@ -784,9 +886,12 @@ jaba_posterior_cls <- R6::R6Class(
       psi_names = character(0),
       psi_locs = NULL,
       psi_scales = NULL,
+      psi_tril = NULL,
       cond_fn = NULL,
       phi_scales = NULL,
-      sir_weights = NULL
+      sir_weights = NULL,
+      joint_log_prob_fn = NULL,
+      outer_log_pdfs = NULL
     ) {
       pn <- post_as_f64(phi_nodes)
       if (pn$dim() == 1L) {
@@ -799,11 +904,11 @@ jaba_posterior_cls <- R6::R6Class(
         phi_names <- paste0("phi", seq_len(d_phi))
       }
 
+      has_neg <- as.logical((pw < td_scalar(0))$any()$item())
       private$.phi_nodes <- post_ensure_f64(pn)
       private$.phi_weights <- post_ensure_f64(pw)
       private$.sir_weights <- if (is.null(sir_weights)) {
-        w_pos <- pw$clamp(min = 0)
-        post_ensure_f64(w_pos / torch::torch_sum(w_pos))
+        if (has_neg) NULL else private$.phi_weights
       } else {
         sw <- post_as_f64(sir_weights)$reshape(-1L)$clamp(min = 0)
         post_ensure_f64(sw / torch::torch_sum(sw))
@@ -811,7 +916,9 @@ jaba_posterior_cls <- R6::R6Class(
       private$.phi_scales <- phi_scales
       private$.psi_locs <- psi_locs
       private$.psi_scales <- psi_scales
+      private$.psi_tril <- psi_tril
       private$.cond_fn <- cond_fn
+      private$.joint_log_prob_fn <- joint_log_prob_fn
       self$phi_names <- as.character(phi_names)
       self$psi_names <- as.character(psi_names)
 
@@ -819,16 +926,17 @@ jaba_posterior_cls <- R6::R6Class(
       private$.marginals <- list()
       for (j in seq_len(d_phi)) {
         sc_j <- if (!is.null(phi_scales) && length(phi_scales) >= j) phi_scales[[j]] else NULL
+        lp_j <- if (!is.null(outer_log_pdfs) && length(outer_log_pdfs) >= j) outer_log_pdfs[[j]] else NULL
         private$.marginals[[self$phi_names[j]]] <- jaba_outer_marginal(
           nodes = pn[, j],
           weights = pw,
           scales = sc_j,
-          sir_weights = private$.sir_weights
+          sir_weights = private$.sir_weights,
+          log_pdf_fn = lp_j
         )
       }
 
       d_psi <- 0L
-      has_neg <- as.logical((pw < td_scalar(0))$any()$item())
       for (nm in self$psi_names) {
         loc_v <- post_as_f64(psi_locs[[nm]])
         sc_v <- post_as_f64(psi_scales[[nm]])
@@ -876,6 +984,10 @@ jaba_posterior_cls <- R6::R6Class(
     },
 
     sample = function(sample_shape = integer(0)) {
+      if (is.null(private$.sir_weights)) {
+        stop("jaba.torch: cannot sample from a posterior with negative weights without `sir_weights`",
+          call. = FALSE)
+      }
       shp <- post_norm_shape(sample_shape)
       torch::with_no_grad({
         idx <- post_cat_sample(private$.sir_weights, shp)
@@ -884,16 +996,32 @@ jaba_posterior_cls <- R6::R6Class(
         parts <- list(phi_s)
         for (nm in self$psi_names) {
           loc_v <- post_as_f64(private$.psi_locs[[nm]])
-          sc_v <- post_as_f64(private$.psi_scales[[nm]])
-          if (loc_v$dim() == 1L) {
-            mu_s <- loc_v$index_select(1L, flat_idx)$unsqueeze(2L)
-            sd_s <- sc_v$index_select(1L, flat_idx)$unsqueeze(2L)
+          tril_v <- if (!is.null(private$.psi_tril)) private$.psi_tril[[nm]] else NULL
+          if (!is.null(tril_v)) {
+            tril_t <- post_as_f64(tril_v)
+            l_s <- tril_t$index_select(1L, flat_idx)
+            if (l_s$dim() == 4L) {
+              mu_s <- loc_v$permute(c(3L, 1L, 2L))$index_select(1L, flat_idx)
+              eps <- torch::torch_randn_like(mu_s, dtype = torch::torch_float64())
+              draw <- mu_s + torch::torch_matmul(l_s, eps$unsqueeze(-1L))$squeeze(-1L)
+              parts[[length(parts) + 1L]] <- draw$reshape(c(flat_idx$shape[1L], -1L))
+            } else {
+              mu_s <- loc_v$index_select(2L, flat_idx)$t()
+              eps <- torch::torch_randn_like(mu_s, dtype = torch::torch_float64())
+              parts[[length(parts) + 1L]] <- mu_s + torch::torch_matmul(l_s, eps$unsqueeze(-1L))$squeeze(-1L)
+            }
           } else {
-            mu_s <- loc_v$index_select(2L, flat_idx)$t()
-            sd_s <- sc_v$index_select(2L, flat_idx)$t()
+            sc_v <- post_as_f64(private$.psi_scales[[nm]])
+            if (loc_v$dim() == 1L) {
+              mu_s <- loc_v$index_select(1L, flat_idx)$unsqueeze(2L)
+              sd_s <- sc_v$index_select(1L, flat_idx)$unsqueeze(2L)
+            } else {
+              mu_s <- loc_v$index_select(2L, flat_idx)$t()
+              sd_s <- sc_v$index_select(2L, flat_idx)$t()
+            }
+            eps <- torch::torch_randn_like(mu_s, dtype = torch::torch_float64())
+            parts[[length(parts) + 1L]] <- mu_s + eps * sd_s
           }
-          eps <- torch::torch_randn_like(mu_s, dtype = torch::torch_float64())
-          parts[[length(parts) + 1L]] <- mu_s + eps * sd_s
         }
         out <- torch::torch_cat(parts, dim = 2L)
         if (length(shp) == 0L) {
@@ -909,15 +1037,14 @@ jaba_posterior_cls <- R6::R6Class(
       if (private$.d_phi == 1L && private$.d_psi == 0L) {
         return(private$.marginals[[self$phi_names[1L]]]$log_prob(val))
       }
-      if (val$dim() >= 1L && as.integer(val$shape[val$dim()]) == private$.d_phi) {
-        lp <- td_scalar(0)
-        for (j in seq_len(private$.d_phi)) {
-          lp <- lp + private$.marginals[[self$phi_names[j]]]$log_prob(val$select(-1L, j))
-        }
-        return(post_ensure_f64(lp))
+      if (!is.null(private$.joint_log_prob_fn)) {
+        return(post_ensure_f64(private$.joint_log_prob_fn(val)))
       }
-      stop("jaba.torch: joint `log_prob()` is defined on outer parameters; use `marginal()` or `conditional()`",
-        call. = FALSE)
+      stop(
+        "jaba.torch: joint `log_prob()` for d_phi > 1 requires `joint_log_prob_fn` ",
+        "(outer parameters are correlated); use `post$marginal(name)$log_prob()`",
+        call. = FALSE
+      )
     },
 
     cdf = function(value) {
@@ -962,7 +1089,9 @@ jaba_posterior_cls <- R6::R6Class(
     .phi_scales = NULL,
     .psi_locs = NULL,
     .psi_scales = NULL,
+    .psi_tril = NULL,
     .cond_fn = NULL,
+    .joint_log_prob_fn = NULL,
     .marginals = NULL,
     .d_phi = 0L,
     .d_psi = 0L,
@@ -978,9 +1107,12 @@ jaba_posterior <- function(
   psi_names = character(0),
   psi_locs = NULL,
   psi_scales = NULL,
+  psi_tril = NULL,
   cond_fn = NULL,
   phi_scales = NULL,
-  sir_weights = NULL
+  sir_weights = NULL,
+  joint_log_prob_fn = NULL,
+  outer_log_pdfs = NULL
 ) {
   jaba_posterior_cls$new(
     phi_nodes = phi_nodes,
@@ -989,10 +1121,144 @@ jaba_posterior <- function(
     psi_names = psi_names,
     psi_locs = psi_locs,
     psi_scales = psi_scales,
+    psi_tril = psi_tril,
     cond_fn = cond_fn,
     phi_scales = phi_scales,
-    sir_weights = sir_weights
+    sir_weights = sir_weights,
+    joint_log_prob_fn = joint_log_prob_fn,
+    outer_log_pdfs = outer_log_pdfs
   )
+}
+
+# ---- Phase 4 (PO): jaba_elgm() 正式整合與生態系轉換器 ----
+
+jaba_post <- function(fit, include_latent = FALSE) {
+  if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
+    stop("jaba_post: requires a `jaba_bayes` result from `jaba_elgm()`", call. = FALSE)
+  }
+  model <- fit$model
+  tr <- outer_transform(model$lower, model$upper)
+  nw <- if (inherits(fit$quad, "aghq")) aghq::get_nodesandweights(fit$quad) else fit$quad$nodesandweights
+  d_phi <- length(model$obj$par)
+  theta_cols <- grep("^theta", names(nw))
+  if (length(theta_cols) == 0L) theta_cols <- seq_len(d_phi)
+  u_mat <- as.matrix(nw[, theta_cols, drop = FALSE])
+  n_g <- nrow(u_mat)
+  phi_mat <- matrix(0, nrow = n_g, ncol = d_phi)
+  for (g in seq_len(n_g)) {
+    phi_mat[g, ] <- tr$to_x(as.numeric(u_mat[g, ]))
+  }
+
+  lw <- log(abs(nw$weights)) + nw$logpost_normalized
+  sg <- sign(nw$weights)
+  ok <- is.finite(lw) & is.finite(sg) & (abs(nw$weights) > 0)
+  top <- max(lw[ok])
+  w_raw <- numeric(n_g)
+  w_raw[ok] <- sg[ok] * exp(lw[ok] - top)
+  w_norm <- w_raw / sum(w_raw)
+
+  phi_names <- fit$summary$par %||% names(model$obj$par) %||% paste0("phi", seq_len(d_phi))
+  phi_scales <- if (isTRUE(fit$k == 1L) && !is.null(fit$summary$sd)) as.list(fit$summary$sd) else NULL
+  phi_eval_mat <- phi_mat
+  if (isTRUE(fit$k == 1L) && n_g == 1L && !is.null(fit$summary$mean) && all(is.finite(fit$summary$mean))) {
+    phi_mat[1L, ] <- as.numeric(fit$summary$mean)
+  }
+
+  psi_names <- character(0)
+  psi_locs <- NULL
+  psi_scales <- NULL
+  if (isTRUE(include_latent)) {
+    rnd <- model$layers$random
+    if (length(rnd) == 0L) {
+      stop("jaba_post: `include_latent = TRUE` requires a Laplace random-effects layer", call. = FALSE)
+    }
+    obj_use <- model$obj
+    tmb_use <- model$tmb_obj %||% model$obj
+    psi_names <- as.character(rnd)
+    psi_locs <- stats::setNames(vector("list", length(psi_names)), psi_names)
+    psi_scales <- stats::setNames(vector("list", length(psi_names)), psi_names)
+    for (nm in psi_names) {
+      n_el <- length(model$idx[[nm]])
+      psi_locs[[nm]] <- matrix(0, nrow = n_el, ncol = n_g)
+      psi_scales[[nm]] <- matrix(0, nrow = n_el, ncol = n_g)
+    }
+    for (g in seq_len(n_g)) {
+      phi_g <- as.numeric(phi_eval_mat[g, ])
+      names(phi_g) <- names(obj_use$par)
+      pl <- obj_use$env$parList(phi_g)
+      for (nm in psi_names) {
+        psi_locs[[nm]][, g] <- as.numeric(pl[[nm]][model$idx[[nm]]])
+      }
+      h_inv_diag <- tryCatch({
+        invisible(tmb_use$fn(phi_g))
+        h_sp <- tmb_use$env$spHess(tmb_use$env$last.par, random = TRUE)
+        Matrix::diag(Matrix::solve(h_sp))
+      }, error = function(e) NULL)
+      if (!is.null(h_inv_diag) && length(h_inv_diag) > 0L) {
+        off <- 0L
+        for (nm in psi_names) {
+          n_el <- length(model$idx[[nm]])
+          psi_scales[[nm]][, g] <- sqrt(pmax(as.numeric(h_inv_diag[off + seq_len(n_el)]), 1e-12))
+          off <- off + n_el
+        }
+      } else {
+        for (nm in psi_names) {
+          psi_scales[[nm]][, g] <- 1e-3
+        }
+      }
+    }
+  }
+
+  jaba_posterior(
+    phi_nodes = phi_mat,
+    phi_weights = w_norm,
+    phi_names = phi_names,
+    psi_names = psi_names,
+    psi_locs = psi_locs,
+    psi_scales = psi_scales,
+    phi_scales = phi_scales
+  )
+}
+
+jaba_posterior_from_elgm <- jaba_post
+
+as.matrix.jaba_posterior <- function(x, n = 1000L, par = NULL, ...) {
+  if (!is.null(par)) {
+    mat <- vapply(par, function(nm) {
+      as.numeric(torch::as_array(x$marginal(nm)$sample(as.integer(n))))
+    }, numeric(as.integer(n)))
+    colnames(mat) <- par
+    return(mat)
+  }
+  mat <- as.matrix(torch::as_array(x$sample(as.integer(n))))
+  if (ncol(mat) == length(x$phi_names) && length(x$psi_names) == 0L) {
+    colnames(mat) <- x$phi_names
+  }
+  mat
+}
+
+as_matrix_post <- as.matrix.jaba_posterior
+
+as_draws_df_post <- function(post, n = 1000L, par = NULL) {
+  mat <- as.matrix.jaba_posterior(post, n = n, par = par)
+  df <- as.data.frame(mat)
+  if (requireNamespace("posterior", quietly = TRUE)) {
+    return(posterior::as_draws_df(df))
+  }
+  df$.chain <- 1L
+  df$.iteration <- seq_len(nrow(df))
+  df$.draw <- seq_len(nrow(df))
+  df
+}
+
+as_mcmc_post <- function(post, n = 1000L, par = NULL) {
+  mat <- as.matrix.jaba_posterior(post, n = n, par = par)
+  if (requireNamespace("coda", quietly = TRUE)) {
+    return(coda::mcmc(mat))
+  }
+  attr(mat, "mcpar") <- c(1, nrow(mat), 1)
+  class(mat) <- "mcmc"
+  mat
 }
 
 # ---- S3 包裝函數（一行薄包裝）----

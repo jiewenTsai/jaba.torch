@@ -91,10 +91,10 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     lapply(phi_idx, \(ix) zt$index_select(1L, ix))
   }
   psi_of <- function(b) tt(c(b, tail_val))
-  # 一個引數的探測函數：f(b, zf) → 每一列的值（R 向量）。每個引數一個新的求值器
+  # 一個引數的探測函數：f(b, zf) → 每一列的值（R 向量）。包在 with_no_grad() 內避免建立計算圖
   arg_fun <- function(q, rows, expr) {
     ev <- torch_evaluator(prep, lay, shared, q, list(rows))
-    function(b, zf) ev$eval_arg(psi_of(b), ph_of(zf), expr)
+    function(b, zf) torch::with_no_grad(ev$eval_arg(psi_of(b), ph_of(zf), expr))
   }
   vars_pos <- function(expr) {
     vs <- intersect(all.vars(expr), phi_vars)
@@ -111,40 +111,40 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     b0 <- numeric(k)
     a0 <- f(b0, z0)
     n_r <- length(a0)
-    a_i <- list()
     cols <- list()
+    offset <- a0
     for (i in cand) {
       zi <- z0
       zi[i] <- zi[i] + 1
-      a_i[[as.character(i)]] <- f(b0, zi)
-      dx <- a_i[[as.character(i)]] - a0
-      if (any(dx != 0)) cols[[as.character(i)]] <- dx
+      dx <- f(b0, zi) - a0
+      if (any(dx != 0)) {
+        cols[[as.character(i)]] <- dx
+        offset <- offset - dx * z0[i]
+      }
     }
     xidx <- as.integer(names(cols))
     x_mat <- if (length(cols)) do.call(cbind, cols) else matrix(0, n_r, 0)
-    offset <- a0 - if (length(cols)) as.vector(x_mat %*% z0[xidx]) else 0
     g0 <- matrix(0, n_r, d)
     a_m <- matrix(0, n_r, d)
     gidx <- matrix(0L, n_r, d)
     for (kk in seq_len(d)) {
       bk <- b_dim(kk)
       ck0 <- f(bk, z0) - a0
-      dep <- matrix(0, n_r, length(cand))
-      for (j in seq_along(cand)) {
-        i <- cand[j]
+      for (i in cand) {
         zi <- z0
         zi[i] <- zi[i] + 1
-        dep[, j] <- (f(bk, zi) - a_i[[as.character(i)]]) - ck0
-      }
-      nz <- dep != 0
-      if (any(rowSums(nz) > 1)) fail("a latent coefficient depends on more than one parameter")
-      has <- rowSums(nz) == 1
-      if (any(has)) {
-        jj <- max.col(nz[has, , drop = FALSE], ties.method = "first")
-        a_m[has, kk] <- dep[cbind(which(has), jj)]
-        gidx[has, kk] <- cand[jj]
+        dx_i <- cols[[as.character(i)]]
+        ai <- if (is.null(dx_i)) a0 else a0 + dx_i
+        di <- (f(bk, zi) - ai) - ck0
+        nz <- di != 0
+        if (any(nz)) {
+          if (any(gidx[nz, kk] > 0L)) fail("a latent coefficient depends on more than one parameter")
+          a_m[nz, kk] <- di[nz]
+          gidx[nz, kk] <- i
+        }
       }
       g0[, kk] <- ck0 - ifelse(gidx[, kk] > 0, a_m[, kk] * z0[pmax(gidx[, kk], 1L)], 0)
+      if (n_r >= 50000L) gc(FALSE)
     }
     list(offset = offset, x = x_mat, xidx = xidx, g0 = g0, a = a_m, gidx = gidx)
   }
@@ -153,21 +153,18 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     v0 <- f(b0, z0)
     if (any(f(b_dim(1L, 0.7), z0) != v0)) fail("a scale or cut point depends on the latent variables")
     n_r <- length(v0)
-    dep <- matrix(0, n_r, length(cand))
-    for (j in seq_along(cand)) {
-      zi <- z0
-      zi[cand[j]] <- zi[cand[j]] + 1
-      dep[, j] <- f(b0, zi) - v0
-    }
-    nz <- dep != 0
-    if (any(rowSums(nz) > 1)) fail("a scale or cut point depends on more than one parameter")
     vs <- numeric(n_r)
     vidx <- integer(n_r)
-    has <- rowSums(nz) == 1
-    if (any(has)) {
-      jj <- max.col(nz[has, , drop = FALSE], ties.method = "first")
-      vs[has] <- dep[cbind(which(has), jj)]
-      vidx[has] <- cand[jj]
+    for (i in cand) {
+      zi <- z0
+      zi[i] <- zi[i] + 1
+      di <- f(b0, zi) - v0
+      nz <- di != 0
+      if (any(nz)) {
+        if (any(vidx[nz] > 0L)) fail("a scale or cut point depends on more than one parameter")
+        vs[nz] <- di[nz]
+        vidx[nz] <- i
+      }
     }
     list(v0 = v0 - ifelse(vidx > 0, vs * z0[pmax(vidx, 1L)], 0), vs = vs, vidx = vidx)
   }
@@ -259,6 +256,24 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     }
     blk$xidx <- pl$xidx
     blk$gidx <- pl$gidx
+    # 每列最多只依賴一個 φ 時壓成稀疏 1D (xs_val, xs_idx)，避免常駐稠密 [n_r, n_x]
+    if (length(pl$xidx) > 0L) {
+      nz_x <- blk$xs != 0
+      rc_x <- rowSums(nz_x)
+      if (all(rc_x <= 1L)) {
+        xs_val <- numeric(length(unit_r))
+        xs_idx <- integer(length(unit_r))
+        has_x <- rc_x == 1L
+        if (any(has_x)) {
+          jj <- max.col(nz_x[has_x, , drop = FALSE], ties.method = "first")
+          xs_val[has_x] <- blk$xs[cbind(which(has_x), jj)]
+          xs_idx[has_x] <- pl$xidx[jj]
+        }
+        blk$xs_val <- xs_val
+        blk$xs_idx <- xs_idx
+        blk$xs <- NULL
+      }
+    }
     blk$y <- y
     if (fam_name == "dbin_logit") {
       fs <- arg_fun(q, rows, args[["size"]])
@@ -284,6 +299,7 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     blocks[[length(blocks) + 1]] <- blk
   }
   if (length(blocks) == 0) fail("no rows belong to the latent units")
+  gc(FALSE)
   list(blocks = blocks, n_unit = n_unit, d = d, dims = dims, k = k, e_mat = e_mat, z0 = z0, n_par = n_par,
     n_phi = n_phi, phi_pos = phi_pos, phi_idx = phi_idx, psi_build = psi_build, tail_val = tail_val, prep = prep,
     lay = lay, glob_needed = glob_needed, par_names = par_names, map = map, tmb = tmb, rnd = rnd, model = model)
@@ -305,7 +321,9 @@ elgm_tensors <- function(blk, d) {
   }
   out <- list(fam = blk$fam, n = blk$n, unit = tl(blk$unit), unit_r = blk$unit,
     cbase = tt(blk$cbase), y = tt(blk$y),
-    xs = if (length(blk$xidx)) tt(blk$xs), xidx = if (length(blk$xidx)) tl(blk$xidx),
+    xs = if (!is.null(blk$xs)) tt(blk$xs), xidx = if (!is.null(blk$xs)) tl(blk$xidx),
+    xs_val = if (!is.null(blk$xs_val)) tt(ifelse(blk$xs_idx > 0L, blk$xs_val, 0)),
+    xs_idx = if (!is.null(blk$xs_idx)) tl(pmax(blk$xs_idx, 1L)),
     gs0 = tt(blk$gs0), as = tt(ifelse(blk$gidx > 0, blk$as, 0)), gidx = tl_keep(fix_idx(blk$gidx)),
     has_g = any(blk$gidx > 0))
   if (!is.null(blk$sd)) {
@@ -371,7 +389,9 @@ elgm_ordlogit_ll <- function(s, cutv, yl, n_cat) {
 elgm_block_prep <- function(tb, phi) {
   gt <- if (tb$has_g) tb$gs0 + tb$as * elgm_take(phi, tb$gidx, tb) else tb$gs0
   cc <- tb$cbase
-  if (!is.null(tb$xs)) {
+  if (!is.null(tb$xs_val)) {
+    cc <- cc + tb$xs_val * elgm_take(phi, tb$xs_idx, tb)
+  } else if (!is.null(tb$xs)) {
     cc <- cc + if (phi$dim() == 1) torch_matmul(tb$xs, phi$index_select(1L, tb$xidx))
       else torch_sum(tb$xs * elgm_take(phi, tb$xidx$unsqueeze(1L)$expand(c(tb$n, -1L)), tb), dim = 2L)
   }
@@ -726,7 +746,11 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       vg <- torch_sum(vr * pb$gt, dim = 2L)
       ds <- -rw$d1 + rw$d2 * vg
       if (!is.null(pr$d3)) ds <- ds - 0.5 * pr$d3 * pr$qr
-      if (!is.null(tb$xs)) g_phi <- g_phi$index_add(1L, tb$xidx, torch_matmul(tb$xs$t(), ds))
+      if (!is.null(tb$xs_val)) {
+        g_phi <- g_phi$index_add(1L, tb$xs_idx, tb$xs_val * ds)
+      } else if (!is.null(tb$xs)) {
+        g_phi <- g_phi$index_add(1L, tb$xidx, torch_matmul(tb$xs$t(), ds))
+      }
       if (tb$has_g) {
         zr <- z$index_select(1L, tb$unit)
         dg <- -rw$d2$unsqueeze(2L) * pr$hg + rw$d1$unsqueeze(2L) * vr + ds$unsqueeze(2L) * zr

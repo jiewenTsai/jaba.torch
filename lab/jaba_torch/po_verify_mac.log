@@ -1,0 +1,22 @@
+=== 1. K-PO-1..K-PO-4 契約檢核 ===
+K-PO-1 (k=5 discrete sample SD vs stddev): ref=1.000000 emp=1.010914 rel=1.091e-02 | PASS
+K-PO-2 (d_phi>1 joint log_prob guard): rejected=TRUE | PASS
+K-PO-3 (psi_tril cor=0.7): emp=0.6962 err=3.779e-03 | PASS
+K-PO-4 (neg weight sample without sir_weights): rejected=TRUE | PASS
+
+=== 2. K-PO-5 jaba_post() 整合真實 jaba_elgm() ===
+g015 k=1 torch_elgm | d_mean=0.00e+00 d_sd=0.00e+00 | PASS
+g023 k=3 torch_d1   | d_mean=1.22e-15 d_sd=2.11e-15 | PASS
+g023 k=3 torch_elgm | d_mean=8.88e-16 d_sd=1.94e-15 | PASS
+synth_ri k=1 include_latent=TRUE vs jaba_latent(q=1) | d_mean=3.89e-16 d_sd=9.16e-16 | PASS
+synth_ri sparse grid k=2 | finite=TRUE | PASS
+                        check       metric   tol status
+1     K-PO-1_no_kde_inflation 1.091418e-02 5e-02   PASS
+2 K-PO-2_joint_log_prob_guard 1.000000e+00 1e+00   PASS
+3         K-PO-3_psi_tril_cov 3.778949e-03 5e-02   PASS
+4     K-PO-4_neg_weight_guard 1.000000e+00 1e+00   PASS
+5   K-PO-5_g015_k1_torch_elgm 0.000000e+00 1e-06   PASS
+6     K-PO-5_g023_k3_torch_d1 2.109424e-15 1e-02   PASS
+7   K-PO-5_g023_k3_torch_elgm 1.942890e-15 1e-02   PASS
+8       K-PO-5_include_latent 9.159340e-16 1e-06   PASS
+9          K-PO-5_sparse_grid 1.000000e+00 1e+00   PASS

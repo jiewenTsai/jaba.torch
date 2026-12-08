@@ -1767,3 +1767,24 @@
   1. **第一層（模式介面與 IR 層）**：統一承接 DSL／BUGS／blavaan 前端、分層／圖結構／參數變換契約，完善至可同時輸出 **`to-rtmb`**（`jaba`）與 **`to-torch`**（`jaba.torch`）兩種後端形式，具高度獨立性。
   2. **第二層（`torch` 與 `libtorch` 深度包裝層，R `torch` 延伸版）**：將 [torch_internal.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_internal.R)、[torch_densities.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_densities.R)、[torch_post.R](file:///Users/mini25/Documents/ClaudePlay/jaba.torch/R/torch_post.R)（R6 後驗物件＋免費三階修正＋`jaba_signed_mixture`）與二階批次線代／Schur 消去整合為可獨立成套件之科學計算底座，供其他 R `torch` 使用者採用。
   3. **第三層（底層 `torch` 推論引擎）**：`jaba.torch` 專注消費第一層 IR 與第二層原語，執行 ML／ELGM／確定性 cut 與 SMI $\eta$ 路徑推論。
+
+### TE62 2026-12-08 09:10 實驗 `torch_elgm_build()` 建置期記憶體優化與 T1b 重測（eng_T1b.md §4.4）
+- 問題：依研究組對 `TE60` 讀碼稽核（確認 `quad_points == 1` 走 `with_no_grad(grad_closed)`，瓶頸在建置期 `probe_linear()` 與稠密 `tb$xs`），消除建置期全量列表／稠密矩陣後重測 T1b 峰值 RSS。
+- 設定：修改 `R/torch_elgm.R`（`arg_fun()` 包 `with_no_grad()`、移除 `probe_linear()`/`probe_scale()` 內 `a_i` list 與 `dep`/`nz` 稠密矩陣、單非零項目 `tb$xs` 壓縮為 1D 稀疏 `(xs_val, xs_idx)` 並補 `gc(FALSE)`），於 Mac mini 單執行緒重跑 `test-torch-elgm.R` 與 `t1b_synth_mac.R`。
+- 結果（已驗證）：
+  - `test-torch-elgm.R`：**19 / 19 PASS**。
+  - `t1b_synth_mac.csv`：`sem N=10000` `torch_elgm` 峰值 RSS 由 `3050.62 MB`（`2.432x`）降至 `2453.61 MB`（`2.067x`，省 597 MB）、`sem N=20000` 降至 `3883.64 MB`（`2.252x`，省 143 MB）、`twopl N=20000` 降至 `3529.86 MB`（`2.945x`，省 131 MB）；速度維持 TMB 之 `0.230x–0.700x`（`twopl 50k` 快 4.3×）。
+- 判定：建置期 R 矩陣優化確實省下 130–600 MB，但 `torch_evaluator()` 全量數值探測與 libtorch 緩衝池仍使峰值落於 `2.07x–2.95x`，實證需靠 `TD50` 第一層 IR 靜態吐出稀疏索引根治。
+- 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE63 2026-12-08 09:10 實驗 Phase 4 PO：後驗物件 4 項統計契約修補與 `jaba_elgm()` 正式整合（eng_PO.md）
+- 問題：依研究組建議，先修補 `R/torch_post.R` 四項統計契約（`K-PO-1`..`K-PO-4`），再實作 `jaba_post(fit, include_latent = FALSE)` 正式接上 `jaba_elgm()` 與生態系轉換器（`K-PO-5`）。
+- 設定：事前設計與 5 項 kill 門檻寫於 `lab/jaba_torch/eng_PO.md` §1–§3；實作於 `R/torch_post.R`，驗證於 `lab/jaba_torch/po_verify_mac.R` 與 `tests/testthat/test-torch-post.R`。
+- 結果（已驗證）：
+  - `K-PO-1`（移除 `jaba_outer_marginal` Silverman KDE 帶寬）：$k=5$ 離散格點 `sample(4000)` SD `1.010914` 對 `$stddev` `1.000000` 相對差 `1.091e-02`（$\le 0.05$，PASS）。
+  - `K-PO-2`（$d_\phi > 1$ 聯合 `log_prob()` 護欄）：未提供 `joint_log_prob_fn` 時明確報錯拒絕（PASS）。
+  - `K-PO-3`（`psi_tril` 多維潛在變數條件共變異）：$\rho = 0.7$ 樣本實測相關 `0.6962`，誤差 `3.779e-03`（PASS）。
+  - `K-PO-4`（負權重護欄）：含負權重未給 `sir_weights` 時 `sample()` 明確報錯拒絕（PASS）。
+  - `K-PO-5`（`jaba_post()` 整合與轉換器）：`g015`（$k=1$）對 `fit$summary` 差 `0.00e+00`、`g023`（$k=3$）差 `<= 2.11e-15`、`include_latent = TRUE` 對 `jaba_latent()` 差 `<= 9.16e-16`、`grid = "sparse"` 有限；`test-torch-post.R` **145 / 145 PASS**、`test-torch-t2a2.R` **22 / 22 PASS**、`test-torch-elgm.R` **19 / 19 PASS**。
+- 判定：5/5 項 kill 門檻全部 PASS，Phase 4 PO 正式過關，可推進 Phase 5（招牌菜 B+C 正式整合）。
+- 狀態：已驗證（Mac mini 實際跑過）。
