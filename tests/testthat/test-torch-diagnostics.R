@@ -36,8 +36,8 @@ test_that("log_mix() and stukel() math sugar work cleanly with exact FD gradient
   expect_true(is.finite(obj_st$fn(p_zero)))
   expect_true(all(is.finite(obj_st$gr(p_zero))))
 
-  # 2. log_mix() inside loglik() (Ulitzsch rapid-guessing style)
-  dat_m <- list(y = y, logrt = logrt, p = g$p, i = g$i, N = N, J = J, dummy = rep(0, nrow(g)))
+  # 2. Standalone loglik(log_mix(...)) (no dummy needed in data!) + native shash()
+  dat_m <- list(y = y, logrt = logrt, p = g$p, i = g$i, N = N, J = J)
   m_lm <- jaba({
     b ~ normal(0, 3, dim = J)
     lam ~ normal(3, 2, dim = J)
@@ -52,13 +52,26 @@ test_that("log_mix() and stukel() math sugar work cleanly with exact FD gradient
       0.5 * log(2 * 3.141592653589793) - log(sig) - 0.5 * ((logrt - lam[i]) / sig)^2
     ll2 <- y * log(guess) + (1 - y) * log(1 - guess) -
       0.5 * log(2 * 3.141592653589793) - log(sig_d) - 0.5 * ((logrt - mu_d) / sig_d)^2
-    dummy ~ loglik(log_mix(pi_eng, ll1, ll2))
+    loglik(log_mix(pi_eng, ll1, ll2))
   })
   obj_lm <- as_objective(m_lm, dat_m, bayes = FALSE)
   p1 <- obj_lm$par
   g1 <- obj_lm$gr(p1)
   expect_true(is.finite(obj_lm$fn(p1)))
   expect_true(all(is.finite(g1)))
+
+  # 3. Native shash() prior inside jaba({})
+  m_sh <- jaba({
+    b ~ normal(0, 3, dim = J)
+    sig ~ pc_sd(2, 0.01)
+    sk ~ normal(0, 1)
+    tl ~ pc_sd(1, 0.01)
+    th ~ shash(0, sig, skew = sk, tail = tl, dim = N) |> integrate(points = 11)
+    y ~ bernoulli(logit = th[p] - b[i])
+  })
+  obj_sh <- as_objective(m_sh, dat_s, bayes = FALSE)
+  expect_true(is.finite(obj_sh$fn(obj_sh$par)))
+  expect_true(all(is.finite(obj_sh$gr(obj_sh$par))))
 })
 
 test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test work end-to-end", {
