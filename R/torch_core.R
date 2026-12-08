@@ -340,13 +340,51 @@ make_t_dist <- function(st) {
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
       diff <- xv - mv
       L <- linalg_cholesky(cv)
-      logdet <- 2 * torch_sum(torch_log(torch_diagonal(L)))
+      logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L)))
       sol <- if (diff$ndim == 1L) {
         torch::torch_cholesky_solve(diff$unsqueeze(2L), L)$squeeze(2L)
       } else {
         torch::torch_cholesky_solve(diff$t(), L)$t()
       }
-      -0.5 * (k * log2pi + logdet) - 0.5 * torch_sum(diff * sol, dim = -1L)
+      tt(-0.5) * (tt(k * log2pi) + logdet) - tt(0.5) * torch_sum(diff * sol, dim = -1L)
+    },
+    dwish = function(x, df, scale) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      sv <- if (is_t(scale)) scale else tt(scale)
+      dfv <- if (is_t(df)) df else tt(df)
+      p <- as.integer(round(sqrt(xv$numel())))
+      if (xv$ndim == 1L) xv <- xv$view(c(p, p))$t()
+      if (sv$ndim == 1L) sv <- sv$view(c(p, p))$t()
+      L_x <- linalg_cholesky(xv)
+      L_s <- linalg_cholesky(sv)
+      log_det_x <- tt(2) * torch_sum(torch_log(torch_diagonal(L_x)))
+      log_det_s <- tt(2) * torch_sum(torch_log(torch_diagonal(L_s)))
+      trace_term <- torch_sum(torch_diagonal(torch::torch_cholesky_solve(xv, L_s)))
+      lmgamma <- tt(p * (p - 1) / 4 * log(pi)) + torch_sum(torch::torch_lgamma(tt(0.5) * dfv + tt((1 - seq_len(p)) / 2)))
+      tt(0.5) * (dfv - p - 1) * log_det_x - tt(0.5) * trace_term - tt(0.5) * dfv * tt(p * log(2)) - tt(0.5) * dfv * log_det_s - lmgamma
+    },
+    dinvwish = function(x, df, scale) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      sv <- if (is_t(scale)) scale else tt(scale)
+      dfv <- if (is_t(df)) df else tt(df)
+      p <- as.integer(round(sqrt(xv$numel())))
+      if (xv$ndim == 1L) xv <- xv$view(c(p, p))$t()
+      if (sv$ndim == 1L) sv <- sv$view(c(p, p))$t()
+      L_x <- linalg_cholesky(xv)
+      L_s <- linalg_cholesky(sv)
+      log_det_x <- tt(2) * torch_sum(torch_log(torch_diagonal(L_x)))
+      log_det_s <- tt(2) * torch_sum(torch_log(torch_diagonal(L_s)))
+      trace_term <- torch_sum(torch_diagonal(torch::torch_cholesky_solve(sv, L_x)))
+      lmgamma <- tt(p * (p - 1) / 4 * log(pi)) + torch_sum(torch::torch_lgamma(tt(0.5) * dfv + tt((1 - seq_len(p)) / 2)))
+      tt(0.5) * dfv * log_det_s - tt(0.5) * (dfv + p + 1) * log_det_x - tt(0.5) * trace_term - tt(0.5) * dfv * tt(p * log(2)) - lmgamma
+    },
+    dald = function(x, mu, sigma, tau) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      mv <- if (is_t(mu)) mu else tt(mu)
+      sv <- if (is_t(sigma)) sigma else tt(sigma)
+      tv <- if (is_t(tau)) tau else tt(tau)
+      u <- (xv - mv) / sv
+      t_log(tv) + t_log(1 - tv) - t_log(sv) - tt(0.5) * (torch::torch_abs(u) + (tt(2) * tv - tt(1)) * u)
     }
   )
 }

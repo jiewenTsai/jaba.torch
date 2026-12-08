@@ -227,6 +227,12 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   }
   prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
   lay <- prog$meta$ir$layer$vars
+  if (length(lay$random) > 0L && length(lay$sr) > 0L) {
+    q_inner <- torch_quad_obj(prog, points = points, adaptive = FALSE,
+      he_mode = "none", allow_random = TRUE)
+    return(torch_laplace_prog_obj(prog, he_mode = "none",
+      eval_joint_fn = q_inner$eval_joint_fn))
+  }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
   }

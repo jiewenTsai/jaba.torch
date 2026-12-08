@@ -3,15 +3,19 @@
 
 #' Build a pure-torch quadrature objective {par, fn, gr, he, report, scores, env}
 #' @noRd
-torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto", he_max_d = 30L) {
+torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto",
+                           he_max_d = 30L, allow_random = FALSE) {
   ir <- prog$meta$ir
   sr_vars <- ir$layer$vars$sr
   mz <- ir$layer$mz
   if (length(sr_vars) == 0L) {
     stop("torch_quad_obj: the model has no `sr` (|> integrate() / |> quadrature()) variable", call. = FALSE)
   }
-  if (length(ir$layer$vars$random) > 0L) {
+  if (!allow_random && length(ir$layer$vars$random) > 0L) {
     stop("torch_quad_obj: combined |> laplace() + |> integrate() is not routed here yet", call. = FALSE)
+  }
+  if (allow_random && length(ir$layer$vars$random) > 0L) {
+    adaptive <- FALSE
   }
 
   ul <- unit_labels(ir, sr_vars, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_vars])
@@ -346,12 +350,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     list(ll_unit = ll_unit, log_post_q = log_post_q, u_hat = u_hat, sd_hat = sd_hat)
   }
 
-  eval_core <- function(p_t) {
+  eval_core <- function(p_t, u_list = NULL) {
     up <- prog$unpack(p_t)
     base_env <- new.env(parent = static_parent)
     for (v in names(up$ph)) {
       dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
       base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+    }
+    if (!is.null(u_list)) {
+      for (v in names(u_list)) {
+        dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+        base_env[[v]] <- jtp_arr(u_list[[v]], dims)
+      }
     }
 
     outer_ll <- tt(0)
@@ -422,6 +432,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     c(prog$par_list(p), out_lat)
   }
 
-  torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
+  obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
+  if (allow_random) {
+    obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+  }
+  obj
 }
