@@ -47,6 +47,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   row_in_obj <- ir$layer$row_in_obj
   need_det <- ir$layer$need_det
   static_env <- prog$meta$static_env
+  static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
 
   # 從 sr_vars 列沿計算圖向下傳播 row_unit（每列對應哪一個 latent unit）
   sr_rows <- ir_var_rows(ir, sr_vars)
@@ -177,11 +179,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   eval_core <- function(p_t) {
     up <- prog$unpack(p_t)
-    st <- list(n_x = 0L, xcache = list())
-    dists <- make_t_dist(st)
-    math_env <- torch_prog_math_env()
-
-    base_env <- list2env(static_env, parent = math_env)
+    base_env <- new.env(parent = static_parent)
     for (v in names(up$ph)) {
       dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
       base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
