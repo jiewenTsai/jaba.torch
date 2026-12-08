@@ -27,10 +27,18 @@ as_jtp_t <- function(x) {
         lapply(seq_len(ncol(i)), \(ax) unlist(i[, ax], use.names = FALSE))
       }
       stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
-      flat_t <- to_long_t(cols[[1L]])
-      if (length(cols) > 1L) {
-        for (ax in seq_along(cols)[-1L]) {
-          flat_t <- flat_t + (to_long_t(cols[[ax]]) - 1L) * stride[ax]
+      col_ts <- lapply(cols, to_long_t)
+      lens <- vapply(col_ts, \(ct) ct$numel(), integer(1))
+      if (length(col_ts) == 2L && lens[1L] > 1L && lens[2L] > 1L && lens[1L] != lens[2L]) {
+        # (N, M) 矩陣切片，例如 cut[item[1:N], 1:Km1]
+        flat_t <- (col_ts[[1L]]$unsqueeze(2L) + (col_ts[[2L]]$unsqueeze(1L) - 1L) * stride[2L])$
+          reshape(c(-1L))$to(dtype = torch::torch_long())
+        return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(lens[1L], lens[2L])))
+      }
+      flat_t <- col_ts[[1L]]
+      if (length(col_ts) > 1L) {
+        for (ax in seq_along(col_ts)[-1L]) {
+          flat_t <- flat_t + (col_ts[[ax]] - 1L) * stride[ax]
         }
       }
       flat_t <- flat_t$to(dtype = torch::torch_long())
@@ -46,8 +54,9 @@ as_jtp_t <- function(x) {
   # 2D 索引 x[i, j]（可能是 x[i, ] 整列切片，或 x[i, k]）
   if (missing(i)) i <- seq_len(dims[1L])
   if (missing(j)) j <- seq_len(dims[2L])
-  ii <- as.integer(i)
-  jj <- as.integer(j)
+  to_int <- function(v) if (is_t(v)) as.integer(v$to(device = "cpu")) else as.integer(v)
+  ii <- to_int(i)
+  jj <- to_int(j)
   if (length(ii) == 1L && length(jj) == 1L) {
     flat <- ii + (jj - 1L) * dims[1L]
     return(x$t$reshape(c(-1L))$index_select(1L, tl(flat))$squeeze(1L))
@@ -578,5 +587,7 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE) {
     bayes = bayes
   )
   jaba.ir::ir_validate(ir)
-  torch_program(ir, map = tr$map %||% list())
+  prog <- torch_program(ir, map = tr$map %||% list())
+  prog$meta$sr_adaptive <- tr$sr_adaptive
+  prog
 }
