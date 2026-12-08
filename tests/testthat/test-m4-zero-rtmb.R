@@ -45,3 +45,34 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
   expect_match(txt, "CONVS: 0 0 0 0", info = txt)
   expect_match(txt, "RTMB_LOADED: FALSE TMB_LOADED: FALSE", info = txt)
 })
+
+test_that("luz-style jaba({ ... }) |> fit(data) and jaba() |> jaba_check(data) |> fit() work cleanly", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  expect_identical(fit, generics::fit)
+
+  set.seed(405)
+  dat <- list(y = 1 + 2 * (1:12) + rnorm(12, 0, 0.25), x = 1:12)
+
+  f_direct <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    s ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x, s)
+  }) |> fit(dat, method = "ml")
+
+  f_checked <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    s ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x, s)
+  }) |>
+    jaba_check(dat) |>
+    fit(method = "ml")
+
+  expect_s3_class(f_direct, "jaba_torch_fit")
+  expect_equal(f_direct$convergence, 0L)
+  expect_equal(as.numeric(logLik(f_direct)), as.numeric(logLik(f_checked)), tolerance = 1e-10)
+  expect_equal(coef(f_direct), coef(f_checked), tolerance = 1e-10)
+})
