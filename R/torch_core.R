@@ -141,6 +141,57 @@ make_t_dist <- function(st) {
       shp <- zz$shape
       idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
       torch_gather(zz, -1L, idx)$squeeze(-1L)
+    },
+    dbeta = function(x, shape1, shape2) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      s1 <- if (is_t(shape1)) shape1 else tt(shape1)
+      s2 <- if (is_t(shape2)) shape2 else tt(shape2)
+      xc <- torch::torch_clamp(x, min = 1e-15, max = 1 - 1e-15)
+      torch::torch_lgamma(s1 + s2) - torch::torch_lgamma(s1) - torch::torch_lgamma(s2) +
+        (s1 - 1) * torch_log(xc) + (s2 - 1) * torch_log(1 - xc)
+    },
+    ddirch = function(x, alpha) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      al <- if (is_t(alpha)) alpha else tt(alpha)
+      xc <- torch::torch_clamp(x, min = 1e-15)
+      torch::torch_lgamma(torch_sum(al)) - torch_sum(torch::torch_lgamma(al)) +
+        torch_sum((al - 1) * torch_log(xc))
+    },
+    dgamma = function(x, shape, scale) {
+      if (!is_t(x)) x <- data_tensor(st, x)
+      sh <- if (is_t(shape)) shape else tt(shape)
+      sc <- if (is_t(scale)) scale else tt(scale)
+      -sh * t_log(sc) - torch::torch_lgamma(sh) + (sh - 1) * t_log(x) - x / sc
+    },
+    dbern = function(x, prob) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      pr <- if (is_t(prob)) prob else tt(prob)
+      pc <- torch::torch_clamp(pr, min = 1e-15, max = 1 - 1e-15)
+      xv * torch_log(pc) + (1 - xv) * torch_log(1 - pc)
+    },
+    dpois = function(x, lambda) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      lm <- if (is_t(lambda)) lambda else tt(lambda)
+      xv * t_log(lm) - lm - torch::torch_lgamma(xv + 1)
+    },
+    dcat = function(x, prob) {
+      pr <- if (is_t(x)) prob else if (is_t(prob)) prob else tt(prob)
+      pr <- if (is_t(prob)) prob else tt(prob)
+      p_pos <- 0.5 * (pr + torch::torch_sqrt(pr * pr + 1e-30))
+      lp <- torch_log(p_pos) - torch_log(torch_sum(pr))
+      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+      lp$index_select(1L, xi)
+    },
+    dmnorm = function(x, mean, cov) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      mv <- if (is_t(mean)) mean else tt(mean)
+      cv <- if (is_t(cov)) cov else tt(cov)
+      diff <- xv - mv
+      k <- xv$shape[length(xv$shape)]
+      L <- linalg_cholesky(cv)
+      logdet <- 2 * torch_sum(torch_log(torch_diagonal(L)))
+      sol <- torch::torch_cholesky_solve(diff$unsqueeze(-1L), L)$squeeze(-1L)
+      -0.5 * k * log2pi - 0.5 * logdet - 0.5 * torch_sum(diff * sol)
     }
   )
 }
