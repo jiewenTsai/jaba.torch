@@ -312,9 +312,27 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   }
   const_env <- list2env(ir$inputs, parent = baseenv())
 
+  vectorize_expr_torch <- function(e, sub) {
+    if (is.name(e)) {
+      nm <- as.character(e)
+      if (nm %in% names(sub)) return(sub[[nm]])
+      return(e)
+    }
+    if (!is.call(e)) return(e)
+    if (identical(e[[1L]], as.name("["))) {
+      var <- e[[2L]]
+      raw_idx <- as.list(e)[-(1:2)]
+      has_loop <- length(sub) > 0L && any(vapply(raw_idx, \(ix) any(all.vars(ix) %in% names(sub)), logical(1)))
+      idx <- lapply(raw_idx, vectorize_expr_torch, sub = sub)
+      if (length(idx) == 1L || !has_loop) return(as.call(c(list(as.name("["), var), idx)))
+      return(as.call(list(as.name("["), var, as.call(c(list(as.name("cbind")), idx)))))
+    }
+    as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vectorize_expr_torch, sub = sub)))
+  }
+
   prep_expr <- function(e) {
     e <- expand_ranges(e, const_env)
-    vectorize_expr(e, sub)
+    vectorize_expr_torch(e, sub)
   }
 
   if (d$type == "determ") {
@@ -334,12 +352,33 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   args_raw <- ir_dist_args(d)
   args_v <- lapply(args_raw, prep_expr)
 
-  # 處理 dbern(prob = ilogit(eta)) -> 優先用數值穩定的 dbern_logit(eta)
+  # 處理 link 改寫 -> 優先用數值穩定的 log-scale 密度
   dist_name <- d$dist
-  if (identical(dist_name, "dbern") && is.call(args_v$prob) &&
-      identical(args_v$prob[[1L]], as.name("ilogit"))) {
-    dist_name <- "dbern_logit"
-    args_v <- list(eta = args_v$prob[[2L]])
+  if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
+    fn_nm <- as.character(args_v$prob[[1L]])
+    if (identical(fn_nm, "ilogit")) {
+      dist_name <- "dbern_logit"
+      args_v <- list(eta = args_v$prob[[2L]])
+    } else if (identical(fn_nm, "phi")) {
+      dist_name <- "dbern_probit"
+      args_v <- list(eta = args_v$prob[[2L]])
+    } else if (identical(fn_nm, "icloglog")) {
+      dist_name <- "dbern_cloglog"
+      args_v <- list(eta = args_v$prob[[2L]])
+    }
+  } else if (identical(dist_name, "dbin") && is.call(args_v$prob)) {
+    fn_nm <- as.character(args_v$prob[[1L]])
+    if (identical(fn_nm, "ilogit")) {
+      dist_name <- "dbin_logit"
+      args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+    } else if (identical(fn_nm, "phi")) {
+      dist_name <- "dbin_probit"
+      args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+    }
+  } else if (identical(dist_name, "dpois") && is.call(args_v$lambda) &&
+             identical(args_v$lambda[[1L]], as.name("exp"))) {
+    dist_name <- "dpois_log"
+    args_v <- list(log_lambda = args_v$lambda[[2L]])
   }
 
   # 截斷常數（例如 half_normal: T(dnorm(0, sd), 0, Inf) -> + log(2) per row）
@@ -393,6 +432,8 @@ torch_prog_math_env <- function() {
       torch::torch_log(pt) - torch::torch_log(1 - pt)
     },
     phi = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
+    icloglog = function(x) -torch::torch_expm1(-torch::torch_exp(as_jtp_t(x))),
+    inprod = function(a, b) torch::torch_sum(as_jtp_t(a) * as_jtp_t(b), dim = -1L),
     exp = function(x) torch::torch_exp(as_jtp_t(x)),
     log = function(x) torch::torch_log(as_jtp_t(x)),
     sqrt = function(x) torch::torch_sqrt(as_jtp_t(x)),
