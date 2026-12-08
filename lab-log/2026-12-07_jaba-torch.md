@@ -1855,3 +1855,12 @@
   - `jaba.torch` 全數 9 份 `testthat` 套件（接用已安裝之 `torchkit`）：合計 **352 / 352 PASS**（0 FAIL、0 ERR、0 SKIP），含 `test-layer2-isolation.R`（13/13）、`test-layer1-contract.R`（12/12）與 `test-torch-post.R`（145/145）。
 - 判定：第二層獨立套件化正式完成並推送上 GitHub，下一步可依 `design/jaba_ir_spec.md` 抽離第一層 `jaba.ir`。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE70 2026-12-08 13:31 實驗 `TD50` Phase 4 — 第一層獨立套件 `jaba.ir` 抽離與三層獨立架構完成
+- 問題：依 `design/jaba_ir_spec.md` 將第一層（`dist_spec.R`、`dsl.R`、`transform.R`、`ir.R`、`ir_layer.R`、`torch_ir_lower.R`、`ir_helpers.R`、`ir_contract.R`）正式抽離為零 `RTMB`/`TMB`/`torch` 相依的獨立 R 套件與私有 GitHub repo `jiewenTsai/jaba.ir`，並讓 `jaba.torch` 同時 `Imports: jaba.ir, torchkit`。
+- 設定：於 `/Users/mini25/Documents/ClaudePlay/jaba.ir` 建立獨立 R 套件，實測 `testthat::test_local()`、`R CMD INSTALL` 並推送至 `https://github.com/jiewenTsai/jaba.ir`（`ec4ef2d`）；同時於 `jaba.torch` 移除重複的第一層檔案與抽取出的輔助函數（`scc_topo`、`index_col`、`range_length`、`marg_setup`、`check_layers`、`check_missing`），改為 `import(jaba.ir)` 並於 `R/ir_contract.R` 保留 `ir_to_torch()` 配接。
+- 結果（已驗證）：
+  - `jaba.ir` 獨立測試：**5 / 5 PASS**（0 FAIL、0 ERR、0 SKIP），`R CMD INSTALL` 成功，零 `RTMB`/`TMB`/`torch` 相依。
+  - `jaba.torch` 全數 9 份 `testthat` 套件（接用已安裝之 `jaba.ir` 與 `torchkit`）：合計 **352 / 352 PASS**（0 FAIL、0 ERR、0 SKIP），與抽離前完全一致。
+- 判定：`TD50` 三層獨立架構（`jaba.ir` × `torchkit` × `jaba.torch`）全面完成並全部推上 GitHub。
+- 狀態：已驗證（Mac mini 實際跑過）。
