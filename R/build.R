@@ -385,6 +385,7 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   # 這裡只產生呼叫。函數的環境換成 cenv，才用得到 AD 版的 [<-
   tr_plan <- lay$transform
   simplex_par <- names(Filter(\(tr) tr$kind == "simplex", tr_plan))
+  logit_par <- names(Filter(\(tr) tr$kind == "logit", tr_plan))
   bad_map <- intersect(simplex_par, names(map))
   if (length(bad_map) > 0) stop("jaba: `map` is not supported for the ddirch() parameter `", bad_map[1], "`", call. = FALSE)
   for (kind in names(value_tr)) {
@@ -468,7 +469,8 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
     eval(parse(text = txt), envir = uenv)
   }
   list(obj = obj, ir = ir, f = f, make_unit_f = make_unit_f, code_text = code_text, sec_parse = sec_parse, sec_gen = sec_gen,
-    sec_tape = sec_tape, n_nodes = sum(calc), n_vec = n_vec, n_row = n_row, idx = idx, simplex_par = simplex_par)
+    sec_tape = sec_tape, n_nodes = sum(calc), n_vec = n_vec, n_row = n_row, idx = idx, simplex_par = simplex_par,
+    logit_par = logit_par)
 }
 
 # 隨機效果寫進變數：x[i] <- value。obj$simulate() 時 value 是 simref（RTMB 依先驗重抽的參照），

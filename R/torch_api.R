@@ -237,11 +237,13 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Box bounds passed to [stats::nlminb()].
+#' @param control Control list passed to [stats::nlminb()].
 #' @return An object of class `jaba_torch_fit`.
 #' @export
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml"), inits = list(),
                      k = 3L, grid = c("sparse", "product"), points = NULL,
-                     adaptive = TRUE, lower = -15, upper = 15) {
+                     adaptive = TRUE, lower = -15, upper = 15,
+                     control = list(iter.max = 1000L, eval.max = 2000L)) {
   method <- match.arg(method)
   grid <- match.arg(grid)
   bayes <- method != "ml"
@@ -251,7 +253,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml"), inits = list(
     points = points, adaptive = adaptive, he_mode = "none")
   d <- length(obj$par)
 
-  opt <- stats::nlminb(obj$par, obj$fn, obj$gr, lower = lower, upper = upper)
+  opt <- stats::nlminb(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+  if (opt$convergence != 0L) {
+    warning(sprintf("jaba_fit: nlminb did not converge (code %d: %s)", opt$convergence, opt$message),
+      call. = FALSE)
+  }
   par_hat <- stats::setNames(opt$par, names(obj$par))
   H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat)
   H_sym <- 0.5 * (H + t(H))

@@ -343,7 +343,7 @@ jaba_build_code <- function(code, data = list(), constants = list(), inits = lis
     sr = sr, log_par = log_par, sr_grid = sr_grid, integrate = integrate, map = map, silent = silent,
     marginalize = marginalize, pd_par = pd_par, bayes = bayes, dcat_sum_one = dcat_sum_one,
     sr_adaptive = !is.null(sr_adaptive), parsed = parsed)
-  bounds <- default_bounds(br, fixed, c(log_par, br$simplex_par), pd_par)
+  bounds <- default_bounds(br, fixed, c(log_par, br$simplex_par, br$logit_par), pd_par)
   n_par <- length(br$obj$par)
   for (b in c("lower", "upper")) {
     val <- get(b)
@@ -368,7 +368,7 @@ jaba_build_code <- function(code, data = list(), constants = list(), inits = lis
   }
   model <- structure(list(obj = br$obj, ir = br$ir, f = br$f, make_unit_f = br$make_unit_f, code = code, code_text = br$code_text,
     layers = list(fixed = fixed, random = random, sr = sr, marginalize = marginalize, pd_par = pd_par,
-      simplex_par = br$simplex_par,
+      simplex_par = br$simplex_par, logit_par = br$logit_par,
       log_par = log_par),
     bayes = bayes, input = input, sr_adaptive = sr_adaptive, auto = auto,
     lower = bounds$lower, upper = bounds$upper, idx = br$idx, source = source_info,
@@ -1099,11 +1099,14 @@ summary.jaba_fit <- function(object, scale = c("estimation", "original"), level 
   }
   nm <- names(model$obj$par)
   is_log <- nm %in% model$layers$log_par
+  is_logit <- nm %in% model$layers$logit_par
   no_orig <- nm %in% c(model$layers$pd_par, model$layers$simplex_par)
-  est_orig <- ifelse(is_log, exp(est), ifelse(no_orig, NA_real_, est))
-  se_orig <- ifelse(is_log, exp(est) * se, ifelse(no_orig, NA_real_, se))
+  p_hat <- stats::plogis(est)
+  est_orig <- ifelse(is_log, exp(est), ifelse(is_logit, p_hat, ifelse(no_orig, NA_real_, est)))
+  se_orig <- ifelse(is_log, exp(est) * se, ifelse(is_logit, p_hat * (1 - p_hat) * se, ifelse(no_orig, NA_real_, se)))
   labels <- outer_labels(model)
-  labels_orig <- ifelse(is_log, sub("^log\\((.*)\\)$", "\\1", labels), labels)
+  labels_orig <- ifelse(is_log, sub("^log\\((.*)\\)$", "\\1", labels),
+    ifelse(is_logit, sub("^logit\\((.*)\\)$", "\\1", labels), labels))
   out <- data.frame(par = labels, est = est, se = unname(se), par_orig = labels_orig, est_orig = est_orig,
     se_orig = unname(se_orig), row.names = NULL)
   if (length(c(at_bound, fc$edge)) > 0) {

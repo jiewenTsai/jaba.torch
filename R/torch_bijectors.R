@@ -12,6 +12,15 @@ t_simplex_constrain <- function(th) {
   )
 }
 
+#' Logit unit-interval bijector (unconstrained R -> (0, 1))
+#' @noRd
+t_logit_constrain <- function(th) {
+  list(
+    x = torch::torch_sigmoid(th),
+    jac = torch::torch_sum(-torch::nnf_softplus(-th) - torch::nnf_softplus(th))
+  )
+}
+
 #' Log-Cholesky positive-definite matrix bijector (unconstrained R^(p*(p+1)/2) -> vec(M))
 #' @noRd
 t_pd_cholesky_constrain <- function(th, p, lt_idx, dg_idx) {
