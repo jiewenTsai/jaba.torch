@@ -1132,7 +1132,12 @@ cut_bayes <- function(mods, data, start_of, run) {
 cut_bayes_deterministic <- function(mods, data, start_of, run) {
   t0 <- proc.time()[["elapsed"]]
   psi <- mods$psi
-  fit_b <- function(m, d, inits) run(m, d, inits, "bayes")
+  fit_b <- function(m, d, inits, extra = list()) run(m, d, inits, "bayes", extra = extra)
+  stage2_extra <- list(check_draws = 0)
+  if (identical(mods$stage2_elgm %||% TRUE, TRUE)) {
+    # 若為 torch 後端且未顯式關閉 elgm，階段 2 預設走較快的 ELGM 樣板（不適用時會自動退回 D1）
+    stage2_extra$control <- list(torch = list(elgm = TRUE))
+  }
   fit1 <- fit_b(mods$m1, cut_data1(mods, data), start_of(mods$m1))
   nw_info <- elgm_nodes_and_weights(fit1)
   phi_nodes <- nw_info$phi_nodes
@@ -1150,7 +1155,7 @@ cut_bayes_deterministic <- function(mods, data, start_of, run) {
   fails <- character()
   for (g in seq_len(n_g)) {
     d_g <- c(data, psi_list[[g]])
-    f2 <- tryCatch(suppressMessages(fit_b(mods$m2, d_g, warm2)), error = function(e) e)
+    f2 <- tryCatch(suppressMessages(fit_b(mods$m2, d_g, warm2, extra = stage2_extra)), error = function(e) e)
     if (inherits(f2, "error")) {
       fails <- c(fails, conditionMessage(f2))
       next

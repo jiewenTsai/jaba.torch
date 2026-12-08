@@ -1821,3 +1821,14 @@
   - `K-IR2-4`：7 份 `testthat` 套件合計 **327 / 327 PASS**（含 `test-torch-ir-layer1.R` 50/50），0 FAIL、0 ERR。
 - 判定：選項 A 完成並納入本機 commit，立即推進選項 B（確定性 `cut` 效能優化與模擬研究）。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE67 2026-12-08 12:04 實驗 選項 B — 確定性 `cut` 階段 2 效能優化與 `SimDesign` SMI 衝突模擬研究（lab/sim_smi/）
+- 問題：（1）加速 `cut_bayes_deterministic()` 階段 2 逐節點配適（略過冗餘 `check_draws` 並預設走 `torch$elgm = TRUE`）；（2）依 `simulation-study` 規範以 ADEMP + `SimDesign` 實證比較 `cut_det`、`jaba_smi()`（$\eta \in \{0.25, 0.5, 0.75, 1\}$）與 `joint_elgm` 在測量—結構衝突（$\delta \in \{0, 0.8, 1.6\}$）下對斜率 $\beta_0 = 0.6$ 之偏誤、RMSE 與覆蓋率。
+- 設定：`R/cut.R`（`stage2_extra = list(check_draws = 0, control = list(torch = list(elgm = TRUE)))`）；`lab/sim_smi/protocol.md`（ADEMP）與 `lab/sim_smi/R/{generate,analyse,summarise,run_pilot,run_full,make_report}.R`；Mac mini 單執行緒實測（15 reps × 3 條件 = 45 組，共 `879.2 s`），凍結報表存於 `lab/sim_smi/report/`。
+- 結果（已驗證）：
+  - `test-torch-bc-int.R`：**25 / 25 PASS**（0 FAIL、0 ERR）。
+  - `lab/sim_smi/report/performance.csv`（全部儲存格 `n_ok = 15 / 15`，0 缺失）：
+    - $\delta = 0$（無衝突）：`cut_det` `bias = -0.0209 (MCSE 0.0404)`、`rmse = 0.1527`；`smi_100` `bias = 0.0029`、`rmse = 0.1558`、`cov = 0.9333`；`joint_elgm` `bias = 0.0099`、`rmse = 0.1577`、`cov = 0.9333`。
+    - $\delta = 1.6$（強衝突）：`cut_det` 維持無偏（`bias = -0.0055, rmse = 0.1523`）；`smi` 依 $\eta \in \{0.25, 0.5, 0.75, 1\}$ 呈單調平滑移動（`bias = -0.0399 -> -0.0486 -> -0.0516 -> -0.0530`，`ess_ratio_mean` 由 `0.160` 降至 `0.075` 反映節點權重衝突）；`joint_elgm` 偏誤與 RMSE 最大（`bias = -0.0815, rmse = 0.1761`）。
+- 判定：選項 B 完成並納入本機 commit，已具備推送 GitHub 條件（待設定遠端 URL）。
+- 狀態：已驗證（Mac mini 實際跑過）。
