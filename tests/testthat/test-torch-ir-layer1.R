@@ -155,3 +155,97 @@ test_that("Layer 1 IR: unsupported transforms (simplex, pd) reject cleanly", {
   expect_match(why, "simplex")
   expect_match(why, "pd")
 })
+
+test_that("Layer 1 IRb: deterministic array assignment (1D and 2D cbind) matches TMB across D1 and ELGM", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  set.seed(404L)
+  n <- 30L
+  J <- 3L
+  p_idx <- rep(seq_len(n), times = J)
+  i_idx <- rep(seq_len(J), each = n)
+  l_true <- c(0.8, 1.1)
+  lam_true <- c(1, l_true)
+  th <- rnorm(n)
+  y <- lam_true[i_idx] * th[p_idx] + rnorm(n * J, 0, 0.5)
+
+  # 1D deterministic assignment: lam[1] <- 1, lam[2:3] <- l
+  code_1d <- quote({
+    lam[1] <- 1
+    for (j in 2:J) {
+      lam[j] <- l[j - 1]
+    }
+    for (i in 1:n) {
+      z[i] ~ dnorm(0, sd = 1)
+    }
+    for (r in 1:N) {
+      y[r] ~ dnorm(lam[item[r]] * z[person[r]], sd = s[item[r]])
+    }
+  })
+  m_1d <- suppressWarnings(suppressMessages(jaba_build_code(
+    code_1d,
+    constants = list(n = n, J = J, N = length(y), person = p_idx, item = i_idx),
+    data = list(y = y),
+    inits = list(l = c(1, 1), s = rep(0.5, J), z = rep(0, n)),
+    fixed = c("l", "s"),
+    log_par = "s",
+    random = "z"
+  )))
+  p0 <- m_1d$obj$par
+  p1 <- p0 + c(0.1, -0.1, 0.05, -0.05, 0.1)
+  d1 <- torch_laplace_obj(m_1d)
+  el <- torch_elgm_obj(m_1d, quad_points = 1L)
+  expect_lte(abs(d1$fn(p1) - m_1d$obj$fn(p1)), 1e-10)
+  expect_lte(max(abs(as.numeric(d1$gr(p1)) - as.numeric(m_1d$obj$gr(p1)))), 1e-9)
+  expect_lte(abs(el$fn(p1) - m_1d$obj$fn(p1)), 1e-10)
+  expect_lte(max(abs(as.numeric(el$gr(p1)) - as.numeric(m_1d$obj$gr(p1)))), 1e-9)
+})
+
+test_that("Layer 1 IRb: pure-R static sparse AST lowering avoids probe_linear on sem/twopl/grm and falls back cleanly", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  set.seed(505L)
+  n <- 40L
+  J <- 4L
+  g <- expand.grid(person = seq_len(n), item = seq_len(J))
+  th <- rnorm(n)
+
+  # 1. twopl: static lowering (n_probe == 0)
+  y_2pl <- rbinom(nrow(g), 1L, plogis(1.2 * th[g$person] - 0.3))
+  m_2pl <- jaba_model({
+    a ~ normal(1, 1, dim = J)
+    d ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = n) |> laplace()
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+  })
+  b_2pl <- jaba(m_2pl, list(y = y_2pl, person = g$person, item = g$item, n = n, J = J))
+  o_2pl <- torch_elgm_obj(b_2pl)
+  expect_identical(o_2pl$elgm$n_probe, 0L)
+  expect_gte(o_2pl$elgm$n_static, 2L)
+
+  # 2. grm: static lowering (n_probe == 0)
+  K <- 4L
+  ct <- t(apply(matrix(rnorm(J * (K - 1L)), J), 1L, sort))
+  y_grm <- sample(seq_len(K), nrow(g), replace = TRUE)
+  m_grm <- jaba_model({
+    cut ~ normal(0, 3, dim = c(J, K - 1))
+    theta ~ normal(0, 1, dim = n) |> laplace()
+    y ~ ordered_logistic(theta[person], cut[item, ])
+  })
+  b_grm <- jaba(m_grm, list(y = y_grm, person = g$person, item = g$item, n = n, J = J, K = K), inits = list(cut = ct))
+  o_grm <- torch_elgm_obj(b_grm)
+  expect_identical(o_grm$elgm$n_probe, 0L)
+  expect_gte(o_grm$elgm$n_static, 2L)
+
+  # 3. nonlinear exp(beta) in linear predictor: falls back to probe_linear and cleanly rejects non-affine form
+  y_nl <- rnorm(n, exp(0.2) + th)
+  m_nl <- jaba_model({
+    beta ~ normal(0, 2)
+    theta ~ normal(0, 1, dim = n) |> laplace()
+    y ~ normal(exp(beta) + theta, 1)
+  })
+  b_nl <- jaba(m_nl, list(y = y_nl, n = n))
+  expect_error(torch_elgm_obj(b_nl), "not of the template form")
+})

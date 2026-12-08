@@ -301,7 +301,60 @@ torch_prepare <- function(model, ul = NULL) {
   other_txt <- vapply(other, \(s) paste(deparse(s, width.cutoff = 500), collapse = " "), character(1))
   skip <- grepl(paste0("^(\\.ll|\\.jac|\\.llu) <- (0|numeric)|RTMB::AD\\(\\.init|^\\.tr <- \\.tr_(identity|log)|",
     "<- \\.tr\\$x$|\\.jac \\+ \\.tr\\$jac|\\.put_random|^\\.llu$"), other_txt)
-  if (any(!skip)) stop("jaba.torch: statements not handled:\n", paste(other_txt[!skip], collapse = "\n"))
+  det_stmts <- list()
+  det_deps <- list()
+  phi_all <- setdiff(names(model$ir$values), c(lay$random, lay$sr))
+  if (any(!skip)) {
+    bad_txt <- character(0)
+    for (idx_o in which(!skip)) {
+      s <- other[[idx_o]]
+      parsed <- NULL
+      if (is.call(s) && identical(s[[1]], as.name("<-")) && length(s) == 3L &&
+          is.call(s[[2]]) && identical(s[[2]][[1]], as.name("[")) && length(s[[2]]) == 3L &&
+          is.name(s[[2]][[2]])) {
+        v <- as.character(s[[2]][[2]])
+        init_v <- model$ir$values[[v]]
+        rhs_expr <- s[[3]]
+        if (!is.null(init_v) && length(intersect(all.vars(rhs_expr), c(lay$random, lay$sr))) == 0L) {
+          idx_val <- tryCatch(eval(s[[2]][[3]], envir = ue), error = function(e) NULL)
+          dm <- dim(init_v)
+          n_v <- length(init_v)
+          lin_idx <- NULL
+          if (is.matrix(idx_val) && ncol(idx_val) == 2L && length(dm) == 2L) {
+            r_i <- as.integer(idx_val[, 1L])
+            c_i <- as.integer(idx_val[, 2L])
+            if (all(is.finite(r_i) & is.finite(c_i) & r_i >= 1L & r_i <= dm[1L] & c_i >= 1L & c_i <= dm[2L])) {
+              lin_idx <- (c_i - 1L) * dm[1L] + r_i
+            }
+          } else if (is.numeric(idx_val) && !is.matrix(idx_val)) {
+            li <- as.integer(idx_val)
+            if (length(li) > 0L && all(is.finite(li) & li >= 1L & li <= n_v)) lin_idx <- li
+          }
+          if (!is.null(lin_idx) && length(lin_idx) > 0L && !anyDuplicated(lin_idx)) {
+            keep_idx <- setdiff(seq_len(n_v), lin_idx)
+            parsed <- list(
+              var = v,
+              rhs_expr = rhs_expr,
+              lin_idx = lin_idx,
+              keep_idx_t = if (length(keep_idx) > 0L) tl(keep_idx) else NULL,
+              inv_perm_t = tl(order(c(keep_idx, lin_idx)))
+            )
+          }
+        }
+      }
+      if (is.null(parsed)) {
+        bad_txt <- c(bad_txt, other_txt[idx_o])
+      } else {
+        det_stmts[[length(det_stmts) + 1L]] <- parsed
+        cand_v <- intersect(all.vars(parsed$rhs_expr), c(phi_all, names(det_deps)))
+        up_v <- unique(unlist(lapply(cand_v, \(u) if (!is.null(det_deps[[u]])) det_deps[[u]] else u), use.names = FALSE))
+        det_deps[[parsed$var]] <- unique(c(det_deps[[parsed$var]], up_v))
+      }
+    }
+    if (length(bad_txt) > 0L) {
+      stop("jaba.torch: statements not handled:\n", paste(bad_txt, collapse = "\n"))
+    }
+  }
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
   bad_kinds <- setdiff(unique(kinds), c("identity", "log"))
   if (length(bad_kinds) > 0) {
@@ -314,7 +367,45 @@ torch_prepare <- function(model, ul = NULL) {
     stop("jaba.torch: the distribution ", paste(no_torch, collapse = ", "), " has no torch version yet")
   }
   list(model = model, ue = ue, lines = lines, ul = ul, n_unit = n_unit,
-    num_consts = torch_num_consts(lines, ue, names(model$idx)))
+    num_consts = torch_num_consts(lines, ue, names(model$idx)),
+    det_stmts = det_stmts, det_deps = det_deps)
+}
+
+torch_ir_apply_det <- function(ph, prep) {
+  if (length(prep$det_stmts) == 0L) return(ph)
+  st_det <- new.env(parent = emptyenv())
+  st_det$phi_flat <- ph
+  det_env <- new.env(parent = prep$ue)
+  for (nm in names(t_fun)) assign(nm, t_fun[[nm]], envir = det_env)
+  bind_var <- function(nm) {
+    dm <- dim(prep$model$ir$values[[nm]])
+    if (length(dm) >= 2L) {
+      st_det$phi_flat[[nm]] <- ph[[nm]]
+      assign(nm, structure(list(name = nm, dim = dm, st = st_det), class = "jphi"), envir = det_env)
+    } else {
+      assign(nm, ph[[nm]], envir = det_env)
+    }
+  }
+  for (nm in names(ph)) bind_var(nm)
+  for (ds in prep$det_stmts) {
+    v <- ds$var
+    if (is.null(ph[[v]])) {
+      ph[[v]] <- tt(as.numeric(prep$model$ir$values[[v]]))
+      bind_var(v)
+    }
+    rhs_val <- eval(ds$rhs_expr, envir = det_env)
+    rhs_t <- if (is_t(rhs_val)) rhs_val else tt(as.numeric(rhs_val))
+    if (rhs_t$dim() == 0L) rhs_t <- rhs_t$unsqueeze(1L)
+    if (rhs_t$shape[1L] == 1L && length(ds$lin_idx) > 1L) rhs_t <- rhs_t$expand(length(ds$lin_idx))
+    out_v <- if (is.null(ds$keep_idx_t)) {
+      rhs_t$index_select(1L, ds$inv_perm_t)
+    } else {
+      torch_cat(list(ph[[v]]$index_select(1L, ds$keep_idx_t), rhs_t))$index_select(1L, ds$inv_perm_t)
+    }
+    ph[[v]] <- out_v
+    bind_var(v)
+  }
+  ph
 }
 
 # ---- Layer 1 IR：參數空間變換（identity / log）與 Jacobian 規格 ----
@@ -397,6 +488,18 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
           jac_mult[p_pos] <- jac_mult[p_pos] + 1
         }
       }
+    }
+    full_val <- ir$values[[v]]
+    if (!is.null(full_val) && length(bv) < length(full_val) &&
+        !is.null(tr$info$idx) && length(bv) == length(tr$info$idx)) {
+      ix_full <- integer(length(full_val))
+      ix_full[tr$info$idx] <- ix
+      rem <- setdiff(seq_along(ix_full), tr$info$idx)
+      if (length(rem) > 0L) {
+        ix_full[rem] <- n_par + length(const) + seq_along(rem)
+        const <- c(const, as.numeric(full_val)[rem])
+      }
+      ix <- ix_full
     }
     phi_pos[[v]] <- ix
   }
@@ -578,6 +681,7 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     st$reg <- list()
     st$reg_k <- integer(0)
     st$phi_flat <- list()
+    ph <- torch_ir_apply_det(ph, prep)
     for (nm in names(ph)) {
       dm <- dim(model$ir$values[[nm]])
       if (length(dm) >= 2) {
@@ -623,6 +727,7 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     st$reg <- list()
     st$reg_k <- integer(0)
     st$phi_flat <- list()
+    ph <- torch_ir_apply_det(ph, prep)
     for (nm in names(ph)) {
       dm <- dim(model$ir$values[[nm]])
       if (length(dm) >= 2) {

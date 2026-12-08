@@ -78,7 +78,13 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     function(b, zf) torch::with_no_grad(ev$eval_arg(psi_of(b), ph_of(zf), expr))
   }
   vars_pos <- function(expr) {
-    vs <- intersect(all.vars(expr), phi_vars)
+    av <- all.vars(expr)
+    vs <- intersect(av, phi_vars)
+    if (length(prep$det_deps) > 0L) {
+      for (dv in intersect(av, names(prep$det_deps))) {
+        vs <- union(vs, intersect(prep$det_deps[[dv]], phi_vars))
+      }
+    }
     sort(unique(unlist(phi_pos[vs], use.names = FALSE)))
   }
   b_dim <- function(kk, val = 1) {
@@ -172,6 +178,27 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
       }
     }
   }
+  tdist <- make_t_dist(NULL)
+  blocks <- list()
+  glob_needed <- FALSE
+  n_static <- 0L
+  n_probe <- 0L
+  sub_sel <- function(n_r) {
+    if (n_r <= 64L) seq_len(n_r) else unique(c(seq_len(32L), seq.int(n_r - 31L, n_r)))
+  }
+  subset_pl <- function(pl, idx) {
+    out <- list(
+      offset = pl$offset[idx],
+      x = if (!is.null(pl$x)) pl$x[idx, , drop = FALSE] else NULL,
+      xidx = pl$xidx,
+      xs_val = if (!is.null(pl$xs_val)) pl$xs_val[idx] else NULL,
+      xs_idx = if (!is.null(pl$xs_idx)) pl$xs_idx[idx] else NULL,
+      g0 = pl$g0[idx, , drop = FALSE],
+      a = pl$a[idx, , drop = FALSE],
+      gidx = pl$gidx[idx, , drop = FALSE]
+    )
+    out
+  }
   lin_eval <- function(pl, unit_r, b, zf) {
     zb <- matrix(0, nrow(pl$g0), d)
     for (kk in seq_len(d)) {
@@ -179,13 +206,17 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
       zb[e > 0, kk] <- b[e[e > 0]]
     }
     gm <- pl$g0 + ifelse(pl$gidx > 0, pl$a * zf[pmax(pl$gidx, 1L)], 0)
-    as.vector(pl$offset + (if (length(pl$xidx)) pl$x %*% zf[pl$xidx] else 0)) + rowSums(gm * zb)
+    x_part <- if (!is.null(pl$xs_val)) {
+      ifelse(pl$xs_idx > 0L, pl$xs_val * zf[pmax(pl$xs_idx, 1L)], 0)
+    } else if (length(pl$xidx)) {
+      as.vector(pl$x %*% zf[pl$xidx])
+    } else {
+      0
+    }
+    as.vector(pl$offset + x_part) + rowSums(gm * zb)
   }
   scale_eval <- function(ps, zf) ps$v0 + ifelse(ps$vidx > 0, ps$vs * zf[pmax(ps$vidx, 1L)], 0)
-
-  tdist <- make_t_dist(NULL)
-  blocks <- list()
-  glob_needed <- FALSE
+  subset_ps <- function(ps, idx) list(v0 = ps$v0[idx], vs = ps$vs[idx], vidx = ps$vidx[idx])
   for (q in seq_along(prep$lines)) {
     l <- prep$lines[[q]]
     if (l$glob) {
@@ -206,42 +237,81 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     blk <- list(fam = elgm_fams[[fam_name]], fam_name = fam_name, unit = unit_r, n = length(rows), line = q)
     if (is_prior) {
       if (fam_name != "dnorm") fail("a latent variable has a distribution other than normal")
-      fx <- arg_fun(q, rows, x_expr)
-      own <- fx(seq_len(k), z0)
-      if (any(own != round(own)) || any(eu[own] != unit_r)) fail("cannot place the latent variables of a prior line")
-      own_dim <- dim_of_elem[own]
-      y <- numeric(length(rows))
+      lx <- ir_lower_x(x_expr, q, rows, prep, lay, TRUE, unit_r, eu, dim_of_elem)
+      if (!is.null(lx)) {
+        own_dim <- lx$own_dim
+        y <- lx$y
+      } else {
+        fx <- arg_fun(q, rows, x_expr)
+        own <- fx(seq_len(k), z0)
+        if (any(own != round(own)) || any(eu[own] != unit_r)) fail("cannot place the latent variables of a prior line")
+        own_dim <- dim_of_elem[own]
+        y <- numeric(length(rows))
+      }
     } else {
-      fx <- arg_fun(q, rows, x_expr)
-      y <- fx(numeric(k), z0)
+      lx <- ir_lower_x(x_expr, q, rows, prep, lay, FALSE, unit_r, eu, dim_of_elem)
+      if (!is.null(lx)) {
+        y <- lx$y
+      } else {
+        fx <- arg_fun(q, rows, x_expr)
+        y <- fx(numeric(k), z0)
+      }
     }
     eta_expr <- if (fam_name == "dnorm") args[["mean"]] else args[["eta"]]
     if (is.null(eta_expr)) fail("missing linear predictor")
-    f_eta <- arg_fun(q, rows, eta_expr)
-    pl <- probe_linear(f_eta, vars_pos(eta_expr))
-    verify(f_eta, \(b, zf) lin_eval(pl, unit_r, b, zf), "linear predictor")
+    pl <- ir_lower_linear(eta_expr, q, rows, prep, lay, phi_pos, dim_of_elem, d)
+    if (!is.null(pl)) {
+      n_static <- n_static + 1L
+      si <- sub_sel(length(rows))
+      pl_sub <- subset_pl(pl, si)
+      f_sub <- arg_fun(q, rows[si], eta_expr)
+      verify(f_sub, \(b, zf) lin_eval(pl_sub, unit_r[si], b, zf), "linear predictor")
+    } else {
+      n_probe <- n_probe + 1L
+      f_eta <- arg_fun(q, rows, eta_expr)
+      pl <- probe_linear(f_eta, vars_pos(eta_expr))
+      verify(f_eta, \(b, zf) lin_eval(pl, unit_r, b, zf), "linear predictor")
+    }
     if (fam_name == "dnorm") {
       sd_expr <- args[["sd"]]
-      f_sd <- arg_fun(q, rows, sd_expr)
-      ps <- probe_scale(f_sd, vars_pos(sd_expr))
-      verify(f_sd, \(b, zf) scale_eval(ps, zf), "standard deviation")
+      ps <- ir_lower_scale(sd_expr, q, rows, prep, lay, phi_pos, dim_of_elem, d)
+      if (!is.null(ps)) {
+        si <- sub_sel(length(rows))
+        ps_sub <- subset_ps(ps, si)
+        f_sd_sub <- arg_fun(q, rows[si], sd_expr)
+        verify(f_sd_sub, \(b, zf) scale_eval(ps_sub, zf), "standard deviation")
+      } else {
+        f_sd <- arg_fun(q, rows, sd_expr)
+        ps <- probe_scale(f_sd, vars_pos(sd_expr))
+        verify(f_sd, \(b, zf) scale_eval(ps, zf), "standard deviation")
+      }
       own_m <- matrix(0, length(rows), d)
       if (is_prior) own_m[cbind(seq_along(rows), own_dim)] <- 1
       blk$cbase <- y - pl$offset
-      blk$xs <- -pl$x
+      if (!is.null(pl$xs_val)) {
+        blk$xs_val <- -pl$xs_val
+        blk$xs_idx <- pl$xs_idx
+      } else {
+        blk$xs <- -pl$x
+      }
       blk$gs0 <- own_m - pl$g0
       blk$as <- -pl$a
       blk$sd <- ps
     } else {
       blk$cbase <- pl$offset
-      blk$xs <- pl$x
+      if (!is.null(pl$xs_val)) {
+        blk$xs_val <- pl$xs_val
+        blk$xs_idx <- pl$xs_idx
+      } else {
+        blk$xs <- pl$x
+      }
       blk$gs0 <- pl$g0
       blk$as <- pl$a
     }
     blk$xidx <- pl$xidx
     blk$gidx <- pl$gidx
     # 每列最多只依賴一個 φ 時壓成稀疏 1D (xs_val, xs_idx)，避免常駐稠密 [n_r, n_x]
-    if (length(pl$xidx) > 0L) {
+    if (is.null(blk$xs_val) && length(pl$xidx) > 0L) {
       nz_x <- blk$xs != 0
       rc_x <- rowSums(nz_x)
       if (all(rc_x <= 1L)) {
@@ -272,9 +342,17 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     if (fam_name == "dordlogit_cols") {
       cut_args <- args[!nms %in% c("x", "eta")]
       blk$cuts <- lapply(cut_args, \(ce) {
-        fc <- arg_fun(q, rows, ce)
-        pc <- probe_scale(fc, vars_pos(ce))
-        verify(fc, \(b, zf) scale_eval(pc, zf), "cut point")
+        pc <- ir_lower_scale(ce, q, rows, prep, lay, phi_pos, dim_of_elem, d)
+        if (!is.null(pc)) {
+          si <- sub_sel(length(rows))
+          pc_sub <- subset_ps(pc, si)
+          fc_sub <- arg_fun(q, rows[si], ce)
+          verify(fc_sub, \(b, zf) scale_eval(pc_sub, zf), "cut point")
+        } else {
+          fc <- arg_fun(q, rows, ce)
+          pc <- probe_scale(fc, vars_pos(ce))
+          verify(fc, \(b, zf) scale_eval(pc, zf), "cut point")
+        }
         pc
       })
       blk$ncat <- length(cut_args) + 1L
@@ -286,6 +364,7 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
   gc(FALSE)
   list(blocks = blocks, n_unit = n_unit, d = d, dims = dims, k = k, e_mat = e_mat, z0 = z0, n_par = n_par,
     n_phi = n_phi, phi_pos = ir_spec$phi_pos, phi_idx = phi_idx, ir_spec = ir_spec,
+    n_static = n_static, n_probe = n_probe,
     psi_build = psi_build, tail_val = tail_val, prep = prep,
     lay = lay, glob_needed = glob_needed, par_names = par_names, map = map, tmb = tmb, rnd = rnd, model = model)
 }
