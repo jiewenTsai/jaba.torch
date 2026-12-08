@@ -33,11 +33,33 @@ as_jtp_t <- function(x) {
       stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
       col_ts <- lapply(cols, to_long_t)
       lens <- vapply(col_ts, \(ct) ct$numel(), integer(1))
-      if (length(col_ts) == 2L && lens[1L] > 1L && lens[2L] > 1L && lens[1L] != lens[2L]) {
-        # (N, M) 矩陣切片，例如 cut[item[1:N], 1:Km1]
-        flat_t <- (col_ts[[1L]]$unsqueeze(2L) + (col_ts[[2L]]$unsqueeze(1L) - 1L) * stride[2L])$
+      m_ax <- length(col_ts)
+      if (m_ax == 3L && lens[1L] > 1L && lens[2L] > 1L && lens[3L] > max(lens[1L], lens[2L])) {
+        # (N, K1, K2) 批次矩陣切片，例如 ibpsi[1:3, 1:3, g[1:N]]
+        k1 <- lens[1L]
+        k2 <- lens[2L]
+        n_b <- lens[3L]
+        flat_t <- (col_ts[[1L]]$view(c(1L, k1, 1L)) +
+          (col_ts[[2L]]$view(c(1L, 1L, k2)) - 1L) * stride[2L] +
+          (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$
           reshape(c(-1L))$to(dtype = torch::torch_long())
-        return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(lens[1L], lens[2L])))
+        return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)))
+      }
+      if (m_ax >= 2L && lens[m_ax] > 1L) {
+        head_lens <- lens[-m_ax]
+        n_row <- max(head_lens)
+        if (n_row > 1L && n_row != lens[m_ax] && all(head_lens == n_row | head_lens == 1L)) {
+          # (N, M) 矩陣切片，例如 cut[item[1:N], 1:Km1] 或 e[p[1:N], j[1:N], 1:K]
+          base_flat <- col_ts[[1L]]
+          if (m_ax > 2L) {
+            for (ax in seq.int(2L, m_ax - 1L)) {
+              base_flat <- base_flat + (col_ts[[ax]] - 1L) * stride[ax]
+            }
+          }
+          flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$
+            reshape(c(-1L))$to(dtype = torch::torch_long())
+          return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_row, lens[m_ax])))
+        }
       }
       flat_t <- col_ts[[1L]]
       if (length(col_ts) > 1L) {
@@ -336,11 +358,26 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   }
 
   if (d$type == "determ") {
-    rhs_v <- prep_expr(d$rhs)
     n_tot <- length(ir$values[[d$target]])
     lhs_elems <- as.integer(unlist(lapply(rows[active], \(g) ir_row_elems(ir, g))))
+    # 若 RHS 參照目標變數本身（例如 cut[k + 1] <- cut[k] + gap[k]），逐列依序更新
+    is_rec <- (length(active) > 1L) && (d$target %in% all.vars(d$rhs))
+    if (is_rec) {
+      rhs_list <- lapply(seq_along(active), \(ii) {
+        sub_i <- if (ncol(grid) > 0L) {
+          stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[ii, j])), colnames(grid))
+        } else {
+          list()
+        }
+        vectorize_expr_torch(expand_ranges(d$rhs, const_env), sub_i)
+      })
+      elem_list <- lapply(rows[active], \(g) as.integer(ir_row_elems(ir, g)))
+      return(list(type = "determ", target = d$target, recursive = TRUE,
+        rhs_list = rhs_list, elem_list = elem_list, n_tot = n_tot))
+    }
+    rhs_v <- prep_expr(d$rhs)
     is_full <- (length(lhs_elems) == n_tot && identical(lhs_elems, seq_len(n_tot)))
-    return(list(type = "determ", target = d$target, rhs = rhs_v,
+    return(list(type = "determ", target = d$target, recursive = FALSE, rhs = rhs_v,
       full = is_full, elems = if (is_full) NULL else lhs_elems,
       n_tot = n_tot))
   }
@@ -534,6 +571,20 @@ torch_prog_math_env <- function() {
       ab <- t_bcast(a, b)
       torch::torch_sum(ab[[1L]] * ab[[2L]], dim = -1L)
     },
+    inverse = function(x) {
+      if (inherits(x, "jtp_arr") && length(x$dims) == 2L && x$t$ndim == 1L) {
+        m <- x$t$reshape(c(x$dims[2L], x$dims[1L]))$t()
+        return(torch::linalg_inv(m))
+      }
+      torch::linalg_inv(as_jtp_t(x))
+    },
+    `:` = function(a, b) {
+      to_s <- function(v) {
+        if (inherits(v, "jtp_arr")) v <- v$t
+        if (is_t(v)) as.integer(v$to(device = "cpu")$item()) else as.integer(v)
+      }
+      base::`:`(to_s(a), to_s(b))
+    },
     exp = function(x) torch::torch_exp(as_jtp_t(x)),
     log = function(x) torch::torch_log(as_jtp_t(x)),
     log1p = function(x) torch::torch_log1p(as_jtp_t(x)),
@@ -624,15 +675,33 @@ ir_lat_row_units <- function(ir, lat_vars, ul) {
 # 評估單一編譯步驟；回傳 NULL（determ）或每列對數密度向量（stoch）
 torch_prog_eval_step <- function(sp, var_env, dists, ir) {
   if (sp$type == "determ") {
-    val <- as_jtp_t(eval(sp$rhs, var_env))
     dims <- ir$vars[[sp$target]]$dims %||% sp$n_tot
+    if (isTRUE(sp$recursive)) {
+      prev_t <- get0(sp$target, envir = var_env, inherits = TRUE)
+    if (!inherits(prev_t, "jtp_arr") && !is_t(prev_t)) prev_t <- NULL
+    cur <- as_jtp_t(prev_t %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))$reshape(c(-1L))
+      for (ii in seq_along(sp$rhs_list)) {
+        var_env[[sp$target]] <- jtp_arr(cur, dims)
+        v_i <- as_jtp_t(eval(sp$rhs_list[[ii]], var_env))
+        if (v_i$ndim == 0L) v_i <- v_i$unsqueeze(1L)
+        if (v_i$ndim > 1L) v_i <- v_i$reshape(c(-1L))
+        el_i <- sp$elem_list[[ii]]
+        if (v_i$numel() == 1L && length(el_i) > 1L) v_i <- v_i$expand(length(el_i))
+        cur <- cur$scatter(1L, tl(el_i), v_i)
+      }
+      var_env[[sp$target]] <- jtp_arr(cur, dims)
+      return(NULL)
+    }
+    val <- as_jtp_t(eval(sp$rhs, var_env))
     if (sp$full) {
       var_env[[sp$target]] <- jtp_arr(val, dims)
     } else {
       if (val$ndim == 0L) val <- val$unsqueeze(1L)
       if (val$ndim > 1L) val <- val$reshape(c(-1L))
       if (val$numel() == 1L && length(sp$elems) > 1L) val <- val$expand(length(sp$elems))
-      cur <- as_jtp_t(var_env[[sp$target]] %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))$reshape(c(-1L))
+      prev_t <- get0(sp$target, envir = var_env, inherits = TRUE)
+    if (!inherits(prev_t, "jtp_arr") && !is_t(prev_t)) prev_t <- NULL
+    cur <- as_jtp_t(prev_t %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))$reshape(c(-1L))
       upd <- cur$scatter(1L, tl(sp$elems), val)
       var_env[[sp$target]] <- jtp_arr(upd, dims)
     }
