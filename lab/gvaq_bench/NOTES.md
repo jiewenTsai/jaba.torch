@@ -35,6 +35,16 @@
 目前 `jaba_gvem()` 實作的是通用型黑箱高斯變分（GVA / BBVI），點估計沒有原版 GVEM（Jaakkola–Jordan 再下界）的系統性偏低。若要在主線升級為 **GVAQ**：
 1. **在 $\eta = a\cdot\theta$（純量線性預測子）上做一維 GH**：$K > 2$ 就不必退回固定抽樣 MC，可避免 16 抽樣對 14 個變分參數過擬合（Cell 1 ELBO 高估 +392.8）。
 2. **箭頭形 Schur 補數 SE**：取代目前「固定 $q$ 後只對 $\psi$ 求 Hessian」的做法（目前 SE 偏小 13%–19%）。
-3. **聯合 Newton（或收尾補 Newton）**：比 Adam + 交替 `nlminb` 快約 7×，且梯度可收斂至 $< 10^{-6}$。
+3. **聯合 L-BFGS-B + 1 步箭頭 Newton 收尾**（見 `lab/gvaq_torch/proto_fast.R`）：完全通用、不依賴 MGRM 解析二階導數，避開優化過程中 91% 耗時的 `A+C` 反傳迴圈。
 
-（完整 6 情境 × 100 次純 torch GVAQ 模擬正在背景執行中，跑完後會再補上對標論文 `report/performance.csv` 的結果表。）
+## 5. 通用加速版（`proto_fast.R`）單核實測【已驗證】
+
+`bench_fast.R`（核 10 單核，聯合 `L-BFGS-B` + 1 步箭頭 Newton 收尾 + Schur SE）：
+
+| Cell | `proto.R`（每輪全 Newton） | `proto_fast.R`（`lbfgs` + 1 polish） | 加速比 | 與全 Newton 最大差異 |
+|---|---|---|---|---|
+| Cell 4（$K=2, N=500$, 高） | `15.32 s` | **`6.19 s`**（`opt 1.97 s`） | **2.48×** | `dELBO 3.2e-16`、`da 8.2e-10`、`dSE 5.7e-10` |
+| Cell 1（$K=4, N=500$, 高） | `30.69 s` | **`6.30 s`**（`opt 2.58 s`） | **4.87×** | `dELBO 1.6e-16`、`da 3.7e-13`、`dSE 2.5e-13` |
+| Cell 3（$K=4, N=1000$, 高） | `30.70 s` | **`13.02 s`**（`opt 5.64 s`） | **2.36×** | `dELBO 0.0`、`da 1.1e-9`、`dSE 8.5e-10` |
+
+（完整 6 情境 × 100 次純 torch GVAQ 模擬已用 `proto_fast.R` 續跑剩餘 422 / 600 次；最重的 Cell 3 已先 100/100 跑完，MAB `0.00904`、涵蓋率 `0.948`、0 失敗，P1–P3 全過。）
