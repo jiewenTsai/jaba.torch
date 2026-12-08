@@ -165,3 +165,77 @@ test_that("Multi-sr 2D quad, 3D quad, and dinterval censoring have exact FD grad
   }, numeric(1))
   expect_lt(max(abs(g3_t - g3_fd)), 1e-6)
 })
+
+test_that("BUGS golden audit fixes: inverse, recursive determ, scalar dordlogit, ZI dpois, 2D dcat, batched 3D dmnorm", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  # 1. inverse() + dmnorm(prec = W) + dwish
+  set.seed(1201)
+  y_mv <- matrix(rnorm(40), 20, 2)
+  code_inv <- quote({
+    W[1:2, 1:2] ~ dwish(R[1:2, 1:2], 5)
+    for (i in 1:N) y[i, 1:2] ~ dmnorm(mu[1:2], prec = W[1:2, 1:2])
+  })
+  ir_inv <- jaba.ir::ir_compile(code_inv, list(y = y_mv, N = 20L, R = diag(2), mu = c(0, 0)),
+    inits = list(W = diag(2)))
+  ir_inv <- jaba.ir::ir_layer(ir_inv, list(y = y_mv), fixed = "W", pd_par = "W", bayes = TRUE)
+  obj_inv <- torch_outer_obj(torch_program(ir_inv), he_mode = "none")
+  expect_true(is.finite(obj_inv$fn(obj_inv$par)))
+  expect_true(all(is.finite(obj_inv$gr(obj_inv$par))))
+
+  # 2. Recursive determ (cut[k+1] <- cut[k] + gap[k]) + scalar eta in dordlogit
+  y_ord <- sample.int(3L, 30L, replace = TRUE)
+  code_ord <- quote({
+    c1 ~ dnorm(0, sd = 5)
+    gap ~ dexp(1)
+    cut[1] <- c1
+    for (k in 1:1) cut[k + 1] <- cut[k] + gap
+    for (i in 1:N) y[i] ~ dordlogit(0, cut[1:2])
+  })
+  ir_ord <- jaba.ir::ir_compile(code_ord, list(y = y_ord, N = 30L), inits = list(c1 = -0.5, gap = 1))
+  ir_ord <- jaba.ir::ir_layer(ir_ord, list(y = y_ord), fixed = c("c1", "gap"), log_par = "gap", bayes = TRUE)
+  obj_ord <- torch_outer_obj(torch_program(ir_ord), he_mode = "none")
+  expect_true(is.finite(obj_ord$fn(obj_ord$par)))
+  expect_true(all(is.finite(obj_ord$gr(obj_ord$par))))
+
+  # 3. Zero-inflated dpois (lambda = 0 when z = 1) with discrete marginalization
+  y_zip <- c(rep(0L, 15L), rpois(15L, 2))
+  code_zip <- quote({
+    g0 ~ dnorm(0, sd = 5)
+    b0 ~ dnorm(0, sd = 5)
+    for (i in 1:N) {
+      z0[i] ~ dbern(ilogit(g0))
+      y[i] ~ dpois(exp(b0) * (1 - z0[i]))
+    }
+  })
+  ir_zip <- jaba.ir::ir_compile(code_zip, list(y = y_zip, N = 30L), inits = list(g0 = 0, b0 = 0.5))
+  ir_zip <- jaba.ir::ir_layer(ir_zip, list(y = y_zip), fixed = c("g0", "b0"), marginalize = "z0", bayes = TRUE)
+  obj_zip <- torch_enum_obj(torch_program(ir_zip), he_mode = "none")
+  expect_true(is.finite(obj_zip$fn(obj_zip$par)))
+  expect_true(all(is.finite(obj_zip$gr(obj_zip$par))))
+
+  # 4. 2D dcat + 3D array slicing + partial determ inherited from outer_steps
+  set.seed(1202)
+  y_cat <- matrix(sample.int(3L, 20L, replace = TRUE), 10L, 2L)
+  code_cat <- quote({
+    for (j in 1:J) a[j] ~ dlnorm(0, sdlog = 1)
+    for (p in 1:P) {
+      theta[p] ~ dnorm(0, sd = 1)
+      for (j in 1:J) {
+        e[p, j, 1] <- exp(a[j] * theta[p])
+        e[p, j, 2] <- exp(-a[j] * theta[p])
+        e[p, j, 3] <- 1
+        for (k in 1:3) pc[p, j, k] <- e[p, j, k] / sum(e[p, j, 1:3])
+        y[p, j] ~ dcat(pc[p, j, 1:3])
+      }
+    }
+  })
+  ir_cat <- jaba.ir::ir_compile(code_cat, list(y = y_cat, P = 10L, J = 2L),
+    inits = list(a = c(1, 1), theta = rep(0, 10L)))
+  ir_cat <- jaba.ir::ir_layer(ir_cat, list(y = y_cat), fixed = "a", sr = "theta", log_par = "a", bayes = FALSE)
+  obj_cat <- torch_quad_obj(torch_program(ir_cat), points = 11L, adaptive = TRUE, he_mode = "none")
+  expect_true(is.finite(obj_cat$fn(obj_cat$par)))
+  expect_lt(obj_cat$fn(obj_cat$par), 40)
+  expect_true(all(is.finite(obj_cat$gr(obj_cat$par))))
+})
