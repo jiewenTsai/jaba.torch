@@ -229,8 +229,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     return(torch_enum_obj(prog, he_mode = he_mode))
   }
   if (length(lay$random) > 0L) {
-    stop("as_objective: |> laplace() routing into pure torch_program is scheduled in M3; use jaba() for |> laplace() for now",
-      call. = FALSE)
+    return(torch_laplace_prog_obj(prog, he_mode = "none"))
   }
   torch_outer_obj(prog, he_mode = he_mode)
 }
@@ -245,13 +244,13 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
-#' @param lower,upper Box bounds passed to [stats::nlminb()].
+#' @param lower,upper Optional box bounds passed to [stats::nlminb()]. Defaults to `[-Inf, Inf]` for `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters.
 #' @param control Control list passed to [stats::nlminb()].
 #' @return An object of class `jaba_torch_fit`.
 #' @export
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml"), inits = list(),
                      k = 3L, grid = c("sparse", "product"), points = NULL,
-                     adaptive = TRUE, lower = -15, upper = 15,
+                     adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L)) {
   method <- match.arg(method)
   grid <- match.arg(grid)
@@ -261,6 +260,17 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml"), inits = list(
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
     points = points, adaptive = adaptive, he_mode = "none")
   d <- length(obj$par)
+
+  if (is.null(lower) || is.null(upper)) {
+    tr_plan <- obj$env$program$meta$ir$layer$transform %||% list()
+    par_nms <- names(obj$par)
+    is_tr <- vapply(par_nms, \(nm) {
+      k_tr <- tr_plan[[nm]]$kind %||% "identity"
+      k_tr != "identity"
+    }, logical(1))
+    if (is.null(lower)) lower <- ifelse(is_tr, -15, -Inf)
+    if (is.null(upper)) upper <- ifelse(is_tr, 15, Inf)
+  }
 
   opt <- stats::nlminb(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
   if (opt$convergence != 0L) {

@@ -602,11 +602,15 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   })
   ir <- fill_inits(ir, fixed, mult = product_factors(tr$code, names(dat_all)), roles = roles, scale = scale)
 
+  has_explicit <- length(latent_vars) > 0L
+  rnd_vars <- if (has_explicit) unique(c(tr$latent$random, tr$latent$laplace)) else (auto$random %||% character())
+  sr_vars <- if (has_explicit) unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid)) else (auto$sr %||% character())
+  mz_vars <- if (has_explicit) unique(c(tr$latent$marginalize, tr$latent$sum)) else (auto$marginalize %||% character())
   ir <- jaba.ir::ir_layer(ir, data_used,
     fixed = fixed,
-    random = tr$latent$random %||% auto$random %||% character(),
-    sr = tr$latent$sr %||% auto$sr %||% character(),
-    marginalize = tr$latent$marginalize %||% auto$marginalize %||% character(),
+    random = rnd_vars %||% character(),
+    sr = sr_vars %||% character(),
+    marginalize = mz_vars %||% character(),
     log_par = log_par,
     pd_par = pd_par,
     bayes = bayes
