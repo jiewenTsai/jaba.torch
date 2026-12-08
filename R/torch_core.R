@@ -314,6 +314,36 @@ make_t_dist <- function(st) {
       idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
       torch_gather(zz, -1L, idx)$squeeze(-1L)
     },
+    dordprobit_cols = function(x, eta, ...) {
+      cuts <- list(...)
+      k_max <- length(cuts) + 1L
+      lp <- vector("list", k_max)
+      lp[[1L]] <- t_log_ndtr(cuts[[1L]] - eta)
+      lp[[k_max]] <- t_log_ndtr(-(cuts[[k_max - 1L]] - eta))
+      if (k_max > 2L) {
+        for (k in seq_len(k_max)[-c(1L, k_max)]) {
+          la <- t_log_ndtr(cuts[[k]] - eta)
+          lb <- t_log_ndtr(cuts[[k - 1L]] - eta)
+          lp[[k]] <- la + torch_log(torch::torch_clamp(-torch_expm1(lb - la), min = 1e-300))
+        }
+      }
+      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
+      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+      shp <- zz$shape
+      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+      torch_gather(zz, -1L, idx)$squeeze(-1L)
+    },
+    dshash = function(x, mu, sigma, nu, tau) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      mv <- if (is_t(mu)) mu else tt(mu)
+      sv <- if (is_t(sigma)) sigma else tt(sigma)
+      nv <- if (is_t(nu)) nu else tt(nu)
+      tv <- if (is_t(tau)) tau else tt(tau)
+      z <- (xv - mv) / sv
+      r <- torch::torch_sinh(tv * torch::torch_asinh(z) - nv)
+      t_log(tv) - t_log(sv) - tt(0.5 * log2pi) - tt(0.5) * (r * r) +
+        tt(0.5) * torch::torch_log1p(r * r) - tt(0.5) * torch::torch_log1p(z * z)
+    },
     dcat = function(x, prob) {
       pr <- if (is_t(prob)) prob else tt(prob)
       p_pos <- 0.5 * (pr + torch::torch_sqrt(pr * pr + 1e-30))
@@ -338,6 +368,7 @@ make_t_dist <- function(st) {
       cv <- if (is_t(cov)) cov else tt(cov)
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
+      if (mv$ndim == 1L && xv$ndim == 2L) mv <- mv$unsqueeze(1L)
       diff <- xv - mv
       L <- linalg_cholesky(cv)
       logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L)))
@@ -346,6 +377,19 @@ make_t_dist <- function(st) {
       } else {
         torch::torch_cholesky_solve(diff$t(), L)$t()
       }
+      tt(-0.5) * (tt(k * log2pi) + logdet) - tt(0.5) * torch_sum(diff * sol, dim = -1L)
+    },
+    dmnorm_rows = function(x, mean, cov) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      mv <- if (is_t(mean)) mean else tt(mean)
+      cv <- if (is_t(cov)) cov else tt(cov)
+      k <- xv$shape[length(xv$shape)]
+      if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
+      if (mv$ndim == 1L && xv$ndim == 2L) mv <- mv$unsqueeze(1L)
+      diff <- xv - mv
+      L <- linalg_cholesky(cv)
+      logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L)))
+      sol <- torch::torch_cholesky_solve(diff$t(), L)$t()
       tt(-0.5) * (tt(k * log2pi) + logdet) - tt(0.5) * torch_sum(diff * sol, dim = -1L)
     },
     dwish = function(x, df, scale) {
