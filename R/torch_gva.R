@@ -781,6 +781,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     ),
     report = c(prog$par_list(par_hat), list(latent_mean = mu_mat, latent_sd = sd_mat)),
     objective = NULL,
+    program = prog,
     elapsed = elapsed
   ), class = "jaba_torch_fit")
 }

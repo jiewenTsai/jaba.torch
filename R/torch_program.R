@@ -567,6 +567,31 @@ torch_prog_math_env <- function() {
     },
     icloglog = function(x) -torch::torch_expm1(-torch::torch_exp(as_jtp_t(x))),
     cloglog = function(p) torch::torch_log(-torch::torch_log1p(-as_jtp_t(p))),
+    log_mix = function(p, lp1, lp2) {
+      pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
+      l1 <- as_jtp_t(lp1)
+      l2 <- as_jtp_t(lp2)
+      m <- torch::torch_maximum(l1, l2)
+      m + torch::torch_log(pt * torch::torch_exp(l1 - m) + (tt(1) - pt) * torch::torch_exp(l2 - m))
+    },
+    stukel = function(x, a1, a2) {
+      xt <- as_jtp_t(x)
+      a1t <- as_jtp_t(a1)
+      a2t <- as_jtp_t(a2)
+      a1_nz <- torch::torch_abs(a1t) > tt(1e-6)
+      a2_nz <- torch::torch_abs(a2t) > tt(1e-6)
+      a1_s <- torch::torch_where(a1_nz, a1t, tt(1))
+      a2_s <- torch::torch_where(a2_nz, a2t, tt(1))
+      # x >= 0 branch
+      s_pos_gt <- torch::torch_expm1(a1_s * xt) / a1_s
+      s_pos_lt <- -torch::torch_log(torch::torch_clamp(tt(1) - a1_s * xt, min = 1e-12)) / a1_s
+      s_pos <- torch::torch_where(a1_nz, torch::torch_where(a1t > tt(0), s_pos_gt, s_pos_lt), xt)
+      # x < 0 branch
+      s_neg_gt <- -torch::torch_expm1(-a2_s * xt) / a2_s
+      s_neg_lt <- torch::torch_log(torch::torch_clamp(tt(1) + a2_s * xt, min = 1e-12)) / a2_s
+      s_neg <- torch::torch_where(a2_nz, torch::torch_where(a2t > tt(0), s_neg_gt, s_neg_lt), xt)
+      torch::torch_where(xt >= tt(0), s_pos, s_neg)
+    },
     inprod = function(a, b) {
       ab <- t_bcast(a, b)
       torch::torch_sum(ab[[1L]] * ab[[2L]], dim = -1L)
@@ -877,7 +902,30 @@ torch_make_obj <- function(prog, eval_fn, report_fn = NULL, scores_fn = NULL,
 #' Outer-only pure torch objective (no latent variables)
 #' @noRd
 torch_outer_obj <- function(prog, he_mode = "auto") {
-  torch_make_obj(prog, eval_fn = prog$eval_total, he_mode = he_mode)
+  obj <- torch_make_obj(prog, eval_fn = prog$eval_total, he_mode = he_mode)
+  ir <- prog$meta$ir
+  steps <- prog$meta$steps
+  static_parent <- prog$meta$static_parent
+  dists <- prog$meta$dists
+  obj$env$unit_ll_t <- function(p_t) {
+    up <- prog$unpack(p_t)
+    var_env <- new.env(parent = static_parent)
+    for (v in names(up$ph)) {
+      dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+      var_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+    }
+    obs_lps <- list()
+    for (sp in steps) {
+      lp <- torch_prog_eval_step(sp, var_env, dists, ir)
+      if (!is.null(lp) && isTRUE(ir$vars[[sp$target]]$data)) {
+        obs_lps[[length(obs_lps) + 1L]] <- lp$reshape(c(-1L))
+      }
+    }
+    if (length(obs_lps) == 0L) return(tt(0)$unsqueeze(1L))
+    if (length(obs_lps) == 1L) return(obs_lps[[1L]])
+    torch::torch_cat(obs_lps, dim = 1L)
+  }
+  obj
 }
 
 #' End-to-end pure torch builder from jaba_model() without touching RTMB
