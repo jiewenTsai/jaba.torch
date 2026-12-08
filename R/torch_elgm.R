@@ -838,6 +838,49 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     }
     pl
   }
+  env$tmc_shift <- function(p = par) {
+    torch_local_threads(n_threads)
+    st <- inner(p)
+    if (!isTRUE(st$ok)) return(NULL)
+    with_no_grad({
+      lt <- st$lt
+      eye <- torch_eye(d, dtype = dt64())$unsqueeze(1L)$expand(c(n_unit, -1L, -1L))
+      hinv <- torch::torch_cholesky_solve(eye, lt)
+      a <- zeros_u()$unsqueeze(2L)$expand(c(-1L, d))$clone()
+      for (b in seq_along(tbs)) {
+        tb <- tbs[[b]]
+        pb <- st$pbs[[b]]
+        rw <- st$ev$rows[[b]]
+        hg <- torch_matmul(hinv$index_select(1L, tb$unit), pb$gt$unsqueeze(3L))$squeeze(3L)
+        qr <- torch_sum(pb$gt * hg, dim = 2L)
+        d3 <- if (tb$fam == 1L) NULL else if (tb$fam %in% c(2L, 3L)) {
+          pp <- torch_sigmoid(rw$s)
+          nv <- if (tb$fam == 3L) tb$trials else 1
+          -nv * pp * (1 - pp) * (1 - pp * 2)
+        } else {
+          a_v <- pb$c_hi - rw$s
+          b_v <- pb$c_lo - rw$s
+          pa_raw <- torch_sigmoid(a_v)
+          pb_raw <- torch_sigmoid(b_v)
+          pa <- pa_raw * tb$m_hi + (1 - tb$m_hi)
+          pb_s <- pb_raw * tb$m_lo
+          qa <- pa_raw * (1 - pa_raw) * tb$m_hi
+          qb <- pb_raw * (1 - pb_raw) * tb$m_lo
+          qa * (1 - pa * 2) + qb * (1 - pb_s * 2)
+        }
+        if (!is.null(d3)) a <- a$index_add(1L, tb$unit, (d3 * qr * (-0.5))$unsqueeze(2L) * pb$gt)
+      }
+      if (any_pad) a <- a * (1 - pad_t)
+      v <- torch_matmul(hinv, a$unsqueeze(3L))$squeeze(3L)
+      hinv_diag <- torch_diagonal(hinv, dim1 = 2L, dim2 = 3L)
+      pos <- bd$e_mat > 0L
+      shift <- numeric(k)
+      sd_z <- numeric(k)
+      shift[bd$e_mat[pos]] <- -as.matrix(v)[pos]
+      sd_z[bd$e_mat[pos]] <- sqrt(pmax(as.matrix(hinv_diag)[pos], 1e-12))
+      list(shift = shift, sd = sd_z)
+    })
+  }
   stats$sec_build <- proc.time()[[3]] - t_build
   torch_state$used <- TRUE
   obj <- list(par = par, fn = fn, gr = gr, scores = scores, unit_values = unit_values, env = env, jaba_laplace = TRUE, with_tol = with_tol,

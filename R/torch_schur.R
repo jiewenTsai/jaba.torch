@@ -1417,17 +1417,8 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     q_tot
   }
 
-  gr <- function(p = par) {
-    torch_local_threads(n_threads)
-    t0 <- proc.time()[[3]]
-    on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
-    stats$n_gr <- stats$n_gr + 1L
-    st <- inner(p)
-    if (!isTRUE(st$ok)) return(matrix(NaN, 1, length(p)))
-    if (n_par == 0L) return(matrix(numeric(0), 1, 0))
-
-    # 階段 1（with_no_grad）：算 Lp_inv、P、Vi、Vp（全 detach），組裝 a，解 H v = a 得 (v_p, v_i)
-    adj_info <- with_no_grad({
+  schur_adjoint_stage1 <- function(st) {
+    with_no_grad({
       lp <- st$fac$lp
       ls <- st$fac$ls
       eye_dp_b <- eye_dp$unsqueeze(1L)$expand(c(n_p, d_p, d_p))
@@ -1479,9 +1470,23 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
         vp = vp$detach(),
         vi = vi$detach(),
         v_p = v_sol$dp$detach(),
+        v_i = v_sol$di$detach(),
         v_i_flat = v_sol$di$reshape(-1L)$detach()
       )
     })
+  }
+
+  gr <- function(p = par) {
+    torch_local_threads(n_threads)
+    t0 <- proc.time()[[3]]
+    on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
+    stats$n_gr <- stats$n_gr + 1L
+    st <- inner(p)
+    if (!isTRUE(st$ok)) return(matrix(NaN, 1, length(p)))
+    if (n_par == 0L) return(matrix(numeric(0), 1, 0))
+
+    # 階段 1（with_no_grad）：算 Lp_inv、P、Vi、Vp（全 detach），組裝 a，解 H v = a 得 (v_p, v_i)
+    adj_info <- schur_adjoint_stage1(st)
 
     # 階段 2：按小塊開啟 autograd（對 φ），反傳累加至 g_p 後釋放計算圖
     bp_const <- st$bp
@@ -1560,6 +1565,13 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
       }
     }
     pl
+  }
+  env$tmc_shift <- function(p = par) {
+    torch_local_threads(n_threads)
+    st <- inner(p)
+    if (!isTRUE(st$ok)) return(NULL)
+    adj_info <- schur_adjoint_stage1(st)
+    list(shift = -pack_b(adj_info$v_p, adj_info$v_i), sd = NULL)
   }
 
   stats$sec_build <- proc.time()[[3]] - t_build

@@ -1799,3 +1799,15 @@
   - **單元測試**：`test-torch-ir-layer1.R`（41/41）、`test-torch-laplace.R`（39/39）、`test-torch-elgm.R`（19/19）、`test-torch-schur.R`（27/27）、`test-torch-t2a2.R`（22/22）、`test-torch-post.R`（145/145），合計 **293 / 293 PASS**（0 FAIL、0 ERR、0 SKIP）。
 - 判定：Layer 1 IR 升級全面過關，納入本機 commit，可推進 Phase 5（招牌菜 B+C 正式整合）。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE65 2026-12-08 11:08 實驗 Phase 5 招牌菜 B+C 正式整合：TMC 三引擎、`cut(mode = "deterministic")` 與 `jaba_smi()`（eng_BC_int.md）
+- 問題：將 B+C PoC 三支柱正式整合至使用者端 API：（1）`torch_elgm_obj`/`torch_laplace_obj`/`torch_schur_obj` 之 `env$tmc_shift(p)` 與 `jaba_post(..., include_latent = TRUE, tmc = TRUE)`；（2）`R/cut.R` 確定性 `cut(mode = "deterministic")` 與 `jaba_post(cut_fit)`；（3）`R/torch_smi.R` 之 `jaba_smi(fit, eta = ...)` 連續路徑與 `jaba_post(smi_fit, eta = ...)`。
+- 設定：事前設計與 `K-BC-1..5` 門檻鎖定於 `lab/jaba_torch/eng_BC_int.md` §1–§3；實作於 `R/torch_elgm.R`、`R/torch_laplace.R`、`R/torch_schur.R`、`R/torch_post.R`、`R/cut.R`、`R/torch_smi.R` 與 `NAMESPACE`；Mac mini 單執行緒實測（`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`、`torch_set_num_threads(1L)`）。
+- 結果（已驗證）：
+  - `K-BC-1`（三引擎 `tmc_shift`）：2PL 下 `torch_elgm` vs `torch_laplace` 差 `4.857e-17`、vs 有限差分 `2.021e-11`；交叉隨機效應 `torch_schur` vs `torch_laplace` 差 `0.000e+00`。
+  - `K-BC-2`（`jaba_post(..., tmc = TRUE)`）：2PL（$U=60, J=4$）潛在平均對 `stats::integrate()` 之 MAE 由 `0.082095` 降至 `0.006226`（降 **92.4%**）；TMB 後端誠實拒絕。
+  - `K-BC-3`（確定性 `cut`）：常態玩具（$n=50, J=4, k=3$ `sparse`）兩次執行差 `d_rep = 7.633e-15`（零 MC 雜訊），`beta = 0.521710`（誤差 `4.647e-07`）、`sd = 0.159699`（相對誤差 `7.684e-06`），`jaba_post(fc_a)` 差 `0.000e+00`。
+  - `K-BC-4`（`jaba_smi()`）：`eta = 0` 與確定性 `cut` 差 `1.735e-18`；`eta = 1` 與聯合模式一致（`beta = 0.521710, sd = 0.159699`）；非法 `eta` 與 MC `cut` 誠實拒絕。
+  - `K-BC-5`（`testthat`）：`test-torch-bc-int.R`（25/25）、`test-torch-ir-layer1.R`（41/41）、`test-torch-laplace.R`（39/39）、`test-torch-elgm.R`（19/19）、`test-torch-schur.R`（27/27）、`test-torch-t2a2.R`（22/22）、`test-torch-post.R`（145/145），合計 **318 / 318 PASS**（0 FAIL、0 ERR、0 SKIP）。
+- 判定：5/5 項門檻全部 PASS，Phase 5 正式完成並納入本機 commit。
+- 狀態：已驗證（Mac mini 實際跑過）。
