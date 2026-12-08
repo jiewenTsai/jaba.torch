@@ -56,7 +56,6 @@ export(jaba_values)
 export(jaba_vi)
 export(jaba_wald)
 export(post_class)
-import(RTMB)
 import(jaba.ir)
 import(torchkit)
 importFrom(stats,

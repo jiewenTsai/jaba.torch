@@ -36,11 +36,17 @@
 jaba_rtmb <- function(f, parameters, random = character(), sr = character(), sr_grid = seq(-7, 7, 0.2),
                       log_par = character(), lower = -Inf, upper = Inf, bayes = FALSE, map = list(),
                       silent = TRUE) {
+  if (!requireNamespace("RTMB", quietly = TRUE)) {
+    stop("jaba_rtmb: requires the optional `RTMB` package", call. = FALSE)
+  }
   if (!is.function(f)) stop("jaba_rtmb: `f` must be an RTMB objective function(pars)", call. = FALSE)
   bad <- setdiff(c(random, sr, log_par), names(parameters))
   if (length(bad) > 0) stop("jaba_rtmb: not in `parameters`: ", paste(bad, collapse = ", "), call. = FALSE)
   integ <- NULL
   if (length(sr) > 0) {
+    if (!requireNamespace("TMB", quietly = TRUE)) {
+      stop("jaba_rtmb: `sr` requires the optional `TMB` package", call. = FALSE)
+    }
     grids <- lapply(stats::setNames(sr, sr), \(v) TMB::SR(sr_grid_of(sr_grid, v)))
     integ <- eng_sr_integrate(grids, lengths(parameters[sr]))
   }
