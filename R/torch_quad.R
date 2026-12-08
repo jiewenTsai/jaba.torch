@@ -25,11 +25,58 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     stop("torch_quad_obj: all units must have the same latent dimension", call. = FALSE)
   }
   d_u <- as.integer(sr_elem_counts[1L])
-  if (length(sr_vars) > 1L || d_u > 2L) {
-    stop("torch_quad_obj: currently supports 1D or 2D single sr variable per unit", call. = FALSE)
+  if (d_u > 5L) {
+    stop("torch_quad_obj: quadrature supports d_u <= 5; for higher dimensions use jaba_gvem() or |> laplace()", call. = FALSE)
   }
   sr_v <- sr_vars[1L]
   sr_dims <- ir$vars[[sr_v]]$dims %||% length(ir$values[[sr_v]])
+
+  # 整理所有 sr 變數的扁平化配置與散射資訊（支援多 sr 變數與高維矩陣）
+  sr_specs <- list()
+  off_sr <- 0L
+  for (v in sr_vars) {
+    idx_v <- as.integer(ir$layer$idx[[v]])
+    n_v <- length(idx_v)
+    val0 <- as.numeric(ir$values[[v]])
+    n_tot <- length(val0)
+    dims_v <- ir$vars[[v]]$dims %||% n_tot
+    sl_pos <- off_sr + seq_len(n_v)
+    rem <- setdiff(seq_len(n_tot), idx_v)
+    sr_specs[[v]] <- list(
+      n_v = n_v,
+      n_tot = n_tot,
+      dims = dims_v,
+      idx_v = idx_v,
+      sl_pos_t = tl(sl_pos),
+      full = (n_v == n_tot && identical(idx_v, seq_len(n_tot))),
+      rem = rem,
+      rem_t = if (length(rem) > 0L) tt(val0[rem]) else NULL,
+      ord_t = if (length(rem) > 0L) tl(order(c(idx_v, rem))) else NULL
+    )
+    off_sr <- off_sr + n_v
+  }
+  K_sr <- off_sr
+  perm_sr <- order(ul$elem_unit)
+  inv_perm_sr_t <- if (!identical(perm_sr, seq_len(K_sr))) tl(order(perm_sr)) else NULL
+
+  split_sr_u <- function(u_flat) {
+    if (!is.null(inv_perm_sr_t)) u_flat <- u_flat$index_select(1L, inv_perm_sr_t)
+    out <- vector("list", length(sr_vars))
+    names(out) <- sr_vars
+    for (v in sr_vars) {
+      sp <- sr_specs[[v]]
+      u_v <- if (length(sr_vars) == 1L && sp$full) u_flat else u_flat$index_select(1L, sp$sl_pos_t)
+      if (!sp$full) {
+        if (length(sp$rem) > 0L) {
+          u_v <- torch::torch_cat(list(u_v, sp$rem_t), dim = 1L)$index_select(1L, sp$ord_t)
+        } else {
+          u_v <- u_v$index_select(1L, tl(order(sp$idx_v)))
+        }
+      }
+      out[[v]] <- u_v
+    }
+    out
+  }
 
   if (is.null(points)) {
     points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
@@ -39,9 +86,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     Z <- matrix(gh$nodes, ncol = 1L)
     w_prod <- gh$weights
   } else {
-    g_idx <- expand.grid(q1 = seq_along(gh$nodes), q2 = seq_along(gh$nodes))
-    Z <- cbind(gh$nodes[g_idx$q1], gh$nodes[g_idx$q2])
-    w_prod <- gh$weights[g_idx$q1] * gh$weights[g_idx$q2]
+    g_idx <- do.call(expand.grid, rep(list(seq_along(gh$nodes)), d_u))
+    Z <- do.call(cbind, lapply(seq_len(d_u), \(j) gh$nodes[g_idx[[j]]]))
+    w_prod <- Reduce(`*`, lapply(seq_len(d_u), \(j) gh$weights[g_idx[[j]]]))
   }
   Q <- nrow(Z)
   log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
@@ -86,11 +133,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }))
 
   block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
-    sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_sr, need_det_sr)
+    dk <- ir$decls[[k]]
+    in_sr_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) &&
+                   !identical(dk$dist, "dinterval")) {
+      in_sr & ir$row_obs
+    } else {
+      in_sr
+    }
+    sp <- torch_prog_compile_decl(dk, ir, k, in_sr_k, need_det_sr)
     if (is.null(sp)) return(NULL)
-    if (sp$type == "stoch") {
+    if (sp$type %in% c("stoch", "censor")) {
       rows_k <- ir_decl_rows(ir, k)
-      active_k <- which(in_sr[rows_k])
+      active_k <- which(in_sr_k[rows_k])
       ru <- row_unit[rows_k[active_k]]
       u_map <- if (!is.null(mz)) ifelse(!is.na(ru), ru, mz$label[rows_k[active_k]]) else ru
       sp$u_idx_t <- tl(u_map)
@@ -117,8 +171,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   # 編譯期偵測：1D sr 且無混合類別時，將全部 Q 個求積節點一次張量化成 Q*n_unit / Q*n_obs，消除 for(q in 1:Q) 迴圈
   torch_quad_q_batch <- function() {
-    if (d_u != 1L || !is.null(mz) || Q <= 1L || length(block_steps) == 0L) return(NULL)
-    if (any(vapply(block_steps, \(sp) sp$trunc_add != 0, logical(1)))) return(NULL)
+    if (d_u != 1L || length(sr_vars) != 1L || !is.null(mz) || Q <= 1L || length(block_steps) == 0L) return(NULL)
+    if (any(vapply(block_steps, \(sp) identical(sp$type, "censor") || isTRUE(sp$trunc_add != 0), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
     if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
     n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))
@@ -242,8 +296,12 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   eval_unit_at_u <- function(u_t, class_env, dists) {
     child_env <- new.env(parent = class_env)
-    u_flat <- if (d_u == 1L) u_t$reshape(c(-1L)) else u_t$t()$contiguous()$reshape(c(-1L))
-    child_env[[sr_v]] <- jtp_arr(u_flat, sr_dims)
+    if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
+      child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
+    } else {
+      u_split <- split_sr_u(u_t$reshape(c(-1L)))
+      for (v in sr_vars) child_env[[v]] <- jtp_arr(u_split[[v]], sr_specs[[v]]$dims)
+    }
     lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
     for (sp in block_steps) {
       lp_rows <- torch_prog_eval_step(sp, child_env, dists, ir)
