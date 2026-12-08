@@ -26,7 +26,7 @@ t_logit_constrain <- function(th) {
 t_pd_cholesky_constrain <- function(th, p, lt_idx, dg_idx) {
   n_th <- length(lt_idx)
   log_diag <- th$index_select(1L, tl(dg_idx))
-  jac <- p * log(2) + torch::torch_sum(tt(p - seq_len(p) + 2) * log_diag)
+  jac <- tt(p * log(2)) + torch::torch_sum(tt(p - seq_len(p) + 2) * log_diag)
 
   # Out-of-place: 將對角線位置替換為 exp(log_diag)
   is_dg <- logical(n_th)

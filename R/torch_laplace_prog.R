@@ -6,16 +6,19 @@
 
 #' Build a pure-torch Laplace objective {par, fn, gr, he, report, scores, env}
 #' @noRd
-torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol = 1e-10) {
+torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol = 1e-10,
+                                   eval_joint_fn = NULL) {
   ir <- prog$meta$ir
   rnd_vars <- ir$layer$vars$random
   if (length(rnd_vars) == 0L) {
     stop("torch_laplace_obj: the model has no `random` (|> laplace()) variable", call. = FALSE)
   }
-  if (length(ir$layer$vars$sr) > 0L || length(ir$layer$vars$marginalize) > 0L) {
+  if (is.null(eval_joint_fn) &&
+      (length(ir$layer$vars$sr) > 0L || length(ir$layer$vars$marginalize) > 0L)) {
     stop("torch_laplace_obj: combined |> laplace() with |> integrate() or |> enumerate() is not supported yet",
       call. = FALSE)
   }
+  joint_fn <- eval_joint_fn %||% prog$eval_total
 
   # 整理所有 random 變數的扁平化配置與散射資訊
   rnd_specs <- list()
@@ -65,6 +68,11 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
   ul <- unit_labels(ir, rnd_vars, character(), ir$layer$idx[rnd_vars])
   counts <- tabulate(ul$elem_unit, nbins = ul$n_unit)
   is_block <- ul$n_unit > 1L && length(unique(counts)) == 1L && !anyNA(ul$elem_unit)
+  if (is_block && length(ir$layer$vars$sr) > 0L) {
+    all_lat <- c(rnd_vars, ir$layer$vars$sr)
+    ul_all <- unit_labels(ir, all_lat, character(), ir$layer$idx[all_lat])
+    is_block <- identical(ul_all$n_unit, ul$n_unit)
+  }
 
   if (is_block) {
     n_unit <- ul$n_unit
@@ -77,14 +85,14 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
       if (!identical(perm, seq_len(K))) {
         u_flat <- u_flat$index_select(1L, inv_perm_t)
       }
-      prog$eval_total(p_t, split_u(u_flat))
+      joint_fn(p_t, split_u(u_flat))
     }
   } else {
     n_unit <- 1L
     d_u <- K
     u_shape <- c(K)
     eval_joint <- function(p_t, u_t) {
-      prog$eval_total(p_t, split_u(u_t))
+      joint_fn(p_t, split_u(u_t))
     }
   }
 
@@ -103,7 +111,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
           create_graph = create_graph, retain_graph = (j < d_u || create_graph))[[1L]]
       })
       H <- torch::torch_stack(cols, dim = 3L)
-      H <- 0.5 * (H + H$transpose(2L, 3L))
+      H <- tt(0.5) * (H + H$transpose(2L, 3L))
       return(list(f = f_val, g = g_u, H = H))
     }
     # 一般稠密 K x K
@@ -112,7 +120,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
         create_graph = create_graph, retain_graph = (j < K || create_graph))[[1L]]
     })
     H <- torch::torch_stack(cols, dim = 2L)
-    H <- 0.5 * (H + H$t())
+    H <- tt(0.5) * (H + H$t())
     list(f = f_val, g = g_u, H = H)
   }
 
@@ -151,7 +159,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
   # 可微分的 0.5 * log|H|（供外層 fn 與 IFT gr 使用）
   half_logdet <- function(H) {
     if (is_block && d_u == 1L) {
-      return(0.5 * torch::torch_sum(torch::torch_log(torch::torch_clamp(H, min = 1e-12))))
+      return(tt(0.5) * torch::torch_sum(torch::torch_log(torch::torch_clamp(H, min = 1e-12))))
     }
     L <- torch::linalg_cholesky(H)
     if (is_block && d_u > 1L) {
@@ -214,7 +222,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
   }
 
   # ---- Laplace 目標函數 fn(p) 與 IFT 精確梯度 gr(p) ----
-  const_log2pi <- 0.5 * K * log(2 * pi)
+  const_log2pi <- tt(0.5 * K * log(2 * pi))
 
   eval_fn <- function(p_t) {
     u_hat <- find_mode(p_t)
