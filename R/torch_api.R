@@ -249,7 +249,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gvem"`.
+#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`).
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -257,10 +257,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds passed to [stats::nlminb()]. Defaults to `[-Inf, Inf]` for `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters.
 #' @param control Control list passed to [stats::nlminb()].
-#' @param ... Extra arguments forwarded to [jaba_gvem()] when `method = "gvem"`.
+#' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gvem"), inits = list(),
+jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
                      k = 3L, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -270,8 +270,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gvem"), inits
       k = k, grid = grid, points = points, adaptive = adaptive,
       lower = lower, upper = upper, control = control, ...))
   }
-  if (method == "gvem") {
-    return(jaba_gvem(model, data = data, inits = inits, lower = lower, upper = upper, ...))
+  if (method %in% c("gva", "gvem")) {
+    return(jaba_gva(model, data = data, inits = inits, lower = lower, upper = upper, ...))
   }
   grid <- match.arg(grid)
   bayes <- method != "ml"
@@ -371,7 +371,7 @@ generics::fit
 #'
 #' @param object A model blueprint from [jaba()] or [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gvem"`.
+#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`).
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -379,10 +379,10 @@ generics::fit
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds passed to [stats::nlminb()].
 #' @param control Control list passed to [stats::nlminb()].
-#' @param ... Extra arguments forwarded to [jaba_gvem()] when `method = "gvem"`.
+#' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gvem"), inits = list(),
+fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
                          k = 3L, grid = c("sparse", "product"), points = NULL,
                          adaptive = TRUE, lower = NULL, upper = NULL,
                          control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -392,7 +392,7 @@ fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gvem"), 
 
 #' @rdname fit.jaba_dsl
 #' @export
-fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gvem"),
+fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gva", "gvem"),
                                   k = 3L, grid = c("sparse", "product"), points = NULL,
                                   adaptive = TRUE, lower = NULL, upper = NULL,
                                   control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -403,10 +403,11 @@ fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gvem"
 
 #' @export
 print.jaba_torch_fit <- function(x, ...) {
-  if (identical(x$method, "gvem")) {
-    cat(sprintf("jaba_torch_fit (gvem, %s/%s): ELBO = %.4f, convergence = %d, %.2f s\n",
+  if (identical(x$method, "gva") || identical(x$method, "gvem")) {
+    cat(sprintf("jaba_torch_fit (gva, %s/%s/%s): ELBO = %.4f, max_grad = %.2g, convergence = %d, %.2f s\n",
       x$variational$cov_type %||% "full", x$variational$rule %||% "auto",
-      x$elbo, x$convergence, x$elapsed))
+      x$variational$optimizer %||% "newton",
+      x$elbo, x$max_grad %||% NA_real_, x$convergence, x$elapsed))
   } else {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",
       x$method, x$nll, x$convergence, x$elapsed))

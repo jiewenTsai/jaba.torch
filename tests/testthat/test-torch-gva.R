@@ -1,4 +1,4 @@
-test_that("GVEM on 1D 2PL IRT matches ML estimates and ELBO <= logLik", {
+test_that("GVA (arrowhead Newton + Schur SE) on 1D 2PL IRT matches ML estimates and SEs", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -21,15 +21,28 @@ test_that("GVEM on 1D 2PL IRT matches ML estimates and ELBO <= logLik", {
   inits <- list(a = rep(1.0, J), b = rep(0.0, J))
 
   fit_ml <- suppressWarnings(m_2pl |> fit(dat, method = "ml", inits = inits))
-  fit_gvem <- suppressWarnings(m_2pl |> fit(dat, method = "gvem", inits = inits))
+  fit_gva <- suppressWarnings(m_2pl |> fit(dat, method = "gva", inits = inits))
 
-  expect_equal(fit_gvem$convergence, 0L)
-  expect_lte(fit_gvem$elbo, as.numeric(logLik(fit_ml)) + 1e-3)
-  expect_gt(cor(coef(fit_gvem), coef(fit_ml)), 0.98)
-  expect_gt(cor(fit_gvem$variational$mean[, 1L], th_true), 0.78)
+  expect_equal(fit_gva$method, "gva")
+  expect_equal(fit_gva$convergence, 0L)
+  expect_lt(fit_gva$max_grad, 1e-5)
+  expect_equal(fit_gva$variational$optimizer, "newton")
+  expect_equal(fit_gva$variational$se_type, "schur")
+  expect_lte(fit_gva$elbo, as.numeric(logLik(fit_ml)) + 1e-3)
+  expect_gt(cor(coef(fit_gva), coef(fit_ml)), 0.99)
+  expect_gt(cor(fit_gva$variational$mean[, 1L], th_true), 0.78)
+
+  # Schur 補數 SE 應與精確 ML SE 高度接近（不再偏小 15%）
+  se_ratio <- fit_gva$summary$sd / fit_ml$summary$sd
+  expect_gt(median(se_ratio), 0.90)
+  expect_lt(median(se_ratio), 1.15)
+
+  # 向後相容別名 jaba_gvem()
+  fit_alias <- suppressWarnings(jaba_gvem(m_2pl, dat, inits = inits))
+  expect_lt(abs(fit_alias$elbo - fit_gva$elbo), 1e-6)
 })
 
-test_that("GVEM on 3D correlated MIRT (full cov + antithetic MC) recovers items and abilities", {
+test_that("GVA on 3D correlated MIRT (full cov + antithetic MC + Newton) recovers items and abilities", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -66,11 +79,14 @@ test_that("GVEM on 3D correlated MIRT (full cov + antithetic MC) recovers items 
   inits <- list(a = rep(1.0, J), b = rep(0.0, J))
 
   fit_3d <- suppressWarnings(
-    jaba_gvem(m_3d, dat, inits = inits, cov = "full", n_mc = 16L, max_iter = 60L)
+    jaba_gva(m_3d, dat, inits = inits, cov = "full", n_mc = 16L, max_iter = 40L)
   )
 
+  expect_equal(fit_3d$convergence, 0L)
+  expect_lt(fit_3d$max_grad, 1e-5)
   expect_equal(fit_3d$variational$rule, "mc")
   expect_equal(fit_3d$variational$cov_type, "full")
+  expect_equal(fit_3d$variational$se_type, "schur")
   expect_equal(dim(fit_3d$variational$mean), c(N, D))
   expect_equal(dim(fit_3d$variational$cov), c(N, D, D))
   expect_gt(tail(fit_3d$elbo_trace, 1L), fit_3d$elbo_trace[1L])
@@ -82,7 +98,7 @@ test_that("GVEM on 3D correlated MIRT (full cov + antithetic MC) recovers items 
   }
 })
 
-test_that("GVEM supports cov = 'diag' and bayes = TRUE on 1D Rasch", {
+test_that("GVA supports cov = 'diag', bayes = TRUE, and optimizer = 'em' fallback", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -101,10 +117,18 @@ test_that("GVEM supports cov = 'diag' and bayes = TRUE on 1D Rasch", {
     y ~ bernoulli(logit = theta[person] - b[item])
   })
   fit_diag <- suppressWarnings(
-    m_rasch |> fit(dat, method = "gvem", inits = list(b = rep(0, J)), cov = "diag", bayes = TRUE)
+    m_rasch |> fit(dat, method = "gva", inits = list(b = rep(0, J)), cov = "diag", bayes = TRUE)
   )
   expect_equal(fit_diag$convergence, 0L)
   expect_true(is.finite(fit_diag$elbo))
   expect_equal(fit_diag$variational$cov_type, "diag")
+  expect_equal(fit_diag$variational$se_type, "schur")
   expect_null(fit_diag$variational$cov)
+
+  fit_em <- suppressWarnings(
+    jaba_gva(m_rasch, dat, inits = list(b = rep(0, J)), cov = "diag", bayes = TRUE, optimizer = "em")
+  )
+  expect_equal(fit_em$convergence, 0L)
+  expect_equal(fit_em$variational$optimizer, "em")
+  expect_lt(abs(fit_em$elbo - fit_diag$elbo), 1e-2)
 })
