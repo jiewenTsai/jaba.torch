@@ -2,10 +2,11 @@ Package: jaba.torch
 Title: jaba on an R torch Compute Backend
 Version: 0.0.0.9000
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
-Description: Experimental fork of jaba (commit a5f2cd6) that keeps the embedded
-    model interface and the IR and swaps the compute core for R torch. The core
-    is ELGM-based three-layer nested estimation; modular estimation (cut, SMI,
-    SAM) is the highlight. See design/design.md.
+Description: Pure R torch hierarchical latent-variable modeling engine built on
+    jaba.ir and torchkit (jaba_model(), jaba_check(), jaba_fit(),
+    as_objective()), supporting exact outer ELGM, quadrature, discrete
+    enumeration, and Laplace+IFT. Optionally supports RTMB/TMB for
+    cross-backend verification.
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends:
@@ -15,14 +16,14 @@ Imports:
     jaba.ir,
     torch,
     torchkit,
-    RTMB,
-    TMB,
     Matrix,
     methods,
     parallel,
     stats,
     utils
 Suggests:
+    RTMB,
+    TMB,
     aghq,
     coda,
     mvQuad,

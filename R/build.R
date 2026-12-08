@@ -1,5 +1,20 @@
 # 引擎主體：內嵌 DSL 轉標準 AST → 中介表示（ir_compile()）→ 向量化 RTMB 目標函數 → MakeADFun
 # 使用者介面在 jaba.R（jaba()）；這裡是內部函數
+.rtmb_cenv_cache <- new.env(parent = emptyenv())
+rtmb_cenv_parent <- function() {
+  if (!requireNamespace("RTMB", quietly = TRUE)) {
+    stop("jaba_build: requires the optional `RTMB` package; use jaba_fit() for the pure-torch engine",
+      call. = FALSE)
+  }
+  if (is.null(.rtmb_cenv_cache$env)) {
+    ns <- asNamespace("RTMB")
+    exps <- getNamespaceExports("RTMB")
+    e <- list2env(mget(exps, envir = ns, inherits = FALSE), parent = environment(jaba_build))
+    .rtmb_cenv_cache$env <- e
+  }
+  .rtmb_cenv_cache$env
+}
+
 jaba_build <- function(code, constants, data, inits, fixed, random = character(), sr = character(),
                      log_par = character(), bayes = FALSE, sr_grid = seq(-7, 7, 0.2), integrate = NULL,
                      map = list(), silent = TRUE, marginalize = character(), pd_par = character(),
@@ -33,7 +48,7 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   # 使用者用 jaba_register() 加的分配與函數覆蓋內建的
   vec_dist <- utils::modifyList(vec_dist, .jaba_reg$dist)
   vec_fun <- utils::modifyList(vec_fun, .jaba_reg$fun)
-  cenv <- new.env(parent = environment(jaba_build))
+  cenv <- new.env(parent = rtmb_cenv_parent())
   # 套件內要明確設定 AD 版的 [<-，否則把 AD 值寫進一般陣列時會掉回數值（RTMB 套件內使用的規定）
   assign("[<-", RTMB::ADoverload("[<-"), envir = cenv)
   assign("diag<-", RTMB::ADoverload("diag<-"), envir = cenv)
@@ -433,6 +448,10 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   if (is.null(integrate) && !sr_adaptive) check_sr_memory(ir, sr, random, sr_grid)
   integ <- NULL
   if (length(sr) > 0 && !sr_adaptive) {
+    if (!requireNamespace("TMB", quietly = TRUE)) {
+      stop("jaba_build: `sr` in the legacy RTMB backend requires the optional `TMB` package; use jaba_fit() instead",
+        call. = FALSE)
+    }
     grids <- lapply(setNames(sr, sr), \(v) sr_grid_of(sr_grid, v))
     integ <- eng_sr_integrate(setNames(lapply(grids, \(g) TMB::SR(g)), sr), lengths(idx[sr]))
   }
