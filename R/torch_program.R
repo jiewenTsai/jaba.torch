@@ -88,7 +88,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
     dims <- ir$vars[[v]]$dims %||% length(val0)
     n_tot <- length(val0)
 
-    if (kind %in% c("identity", "log")) {
+    if (kind %in% c("identity", "log", "logit")) {
       est_idx <- as.integer(info$idx)
       raw_th <- value_tr[[kind]]$forward(val0, info, v)
       fm <- map[[v]]
@@ -164,11 +164,19 @@ torch_prog_phi_spec <- function(ir, map = list()) {
     jac_t <- if (bayes) tt(0) else NULL
     for (v in fixed) {
       e <- entries[[v]]
-      if (e$kind %in% c("identity", "log")) {
+      if (e$kind %in% c("identity", "log", "logit")) {
         if (is.null(e$sel)) {
           th <- p_t$index_select(1L, tl(e$free_pos))
-          vals <- if (e$kind == "log") torch::torch_exp(th) else th
-          if (bayes && e$kind == "log") jac_t <- jac_t + torch::torch_sum(th)
+          if (e$kind == "log") {
+            vals <- torch::torch_exp(th)
+            if (bayes) jac_t <- jac_t + torch::torch_sum(th)
+          } else if (e$kind == "logit") {
+            res <- t_logit_constrain(th)
+            vals <- res$x
+            if (bayes) jac_t <- jac_t + res$jac
+          } else {
+            vals <- th
+          }
         } else {
           # map / fix() 遮罩：組裝自由元素與固定常數元素
           n_est <- length(e$est_idx)
@@ -177,8 +185,16 @@ torch_prog_phi_spec <- function(ir, map = list()) {
           parts <- list()
           if (any(e$sel)) {
             th_free <- p_t$index_select(1L, tl(e$free_pos))
-            vals_free <- if (e$kind == "log") torch::torch_exp(th_free) else th_free
-            if (bayes && e$kind == "log") jac_t <- jac_t + torch::torch_sum(th_free)
+            if (e$kind == "log") {
+              vals_free <- torch::torch_exp(th_free)
+              if (bayes) jac_t <- jac_t + torch::torch_sum(th_free)
+            } else if (e$kind == "logit") {
+              res <- t_logit_constrain(th_free)
+              vals_free <- res$x
+              if (bayes) jac_t <- jac_t + res$jac
+            } else {
+              vals_free <- th_free
+            }
             ord <- c(ord, which(e$sel))
             parts <- c(parts, list(vals_free))
           }
@@ -244,16 +260,16 @@ torch_prog_phi_spec <- function(ir, map = list()) {
     for (v in fixed) {
       e <- entries[[v]]
       th <- unname(as.numeric(p[names(p) == v]))
-      if (e$kind %in% c("identity", "log")) {
+      if (e$kind %in% c("identity", "log", "logit")) {
         if (is.null(e$sel)) {
-          vals <- if (e$kind == "log") exp(th) else th
+          vals <- if (e$kind == "log") exp(th) else if (e$kind == "logit") stats::plogis(th) else th
           x <- e$all_raw %||% numeric(e$n_tot)
           x[e$est_idx] <- vals
         } else {
           x <- e$all_raw
           if (any(e$sel)) {
             lev <- as.integer(factor(map[[v]][e$sel]))
-            vals <- if (e$kind == "log") exp(th[lev]) else th[lev]
+            vals <- if (e$kind == "log") exp(th[lev]) else if (e$kind == "logit") stats::plogis(th[lev]) else th[lev]
             x[e$est_idx[e$sel]] <- vals
           }
         }

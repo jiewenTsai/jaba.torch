@@ -566,6 +566,7 @@ outer_labels <- function(model) {
       }
     }
     lab[sel] <- if (v %in% model$layers$log_par) sprintf("log(%s)", elem) else
+      if (v %in% model$layers$logit_par) sprintf("logit(%s)", elem) else
       if (v %in% model$layers$pd_par) sprintf("chol(%s)", elem) else
       if (v %in% model$layers$simplex_par) sprintf("alr(%s)", elem) else elem
   }
