@@ -436,7 +436,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       res_q <- integrate_class(base_env, dists)
       ll <- outer_ll + torch::torch_sum(res_q$ll_unit)
       if (!is.null(up$jac_t)) ll <- ll + up$jac_t
-      return(list(nll = -ll, res_q = res_q, log_joint_mat = NULL))
+      return(list(nll = -ll, ll_unit = res_q$ll_unit, res_q = res_q, log_joint_mat = NULL))
     }
 
     cols <- vector("list", n_class)
@@ -458,7 +458,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     ll_unit <- torch::torch_logsumexp(lj_c, dim = 2L)
     ll <- outer_ll + torch::torch_sum(ll_unit)
     if (!is.null(up$jac_t)) ll <- ll + up$jac_t
-    list(nll = -ll, res_q = q_list, log_joint_mat = lj_c)
+    list(nll = -ll, ll_unit = ll_unit, res_q = q_list, log_joint_mat = lj_c)
   }
 
   eval_nll <- function(p_t) eval_core(p_t)$nll
@@ -493,6 +493,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
+  obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
   }

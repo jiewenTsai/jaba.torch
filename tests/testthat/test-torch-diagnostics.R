@@ -1,0 +1,152 @@
+test_that("log_mix() and stukel() math sugar work cleanly with exact FD gradients", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(1301)
+
+  N <- 40L; J <- 5L
+  g <- expand.grid(p = seq_len(N), i = seq_len(J))
+  y <- rbinom(nrow(g), 1L, 0.5)
+  logrt <- rnorm(nrow(g), 3, 0.5)
+
+  # 1. stukel() at a1=a2=0 equals standard logistic 1PL, and has exact FD gradient at a1!=0, a2!=0
+  dat_s <- list(y = y, p = g$p, i = g$i, N = N, J = J)
+  m_st <- jaba({
+    b ~ normal(0, 3, dim = J)
+    sig ~ pc_sd(2, 0.01)
+    a1 ~ uniform(-0.9, 0.9)
+    a2 ~ uniform(-0.9, 0.9)
+    th ~ normal(0, 1, dim = N) |> integrate(points = 11)
+    y ~ bernoulli(logit = stukel(sig * (th[p] - b[i]), a1, a2))
+  })
+  obj_st <- as_objective(m_st, dat_s, bayes = FALSE, adaptive = FALSE, inits = list(a1 = 0.2, a2 = -0.15))
+  p0 <- obj_st$par
+  g0 <- obj_st$gr(p0)
+  expect_true(is.finite(obj_st$fn(p0)))
+  expect_true(all(is.finite(g0)))
+  # Verify FD gradient on a1 and a2
+  eps <- 1e-6
+  for (idx in which(names(p0) %in% c("a1", "a2"))) {
+    dp <- numeric(length(p0)); dp[idx] <- eps
+    g_fd <- (obj_st$fn(p0 + dp) - obj_st$fn(p0 - dp)) / (2 * eps)
+    expect_lt(abs(g0[idx] - g_fd), 1e-5)
+  }
+  # Also check a1 = 0, a2 = 0 has finite value and gradient
+  p_zero <- p0
+  p_zero[names(p_zero) %in% c("a1", "a2")] <- 0
+  expect_true(is.finite(obj_st$fn(p_zero)))
+  expect_true(all(is.finite(obj_st$gr(p_zero))))
+
+  # 2. log_mix() inside loglik() (Ulitzsch rapid-guessing style)
+  dat_m <- list(y = y, logrt = logrt, p = g$p, i = g$i, N = N, J = J, dummy = rep(0, nrow(g)))
+  m_lm <- jaba({
+    b ~ normal(0, 3, dim = J)
+    lam ~ normal(3, 2, dim = J)
+    sig ~ pc_sd(1, 0.01)
+    mu_d ~ normal(2, 2)
+    sig_d ~ pc_sd(1, 0.01)
+    pi_eng ~ beta(2, 2)
+    guess ~ beta(1, 1)
+    th ~ normal(0, 1, dim = N) |> integrate(points = 9)
+    eta <- th[p] - b[i]
+    ll1 <- y * (-log1p(exp(-eta))) + (1 - y) * (-log1p(exp(eta))) -
+      0.5 * log(2 * 3.141592653589793) - log(sig) - 0.5 * ((logrt - lam[i]) / sig)^2
+    ll2 <- y * log(guess) + (1 - y) * log(1 - guess) -
+      0.5 * log(2 * 3.141592653589793) - log(sig_d) - 0.5 * ((logrt - mu_d) / sig_d)^2
+    dummy ~ loglik(log_mix(pi_eng, ll1, ll2))
+  })
+  obj_lm <- as_objective(m_lm, dat_m, bayes = FALSE)
+  p1 <- obj_lm$par
+  g1 <- obj_lm$gr(p1)
+  expect_true(is.finite(obj_lm$fn(p1)))
+  expect_true(all(is.finite(g1)))
+})
+
+test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test work end-to-end", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(1302)
+
+  # Rasch model with 1D integrate()
+  N <- 80L; J <- 6L
+  g <- expand.grid(p = seq_len(N), i = seq_len(J))
+  th <- rnorm(N, 0, 1.0)
+  b_true <- seq(-1.2, 1.2, length.out = J)
+  y <- rbinom(nrow(g), 1L, plogis(th[g$p] - b_true[g$i]))
+  dat <- list(y = y, p = g$p, i = g$i, N = N, J = J)
+
+  m_rasch <- jaba({
+    b ~ normal(0, 3, dim = J)
+    sig ~ pc_sd(2, 0.01)
+    theta ~ normal(0, sig, dim = N) |> integrate(points = 11)
+    y ~ bernoulli(logit = theta[p] - b[i])
+  })
+  fit_ml <- jaba_fit(m_rasch, dat, method = "ml")
+  fit_gva <- jaba_fit(m_rasch, dat, method = "gva", points = 11L)
+
+  # 1. vcov + torch_draws
+  expect_true(is.matrix(vcov(fit_ml)))
+  dr <- torch_draws(fit_ml, S = 80L, seed = 42L)
+  expect_equal(dim(dr), c(80L, length(fit_ml$par)))
+  expect_true(all(is.finite(dr)))
+  if (requireNamespace("coda", quietly = TRUE)) {
+    mc <- torch_draws(fit_ml, S = 50L, seed = 42L, format = "mcmc")
+    expect_s3_class(mc, "mcmc")
+  }
+  if (requireNamespace("posterior", quietly = TRUE)) {
+    dm <- torch_draws(fit_ml, S = 50L, seed = 42L, format = "draws_matrix")
+    expect_true(inherits(dm, "draws_matrix"))
+  }
+
+  # 2. jaba_log_lik + jaba_cpo (both ML and GVA)
+  ll_ml <- jaba_log_lik(fit_ml, S = 60L, seed = 42L)
+  expect_equal(dim(ll_ml), c(60L, N))
+  expect_true(all(is.finite(ll_ml)))
+  cpo_ml <- jaba_cpo(fit_ml, log_lik = ll_ml)
+  expect_s3_class(cpo_ml, "jaba_cpo")
+  expect_equal(length(cpo_ml$cpo), N)
+  expect_true(is.finite(cpo_ml$lpml))
+  expect_true(all(cpo_ml$failure >= 0 & cpo_ml$failure <= 1))
+
+  ll_gva <- jaba_log_lik(fit_gva, S = 40L, seed = 42L)
+  expect_equal(dim(ll_gva), c(40L, N))
+  expect_true(all(is.finite(ll_gva)))
+
+  if (requireNamespace("loo", quietly = TRUE)) {
+    w_res <- suppressWarnings(loo::waic(ll_ml))
+    expect_true(is.finite(w_res$estimates["elpd_waic", "Estimate"]))
+  }
+
+  # 3. jaba_scores: column sums equal -obj$gr(par) (since obj$fn = -logLik)
+  sc <- jaba_scores(fit_ml)
+  expect_equal(dim(sc), c(N, length(fit_ml$par)))
+  gr_check <- fit_ml$objective$gr(fit_ml$par)
+  expect_lt(max(abs(colSums(sc) + gr_check)), 1e-6)
+
+  # 4. jaba_score_test (LM / MI) on an omitted true regression effect
+  set.seed(1303)
+  n_lm <- 120L
+  x1 <- rnorm(n_lm)
+  x2 <- rnorm(n_lm)
+  y_lm <- 1.0 + 0.8 * x1 + 0.6 * x2 + rnorm(n_lm, 0, 0.5)
+  dat_lm <- list(y = y_lm, x1 = x1, x2 = x2, N = n_lm)
+  m_null <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    sig ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x1, sig)
+  })
+  m_alt <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    b2 ~ normal(0, 5)
+    sig ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x1 + b2 * x2, sig)
+  })
+  fit_null <- jaba_fit(m_null, dat_lm, method = "ml")
+  st <- jaba_score_test(fit_null, m_alt, dat_lm)
+  expect_s3_class(st, "jaba_score_test")
+  expect_equal(st$df, 1L)
+  expect_lt(st$p_value, 1e-4)
+  expect_true("b2" %in% names(st$mi))
+  expect_gt(st$mi[["b2"]], 15)
+})

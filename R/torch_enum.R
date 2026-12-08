@@ -360,6 +360,10 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
     c(prog$par_list(p), list(post_class = pc))
   }
 
-  torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
+  obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
+  obj$env$unit_ll_t <- function(p_t) {
+    torch::torch_logsumexp(eval_log_joint_mat(p_t)$log_joint_mat, dim = 2L)
+  }
+  obj
 }
