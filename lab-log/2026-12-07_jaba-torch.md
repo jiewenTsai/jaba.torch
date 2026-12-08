@@ -1832,3 +1832,17 @@
     - $\delta = 1.6$（強衝突）：`cut_det` 維持無偏（`bias = -0.0055, rmse = 0.1523`）；`smi` 依 $\eta \in \{0.25, 0.5, 0.75, 1\}$ 呈單調平滑移動（`bias = -0.0399 -> -0.0486 -> -0.0516 -> -0.0530`，`ess_ratio_mean` 由 `0.160` 降至 `0.075` 反映節點權重衝突）；`joint_elgm` 偏誤與 RMSE 最大（`bias = -0.0815, rmse = 0.1761`）。
 - 判定：選項 B 完成並納入本機 commit，已具備推送 GitHub 條件（待設定遠端 URL）。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE68 2026-12-08 12:57 實驗 `TD50` Phase 2 — 三層軟解耦、第二層零相依隔離閘門與 `jaba.ir` 雙後端契約定型
+- 問題：依 `TD50` 規劃與獨立 repo 抽離前準備，驗證第二層（`torch_internal` + `torch_densities` + `torch_post`）對 `jaba` 零相依，並定型第一層 `jaba.ir`（`to-rtmb` / `to-torch`）顯式契約與抽離規格。
+- 設定：
+  - 將 `R/torch_post.R` 最後的 `jaba` 配接層拆至 `R/jaba_post_adapter.R`，使 `R/torch_post.R` 保持純 Layer 2 實作。
+  - 新增 `tests/testthat/test-layer2-isolation.R`（在僅含 `base`/`stats`/`utils`/`R6`/`torch` 的隔離環境載入三檔驗證）。
+  - 新增 `R/ir_contract.R`（`ir_validate()`、`ir_to_rtmb()`、`ir_to_torch()`）與 `tests/testthat/test-layer1-contract.R`。
+  - 撰寫抽離規格 `design/layer2_pkg_spec.md` 與 `design/jaba_ir_spec.md`。
+- 結果（已驗證）：
+  - `test-layer2-isolation.R`：**19 / 19 PASS**（證實第二層 100% 零 `jaba` 相依，可直接抽離成獨立 repo）。
+  - `test-layer1-contract.R`：**12 / 12 PASS**。
+  - 全數 9 份 `testthat` 套件合計：**358 / 358 PASS**（0 FAIL、0 ERR、0 SKIP）。
+- 判定：三層軟解耦與契約定型全面完成，已推送至 `origin/main`，隨時可依確認之第二層套件名稱建立 `jaba.ir` 與第二層獨立 GitHub repo。
+- 狀態：已驗證（Mac mini 實際跑過）。
