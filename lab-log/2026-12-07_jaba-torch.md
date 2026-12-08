@@ -1811,3 +1811,13 @@
   - `K-BC-5`（`testthat`）：`test-torch-bc-int.R`（25/25）、`test-torch-ir-layer1.R`（41/41）、`test-torch-laplace.R`（39/39）、`test-torch-elgm.R`（19/19）、`test-torch-schur.R`（27/27）、`test-torch-t2a2.R`（22/22）、`test-torch-post.R`（145/145），合計 **318 / 318 PASS**（0 FAIL、0 ERR、0 SKIP）。
 - 判定：5/5 項門檻全部 PASS，Phase 5 正式完成並納入本機 commit。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE66 2026-12-08 11:41 實驗 選項 A — Layer 1 IR 第二期：確定性陣列賦值與純 R 靜態稀疏 AST 降階（eng_IR_L1b.md）
+- 問題：解鎖 `g350`、`g349` 的確定性陣列賦值（1D 與 2D `cbind`），並以純 R 靜態稀疏 AST 降階取代 `torch_elgm_build()` 對 `sem`／`twopl`／`grm` 的全量數值探測。
+- 設定：事前設計與門檻鎖定於 `lab/jaba_torch/eng_IR_L1b.md` §1–§3；實作於 `R/torch_core.R`（`torch_prepare()` 確定性賦值解析、`torch_ir_apply_det()`、`torch_ir_phi_spec()` 局部索引補齊）、`R/torch_ir_lower.R`（`ir_lower_linear()`、`ir_lower_scale()`、`ir_lower_x()`）與 `R/torch_elgm.R`（64 列子樣本驗證與無縫退回機制）；Mac mini 單執行緒實測。
+- 結果（已驗證）：
+  - `K-IR2-1`（`g350`、`g349`）：於 `torch_d1` 與 `torch_elgm` 皆通過 `jaba_ml()` vs TMB（`dnll <= 1.36e-12`、`dpar_se <= 3.09e-12`、`dse_rel <= 3.52e-12`），Golden C1 `log` 6 案全數解鎖。
+  - `K-IR2-2`／`K-IR2-3`：於 `sem N=10000/20000` 與 `twopl N=20000` 皆達 `n_probe = 0`；`torch_elgm_obj()` 建置時間壓至 `0.734s`／`1.065s`／`0.456s`；`sem N=20000` 峰值 RSS 由 `3883.64 MB` 降至 `3454.51 MB`（省 429 MB）。
+  - `K-IR2-4`：7 份 `testthat` 套件合計 **327 / 327 PASS**（含 `test-torch-ir-layer1.R` 50/50），0 FAIL、0 ERR。
+- 判定：選項 A 完成並納入本機 commit，立即推進選項 B（確定性 `cut` 效能優化與模擬研究）。
+- 狀態：已驗證（Mac mini 實際跑過）。

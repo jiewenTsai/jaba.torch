@@ -31,8 +31,7 @@ safe_se <- function(fit) {
 }
 
 cat("=== Part 1: T1b Golden C1 log-transform jaba_ml() vs TMB ===\n")
-t1b_pass_cases <- c("g032", "g389", "g373", "g025")
-t1b_det_reject <- c("g350", "g349")
+t1b_pass_cases <- c("g032", "g350", "g349", "g389", "g373", "g025")
 t1b_ok <- TRUE
 for (cid in t1b_pass_cases) {
   is_unstable <- identical(cid, "g373")
@@ -69,19 +68,6 @@ for (cid in t1b_pass_cases) {
       if (is.na(dse_rel)) "NA(unstable)" else sprintf("%.2e", dse_rel),
       if (pass) "PASS" else "FAIL"))
   }
-}
-
-cat("\n=== Part 1b: g350 / g349 deterministic-statement honest rejection ===\n")
-for (cid in t1b_det_reject) {
-  m_tc <- build_golden(cid)
-  err_msg <- tryCatch({
-    suppressMessages(suppressWarnings(jaba_ml(m_tc, control = list(laplace_engine = "torch"))))
-    "UNEXPECTED_OK"
-  }, error = function(e) conditionMessage(e))
-  det_ok <- grepl("statements not handled", err_msg, fixed = TRUE)
-  if (!det_ok) t1b_ok <- FALSE
-  cat(sprintf("  %-4s deterministic reject: %s (%s)\n", cid, if (det_ok) "PASS" else "FAIL",
-    gsub("\n", " | ", err_msg)))
 }
 
 cat("\n=== Part 2: g008 (pd transform) clean rejection ===\n")
