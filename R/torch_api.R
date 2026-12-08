@@ -265,6 +265,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gvem"), inits
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), ...) {
   method <- match.arg(method)
+  if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
+    return(jaba_torch_cut(model, data = data, method = method, inits = inits,
+      k = k, grid = grid, points = points, adaptive = adaptive,
+      lower = lower, upper = upper, control = control, ...))
+  }
   if (method == "gvem") {
     return(jaba_gvem(model, data = data, inits = inits, lower = lower, upper = upper, ...))
   }
