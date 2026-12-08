@@ -337,14 +337,12 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
 
   if (d$type == "determ") {
     rhs_v <- prep_expr(d$rhs)
-    lhs_elems <- if (length(active) == d$n_rows) {
-      NULL
-    } else {
-      unlist(lapply(rows[active], \(g) ir_row_elems(ir, g)))
-    }
+    n_tot <- length(ir$values[[d$target]])
+    lhs_elems <- as.integer(unlist(lapply(rows[active], \(g) ir_row_elems(ir, g))))
+    is_full <- (length(lhs_elems) == n_tot && identical(lhs_elems, seq_len(n_tot)))
     return(list(type = "determ", target = d$target, rhs = rhs_v,
-      full = is.null(lhs_elems), elems = lhs_elems,
-      n_tot = length(ir$values[[d$target]])))
+      full = is_full, elems = if (is_full) NULL else lhs_elems,
+      n_tot = n_tot))
   }
 
   # stoch 宣告
@@ -454,6 +452,28 @@ torch_prog_math_env <- function() {
   ), parent = baseenv())
 }
 
+# 精確對應每個潛在變數宣告列所屬的獨立單位（支援 N x K 矩陣，不會產生長度截斷警告）
+ir_lat_row_units <- function(ir, lat_vars, ul) {
+  elem_to_unit <- list()
+  off <- 0L
+  for (v in lat_vars) {
+    idx_v <- as.integer(ir$layer$idx[[v]])
+    n_v <- length(idx_v)
+    u_map <- rep(NA_integer_, length(ir$values[[v]]))
+    if (n_v > 0L) u_map[idx_v] <- ul$elem_unit[off + seq_len(n_v)]
+    elem_to_unit[[v]] <- u_map
+    off <- off + n_v
+  }
+  lat_rows <- ir_var_rows(ir, lat_vars)
+  row_unit <- rep(NA_integer_, ir_n_rows(ir))
+  for (r in lat_rows) {
+    v_r <- ir$decls[[ir$row_decl[r]]]$target
+    u_r <- unique(stats::na.omit(elem_to_unit[[v_r]][ir_row_elems(ir, r)]))
+    if (length(u_r) >= 1L) row_unit[r] <- u_r[1L]
+  }
+  list(lat_rows = lat_rows, row_unit = row_unit)
+}
+
 # 評估單一編譯步驟；回傳 NULL（determ）或每列對數密度向量（stoch）
 torch_prog_eval_step <- function(sp, var_env, dists, ir) {
   if (sp$type == "determ") {
@@ -462,7 +482,10 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
     if (sp$full) {
       var_env[[sp$target]] <- jtp_arr(val, dims)
     } else {
-      cur <- as_jtp_t(var_env[[sp$target]] %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))
+      if (val$ndim == 0L) val <- val$unsqueeze(1L)
+      if (val$ndim > 1L) val <- val$reshape(c(-1L))
+      if (val$numel() == 1L && length(sp$elems) > 1L) val <- val$expand(length(sp$elems))
+      cur <- as_jtp_t(var_env[[sp$target]] %||% torch::torch_zeros(sp$n_tot, dtype = dt64()))$reshape(c(-1L))
       upd <- cur$scatter(1L, tl(sp$elems), val)
       var_env[[sp$target]] <- jtp_arr(upd, dims)
     }

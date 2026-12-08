@@ -185,9 +185,9 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
   static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
   dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
 
-  lat_rows <- ir_var_rows(ir, lat_vars)
-  row_unit <- rep(NA_integer_, ir_n_rows(ir))
-  row_unit[lat_rows] <- ul$elem_unit
+  ru_init <- ir_lat_row_units(ir, lat_vars, ul)
+  lat_rows <- ru_init$lat_rows
+  row_unit <- ru_init$row_unit
   child <- ir_adjacency(ir, "down")
   frontier <- lat_rows
   while (length(frontier) > 0L) {
@@ -419,11 +419,11 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     }
   }
 
-  eval_s_batch <- function(ph_env, mu, vr) {
+  eval_s_batch <- function(base_env, mu, vr) {
     u_2d <- sample_u_all(mu, vr)$reshape(c(S * n_unit, d_u))
     u_flat <- if (d_u == 1L) u_2d$reshape(c(-1L)) else u_2d$t()$contiguous()$reshape(c(-1L))
     s_env <- new.env(parent = s_batch$s_static_parent)
-    for (nm in names(ph_env)) s_env[[nm]] <- ph_env[[nm]]
+    for (nm in ls(base_env, all.names = TRUE)) s_env[[nm]] <- base_env[[nm]]
     s_env[[s_batch$lat_v]] <- jtp_arr(u_flat, s_batch$lat_dims_s)
 
     e_ll <- tt(0)
@@ -447,12 +447,9 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     if (!is.null(s_batch)) {
       up <- prog$unpack(p_t)
       base_env <- new.env(parent = static_parent)
-      ph_env <- list()
       for (v in names(up$ph)) {
         dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
-        arr <- jtp_arr(up$ph[[v]], dims)
-        base_env[[v]] <- arr
-        ph_env[[v]] <- arr
+        base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
       }
       outer_ll <- tt(0)
       for (sp in outer_steps) {
@@ -463,7 +460,7 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
         }
       }
       if (!is.null(up$jac_t)) outer_ll <- outer_ll + up$jac_t
-      return(eval_s_batch(ph_env, mu, vr) - outer_ll - entropy_q(vr))
+      return(eval_s_batch(base_env, mu, vr) - outer_ll - entropy_q(vr))
     }
     e_nll <- tt(0)
     for (s in seq_len(S)) {
@@ -496,14 +493,21 @@ jaba_gvem <- function(model, data, inits = list(), bayes = FALSE,
     p_det <- tt(par_cur)
     if (!is.null(s_batch)) {
       up_ve <- prog$unpack(p_det)
-      ph_env_ve <- list()
+      base_env_ve <- new.env(parent = static_parent)
       for (v in names(up_ve$ph)) {
         dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
-        ph_env_ve[[v]] <- jtp_arr(up_ve$ph[[v]]$detach(), dims)
+        base_env_ve[[v]] <- jtp_arr(up_ve$ph[[v]]$detach(), dims)
       }
+      torch::with_no_grad({
+        for (sp in outer_steps) {
+          if (identical(sp$type, "determ")) {
+            torch_prog_eval_step(sp, base_env_ve, dists, ir)
+          }
+        }
+      })
       for (es in seq_len(e_steps)) {
         opt_ve$zero_grad()
-        loss_ve <- eval_s_batch(ph_env_ve, mu_t, var_t) - entropy_q(var_t)
+        loss_ve <- eval_s_batch(base_env_ve, mu_t, var_t) - entropy_q(var_t)
         loss_ve$backward()
         opt_ve$step()
       }

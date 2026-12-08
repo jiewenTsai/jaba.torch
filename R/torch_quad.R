@@ -46,7 +46,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   Q <- nrow(Z)
   log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
   log_w_t <- tt(log_w_raw)
-  Z_t <- tt(as.numeric(Z))$view(c(Q, d_u))
+  Z_t <- tt(as.numeric(t(Z)))$view(c(Q, d_u))
 
   row_in_obj <- ir$layer$row_in_obj
   need_det <- ir$layer$need_det
@@ -55,9 +55,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
 
   # 從 sr_vars 列沿計算圖向下傳播 row_unit（每列對應哪一個 latent unit）
-  sr_rows <- ir_var_rows(ir, sr_vars)
-  row_unit <- rep(NA_integer_, ir_n_rows(ir))
-  row_unit[sr_rows] <- ul$elem_unit
+  ru_init <- ir_lat_row_units(ir, sr_vars, ul)
+  sr_rows <- ru_init$lat_rows
+  row_unit <- ru_init$row_unit
   child <- ir_adjacency(ir, "down")
   frontier <- sr_rows
   while (length(frontier) > 0L) {
@@ -242,7 +242,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   eval_unit_at_u <- function(u_t, class_env, dists) {
     child_env <- new.env(parent = class_env)
-    child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
+    u_flat <- if (d_u == 1L) u_t$reshape(c(-1L)) else u_t$t()$contiguous()$reshape(c(-1L))
+    child_env[[sr_v]] <- jtp_arr(u_flat, sr_dims)
     lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
     for (sp in block_steps) {
       lp_rows <- torch_prog_eval_step(sp, child_env, dists, ir)
