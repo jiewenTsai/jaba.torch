@@ -82,7 +82,7 @@ test_that("\"torch\" on a blavaan model stops before the two-stage start", {
     textual =~ x4 + x5 + x6
     x1 ~~ x4
   "
-  m <- jaba(blavaan2bugs(model, data = lavaan::HolzingerSwineford1939, fun = "bcfa"))
+  m <- jaba_build_code(blavaan2bugs(model, data = lavaan::HolzingerSwineford1939, fun = "bcfa"))
   expect_gt(NROW(m$source$rho_tab), 0)
   t0 <- proc.time()[["elapsed"]]
   expect_error(jaba_ml(m, control = list(laplace_engine = "torch")), "does not support blavaan models")

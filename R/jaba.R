@@ -99,17 +99,10 @@ jaba_register <- function(dist = list(), fun = list()) {
 jaba <- function(code, data = list(), inits = list(), lower = NULL, upper = NULL, bayes = FALSE,
                  silent = TRUE, method = NULL, ...) {
   if (!inherits(code, "jaba_dsl")) {
-    # 測試與黃金值用的內部入口：BUGS 碼照舊交給 jaba_build_code()，引數照原本的位置與名稱對應
-    if (isTRUE(getOption("jaba.internal_bugs"))) {
-      cl <- sys.call()
-      cl[[1]] <- jaba_build_code
-      return(eval(cl, parent.frame()))
-    }
     what <- if (inherits(code, "jaba_model")) {
       "`code` is already a built model; pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()"
     } else {
-      paste0("`code` must be a model from jaba_model(). BUGS code (JAGS, WinBUGS, nimble) is read by the ",
-        "jabaBugs package: https://github.com/jiewenTsai/jabaBugs")
+      "`code` must be a model written with jaba_model() (legacy BUGS syntax is not accepted)"
     }
     stop("jaba: ", what, call. = FALSE)
   }

@@ -1,4 +1,4 @@
-# 引擎主體：BUGS 程式碼 → 中介表示（bugs_ir()）→ 向量化 RTMB 目標函數 → MakeADFun
+# 引擎主體：內嵌 DSL 轉標準 AST → 中介表示（ir_compile()）→ 向量化 RTMB 目標函數 → MakeADFun
 # 使用者介面在 jaba.R（jaba()）；這裡是內部函數
 jaba_build <- function(code, constants, data, inits, fixed, random = character(), sr = character(),
                      log_par = character(), bayes = FALSE, sr_grid = seq(-7, 7, 0.2), integrate = NULL,
@@ -492,7 +492,7 @@ peak_mb <- function() {
 }
 
 
-# 剖析 BUGS 程式成中介表示（R/ir.R 的 bugs_ir()）。回傳 list(ir, sec = 剖析秒數)
+# 剖析標準 AST 成中介表示（jaba.ir::ir_compile()）。回傳 list(ir, sec = 剖析秒數)
 parse_model <- function(code, constants, data, inits) {
   t0 <- proc.time()[["elapsed"]]
   absent <- setdiff(loop_size_names(code), c(names(data), names(constants)))
@@ -500,7 +500,7 @@ parse_model <- function(code, constants, data, inits) {
     stop(sprintf("jaba: the loop size %s is not given; add it to `data`, for example %s = nrow(...)",
       paste(absent, collapse = ", "), absent[1]), call. = FALSE)
   }
-  ir <- bugs_ir(code, c(constants, data), inits)
+  ir <- ir_compile(code, c(constants, data), inits)
   list(ir = ir, sec = proc.time()[["elapsed"]] - t0)
 }
 

@@ -56,7 +56,6 @@ blavaan2bugs <- function(model, data, fun = c("bsem", "bcfa", "bgrowth"), ...) {
     class = "jaba_bugs")
 }
 
-#' @export
 print.jaba_bugs <- function(x, ...) {
   cat("BUGS code translated from", x$source$type, "\n")
   cat("  fixed:", paste(x$layers$fixed, collapse = ", "), "; random:", paste(x$layers$random, collapse = ", "),
