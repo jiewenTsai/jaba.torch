@@ -168,7 +168,7 @@ vec_fun <- list(
   # tanh 寫成 1 − 2 / (e^{2x} + 1)，兩端都不會溢位成 NaN
   tanh = function(x) 1 - 2 / (exp(2 * x) + 1),
   atanh = function(x) 0.5 * log((1 + x) / (1 - x)),
-  inverse = function(x) solve(x),
+  inverse = function(x) if (inherits(x, "advector")) getExportedValue("RTMB", "solve")(x) else solve(x),
   # step(x) = 1(x ≥ 0)：AD 不能比較大小，改用 (1 + sign(x)) / 2（只有 x 恰好 0 時給 0.5，JAGS 給 1）
   step = function(x) if (inherits(x, "advector")) (1 + sign(x)) / 2 else as.numeric(x >= 0),
   nimStep = function(x) if (inherits(x, "advector")) (1 + sign(x)) / 2 else as.numeric(x >= 0),

@@ -28,10 +28,21 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
     "# M2: integrate (1D random intercept)",
     "m2 <- jaba_model({ mu ~ normal(0, 5); su ~ pc_sd(2, 0.01); se ~ pc_sd(2, 0.01); u ~ normal(0, su, dim = G) |> integrate(points = 9); y ~ normal(mu + u[g], se) })",
     "f2 <- jaba_fit(m2, data = list(y = rnorm(30, rep(rnorm(10), each = 3), 0.5), g = rep(1:10, each = 3), G = 10L), method = 'ml')",
-    "# M3: laplace (1D Gaussian LMM)",
+    "# M3: laplace (1D Gaussian LMM -> torch_elgm)",
     "m3 <- jaba_model({ mu ~ normal(0, 5); su ~ pc_sd(2, 0.01); se ~ pc_sd(2, 0.01); u ~ normal(0, su, dim = G) |> laplace(); y ~ normal(mu + u[g], se) })",
     "f3 <- jaba_fit(m3, data = list(y = rnorm(30, rep(rnorm(10), each = 3), 0.5), g = rep(1:10, each = 3), G = 10L), method = 'elgm', k = 2L)",
-    "cat('CONVS:', f0$convergence, f1$convergence, f2$convergence, f3$convergence, '\\n')",
+    "# M3b: crossed CCREM (torch_schur) + GVA + deterministic Cut + SMI",
+    "gp <- expand.grid(p = 1:12, i = 1:5)",
+    "mcc <- jaba({ b0 ~ normal(0, 3); up ~ normal(0, 0.7, dim = 12) |> laplace(); ui ~ normal(0, 0.6, dim = 5) |> laplace(); y ~ bernoulli(logit = b0 + up[p] + ui[i]) })",
+    "fcc <- jaba_fit(mcc, list(y = rbinom(nrow(gp), 1L, 0.5), p = gp$p, i = gp$i), method = 'map')",
+    "mvi <- jaba({ b ~ normal(0, 3, dim = 4); th ~ normal(0, 1, dim = 20) |> vi(); y ~ bernoulli(logit = th[p] - b[i]) })",
+    "gv <- expand.grid(p = 1:20, i = 1:4)",
+    "fvi <- jaba_fit(mvi, list(y = rbinom(80, 1L, 0.5), p = gv$p, i = gv$i))",
+    "mcut <- jaba({ psi ~ normal(0, 3) |> cut(from = z1); beta ~ normal(0, 3); z1 ~ normal(psi, 0.5); y2 ~ normal(psi + beta * x, 0.5) })",
+    "fcut <- jaba_fit(mcut, list(z1 = rnorm(20, 1, 0.5), y2 = rnorm(20, 1.5, 0.5), x = rnorm(20)), method = 'elgm', k = 3L)",
+    "smi <- jaba_smi(fcut, eta = c(0, 1))",
+    "cat('CONVS:', f0$convergence, f1$convergence, f2$convergence, f3$convergence, fcc$convergence, fvi$convergence, fcut$convergence, '\\n')",
+    "cat('BACKENDS:', f3$report$backend, fcc$report$backend, fcut$modular$method, nrow(smi$path), '\\n')",
     "cat('RTMB_LOADED:', 'RTMB' %in% loadedNamespaces(), 'TMB_LOADED:', 'TMB' %in% loadedNamespaces(), '\\n')"
   )
   tf <- tempfile(fileext = ".R")
@@ -42,7 +53,8 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
     system2(file.path(R.home("bin"), "Rscript"), tf, stdout = TRUE, stderr = TRUE)
   })
   txt <- paste(out, collapse = "\n")
-  expect_match(txt, "CONVS: 0 0 0 0", info = txt)
+  expect_match(txt, "CONVS: 0 0 0 0 0 0 0", info = txt)
+  expect_match(txt, "BACKENDS: torch_elgm torch_schur cut_elgm_deterministic 2", info = txt)
   expect_match(txt, "RTMB_LOADED: FALSE TMB_LOADED: FALSE", info = txt)
 })
 

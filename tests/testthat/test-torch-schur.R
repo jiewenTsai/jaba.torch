@@ -204,3 +204,102 @@ test_that("L4: golden crossed pure-Laplace cases g338 and g330 match TMB R1", {
     expect_lte(c2, 1e-6)
   }
 })
+
+test_that("L5: Neural-GLMM seam (surrogate_from_cg) backprops exact Laplace gradients to nn_linear", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+
+  set.seed(505L)
+  torch::torch_manual_seed(505L)
+  n_p <- 15L
+  n_i <- 6L
+  p_idx <- rep(seq_len(n_p), each = n_i)
+  i_idx <- rep(seq_len(n_i), times = n_p)
+  n_obs <- length(p_idx)
+  x_mat <- matrix(rnorm(n_obs * 3L), n_obs, 3L)
+  eta_true <- as.numeric(x_mat %*% c(0.6, -0.4, 0.3)) +
+    rnorm(n_p, 0, 0.7)[p_idx] + rnorm(n_i, 0, 0.5)[i_idx]
+  y_c <- rbinom(n_obs, 1L, plogis(eta_true))
+
+  m <- jaba(jaba_model({
+    mu ~ normal(0, 5)
+    sp ~ half_normal(2)
+    si ~ half_normal(2)
+    theta ~ laplace(normal(0, sp, dim = n_p))
+    b ~ laplace(normal(0, si, dim = n_i))
+    y ~ bernoulli(logit = mu + theta[person] + b[item])
+  }), list(y = y_c, person = p_idx, item = i_idx, n_p = n_p, n_i = n_i))
+
+  obj <- torch_laplace_obj(m)
+  expect_identical(obj$jaba_torch_laplace$backend, "torch_schur")
+
+  base_cg <- obj$env$eval_cg(m$obj$par, grad = FALSE)
+  obs_idx <- which(vapply(base_cg, \(x) length(as.numeric(x$c)) == n_obs, logical(1)))
+  expect_length(obs_idx, 1L)
+
+  x_t <- torch::torch_tensor(x_mat, dtype = torch::torch_float64())
+  net <- torch::nn_linear(3L, 2L)$to(dtype = torch::torch_float64())
+
+  make_cg <- function() {
+    out <- net(x_t)
+    cg <- base_cg
+    cg[[obs_idx]]$c <- out[, 1]
+    cg[[obs_idx]]$g_p <- torch::nnf_softplus(out[, 2])$unsqueeze(2L)
+    cg
+  }
+
+  # 1) Forward + backward through crossed Schur Laplace
+  net$zero_grad()
+  res <- obj$env$surrogate_from_cg(make_cg(), tol = 1e-12)
+  expect_true(res$ok)
+  expect_equal(as.numeric(res$loss), res$nll, tolerance = 1e-12)
+  expect_length(res$tmc_shift, n_p + n_i)
+  expect_true(all(is.finite(res$tmc_shift)))
+
+  res$loss$backward()
+  g_ag <- c(as.numeric(net$weight$grad), as.numeric(net$bias$grad))
+  expect_true(all(is.finite(g_ag)))
+
+  # 2) Compare against central finite differences of exact Laplace NLL
+  eps <- 1e-5
+  eval_nll <- function() {
+    torch::with_no_grad(obj$env$surrogate_from_cg(make_cg(), tol = 1e-12)$nll)
+  }
+  w_orig <- as.numeric(net$weight$detach())
+  b_orig <- as.numeric(net$bias$detach())
+  g_fd <- numeric(length(g_ag))
+  for (j in seq_along(w_orig)) {
+    w_p <- w_orig; w_p[j] <- w_p[j] + eps
+    w_m <- w_orig; w_m[j] <- w_m[j] - eps
+    torch::with_no_grad(net$weight$copy_(torch::torch_tensor(matrix(w_p, 2L, 3L), dtype = torch::torch_float64())))
+    fp <- eval_nll()
+    torch::with_no_grad(net$weight$copy_(torch::torch_tensor(matrix(w_m, 2L, 3L), dtype = torch::torch_float64())))
+    fm <- eval_nll()
+    g_fd[j] <- (fp - fm) / (2 * eps)
+  }
+  torch::with_no_grad(net$weight$copy_(torch::torch_tensor(matrix(w_orig, 2L, 3L), dtype = torch::torch_float64())))
+  for (j in seq_along(b_orig)) {
+    b_p <- b_orig; b_p[j] <- b_p[j] + eps
+    b_m <- b_orig; b_m[j] <- b_m[j] - eps
+    torch::with_no_grad(net$bias$copy_(torch::torch_tensor(b_p, dtype = torch::torch_float64())))
+    fp <- eval_nll()
+    torch::with_no_grad(net$bias$copy_(torch::torch_tensor(b_m, dtype = torch::torch_float64())))
+    fm <- eval_nll()
+    g_fd[length(w_orig) + j] <- (fp - fm) / (2 * eps)
+  }
+  torch::with_no_grad(net$bias$copy_(torch::torch_tensor(b_orig, dtype = torch::torch_float64())))
+
+  expect_lte(max(abs(g_ag - g_fd)), 1e-6)
+
+  # 3) End-to-end Adam optimization strictly lowers crossed Laplace NLL
+  opt <- torch::optim_adam(net$parameters, lr = 0.05)
+  nll_hist <- numeric(6L)
+  for (step in seq_len(6L)) {
+    opt$zero_grad()
+    r_step <- obj$env$surrogate_from_cg(make_cg(), tol = 1e-10)
+    r_step$loss$backward()
+    opt$step()
+    nll_hist[step] <- r_step$nll
+  }
+  expect_lt(nll_hist[6L], nll_hist[1L])
+})

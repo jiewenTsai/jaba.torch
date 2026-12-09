@@ -21,6 +21,7 @@
 jaba_register <- function(dist = list(), fun = list()) {
   .jaba_reg$dist <- utils::modifyList(.jaba_reg$dist, dist)
   .jaba_reg$fun <- utils::modifyList(.jaba_reg$fun, fun)
+  options(jaba.ir.custom_funs = .jaba_reg$fun)
   invisible(c(names(dist), names(fun)))
 }
 
@@ -102,7 +103,7 @@ jaba_rtmb_build <- function(code, data = list(), inits = list(), lower = NULL, u
     what <- if (inherits(code, "jaba_model")) {
       "`code` is already a built model; pass it to jaba_ml(), jaba_elgm() or jaba_mcmc()"
     } else {
-      "`code` must be a model written with jaba() (legacy BUGS syntax is not accepted)"
+      "`code` must be a model written with jaba() or jaba_model() (legacy BUGS syntax is not accepted)"
     }
     stop("jaba: ", what, call. = FALSE)
   }

@@ -17,7 +17,7 @@ test_that("cut(se = 'corrected') in pure torch matches RTMB estimates and correc
     y2 ~ normal(b * mu, s2)
   })
 
-  fit_t <- suppressWarnings(m_cut |> fit(dat, method = "ml"))
+  fit_t <- m_cut |> fit(dat, method = "ml")
   fit_r <- suppressWarnings(jaba(m_cut, data = dat, method = "ml"))
 
   expect_s3_class(fit_t, "jaba_torch_cut")
@@ -25,6 +25,19 @@ test_that("cut(se = 'corrected') in pure torch matches RTMB estimates and correc
   expect_lt(max(abs(coef(fit_t) - fit_r$par)), 1e-4)
   expect_lt(max(abs(diag(fit_t$vcov) - diag(vcov(fit_r)))), 1e-4)
   expect_gt(fit_t$vcov["b", "b"], fit_t$modular$cov_naive["b", "b"])
+
+  # 故意顛倒 Stage-2 與 Stage-1 宣告順序，確認 joint 與 m1/m2 拓撲順序不同時參數名稱仍精確對齊！
+  m_cut_rev <- jaba({
+    b ~ normal(0, 5)
+    s2 ~ pc_sd(2, 0.01)
+    mu ~ normal(0, 5) |> cut(se = "corrected")
+    s ~ pc_sd(2, 0.01) |> cut(se = "corrected")
+    y2 ~ normal(b * mu, s2)
+    y1 ~ normal(mu, s)
+  })
+  fit_rev <- m_cut_rev |> fit(dat, method = "ml")
+  expect_lt(max(abs(coef(fit_rev)[names(coef(fit_t))] - coef(fit_t))), 1e-5)
+  expect_lt(max(abs(fit_rev$vcov[rownames(fit_t$vcov), colnames(fit_t$vcov)] - fit_t$vcov)), 1e-5)
 })
 
 test_that("Multilevel Rasch with cut() (integrate + nested laplace+integrate) works in pure torch", {
@@ -78,9 +91,11 @@ test_that("Bayesian cut posterior (method = 'elgm') propagates stage-1 uncertain
     y2 ~ normal(b * mu, s2)
   })
 
-  fit_bc <- suppressWarnings(m_cut |> fit(dat, method = "elgm", n_draws = 12L))
+  fit_bc <- m_cut |> fit(dat, method = "elgm", n_draws = 40L, seed = 42L)
   expect_s3_class(fit_bc, "jaba_torch_cut")
   expect_equal(fit_bc$modular$method, "bayes_cut")
-  expect_equal(nrow(fit_bc$modular$bayes_cut$draws), 12L)
+  expect_equal(nrow(fit_bc$modular$bayes_cut$draws), 40L)
   expect_gt(fit_bc$vcov["b", "b"], fit_bc$modular$cov_naive["b", "b"])
+  # 解析檢查：b * mu ≈ mean(y2) => b_hat ≈ mean(y2) / mean(y1)
+  expect_lt(abs(fit_bc$summary$mean[fit_bc$summary$par == "b"] - (mean(y2) / mean(y1))), 0.15)
 })

@@ -1,0 +1,259 @@
+---
+title: "jaba.torch 語法↔數學式完整對照手冊與全庫研究／工程聯合體檢報告"
+subtitle: "涵蓋 32 種機率分配、管線修飾符、估計與診斷公式、P0–P2 抓錯稽核、招牌菜盤點、libtorch 效能路線圖與獨立工具規劃"
+date: "2026-12-09"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    theme: cosmo
+    code-fold: false
+    df-print: paged
+---
+
+> 本報告由研究組、工程抓錯組與架構效能組聯合盤點 `jaba.ir`（8 檔，2,802 LOC）、`torchkit`（3 檔，1,766 LOC）與 `jaba.torch`（49 檔，22,541 LOC）原始碼後整理而成。所有數學式、問題定性與效能瓶頸皆附上確切的檔案與行號依據，不粉飾、不跳過。
+
+---
+
+# 語法 ↔ 數學式完整對照手冊 {#sec-syntax-math}
+
+本章提供 `jaba_model()` DSL 與純 torch 引擎（`R/torch_core.R`、`R/torch_program.R`、`R/torch_bijectors.R`、`R/torch_api.R`、`R/torch_diagnostics.R`）之間的 1 對 1 數學對照。
+
+## 外層參數轉換與 Jacobian {#sec-transforms}
+
+外層自由參數（`fixed` 層）由 `auto_layers()`（`R/frontend.R:165-168`）與 `transform_plan()`（`jaba.ir/R/transform.R:95-134`）自動指派無約束參數化 $\theta \mapsto \psi = T(\theta)$，並由 `R/torch_bijectors.R:6-53` 與 `R/torch_program.R:99-284` 加上變數變換對數 Jacobian $\log |J_T(\theta)|$：
+
+| 轉換類型 | 觸發分配 | 轉換式 $\psi = T(\theta)$ | 對數 Jacobian $\log \|J_T(\theta)\|$ | 備註／現行實作問題 |
+|---|---|---|---|---|
+| `identity` | `normal`, `student_t`, `logistic`, `shash`, `asymmetric_laplace`, `multi_normal`, `ar1`, `random_walk` | $\psi = \theta$ | $0$ | `half_normal` 與 `uniform` 目前也落入此項（**P0 Bug**，見 @sec-audit） |
+| `log` | `lognormal`, `exponential`, `pc_sd`, `pc_prec`, `gamma`, `weibull`（及 BUGS `dinvgamma`, `dchisq`, `dpar`） | $\psi = e^\theta$ | $\sum \theta$ | 確保 $\psi > 0$ |
+| `logit` | `beta`, `beta_proportion`, `lkj_corr` 內部 CPC $u_m$ | $\psi = \sigma(\theta) = (1 + e^{-\theta})^{-1}$ | $\sum [-\operatorname{softplus}(-\theta) - \operatorname{softplus}(\theta)]$ | 確保 $\psi \in (0, 1)$ |
+| `simplex` | `dirichlet` | ALR：$z = (\theta_1, \dots, \theta_{K-1}, 0)$，$\psi_k = \frac{e^{z_k}}{\sum_j e^{z_j}}$ | $\sum_{k=1}^K \log \psi_k$ | 確保 $\psi \in \Delta^{K-1}$ |
+| `pd` | `wishart`, `inv_wishart` | Log-Cholesky：$M = L L^\top$，$L_{ii} = e^{\theta_{ii}}$ | $p\log 2 + \sum_{i=1}^p (p - i + 2)\theta_{ii}$ | 確保 $M \in \mathbb{S}^p_{++}$ |
+
+---
+
+## 32 種 DSL 機率分配完整對照表 {#sec-dists}
+
+下表涵蓋 `jaba.ir/R/dsl.R:161-237` 的全部 32 種 `dsl_dists`，精確對照 `R/torch_core.R:90-493` 實際計算的對數密度 $\log p(x \mid \cdot)$、支撐集與外層轉換。
+
+| # | DSL 語法 | IR 名稱 | 實際計算之對數密度／數學式 | 支撐集 | 純 torch 外層轉換 |
+|---:|---|---|---|---|---|
+| 1 | `normal(mu, sigma)` | `dnorm` | $-\frac{1}{2}\left(\frac{x-\mu}{\sigma}\right)^2 - \log\sigma - \frac{1}{2}\log(2\pi)$ | $\mathbb{R}$ | `identity` |
+| 2 | `lognormal(mu, sigma)` | `dlnorm` | $-\frac{1}{2}\left(\frac{\log x-\mu}{\sigma}\right)^2 - \log x - \log\sigma - \frac{1}{2}\log(2\pi)$ | $(0,\infty)$ | `log` |
+| 3 | `half_normal(sigma)` | `T(dnorm(0, sd), 0, Inf)` | $\log\mathcal{N}(x;0,\sigma) + \log 2$ | $(0,\infty)$ | **`identity`（P0 Bug：無 `log` 也無下界 0）** |
+| 4 | `student_t(nu, mu, sigma)` | `dt` | $\log\Gamma\!\left(\frac{\nu+1}{2}\right)-\log\Gamma\!\left(\frac{\nu}{2}\right)-\frac{1}{2}\log(\nu\pi)-\frac{\nu+1}{2}\log\!\left(1+\frac{z^2}{\nu}\right)-\log\sigma$，$z=\frac{x-\mu}{\sigma}$ | $\mathbb{R}$ | `identity` |
+| 5 | `exponential(lam)` | `dexp` | $\log\lambda - \lambda x$ | $(0,\infty)$ | `log` |
+| 6 | `pc_sd(u, alpha=0.01)` | `dpc_sd` | $\log\lambda - \lambda x$，$\lambda = -\frac{\log\alpha}{u}$ | $(0,\infty)$ | `log` |
+| 7 | `pc_prec(u, alpha=0.01)` | `dpc_prec` | $\log\!\left(\frac{\lambda}{2}\right) - \frac{3}{2}\log x - \frac{\lambda}{\sqrt{x}}$，$\lambda = -\frac{\log\alpha}{u}$ | $(0,\infty)$ | `log` |
+| 8 | `gamma(alpha, beta)` | `dgamma` | $\alpha\log\beta - \log\Gamma(\alpha) + (\alpha-1)\log x - \beta x$（實作採 scale $s = 1/\beta$） | $(0,\infty)$ | `log` |
+| 9 | `beta(alpha, beta)` | `dbeta` | $\log\Gamma(\alpha+\beta)-\log\Gamma(\alpha)-\log\Gamma(\beta)+(\alpha-1)\log\tilde x+(\beta-1)\log(1-\tilde x)$ | $(0,1)$ | `logit` |
+| 10 | `uniform(lower, upper)` | `dunif` | $-\log(b-a)$（**P0 Bug：`torch_core.R:96` 無範圍檢查**） | $(a,b)$ | **`identity`（P0 Bug：無 `[a,b]` 盒界）** |
+| 11 | `bernoulli(p / logit / probit)` | `dbern` / `_logit` / `_probit` / `_cloglog` | `logit`: $x\eta - \operatorname{softplus}(\eta)$；`probit`: $x\log\Phi(\eta)+(1-x)\log\Phi(-\eta)$；`cloglog`: $x\log(1-e^{-e^\eta})-(1-x)e^\eta$ | $\{0,1\}$ | 離散（觀測或 `enumerate()`） |
+| 12 | `binomial(n, p / logit / probit)` | `dbin` / `_logit` / `_probit` | $\log\binom{n}{x} + x\log p + (n-x)\log(1-p)$（`logit`/`probit` 採對數尺度；缺 `dbin_cloglog`） | $\{0,\dots,n\}$ | 離散 |
+| 13 | `ordered_logistic(eta, cutpoints, scale)` | `dordlogit` | 設 $a=c_k-\eta,\ b=c_{k-1}-\eta$（若有 `scale` 則先除之）：$k=1: -\operatorname{sp}(-a)$；$k=K: -\operatorname{sp}(b)$；中間：$a+\log(1-e^{b-a})-\operatorname{sp}(a)-\operatorname{sp}(b)$ | $\{1,\dots,K\}$ | 離散 |
+| 14 | `ordered_probit(eta, cutpoints, scale)` | `dordprobit` | $k=1: \log\Phi(c_1-\eta)$；$k=K: \log\Phi(-(c_{K-1}-\eta))$；中間：$\ell_a + \log(1-e^{\ell_b-\ell_a})$，$\ell_a=\log\Phi(c_k-\eta)$ | $\{1,\dots,K\}$ | 離散 |
+| 15 | `partial_credit(eta, steps, disc=1)` | `dpcm` / `dtppcm` | $z_1=0,\ z_{k+1}=z_k + d_k(\eta - c_k)$；$\log P(x)=z_x - \operatorname{logsumexp}(z)$ | $\{1,\dots,K\}$ | 離散 |
+| 16 | `shash(mu, sigma, skew=0, tail=1)` | `dshash` | $z=\frac{x-\mu}{\sigma},\ r=\sinh(\tau\operatorname{asinh}(z)-\nu)$；$\log\tau-\log\sigma-\frac{1}{2}\log(2\pi)-\frac{1}{2}r^2+\frac{1}{2}\log(1+r^2)-\frac{1}{2}\log(1+z^2)$ | $\mathbb{R}$ | `identity` |
+| 17 | `asymmetric_laplace(mu, sigma, p)` | `dald` | $u=\frac{x-\mu}{\sigma}$；$\log\tau+\log(1-\tau)-\log\sigma-\frac{1}{2}(\|u\|+(2\tau-1)u)$ | $\mathbb{R}$ | `identity` |
+| 18 | `poisson(mu / log)` | `dpois` / `dpois_log` | `dpois`: $x\log\lambda-\lambda-\log\Gamma(x+1)$；`dpois_log`: $x\eta-e^\eta-\log\Gamma(x+1)$ | $\mathbb{Z}_{\ge 0}$ | 離散 |
+| 19 | `negative_binomial(mu / log, phi)` | `dnegbin` | $p=\frac{\phi}{\phi+\mu}$；$\log\Gamma(x+\phi)-\log\Gamma(\phi)-\log\Gamma(x+1)+\phi\log p+x\log(1-p)$（均數 $\mu$，變異數 $\mu+\mu^2/\phi$） | $\mathbb{Z}_{\ge 0}$ | 離散 |
+| 20 | `zero_inflated_poisson(mu / log, zi)` | `dzipois` | $\mathbf{1}_{x=0}\log(\text{zi}+(1-\text{zi})e^{-\lambda}) + \mathbf{1}_{x>0}[\log(1-\text{zi})+x\log\lambda-\lambda-\log\Gamma(x+1)]$ | $\mathbb{Z}_{\ge 0}$ | 離散 |
+| 21 | `weibull(shape, scale)` | `dweib` | $u=x/\lambda$；$\log k-\log\lambda+(k-1)\log u-u^k$ | $(0,\infty)$ | `log` |
+| 22 | `logistic(mu, s)` | `dlogis` | $z=\frac{x-\mu}{s}$；$-z-\log s-2\operatorname{softplus}(-z)$ | $\mathbb{R}$ | `identity` |
+| 23 | `beta_proportion(mu, phi)` | `dbeta` | $\text{Beta}(\mu\phi,\ (1-\mu)\phi)$（同 #9） | $(0,1)$ | `logit` |
+| 24 | `categorical(p / logit)` | `dcat` / `dcatlogit` | `dcat`: $\log\tilde p_x - \log\sum_k p_k$；`dcatlogit`: $z_x - \operatorname{logsumexp}(z)$ | $\{1,\dots,K\}$ | 離散（或 `enumerate()`） |
+| 25 | `lkj_corr(eta, dim=K)` | CPC-Beta 展開 | $M=\frac{K(K-1)}{2}$ 個獨立 $u_m\sim\text{Beta}(b_m,b_m)$，$b_m=\eta+\frac{K-1-c_m}{2}$；$z_{rc}=2u_m-1$，Cholesky $L_{r,c}=z_{rc}\sqrt{1-\sum_{m<c}L_{rm}^2}$，$R=LL^\top$（CPC 乘積即精確 LKJ 密度，無額外 Jacobian） | $\text{Corr}(K)$ | `logit`（於內部 `*_cpc`） |
+| 26 | `dirichlet(alpha)` | `ddirch` | $\log\Gamma(\sum\alpha_k)-\sum\log\Gamma(\alpha_k)+\sum(\alpha_k-1)\log x_k$（**P0 Bug：批次未指定 `dim=-1L`**） | $\Delta^{K-1}$ | `simplex` |
+| 27 | `multi_normal(mu, cov / prec)` | `dmnorm` | $-\frac{1}{2}(K\log(2\pi)+2\sum\log L_{ii}) - \frac{1}{2}(x-\mu)^\top (LL^\top)^{-1}(x-\mu)$，$L=\operatorname{chol}(\Sigma)$ | $\mathbb{R}^K$ | `identity` |
+| 28 | `wishart(nu, Sigma)` | `dwish` | $\frac{\nu-p-1}{2}\log\|X\|-\frac{1}{2}\operatorname{tr}(S^{-1}X)-\frac{\nu p}{2}\log 2-\frac{\nu}{2}\log\|S\|-\log\Gamma_p(\frac{\nu}{2})$（**P0 Bug：批次 `p` 錯算**） | $\mathbb{S}^p_{++}$ | `pd` |
+| 29 | `inv_wishart(nu, Sigma)` | `dinvwish` | $\frac{\nu}{2}\log\|S\|-\frac{\nu+p+1}{2}\log\|X\|-\frac{1}{2}\operatorname{tr}(SX^{-1})-\frac{\nu p}{2}\log 2-\log\Gamma_p(\frac{\nu}{2})$（**P0 Bug：批次 `p` 錯算**） | $\mathbb{S}^p_{++}$ | `pd` |
+| 30 | `loglik(ll)` | `dloglik` | $\text{ll} + 0\cdot x$（直接加入自訂對數似然） | 任意 | 觀測專用 |
+| 31 | `ar1(rho, sigma, dim=T)` | 序列展開 | $x_1\sim\mathcal{N}(0,\sigma/\sqrt{1-\rho^2})$；$x_t\sim\mathcal{N}(\rho x_{t-1},\sigma),\ t=2,\dots,T$ | $\mathbb{R}^T$ | `identity` |
+| 32 | `random_walk(sigma, init_sigma, dim=T)` | 序列展開 | $x_1\sim\mathcal{N}(0,\sigma_{\text{init}})$；$x_t\sim\mathcal{N}(x_{t-1},\sigma),\ t=2,\dots,T$ | $\mathbb{R}^T$ | `identity` |
+
+> **註**：`dinvgamma`, `dflat`, `dhalfflat` 僅存在於 BUGS 層（`torch_core.R`），尚未開放給 `jaba_model()`；`dbin_cloglog` 與 `dcat_sum_one` 僅存在於舊 RTMB `densities.R`，尚未補進 `torch_core.R`。
+
+---
+
+## 管線修飾符（Pipe Modifiers）與特殊語法 {#sec-pipes}
+
+| 語法 | 對應數學式 | 現行純 torch 狀態／缺口 |
+|---|---|---|
+| `u \|> quadrature(points = q)` | 1D 自適應 GHQ：以 6 步 Newton 求 $\hat u_i, \hat s_i$，令 $u_{iq} = \hat u_i + \hat s_i z_q$，計算 $\log p(y_i \mid \psi) = \log\sum_{q=1}^Q \exp(\log p(y_i, u_{iq}\mid\psi)+\log w_q-\log\phi(z_q)+\log\hat s_i)$。 | $d_u \ge 2$ 時 `adaptive=TRUE` **靜默失效**（改用固定 $\mathcal{N}(0,I)$ 節點，`R/torch_quad.R:372`）。 |
+| `u \|> grid(nodes = ...)` | 在使用者指定的離散格點上作數值積分。 | **P0 缺口**：`R/torch_program.R:986, 999` 丟棄 `tr$sr_grid`，靜默改跑預設 GHQ。 |
+| `u \|> laplace()` | $\tilde J(\psi) = f(\psi,\hat u) + \frac{1}{2}\log\det H_{uu}(\psi,\hat u) - \frac{K}{2}\log(2\pi)$，外層梯度採 IFT 單次 VJP：$\nabla_\psi\tilde J = \partial_\psi(f+\frac{1}{2}\log\|H_{uu}\|) - \partial_\psi(v^\top \nabla_u f)$，$H_{uu}v = \partial_u(f+\frac{1}{2}\log\|H_{uu}\|)$。 | 目前 `jaba_fit()` 走 `torch_laplace_prog.R`，未接上 `torch_elgm.R`/`torch_schur.R`；非對角結構退化為稠密 $K\times K$ 三階 AD。 |
+| `z \|> enumerate()` | 精確離散邊際化：$\log p(y_i\mid\psi) = \operatorname{logsumexp}_{c=1}^C[\log P(z_i=c\mid\psi) + \log p(y_i\mid z_i=c,\psi)]$（支援單一類別變數與 $C=2^K$ 二元屬性矩陣 `alpha[i, 1:K]`）。 | 長格式二元 LCA/DINA 具矩陣乘法快速路徑（`R/torch_enum.R:6-166`）。 |
+| `u \|> vi(...)` | 變分近似 $\max_\Phi \text{ELBO}(\psi, \Phi)$。 | **缺口**：`tr$vi` 在純 torch 被忽略，靜默改跑 `laplace()`；需顯式呼叫 `jaba_fit(method="gva")` 或 `jaba_gva()`。 |
+| `theta \|> cut(...)` | 兩階段模組化估計：階段 1 僅用測量資料 $Y_1$ 估計 $\hat\psi$，階段 2 固定 $\psi=\hat\psi$（或對後驗積分）估計結構參數 $\beta$，阻斷 $Y_2 \to \psi$ 回授。 | 純 torch `torch_cut.R` 僅支援 `naive`/`corrected`（詳見 @sec-signature）。 |
+| `param \|> fix(values)` | 將非 `NA` 元素固定為常數，僅 `NA` 位置進入自由參數與 Jacobian。 | `simplex`/`pd` 未檢查 `map`；綁定參數（tied `map`）重複計入 Jacobian（**P0 Bug**）。 |
+| `y \|> censor(lower=, upper=)` | 左設限 $\log F(U_i)$；右設限 $\log S(L_i)$；區間設限 $\log F(U_i) + \log(1-e^{\log F(L_i)-\log F(U_i)})$。 | 僅支援 5 種分配（`dnorm`, `dlnorm`, `dlogis`, `dexp`, `dweib`），且 `torch_where` 未雙重遮罩導致邊界梯度 NaN（**P0 Bug**）。 |
+| `dist(..., lower=a, upper=b)` | 截斷密度 $\log p(x) - \log(F(b)-F(a))$，$x \in [a,b]$。 | **P0 Bug**：純 torch 僅對 `T(dnorm(0, sd), 0, Inf)` 加 $\log 2$，其餘所有截斷皆靜默漏掉常數且無盒界！ |
+| `mixture(w, comp1, comp2)` / `log_mix(p, l1, l2)` | $m = \max(\ell_1,\ell_2)$，$\log(p e^{\ell_1} + (1-p) e^{\ell_2}) = m + \log(\tilde p e^{\ell_1-m} + (1-\tilde p) e^{\ell_2-m})$；多結果區塊自動加總各成分 `lpdf_*`。 | 單結果與聯合多結果（如 speed-accuracy / 反應時間混合模式）均已驗證至 $< 10^{-10}$。 |
+| `stukel(x, a1, a2)` | $x \ge 0: \frac{e^{a_1 x}-1}{a_1}\ (a_1>0)$ 或 $-\frac{\log(1-a_1 x)}{a_1}\ (a_1<0)$；$x < 0: -\frac{e^{-a_2 x}-1}{a_2}\ (a_2>0)$ 或 $\frac{\log(1+a_2 x)}{a_2}\ (a_2<0)$；$|a_j|\le 10^{-6}$ 時為 $x$。 | Stukel (1988) 非對稱廣義 logit 連結函數。 |
+
+---
+
+## 外層估計法與診斷指標數學式 {#sec-methods-diag}
+
+令 $\theta \in \mathbb{R}^d$ 為無約束外層參數、$\psi = T(\theta)$、$\ell_{\text{marg}}(\psi) = \log p(y \mid \psi)$：
+
+1. **`method = "ml"`**：最小化 $-\ell_{\text{marg}}(T(\theta))$；共變異矩陣 $V = H_{\text{sym}}^{-1}$。
+2. **`method = "map"`**：最小化 $-\ell_{\text{marg}}(T(\theta)) - \log p_{\text{prior}}(T(\theta)) - \log|J_T(\theta)|$；共變異矩陣 $V = H_{\text{sym}}^{-1}$。
+3. **`method = "elgm"`**：以 MAP 模態 $\hat\theta$ 與曲率 $H_{\text{sym}}^{-1}$ 構造高斯－埃爾米特格點 $\{(\theta_g, w_g)\}_{g=1}^G$，估計邊際似然與後驗動差：
+   $$\log\hat Z = \log\sum_{g=1}^G w_g e^{\log\tilde p(\theta_g)}, \qquad \tilde w_g = w_g e^{\log\tilde p(\theta_g)-\log\hat Z}, \qquad \hat\mu = \sum_g \tilde w_g \theta_g, \qquad \hat\sigma_j^2 = \sum_g \tilde w_g (\theta_{gj}-\hat\mu_j)^2$$
+4. **`method = "gva"`**：令 $q_\Phi(u) = \prod_{i=1}^{n_{\text{unit}}}\mathcal{N}(u_i \mid m_i, L_i L_i^\top)$，最大化
+   $$\text{ELBO}(\theta, \Phi) = \sum_{s=1}^S w_s \log p(y, u^{(s)}(\Phi)\mid T(\theta)) + \mathbf{1}_{\text{bayes}}(\log p(T(\theta)) + \log|J_T(\theta)|) + \sum_{i,k}\log d_{ik} + \frac{n_{\text{unit}} d_u}{2}(1+\log 2\pi)$$
+   外層標準誤採剖面 ELBO 的 Schur 補曲率 $V = \left(A - \sum_i C_i^\top D_i^{-1} C_i\right)^{-1}$。
+5. **`jaba_log_lik()` / `jaba_cpo()`**：由後驗抽樣 $\theta^{(s)}$ 計算 $S \times N_{\text{unit}}$ 矩陣 $\ell_{si} = \log p(y_i \mid T(\theta^{(s)}))$（直接對接 `loo::loo()` / `loo::waic()`）；調和平均 CPO 與 LPML：
+   $$\log\widehat{\text{CPO}}_i = -\left(m_i + \log\sum_{s=1}^S e^{-\ell_{si}-m_i} - \log S\right), \qquad \text{LPML} = \sum_{i=1}^{N_{\text{unit}}} \log\widehat{\text{CPO}}_i, \qquad \text{failure}_i = \frac{\max_s e^{-\ell_{si}-m_i}}{\sum_s e^{-\ell_{si}-m_i}}$$
+6. **`jaba_scores()` / `jaba_score_test()`**：單位得分矩陣 $S_{ij} = \partial\ell_i(\hat\theta)/\partial\theta_j$（對接 `strucchange::gefp()`）；拉格朗日乘數檢定 $\text{LM} = g^\top I^{-1} g \sim \chi^2_{\text{df}}$ 與修正指標 $\text{MI}_k$（現行 `MI` 在多參數同時釋放時有公式錯誤，見 @sec-audit）。
+
+---
+
+# 研究組 × 工程組聯合抓錯體檢報告 {#sec-audit}
+
+## 最關鍵的架構病灶：雙腦分裂（Split-Brain Architecture）
+
+`jaba.torch` 目前體內並存**兩套彼此未接通的 torch 引擎**：
+
+1. **舊 TMB 掛鉤引擎**（`torch_elgm.R`, `torch_schur.R`, `torch_laplace.R`, `torch_louis.R`, `cut.R`, `torch_smi.R`, `bayes.R`）——我們最頂尖的研究與工程突破全都在這裡（Bipartite Schur CCREM Laplace + Route B 零 Cholesky 計算圖伴隨法、閉式 ELGM Laplace/AGHQ、分塊與 active-set 縮減、90–450× 參數複製得分、巢狀 `"nHe"` 稀疏格點、Cornish-Fisher/spline/SIR 後驗分位數、確定性 Cut + SMI、stacked sandwich / Mancl-DeRouen SE）。
+2. **純 torch 公開 API**（`torch_api.R` → `torch_program.R`, `torch_laplace_prog.R`, `torch_quad.R`, `torch_gva.R`, `torch_cut.R`, `torch_diagnostics.R`）——上述突破**一個都還沒接過來**！因此使用者透過 `jaba_fit()` 跑起來的，往往是簡化版或有靜默退化的路徑。
+
+## 套件冗餘與檔案盤點（49 個 `.R` 檔，22,541 LOC）
+
+| 分類 | 檔數 | LOC | 代表檔案 | 處置建議 |
+|---|---:|---:|---|---|
+| **A. 純 torch 現役引擎** | 9.5 | ~4,430 | `torch_program.R`, `torch_gva.R`, `torch_quad.R`, `torch_api.R`, `torch_enum.R`, `torch_diagnostics.R`, `torch_laplace_prog.R`, `torch_cut.R`, `torch_bijectors.R`, `torch_core.R` 前半 | 核心維護區；全面補齊 P0 修正與接通 B 類演算法 |
+| **B. 掛在 RTMB 上的頂尖 torch 演算法** | 7.5 | ~4,715 | `torch_schur.R` (1606), `torch_elgm.R` (988), `torch_louis.R` (600), `torch_laplace.R` (554), `jaba_post_adapter.R`, `torch_smi.R` | **脫離 `model$obj` 依賴，改接 `jaba.ir` + `torch_program`** |
+| **C. 僅為了借用 ~15 個小幫手而留存的 RTMB 巨檔** | 9 | ~7,430 | `jaba.R` (1755), `casewise.R` (1514), `cut.R` (1353), `louis.R` (1019), `bayes.R` (1007), `build.R` (859), `codegen.R`, `frontend.R`, `priors.R` | 抽出 ~250 LOC 共用 helper（`auto_layers`, `cut_modules`, `scaled_hessian`, `gh_rule` 等）即可砍掉 >7,000 LOC RTMB 耦合 |
+| **D. 100% 舊 RTMB 死碼** | 17 | ~4,460 | `vi.R`, `api.R`, `densities.R`, `mcmc.R`, `nested.R`, `methods.R`, `blavaan2bugs.R`, `engine_tmb.R`, `fit_indices.R`, `efa.R` 等 | 純 torch 零使用；另 `NAMESPACE` 36 個匯出函式中有 23+ 個是舊 RTMB API、`jaba()` 與 `jaba.ir::jaba()` 撞名、`ir_contract.R` 兩邊重複、`DESCRIPTION` R 版本 (`4.1` vs `4.4`) 與缺少 `Suggests: loo, posterior, strucchange` |
+
+---
+
+## P0 級致命數學與「靜默算錯」清單（30 項核心發現精選）
+
+### 分配與數值核心（`R/torch_core.R`, `R/torch_program.R`）
+
+1. **截斷正規化常數靜默歸零**（`R/torch_program.R:473-484`）：只有 `T(dnorm(0, sd), 0, Inf)` 會加 `n * log(2)`；所有其他 `lower=/upper=` 截斷（如 `half_t`, `normal(mu!=0) |> truncate(0, Inf)`, 區間截斷）完全不減 $-\log(F(b)-F(a))$ 也不報錯！而且 `torch_quad_q_batch`（`R/torch_quad.R:282-285`）與 `torch_gva_s_batch`（`R/torch_gva.R:366-369`）連 `half_normal` 的 $\log 2$ 都漏加。
+2. **`half_normal` 與 `uniform` 缺轉換與邊界**（`R/torch_api.R:284-293`, `R/torch_core.R:96`）：兩者皆走 `identity` 且 `[-Inf, Inf]`，`dunif` 不檢查是否越界，優化器可直接踩負值或跑出 $[a,b]$。
+3. **批次 `ddirch`、`dwish`、`dinvwish` 公式錯誤**（`R/torch_core.R:211-217, 458, 473`）：`ddirch` 未指定 `dim = -1L`，把 $(N,K)$ 壓成單一 $NK$ 維 Dirichlet；`dwish`/`dinvwish` 用 `sqrt(xv$numel())` 算 $p$，批次 $(N,p,p)$ 必錯。
+4. **R `torch` 左側純量靜默降級 float32**（`R/torch_core.R:107, 112, 118, 76, 150, 160-165`）：`dexp`, `dpc_sd`, `dpc_prec`, `dpcm_cols`, `dordlogit_cols` 把非二進制 R 純量放在運算子左側，造成 $\sim 10^{-7}$ 截斷誤差。
+5. **NaN 梯度毒化**：`dbern_cloglog`（`:260`）在 $\eta > 709$ 出現 `0 * Inf = NaN`（`torchkit` 已修，`torch_core.R` 沒接）；`dzipois`（`:321-329`）在 $\lambda=0, x=0$ 出現 `0 * (-Inf) = NaN`；`dinterval` 設限（`R/torch_program.R:772-777`）未雙重遮罩 `±Inf` 邊界，反向傳播時 `torch_where` 產生 `0 * NaN`；`dlnorm`/`dweib` 左設限將 `-Inf` 誤夾為有限值或 NaN。
+6. **`t_bcast()` 靜默外積與 `[.jtp_arr` 維度啟發式誤判**（`R/torch_program.R:37-96, 517-542`）：兩支長度不同的 1D 向量相加（如 length 50 + length 40）不會報錯，反而靜默外積成 $50\times 40$ 矩陣加進似然；`[.jtp_arr` 在 $N \le K$ 或 $N = K-1$ 時會把矩陣切片誤判成對角線向量，且直接 `x[i, j, k]` 會完全忽略第三維 `k`！
+7. **綁定參數（tied `map`）重複計算 Jacobian**（`R/torch_program.R:142, 214-225`），且 `simplex`/`pd` 完全忽略 `fix()`。
+8. **`dcat` / `dcatlogit` / `dordlogit` / `dordprobit` 3D 批次與交叉切點問題**（`R/torch_core.R:165, 345, 396-418`）：`dcatlogit` 寫死 `dim = 2L`，在 3D `(S, N, K)` 批次時沿錯軸正規化。
+
+### 推論與估計引擎（`R/torch_api.R`, `R/torch_laplace_prog.R`, `R/torch_quad.R`, `R/torch_gva.R`, `R/torch_cut.R`, `R/torch_diagnostics.R`）
+
+9. **假 ELGM 分位數與靜默 `SD = 0`**（`R/torch_api.R:304, 340, 343-345`）：純 torch ELGM 用 `mean ± 1.96 * sd` 硬造高斯分位數（`q500 = mean`）；非正定 Hessian 與負稀疏格點變異數皆被 `sqrt(pmax(0, ...))` 靜默變成 `SE = 0`；使用非巢狀 `"GHe"` 而非 `"nHe"`。
+10. **`jaba_fit(method = "gva", points = ...)` 靜默丟棄 `points`**（`R/torch_api.R:263-275`）；連自己的測試 `test-torch-diagnostics.R:129` 都中招。
+11. **`jaba_check()` 的 `symmetry_inits` 破壞正參數**（`R/torch_api.R:160-165`）：對混合成分參數一律塞 `seq(-0.5, 0.5, ...)`，遇到 `sigma[1:C] ~ gamma/pc_sd` 會直接 `log(-0.5) = NaN`。
+12. **未收斂內層 Laplace 靜默產出錯誤 IFT 梯度**（`R/torch_laplace_prog.R:185-222, 248-256`）：內層 `find_mode()` 沒收斂就 `break`，外層仍假設 $\nabla_u f = 0$ 套 IFT，且用加過阻尼的 $(H + \lambda I)^{-1}$ 算 $v$。
+13. **多維 `quadrature` 靜默關掉 `adaptive`**（`R/torch_quad.R:372`）；巢狀 `laplace + quad` 也強迫 `adaptive = FALSE`（`R/torch_api.R:231`），使 `theta ~ normal(u[school], sigma_w)` 在固定的 $\mathcal{N}(0,1)$ 節點上積分而嚴重失準。
+14. **GVA `log_d` 硬夾 `[-6, 3]` 與靜默降級條件 SE**（`R/torch_gva.R:402, 565, 706, 722-734`）：碰壁時梯度歸零造成假收斂與 $D_i$ 奇異；Schur 失敗或 `!is_grouped` 時無警告退回低估的 conditional SE。
+15. **`jaba_torch_cut()` 參數順序未對齊與功能虛報**（`R/torch_cut.R:53, 58, 76-83, 91-145`）：`V2 %*% H21` 與 `A %*% S11 %*% t(A)` 未按參數名稱重排，拓樸順序不同就會錯乘；`se = "auto"/"sandwich"/"md"` 靜默降為 `"corrected"`；`method = "gva"` 跳過校正卻標記 `se = "corrected"`；`method = "elgm"` 實際上是兩階段跑 MAP + 高斯 Rubin's rules（且忽略 DSL 的 `draws`, `mode`, `feedback`）。
+16. **`jaba_score_test()` 三個統計錯誤**（`R/torch_diagnostics.R:240-294`）：(a) `bayes=TRUE` 時梯度含 prior、OPG 僅含 likelihood；(b) 同時釋放多參數時 1-df MI 誤用聯合逆矩陣對角線（應為單參數 Schur 條件變異數）；(c) 對 `log` 轉換的新釋放參數設 `0` 代表 `exp(0) = 1` 而非 `0`。
+17. **GVA 接 `jaba_log_lik()` 誤判 `|> laplace()` 潛在變數**（`R/torch_diagnostics.R:11-19`）：跳過 `lay$random` 直接落入 `torch_outer_obj`，等於把潛在變數凍結在 `0` 計算似然！
+18. **`jaba_post_adapter.R:128-144` 靜默塞入假 SD `1e-3`**：`spHess` 失敗時 `tryCatch` 吞錯，全塞 `1e-3`。
+
+---
+
+## P1 工程紀律：對照 PyMC「該錯就錯」與測試抓假
+
+### PyMC Fail-Fast 差距
+- **`jaba_check()` 覆蓋極窄**：只檢查 `dnorm(..., sd)` 與 `dbern`/`dbin(..., prob)` 且限純符號；對觀測資料完全不做支撐集與 `NA` 驗證（`bernoulli` 餵入 `y = 2` 在 `torch_enum_item_summary` 會直接靜默丟掉該筆資料！）；不檢查 `inits` 拼錯字或越界；不拒絕未實作的 `truncate()` / `censor()` / `grid()`；不檢查 `par_hat` 撞上 `[-15, 15]` 盒界或 Hessian 非正定。
+
+### 測試是否有「騙過結果」或過寬鬆現象？
+- **確實存在寬鬆測試與遮罩警告（需立即收緊）**：
+  - `suppressWarnings()` 出現在 `test-torch-laplace.R:36,70,121`、`test-torch-gva.R:43,73,108`、`test-torch-cut.R:27,32,65`，遮住了真實的收斂或數值警告。
+  - `test-torch-diagnostics.R:129-143` 傳了無效參數 `points = 11L` 給 GVA，只測 `all(is.finite(ll_gva))`，沒對照任何精確參考值；`shash()` 與 `m_mix1` 同樣只做 `is.finite` 煙霧測試。
+  - `test-torch-cut.R:60-85` 的 Bayes Cut 只測 `se_cut >= se_naive * 0.90`（連大於 `se_naive` 都沒要求，也未比對解析解）。
+  - `test-torch-gva.R:48-55, 80-89` 只要求 `cor(m_gva, m_ref) > 0.60`。
+
+---
+
+# 招牌菜深度盤點與強化藍圖 {#sec-signature}
+
+| 招牌菜 | 現行純 torch 實力 | 被鎖在舊 RTMB 的王牌資產 | 必須補齊的推論指標與強化項目 |
+|---|---|---|---|
+| **1. ELGM 貝氏估計** | 基礎 MAP + `"GHe"` 稀疏格點動差 + `$log_normconst`（未印出）。 | 巢狀 Genz-Keister `"nHe"` 自動選格、Cornish-Fisher (`"skew"`) / `aghq` 1D spline (`"marginal"`) / 防禦性 $\mathcal{N}+t_6$ antithetic SIR (`"sir"`)、saddle 逃逸與 Newton polish、`elgm_checks()`（IS 驗算 `log_ml` + `pareto_k` + weight cancellation 警告）、`jaba_latent()`、`jaba_post()` TMC 3 階校正。 | 1. 換成 `"nHe"` 並禁止負變異數歸零<br>2. 補齊真實後驗分位數（spline / Cornish-Fisher / SIR）<br>3. 印出 `log_ml` + 新增 `jaba_bf()`（Bayes Factor）<br>4. 補齊 **PIT**（與現行 `jaba_cpo()` / LPML / `loo` 形成完整貝氏模式檢查）<br>5. 統一回報原尺度摘要（`orig_scale_summary`）與潛在變數邊際後驗（含 TMC shift） |
+| **2. Modular Modeling (`cut()`)** | `cut_modules()` + `cut(from=)` 可跑；純 torch 僅支援頻率學派 `naive` 與 `corrected`（且有參數排序 bug）。 | Stacked M-estimator **sandwich**（含同資料跨階段得分共變異 $R_I$）、**Mancl-DeRouen (`"md"`)** 小群集偏差校正 + 槓桿 $>0.75$ 保護、`jaba_pbmi()` 後驗自助法、**確定性 Bayes Cut**（在階段 1 ELGM 格點跑階段 2 + `signed_mixture`）、**SMI `jaba_smi()`**（連續調溫 $\eta \in [0,1]$ + ESS + 衝突曲線）與 `feedback = TRUE`。 | 1. 修正 `torch_cut.R` 矩陣名稱對齊與 GVA SE 虛報<br>2. 接通參數複製 `jaba_scores()`，解鎖純 torch `sandwich` / `md` / `auto`（修正同資料 SEM 高估 11–24% 問題）<br>3. 實作單次編譯 `m2` 的純 torch **確定性 ELGM Cut + SMI**，直接輸出 **conflict curve（$\eta \in [0,1]$）**、**between-stage share**、**SMI ESS** 與 **feedback 差異表** |
+| **3. Random Factor / CCREM** | 單層等維度 block-diagonal Laplace 可跑（$O(d_u)$ 次 backward）。交叉、雙層巢狀、不等維度全部退化為稠密 $K\times K$ 三階 AD（$K=1000$ 即 OOM）。 | `R/torch_schur.R`（1,606 行）：**Bipartite / Arrowhead Schur-complement Laplace + Route B 零 Cholesky 計算圖伴隨法**（支援任意 $N_p$、$d_p \le 8$、$N_i \le 500$、交叉 $G=1$ 與 2 層巢狀 $G>1$、非線性負荷量）；`R/torch_elgm.R` 閉式多點 AGHQ；`R/torch_louis.R` 交叉 `laplace + sr`。 | 1. 將 `torch_elgm.R` 與 `torch_schur.R` 脫離 TMB，直接從 `jaba.ir::ir_lower_linear` 接入 `as_objective()`<br>2. 補齊 `unit_ll_t`（解鎖 `jaba_log_lik`/`jaba_cpo`/`jaba_scores`）<br>3. 補齊隨機效應專屬指標：**ICC / VPC**、**邊際與條件 $R^2$（Nakagawa-Schielzeth）**、**BLUP / EBP（含條件 SE 與 TMC 偏誤校正）**、**邊界變異數檢定（50:50 $\chi^2_0 + \chi^2_1$ mixture LRT）**、**群集得分穩定性檢定** |
+| **4. GVA (`jaba_gva()`)** | 獨立單位多維潛在模式（$3 \le d_u \le 8$，如高維 MIRT/雙因子）具 Arrowhead Joint Newton + Schur SE，線性高斯模式精確。 | —（純 torch 原生開發） | 1. 解除 `log_d` 硬夾 `[-6,3]`（改用平滑 soft-bound），阻斷假收斂與靜默 conditional SE<br>2. 新增 `elbo_vs_is` 重要抽樣診斷（用少量 $S$ 抽樣評估 ELBO 緊度與 $\hat k$，告訴研究者高斯 VI 有沒有低估尾端變異數！）<br>3. 補齊 CRN `n_mc` 過擬合警示與多維 `jaba_log_lik` 重要抽樣估計 |
+
+---
+
+# `libtorch` 效能、記憶體與能力發揮程度評估 {#sec-perf}
+
+## 現況診斷：還沒觸碰 C++/GPU 前，純 L0 就浪費了 10×–400× 效能
+
+1. **最痛的 5 個熱點瓶頸**：
+   - **P0.1（10×–1000×）**：純 torch Laplace 未接通 `torch_elgm` / `torch_schur`，在交叉／巢狀模式落入稠密 $K\times K$ 三階 AD 迴圈（`R/torch_laplace_prog.R:118-124`）。
+   - **P0.2（90×–450×）**：`jaba_scores()` 與 `jaba_score_test()` 用 $O(N)$ 次 `autograd_grad` 迴圈（`R/torch_diagnostics.R:208-213, 270-275`），未套用 TE46 已驗證的參數複製單次反向傳播（`R/torch_elgm.R:876-889`）。
+   - **P1.1（8×–30×）**：`torch_quad.R:174` 的 `q_batch` 與 `adaptive` 寫死在 $d_u = 1$；2D/3D 模式被迫退回 $Q = 49\text{–}343$ 次 R 迴圈且無自適應居中。其實 `torch_gva.R:375, 432` 已經寫好了高維展平法，加上 `Q`-chunking 與批次 $d_u\times d_u$ Newton 即可立省 8–30 倍。
+   - **P1.2（3×–40×）**：`torch_gva.R` 在 `arrow_derivs` → `arrow_solve` 間每步做 CPU↔libtorch 乒乓拷貝；`L537-550` 算完 `linalg_cholesky_ex` 卻丟掉 `L` 再做兩次 LU `linalg_solve`（三次分解！）；`L616` 回溯線搜尋跑完整 `autograd_grad` 只為了讀純量 `f`；高 $d$ 時做 $d + n_\phi$ 次二階反向傳播。
+   - **P2.1（1.5×–3×）**：整數索引存成 `float64` 每步轉 `torch_long()`（`R/torch_program.R:20, 491`）；`+`/`-` 每次運算新建 2 個 R closure（`L662-663`）；每次前向重跑 `order()` 與 `new.env()`；`tt()` 對純量無條件 `$clone()`；`torch_core.R` 的 `dordlogit` 算全 $K$ 類 $O(NK)$ 而非先 gather 再算 $O(N)$；`jaba_torch_cut(elgm)` 重編譯 `m2` 20–50 次。
+   - **記憶體地雷**：`torch_schur.R:1429` 在雙層巢狀模式物化 `[n_p, m_max, m_max]`（$N_p=10^4, m=200$ 佔 **3.2 GB**）；`torch_gva.R:7-13` 在 `!is_grouped` + `cov="full"` 建構 $O(K^4)$ 矩陣（$K=200$ 佔 **6.4 GB**）。
+
+2. **我們真的發揮 `libtorch` 能力了嗎？**
+   - **GPU / MPS 的真實定位**：Apple Silicon MPS **不支援 `float64`**，消費級 CUDA 的 FP64 僅為 FP32 的 1/64，且 TE39 已證實純 `float32` 無法通過 $10^{-8}$ Newton 精度門檻。GPU/MPS 真正能大贏的場景只有兩個：(a) **混合精度熱啟動**（`float32` MPS/CUDA 跑 GVA Adam / EM VE 步或大型初始尋優 → `float64` CPU 精拋與算 SE），(b) **資料中心 FP64 GPU（A100/H100）**在我們把外層 ELGM 格點 `G`、積分點 `Q` 與抽樣數 `S` 批次化後直接吃滿張量平行（徹底取代在 libtorch 會死鎖的 `mclapply`）。
+   - **`jit_trace` / AOTInductor**：維持淘汰（TE45/TE47 僅 1.5–2×，未達 3× 門檻）。
+   - **精準 L1 C++ ATen（`torchexport`）**：只值得用在**已經降維到純張量的緊湊內層 Newton 迴圈**（`elgm_newton_cpp` 與 `schur_newton_cpp`），可直接吃掉 13–19 µs/op 的 R-to-lantern 稅（破解 Z7 黃金基準 1.50× 瓶頸），且保留純 R 後備路徑。
+
+---
+
+# 能否孵化像 `sTile` 一樣的自有獨立旗艦工具？ {#sec-standalone}
+
+用最嚴格的產品門檻過濾：**（1）Stan/PyMC/lme4/mirt/brms 真的沒有、（2）API 邊界乾淨不拖泥帶水、（3）非 `jaba` 使用者會安裝、（4）長期維護成本可控**。篩選結果如下：
+
+| 層級 | 候選工具 | 核心科學／工程護城河 | 離獨立發布只差什麼？ | 目標用戶（`jaba` 以外） |
+|---|---|---|---|---|
+| **Tier 1（現在就能推）** | **`torchkit`** | R `torch`（甚至 PyTorch/Pyro）都缺的 **`float64` 二階微安全統計原語層**：雙重遮罩設限/截斷密度、4 區間 Taylor `cloglog`、**可微分 1 步 Newton `distr_laplace_normal`（含 Chok 2026 3 階 TMC 偏移）**、以及處理 Smolyak 負權重的 **`signed_mixture`**（支援獨立 SIR 權重與精確二分 `icdf`）。 | 1,766 LOC 純 R、零 C++。只需做 2 個小手術：(1) 去掉 `jaba_*` 命名與錯誤前綴（`jaba.torch` 保留別名）；(2) 傳遞 `device` 參數不寫死 CPU。 | 所有 R `torch` / `luz` 統計深度學習、存活分析、神經 Tobit/序位模式、以及包裝 `aghq`/`INLA` 後驗的研究者。 |
+| **Tier 1B（抽出張量核心）** | **`torchlaplace` / `schurlap`**（抽自 `torch_elgm.R` + `torch_schur.R`） | `lme4`/`TMB` 受限於 CPU GPL-2 CHOLMOD、無法在 Laplace 層內嵌多點 AGHQ、無 3 階 TMC、無單次參數複製得分、無法接神經網路；`Stan`/`PyMC` 缺快速 Bipartite Schur Laplace。我們的 **Route B 零 Cholesky 計算圖伴隨法** + **閉式多點 AGHQ** 全靠純批次 BLAS/libtorch，零稀疏分解、天然支援非線性負荷量與 FP64 GPU。 | 解除對 `model$make_unit_f()` 與 `TMB` 的依賴，定義乾淨的張量契約（家族枚舉 + 設計/索引張量或 `(c, G_p, G_i)` 閉包 → 吐出可微分 `log_marginal`, `grad`, `mode`, `tmc_shift`, `scores`），建在 `torchkit` 之上（約 800–1,000 LOC）。 | Differentiable Mixed-Effects / Neural-GLMM、使用者×試題交叉隨機效應、計量面板模式與外部心理計量套件開發者。 |
+| **Tier 2（方法學獨立包）** | **`modcut` / `smi`**（抽自 `cut.R` + `torch_cut.R` + `torch_smi.R`） | Stan/PyMC 做 Cut/SMI 需要極昂貴的巢狀 MCMC；`lavaan::sam()` 僅限常態/WLS SEM（不支援 IRT/GLMM/交叉 RE、無校準樣本 `from=`、無 Mancl-DeRouen 槓桿保護小群集 SE、無貝氏 Cut 或 SMI $\eta$-路徑衝突診斷）。 | **關鍵切分**：把與 DSL 緊耦的 `cut_modules()` 留在 `jaba.torch`，只抽出吃通用黑箱 `{fn, gr, par, vcov, scores}` 的統計推論引擎（能直接無痛接 `TMB`, `RTMB`, `lme4`, `mirt`, `jaba.torch` 或自寫 R 優化器！）。 | 心理計量、流行病學與貝氏模式誤設（SAM / Plummer Cut / Carmona-Nicholls SMI）的方法學與應用研究者。 |
+| **明確不建議獨立** | **`jaba.ir`**、**`jaba_gva`** | 沒人會為了 IR 安裝沒有執行引擎的套件；`jaba.ir` 應維持 Layer 1 內部基礎設施（並清除對 `jaba.torch` 的反向 `asNamespace` 依賴）。`jaba_gva` 單獨成包過窄，留在 `jaba.torch` 或併入 `torchlaplace` 成為「確定性潛在積分引擎組」更合理。 | — | — |
+
+---
+
+# 三批次工程重構與三套書知識庫整合驗收紀錄 {#sec-execution}
+
+在完成上述審計並吸納三套讀書筆記與專書程式碼（`jaba 外層引擎讀書筆記`、`bayes_books_rtmb`、`Everyone_VA_RTMB_book`）之數值準則後，三個套件（`jaba.ir`、`torchkit`、`jaba.torch`）已按既定順序全數落地並通過跨套件端對端回歸測試：
+
+## 批次一：P0 數學／程式正確性與 PyMC「該錯就錯」靜態防呆
+
+1. **`float64` 精度與機率分配保護（`R/torch_core.R`）**：
+   - 新增 0 維 `float64` 純量包裝 `ts()`，消除 R 純量置於張量左側導致的 `float32` 降級；將 `dbern_probit`、`dbern_cloglog`、`dpois_log`、`dmnorm`、`dmnorm_rows` 委派至 `torchkit` 二階微分安全原語。
+   - 修正 `dzipois`（$\lambda=0$）與 `dweib`（$x=0, \text{shape}=1$）的 $0 \times (-\infty) = \text{NaN}$、修正 `dunif` 越界回傳 $-\infty$、修正批次 `ddirch`／`dwish`／`dinvwish` 與三維 `(S, N, K)` 序位／類別切點交叉保護。
+2. **IR 編譯與張量切片／截斷／設限安全（`R/torch_program.R`）**：
+   - 實作 `torch_eval_trunc_lp()` 一般化 `lower= / upper=` 截斷正規化（不支援可微 CDF 者直接 `stop()` 報錯，絕不靜默忽略）。
+   - 修正 `dinterval` 設限雙重遮罩（防止被遮罩分支的 $\pm\infty$ 汙染反向傳播梯度）、以 `jtp_slice()`／`jtp_rowvec()` 徹底消除 $N \le K$ 與 $N = K - 1$ 誤判對角線的歧義，並修正綁定 `map` 重複計入 Jacobian 之錯誤。
+   - 對 `half_normal`、`uniform(a, b)`、`T(L, U)`、`half_flat` 自動推導精確參數支撐邊界 `lower`／`upper`。
+3. **PyMC 標準前置防呆 `jaba_check()` 與收斂四件組（`R/torch_api.R`）**：
+   - 前置檢查觀測資料定義域（Bernoulli $\in \{0,1\}$、Poisson／二項非負整數、對數常態／Gamma／Weibull $>0$、Beta $\in (0,1)$、Dirichlet 單純形、類別／序位整數範圍）、參數表達式支撐域、`inits` 名稱拼字／維度／正定性，以及 `enumerate() + laplace()` 未支援組合。
+   - 對齊 `bayes_books_rtmb/PITFALLS.md`：絕不將非正定 Hessian 變異數夾為 `SE = 0`（一律回報 `NA` 並告警），並在配適物件附上四件組診斷（`convergence`、`max_grad`、`pd_hess`、`cond_number`、`boundary_flag`、`boundary_reason`）。
+
+## 批次二：多維求積凍結重設中心、GVA 包絡定理推論與診斷效能翻新
+
+1. **多維自適應求積與節點凍結不動點迴圈（`R/torch_quad.R`、`R/torch_api.R`）**：
+   - 支援顯式 `|> grid(nodes = ...)` 求積、多維 $1 \le d_u \le 6$ 自適應 GHQ（3–6 維預設採用 Stroud 7 次完全對稱正權重求積，27／49／83／137 點）與多維 `Q`-chunking 張量批次求值。
+   - 落實讀書筆記 §3.6「不在 `fn` 每次求值內移動節點中心」準則：每輪固定節點中心使有限和目標與梯度達到機器精度一致（消除 `nlminb` 假收斂警告並使三層 `laplace + integrate` IFT 梯度誤差降至 $< 10^{-10}$），再於 `jaba_fit()` 外迴圈執行不動點重設中心。
+2. **GVA 記憶體／分解優化與 `Everyone_VA_RTMB_book` 第 12 章推論指標（`R/torch_gva.R`）**：
+   - 以 $O(K^2)$ 索引散射取代 $O(K^4)$ 下三角映射矩陣、單次 `linalg_cholesky_ex` 取代重複分解、回溯線搜尋改用 `with_no_grad()`，並讓 `|> vi()` 自動導向 `jaba_gva()`。
+   - 補齊遺失資訊比上界 `missing_info_max`、變分重要性抽樣緊度差距 `elbo_is_gap`，以及包絡定理單位剖面分數 $s_i = \nabla_\psi \text{ELBO}_i(\hat\psi, \hat\phi_i)$ 與 **Westling–McCormick 三明治共變異數 `se = "sandwich"`**。
+3. **單次反向傳播單位分數與精確 1-df Schur 修正指標（`R/torch_diagnostics.R`）**：
+   - `jaba_scores()` 優先走 TE46 參數複製單次反向傳播通道（`torch_elgm`、`torch_outer_obj` 與 `jaba_gva`）；`jaba_score_test()` 改依 `(變數名, 元素索引)` 精確對齊 `fix()` 釋放位置，並補齊與 `lavaan::modindices` 等價之 1-df Schur 補數 `mi` 與預期參數改變量 `epc`。
+
+## 批次三：Split-Brain Laplace 統一、三大招牌菜與獨立旗艦 `torchkit`
+
+1. **零 RTMB 統一 Laplace 核心與隨機因子／CCREM 套件組（`R/build.R`、`R/torch_api.R`、`R/torch_schur.R`、`R/torch_laplace_prog.R`、`R/torch_ranef.R`）**：
+   - 新增純 R `jaba_build(..., tape = FALSE)` 零錄帶橋接，讓 `as_objective()`／`jaba_fit()` 在完全不載入 `RTMB` 或 `TMB` 的前提下，自動將分組 GLMM（$d_u \le 8$）導向閉式批次 `torch_elgm_obj`，將交叉隨機因子 CCREM（如人 $\times$ 題隨機試題模式）導向二部圖 Schur 補數 `torch_schur_obj`（同步消除 `torch_schur.R` 的 `[n_p, m_max, m_max]` 記憶體尖峰並補齊雙側條件標準差），一般非線性與異質區塊模式則走補齊批次 `torch_laplace_prog_obj`。
+   - 新增匯出 `jaba_ranef()`（BLUP／EB 眾數、三階 TMC 偏誤修正後驗平均、條件標準差與收縮信度）、`jaba_icc()`（巢套與交叉因子 VPC／ICC 分解 + Nakagawa–Schielzeth 邊際 $R^2_m$ 與條件 $R^2_c$）與 `jaba_boundary_lrt()`（Self & Liang 卡方混合邊界變異檢定）。
+2. **ELGM 與確定性 Cut + 零重配適 SMI（`R/torch_api.R`、`R/torch_diagnostics.R`、`R/torch_cut.R`、`R/torch_smi.R`、`R/jaba_post_adapter.R`）**：
+   - ELGM 預設採巢狀 `"nHe"` 稀疏格點、自動處理有界 `identity` 參數轉換、不當先驗 `flat()`／`half_flat()` 自動設 `log_ml = NA`、輸出原尺度摘要 `summary_orig` 與偏態／權重相消診斷 `elgm_diag`，並新增 `torch_draws(source = "sir")`（50/50 常態 + $t_6$ 對偶防禦重要性重抽樣，附 `ess` 與 Zhang–Stephens `pareto_k`）、`jaba_bf()`（貝氏因子與 Kass–Raftery 證據分級）與 `jaba_pit()`（Czado–Gneiting–Held 隨機化／中點 LOO-PIT 校準檢定）。
+   - `jaba_torch_cut()` 完整支援單次預編譯階段二求解器、Mancl–DeRouen 槓桿修正小群集 `"md"`／`"auto"` SE、`feedback = TRUE` 回饋偏移表，以及純 torch **確定性 ELGM Cut（`cut_elgm_deterministic`）**，可直接送入 **`jaba_smi(fit, eta = ...)`** 在零次重配適下描繪 $\eta \in [0, 1]$ 半模組化推論軌跡與 `jaba_post()` 後驗分配物件。
+3. **獨立旗艦套件 `torchkit` 與架構邊界清理**：
+   - `torchkit` 正式匯出 `tk_posterior`、`tk_laplace_normal`、`tk_signed_mixture`、`tk_outer_marginal`、`tk_latent_marginal`、`tk_dpost`／`tk_ppost`／`tk_qpost`／`tk_rpost` 主命名（保留 `jaba_*` 相容別名），全面改用 `torchkit:` 錯誤前綴並支援 `td_device_of()` 張量裝置自動傳遞（482 項單元測試全數通過）。
+   - 清除 `jaba.ir` 對 `jaba.torch` 的反向 `asNamespace` 探測，更新 `DESCRIPTION`（`R (>= 4.4.0)`，補齊 `loo`、`posterior`、`strucchange` 至 `Suggests`），並在獨立子行程驗證所有純 torch 引擎執行全程 `RTMB` 與 `TMB` 載入數為零。
+

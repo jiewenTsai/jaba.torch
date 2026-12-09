@@ -3,13 +3,10 @@
 # 支援全共變異數矩陣 (cov = "full", log-Cholesky) 與對角 (cov = "diag")，
 # 以及 1D/2D Gauss-Hermite 或高維對偶蒙地卡羅（Antithetic MC / CRN）ELBO 求積。
 
-# 下三角（column-major lower.tri 順序）放進 row-major 攤平的 K x K 矩陣
-gva_lower_map <- function(K) {
+# 下三角（column-major lower.tri 順序）對應到 row-major K x K 扁平張量的 1-based 位置（O(K^2)，避免 O(K^4) 稠密矩陣）
+gva_lower_idx <- function(K) {
   pos <- which(lower.tri(diag(K)), arr.ind = TRUE)
-  M <- matrix(0, K * K, nrow(pos))
-  flat_row <- (pos[, 1L] - 1L) * K + pos[, 2L]
-  M[cbind(flat_row, seq_len(nrow(pos)))] <- 1
-  M
+  as.integer((pos[, 1L] - 1L) * K + pos[, 2L])
 }
 
 #' Fit a jaba model using Gaussian Variational Approximation (GVA) in pure torch
@@ -35,12 +32,14 @@ gva_lower_map <- function(K) {
 jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
                      cov = c("full", "diag"), rule = c("auto", "gh", "mc"),
                      optimizer = c("newton", "em"),
+                     se = c("schur", "sandwich", "conditional"),
                      n_mc = 16L, gh_points = NULL, max_iter = 80L,
                      e_steps = 15L, m_steps = 20L, lr = 0.1, tol = 1e-6,
                      seed = 1L, lower = NULL, upper = NULL) {
   cov <- match.arg(cov)
   rule <- match.arg(rule)
   optimizer <- match.arg(optimizer)
+  se_req <- match.arg(se)
   t0 <- proc.time()[["elapsed"]]
 
   chk <- jaba_check(model, data, inits = inits)
@@ -223,19 +222,31 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
   }))
   block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
-    torch_prog_compile_decl(ir$decls[[k]], ir, k, in_lat, need_det_lat)
+    dk <- ir$decls[[k]]
+    in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
+      in_lat & ir$row_obs
+    } else {
+      in_lat
+    }
+    sp <- torch_prog_compile_decl(dk, ir, k, in_k, need_det_lat)
+    if (is.null(sp)) return(NULL)
+    if (sp$type %in% c("stoch", "censor")) {
+      rk <- ir_decl_rows(ir, k)
+      ak <- which(in_k[rk])
+      sp$u_idx_t <- tl(row_unit[rk[ak]])
+    }
+    sp
   }))
 
-  # 編譯期偵測：單一分組潛在變數時，將全部 S 個求積／MC 樣本一次張量化成 (S * n_unit, d_u)
-  torch_gva_s_batch <- function() {
-    if (!is_grouped || length(lat_vars) != 1L || S <= 1L || length(block_steps) == 0L) return(NULL)
+  # 編譯期偵測：單一分組潛在變數時，將 S 個求積／MC 樣本張量化成 (S_c * n_unit, d_u)（含 S-chunking）
+  build_gva_s_batch <- function(S_chunk) {
+    if (!is_grouped || length(lat_vars) != 1L || S_chunk <= 1L || length(block_steps) == 0L) return(NULL)
     lat_v <- lat_vars[1L]
     if (!isTRUE(lat_specs[[lat_v]]$full)) return(NULL)
-    if (any(vapply(block_steps, \(sp) identical(sp$type, "censor") || isTRUE(sp$trunc_add != 0), logical(1)))) return(NULL)
+    if (any(vapply(block_steps, \(sp) identical(sp$type, "censor"), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
     if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
     n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))
-    if (max(n_rows_k) * S > 500000L) return(NULL)
     for (k in block_k) {
       if (sum(in_lat[ir_decl_rows(ir, k)]) != ir$decls[[k]]$n_rows) return(NULL)
     }
@@ -310,75 +321,139 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       len_v <- length(val)
       if (!len_v %in% c(n_unit, n_obs)) next
       if (nm %in% lat_row_idx_syms && len_v == n_obs) {
-        shifted <- rep(as.integer(val), times = S) + rep((seq_len(S) - 1L) * n_unit, each = n_obs)
-        s_overrides[[nm]] <- jtp_arr(tl(shifted), S * n_obs)
+        shifted <- rep(as.integer(val), times = S_chunk) + rep((seq_len(S_chunk) - 1L) * n_unit, each = n_obs)
+        s_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), S_chunk * n_obs, t_long = tl(shifted))
       } else if (nm %in% any_idx_syms) {
-        s_overrides[[nm]] <- jtp_arr(tl(rep(as.integer(val), times = S)), S * len_v)
+        rep_i <- rep(as.integer(val), times = S_chunk)
+        s_overrides[[nm]] <- jtp_arr(tt(as.numeric(rep_i)), S_chunk * len_v, t_long = tl(rep_i))
       } else {
-        s_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = S)), S * len_v)
+        s_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = S_chunk)), S_chunk * len_v)
       }
-    }
-
-    vectorize_expr_s <- function(e, sub) {
-      if (is.name(e)) {
-        nm <- as.character(e)
-        if (nm %in% names(sub)) return(sub[[nm]])
-        return(e)
-      }
-      if (!is.call(e)) return(e)
-      if (identical(e[[1L]], as.name("["))) {
-        var <- e[[2L]]
-        raw_idx <- as.list(e)[-(1:2)]
-        has_loop <- length(sub) > 0L && any(vapply(raw_idx, \(ix) any(all.vars(ix) %in% names(sub)), logical(1)))
-        idx <- lapply(raw_idx, vectorize_expr_s, sub = sub)
-        if (length(idx) == 1L || !has_loop) return(as.call(c(list(as.name("["), var), idx)))
-        return(as.call(list(as.name("["), var, as.call(c(list(as.name("cbind")), idx)))))
-      }
-      as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vectorize_expr_s, sub = sub)))
     }
 
     const_env <- list2env(ir$inputs, parent = baseenv())
     s_steps <- list()
     for (k in block_k) {
       d <- ir$decls[[k]]
-      sub_s <- stats::setNames(list(seq_len(S * d$n_rows)), colnames(d$grid)[1L])
-      prep_s <- function(e) vectorize_expr_s(expand_ranges(e, const_env), sub_s)
+      n_s_rows <- S_chunk * d$n_rows
+      sub_s <- stats::setNames(list(seq_len(n_s_rows)), colnames(d$grid)[1L])
+      vec_s <- function(e, is_lhs = FALSE) {
+        if (is.name(e)) {
+          nm <- as.character(e)
+          if (nm %in% names(sub_s)) return(sub_s[[nm]])
+          if (!is_lhs && n_s_rows > 1L && nm %in% names(ir$vars)) {
+            vd <- ir$vars[[nm]]$dims
+            if (length(vd) == 1L && vd[1L] > 1L && nm != lat_v) return(call("jtp_rowvec", e, n_s_rows))
+          }
+          return(e)
+        }
+        if (!is.call(e)) return(e)
+        if (identical(e[[1L]], as.name("["))) {
+          var <- e[[2L]]
+          raw_idx <- as.list(e)[-(1:2)]
+          loop_axes <- vapply(raw_idx, \(ix) {
+            !(is.symbol(ix) && !nzchar(as.character(ix))) && any(all.vars(ix) %in% names(sub_s))
+          }, logical(1))
+          has_loop <- any(loop_axes)
+          idx <- lapply(raw_idx, \(ix) if (is.symbol(ix) && !nzchar(as.character(ix))) NULL else vec_s(ix, is_lhs = TRUE))
+          if (!has_loop) {
+            idx_c <- lapply(raw_idx, \(ix) if (is.symbol(ix) && !nzchar(as.character(ix))) quote(expr = ) else vec_s(ix, is_lhs = TRUE))
+            br_call <- as.call(c(list(as.name("["), var), idx_c))
+            if (!is_lhs && n_s_rows > 1L && length(raw_idx) == 1L) return(call("jtp_rowvec", br_call, n_s_rows))
+            return(br_call)
+          }
+          if (length(idx) == 1L) return(as.call(list(as.name("["), var, idx[[1L]])))
+          return(call("jtp_slice", var, as.call(c(list(as.name("list")), idx)), loop_axes, n_s_rows))
+        }
+        as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vec_s, is_lhs = is_lhs)))
+      }
+      prep_s <- function(e, is_lhs = FALSE) vec_s(expand_ranges(e, const_env), is_lhs = is_lhs)
       if (d$type == "determ") {
+        if (d$target %in% all.vars(d$rhs)) return(NULL)
         s_steps[[length(s_steps) + 1L]] <- list(
-          type = "determ", target = d$target, rhs = prep_s(d$rhs), n_tot = S * d$n_rows
+          type = "determ", target = d$target, recursive = FALSE, full = TRUE,
+          rhs = prep_s(d$rhs), n_tot = n_s_rows
         )
       } else {
+        rows_k <- ir_decl_rows(ir, k)
+        active_k <- which(in_lat[rows_k])
+        ru <- row_unit[rows_k[active_k]]
+        u_s <- rep(ru, times = S_chunk) + rep((seq_len(S_chunk) - 1L) * n_unit, each = length(ru))
         args_v <- lapply(ir_dist_args(d), prep_s)
         dist_name <- d$dist
         if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
           fn_nm <- as.character(args_v$prob[[1L]])
-          if (identical(fn_nm, "ilogit") || identical(fn_nm, "expit")) {
+          if (fn_nm %in% c("ilogit", "expit")) {
             dist_name <- "dbern_logit"
             args_v <- list(eta = args_v$prob[[2L]])
-          } else if (identical(fn_nm, "iprobit") || identical(fn_nm, "phi")) {
+          } else if (fn_nm %in% c("iprobit", "phi")) {
             dist_name <- "dbern_probit"
             args_v <- list(eta = args_v$prob[[2L]])
           } else if (identical(fn_nm, "icloglog")) {
             dist_name <- "dbern_cloglog"
             args_v <- list(eta = args_v$prob[[2L]])
           }
+        } else if (identical(dist_name, "dbin") && is.call(args_v$prob)) {
+          fn_nm <- as.character(args_v$prob[[1L]])
+          if (fn_nm %in% c("ilogit", "expit")) {
+            dist_name <- "dbin_logit"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          } else if (fn_nm %in% c("iprobit", "phi")) {
+            dist_name <- "dbin_probit"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          } else if (identical(fn_nm, "icloglog")) {
+            dist_name <- "dbin_cloglog"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          }
+        } else if (identical(dist_name, "dpois") && is.call(args_v$lambda) &&
+                   identical(args_v$lambda[[1L]], as.name("exp"))) {
+          dist_name <- "dpois_log"
+          args_v <- list(log_lambda = args_v$lambda[[2L]])
+        }
+        trunc_spec <- NULL
+        if (isTRUE(d$truncated)) {
+          rhs_list <- as.list(d$rhs)
+          lo_raw <- rhs_list[["lower_"]]
+          hi_raw <- rhs_list[["upper_"]]
+          is_empty_sym <- function(z) is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))
+          trunc_spec <- list(
+            lo = if (is_empty_sym(lo_raw)) -Inf else prep_s(lo_raw),
+            hi = if (is_empty_sym(hi_raw)) Inf else prep_s(hi_raw)
+          )
         }
         s_steps[[length(s_steps) + 1L]] <- list(
-          type = "stoch", dist = dist_name, lhs = prep_s(d$lhs),
-          args = args_v, n_rows = d$n_rows
+          type = "stoch", target = d$target, dist = dist_name,
+          lhs = prep_s(d$lhs, is_lhs = TRUE), args = args_v,
+          trunc = trunc_spec, trunc_add = 0,
+          n_rows = d$n_rows, n_active = n_s_rows,
+          u_idx_s_t = tl(u_s)
         )
       }
     }
 
     list(
+      S_chunk = S_chunk,
       lat_v = lat_v,
-      lat_dims_s = if (d_u == 1L) S * n_unit else c(S * n_unit, d_u),
+      lat_dims_s = if (d_u == 1L) S_chunk * n_unit else c(S_chunk * n_unit, d_u),
       s_static_parent = list2env(s_overrides, parent = static_parent),
       steps = s_steps
     )
   }
 
-  s_batch <- torch_gva_s_batch()
+  n_rows_max_s <- if (length(block_k) > 0L) max(vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))) else 1L
+  s_chunk_sz <- max(1L, min(S, as.integer(floor(500000L / max(1L, n_rows_max_s)))))
+  s_chunks <- split(seq_len(S), ceiling(seq_len(S) / s_chunk_sz))
+  s_batch_map <- list()
+  can_s_batch <- TRUE
+  for (sc_len in unique(lengths(s_chunks))) {
+    sb_c <- if (sc_len > 1L) build_gva_s_batch(sc_len) else NULL
+    if (is.null(sb_c)) {
+      can_s_batch <- FALSE
+      break
+    }
+    s_batch_map[[as.character(sc_len)]] <- sb_c
+  }
+  if (!can_s_batch) s_batch_map <- NULL
 
   # 預先堆疊全部 S 個樣本張量 (S, n_unit, d_u) 與權重 (S)
   if (rule_used == "gh") {
@@ -392,18 +467,26 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   # 緊湊變分參數矩陣 Phi: (n_unit, n_phi)
   #   1..d_u: m; (d_u+1)..(2*d_u): log_d; (2*d_u+1)..n_phi: lower-tri L (cov == "full" & d_u > 1)
   use_full <- (cov == "full" && d_u > 1L)
+  if (use_full && !is_grouped && d_u > 50L) {
+    warning(sprintf("jaba_gva: ungrouped latent dimension d_u = %d > 50 with cov = \"full\" requires %d variational params; switching to cov = \"diag\"",
+      d_u, as.integer(2L * d_u + d_u * (d_u - 1L) / 2L)), call. = FALSE)
+    use_full <- FALSE
+  }
   n_low <- if (use_full) as.integer(d_u * (d_u - 1L) / 2L) else 0L
   n_phi <- as.integer(2L * d_u + n_low)
-  M_low_t <- if (use_full) tt(gva_lower_map(d_u)) else NULL
-  ent_const <- tt(0.5 * n_unit * d_u * (1 + log(2 * pi)))
+  low_idx_exp_t <- if (use_full) tl(gva_lower_idx(d_u))$unsqueeze(1L)$expand(c(n_unit, n_low)) else NULL
+  ent_const_u <- ts(0.5 * d_u * (1 + log(2 * pi)))
+  ent_const <- ts(0.5 * n_unit * d_u * (1 + log(2 * pi)))
 
   unpack_phi <- function(Phi_t) {
     m <- Phi_t[, seq_len(d_u), drop = FALSE]
-    log_d <- torch::torch_clamp(Phi_t[, d_u + seq_len(d_u), drop = FALSE], min = -6, max = 3)
+    # 僅保留寬鬆 float64 防溢位保護 [-15, 15]，不再硬夾 [-6, 3] 造成梯度歸零與假收斂
+    log_d <- torch::torch_clamp(Phi_t[, d_u + seq_len(d_u), drop = FALSE], min = -15, max = 15)
     if (use_full) {
       low <- Phi_t[, (2L * d_u + 1L):n_phi, drop = FALSE]
-      L <- torch::torch_diag_embed(torch::torch_exp(log_d)) +
-        torch::torch_matmul(low, M_low_t$t())$view(c(n_unit, d_u, d_u))
+      L_off <- torch::torch_zeros(c(n_unit, d_u * d_u), dtype = dt64())$
+        scatter(2L, low_idx_exp_t, low)$view(c(n_unit, d_u, d_u))
+      L <- torch::torch_diag_embed(torch::torch_exp(log_d)) + L_off
       list(m = m, log_d = log_d, L = L, sd = NULL)
     } else {
       list(m = m, log_d = log_d, L = NULL, sd = torch::torch_exp(log_d))
@@ -428,50 +511,86 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     }
   }
 
-  eval_s_batch <- function(base_env, up_phi) {
-    u_2d <- sample_u_all(up_phi)$reshape(c(S * n_unit, d_u))
-    u_flat <- if (d_u == 1L) u_2d$reshape(c(-1L)) else u_2d$t()$contiguous()$reshape(c(-1L))
-    s_env <- new.env(parent = s_batch$s_static_parent)
-    for (nm in ls(base_env, all.names = TRUE)) s_env[[nm]] <- base_env[[nm]]
-    s_env[[s_batch$lat_v]] <- jtp_arr(u_flat, s_batch$lat_dims_s)
-
-    e_ll <- tt(0)
-    for (sp in s_batch$steps) {
-      if (identical(sp$type, "determ")) {
-        val <- as_jtp_t(eval(sp$rhs, s_env))
-        dm_s <- if (val$ndim > 1L) as.integer(val$shape) else sp$n_tot
-        s_env[[sp$target]] <- jtp_arr(val, dm_s)
-      } else {
-        lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
-        if (!is.null(lp_rows)) {
-          lp_s <- torch::torch_sum(lp_rows$view(c(S, sp$n_rows)), dim = 2L)
-          e_ll <- e_ll + torch::torch_sum(w_all_t * lp_s)
+  # 回傳 (S, n_unit) 逐樣本逐單位對數聯合機率矩陣（同時供整體 ELBO、逐單位 ELBO_i 與 IS 邊際概似共用）
+  eval_s_unit_mat <- function(base_env, up_phi) {
+    u_all_3d <- sample_u_all(up_phi)
+    if (!is.null(s_batch_map)) {
+      parts <- vector("list", length(s_chunks))
+      for (ci in seq_along(s_chunks)) {
+        s_idx <- s_chunks[[ci]]
+        Sc <- length(s_idx)
+        sb <- s_batch_map[[as.character(Sc)]]
+        u_2d <- u_all_3d[s_idx, , , drop = FALSE]$reshape(c(Sc * n_unit, d_u))
+        u_flat <- if (d_u == 1L) u_2d$reshape(c(-1L)) else u_2d$t()$contiguous()$reshape(c(-1L))
+        s_env <- new.env(parent = sb$s_static_parent)
+        for (nm in ls(base_env, all.names = TRUE)) s_env[[nm]] <- base_env[[nm]]
+        s_env[[sb$lat_v]] <- jtp_arr(u_flat, sb$lat_dims_s)
+        lp_su <- torch::torch_zeros(Sc * n_unit, dtype = dt64())
+        for (sp in sb$steps) {
+          lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
+          if (!is.null(lp_rows)) {
+            lp_su <- lp_su$index_add(1L, sp$u_idx_s_t, lp_rows)
+          }
         }
+        parts[[ci]] <- lp_su$view(c(Sc, n_unit))
       }
+      return(if (length(parts) == 1L) parts[[1L]] else torch::torch_cat(parts, dim = 1L))
     }
-    -e_ll
+
+    # 一般備援路徑（支援多潛在變數或設限）：逐 s 計算每單位對數機率 (S, n_unit)
+    rows_s <- vector("list", S)
+    for (s in seq_len(S)) {
+      u_mat_s <- u_all_3d[s, , , drop = FALSE]$squeeze(1L)
+      if (d_u == 1L && u_mat_s$ndim == 0L) u_mat_s <- u_mat_s$unsqueeze(1L)
+      u_flat <- u_mat_s$reshape(c(-1L))
+      if (is_grouped && !identical(perm, seq_len(K))) u_flat <- u_flat$index_select(1L, inv_perm_t)
+      u_list <- split_u(u_flat)
+      s_env <- new.env(parent = base_env)
+      for (v in names(u_list)) s_env[[v]] <- jtp_arr(u_list[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+      lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
+      for (sp in block_steps) {
+        lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
+        if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows)
+      }
+      rows_s[[s]] <- lp_u
+    }
+    torch::torch_stack(rows_s, dim = 1L)
+  }
+
+  eval_outer_env <- function(p_t) {
+    up <- prog$unpack(p_t)
+    base_env <- new.env(parent = static_parent)
+    for (v in names(up$ph)) {
+      dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+      base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+    }
+    outer_ll <- tt(0)
+    for (sp in outer_steps) {
+      lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+      if (!is.null(lp)) outer_ll <- outer_ll + torch::torch_sum(lp)
+    }
+    if (!is.null(up$jac_t)) outer_ll <- outer_ll + up$jac_t
+    list(base_env = base_env, outer_ll = outer_ll)
+  }
+
+  # 逐單位 ELBO_i(p_t, Phi_t)（不含外層參數先驗項）：包絡定理下對 p_t 求導即得精確剖面分數 s_i！
+  unit_elbo_fn <- function(p_t, Phi_t) {
+    up_phi <- unpack_phi(Phi_t)
+    oe <- eval_outer_env(p_t)
+    lp_su <- eval_s_unit_mat(oe$base_env, up_phi)
+    e_lp_u <- torch::torch_sum(w_all_t$unsqueeze(2L) * lp_su, dim = 1L)
+    ent_u <- torch::torch_sum(up_phi$log_d, dim = 2L) + ent_const_u
+    e_lp_u + ent_u
   }
 
   neg_elbo <- function(p_t, Phi_t) {
     up_phi <- unpack_phi(Phi_t)
     ent <- torch::torch_sum(up_phi$log_d) + ent_const
-    if (!is.null(s_batch)) {
-      up <- prog$unpack(p_t)
-      base_env <- new.env(parent = static_parent)
-      for (v in names(up$ph)) {
-        dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
-        base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
-      }
-      outer_ll <- tt(0)
-      for (sp in outer_steps) {
-        lp <- torch_prog_eval_step(sp, base_env, dists, ir)
-        if (!is.null(lp)) {
-          outer_ll <- outer_ll + torch::torch_sum(lp)
-          if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
-        }
-      }
-      if (!is.null(up$jac_t)) outer_ll <- outer_ll + up$jac_t
-      return(eval_s_batch(base_env, up_phi) - outer_ll - ent)
+    if (is_grouped) {
+      oe <- eval_outer_env(p_t)
+      lp_su <- eval_s_unit_mat(oe$base_env, up_phi)
+      e_ll <- torch::torch_sum(w_all_t * torch::torch_sum(lp_su, dim = 2L))
+      return(-(e_ll + oe$outer_ll + ent))
     }
     e_nll <- tt(0)
     for (s in seq_len(S)) {
@@ -480,7 +599,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     e_nll - ent
   }
 
-  # 外層參數盒狀界限（同 jaba_fit）
+  # 外層參數盒狀界限（結合 prog$lower/upper 自然支撐界限與轉換參數 [-15, 15] 防溢位界限）
   d <- length(prog$par)
   if (is.null(lower) || is.null(upper)) {
     tr_plan <- ir$layer$transform %||% list()
@@ -489,11 +608,13 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       k_tr <- tr_plan[[nm]]$kind %||% "identity"
       k_tr != "identity"
     }, logical(1))
-    if (is.null(lower)) lower <- ifelse(is_tr, -15, -Inf)
-    if (is.null(upper)) upper <- ifelse(is_tr, 15, Inf)
+    def_lo <- prog$lower %||% rep(-Inf, d)
+    def_hi <- prog$upper %||% rep(Inf, d)
+    if (is.null(lower)) lower <- ifelse(is_tr, -15, def_lo)
+    if (is.null(upper)) upper <- ifelse(is_tr, 15, def_hi)
   }
 
-  # 箭頭形導數與線性求解（A = H_psi,psi, C_i = H_phi_i,psi, D_i = H_phi_i,phi_i）
+  # 箭頭形導數與單次 Cholesky 線性求解（全程保留在 libtorch 張量上，消除 CPU↔libtorch 乒乓與重複 LU 分解）
   eye_phi_t <- torch::torch_eye(n_phi, dtype = dt64())$unsqueeze(1L)
   eye_psi_t <- torch::torch_eye(d, dtype = dt64())
 
@@ -504,56 +625,64 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     g <- torch::autograd_grad(f, list(psi_t, Phi_t), create_graph = hessian, allow_unused = TRUE)
     g1 <- if (is.null(g[[1L]]) || torch::is_undefined_tensor(g[[1L]])) torch::torch_zeros_like(psi_t) else g[[1L]]
     g2 <- if (is.null(g[[2L]]) || torch::is_undefined_tensor(g[[2L]])) torch::torch_zeros_like(Phi_t) else g[[2L]]
+    g1_det <- g1$detach()
+    g2_det <- g2$detach()
     out <- list(
       f = as.numeric(f$detach()$item()),
-      g_psi = as.numeric(g1$detach()$to(device = "cpu")),
-      g_Phi = as.matrix(g2$detach()$to(device = "cpu"))
+      g_psi_t = g1_det,
+      g_Phi_t = g2_det,
+      g_psi = as.numeric(g1_det$to(device = "cpu")),
+      g_Phi = as.matrix(g2_det$to(device = "cpu"))
     )
     if (!hessian) return(out)
 
-    A <- matrix(0, d, d)
-    C <- array(0, c(n_unit, n_phi, d))
+    A_rows <- vector("list", d)
+    C_cols <- vector("list", d)
+    z_psi <- torch::torch_zeros(d, dtype = dt64())
+    z_Phi <- torch::torch_zeros(c(n_unit, n_phi), dtype = dt64())
     for (k in seq_len(d)) {
       hk <- torch::autograd_grad(g1[k], list(psi_t, Phi_t), retain_graph = TRUE, allow_unused = TRUE)
-      if (!is.null(hk[[1L]]) && !torch::is_undefined_tensor(hk[[1L]])) {
-        A[k, ] <- as.numeric(hk[[1L]]$detach()$to(device = "cpu"))
-      }
-      if (!is.null(hk[[2L]]) && !torch::is_undefined_tensor(hk[[2L]])) {
-        C[, , k] <- as.matrix(hk[[2L]]$detach()$to(device = "cpu"))
-      }
+      A_rows[[k]] <- if (!is.null(hk[[1L]]) && !torch::is_undefined_tensor(hk[[1L]])) hk[[1L]]$detach() else z_psi
+      C_cols[[k]] <- if (!is.null(hk[[2L]]) && !torch::is_undefined_tensor(hk[[2L]])) hk[[2L]]$detach() else z_Phi
     }
-    D <- array(0, c(n_unit, n_phi, n_phi))
+    A_t <- torch::torch_stack(A_rows, dim = 1L)
+    C_t <- torch::torch_stack(C_cols, dim = 3L)
+
+    D_cols <- vector("list", n_phi)
     for (cc in seq_len(n_phi)) {
       hc <- torch::autograd_grad(g2[, cc]$sum(), Phi_t, retain_graph = (cc < n_phi), allow_unused = TRUE)
-      if (!is.null(hc[[1L]]) && !torch::is_undefined_tensor(hc[[1L]])) {
-        D[, cc, ] <- as.matrix(hc[[1L]]$detach()$to(device = "cpu"))
-      }
+      D_cols[[cc]] <- if (!is.null(hc[[1L]]) && !torch::is_undefined_tensor(hc[[1L]])) hc[[1L]]$detach() else z_Phi
     }
-    c(out, list(A = A, C = C, D = D))
+    D_t <- torch::torch_stack(D_cols, dim = 2L)
+    D_t <- (D_t + D_t$transpose(2L, 3L)) * ts(0.5)
+    c(out, list(A_t = A_t, C_t = C_t, D_t = D_t))
   }
 
   arrow_solve <- function(dr, lam) {
-    D_t <- tt(dr$D) + tt(lam) * eye_phi_t
-    chol_ok <- torch::linalg_cholesky_ex(D_t)
-    if (max(as.integer(chol_ok$info$to(device = "cpu"))) > 0L) return(NULL)
-    C_t <- tt(dr$C)
-    g_Phi_t <- tt(dr$g_Phi)$unsqueeze(3L)
-    D_inv_C <- tryCatch(torch::linalg_solve(D_t, C_t), error = function(e) NULL)
-    D_inv_g <- tryCatch(torch::linalg_solve(D_t, g_Phi_t), error = function(e) NULL)
-    if (is.null(D_inv_C) || is.null(D_inv_g)) return(NULL)
-    Ct <- C_t$transpose(2L, 3L)
-    schur <- tt(dr$A) + tt(lam) * eye_psi_t - torch::torch_matmul(Ct, D_inv_C)$sum(1L)
-    schur_sym <- tt(0.5) * (schur + schur$t())
+    D_d <- if (lam == 0) dr$D_t else dr$D_t + eye_phi_t * ts(lam)
+    chol_D <- torch::linalg_cholesky_ex(D_d)
+    if (max(as.integer(chol_D$info$to(device = "cpu"))) > 0L) return(NULL)
+    # 一次批次 Cholesky 回代同時解出 D^{-1} C 與 D^{-1} g_Phi（免除兩次 LU linalg_solve）
+    g_Phi_col <- dr$g_Phi_t$unsqueeze(3L)
+    cg_rhs <- torch::torch_cat(list(dr$C_t, g_Phi_col), dim = 3L)
+    cg_sol <- torch::torch_cholesky_solve(cg_rhs, chol_D$L)
+    D_inv_C <- cg_sol[, , seq_len(d), drop = FALSE]
+    D_inv_g <- cg_sol[, , d + 1L, drop = FALSE]
+
+    Ct <- dr$C_t$transpose(2L, 3L)
+    A_d <- if (lam == 0) dr$A_t else dr$A_t + eye_psi_t * ts(lam)
+    schur <- A_d - torch::torch_matmul(Ct, D_inv_C)$sum(1L)
+    schur_sym <- (schur + schur$t()) * ts(0.5)
     chol_s <- torch::linalg_cholesky_ex(schur_sym)
     if (as.integer(chol_s$info$to(device = "cpu")) > 0L) return(NULL)
-    rhs <- tt(dr$g_psi) - torch::torch_matmul(Ct, D_inv_g)$sum(1L)$squeeze(2L)
-    step_psi <- tryCatch(torch::linalg_solve(schur_sym, rhs), error = function(e) NULL)
-    if (is.null(step_psi)) return(NULL)
+    rhs <- dr$g_psi_t - torch::torch_matmul(Ct, D_inv_g)$sum(1L)$squeeze(2L)
+    step_psi <- torch::torch_cholesky_solve(rhs$unsqueeze(2L), chol_s$L)$squeeze(2L)
     step_Phi <- (D_inv_g - torch::torch_matmul(D_inv_C, step_psi$view(c(-1L, 1L))))$squeeze(3L)
     list(
       psi = as.numeric(step_psi$to(device = "cpu")),
       Phi = as.matrix(step_Phi$to(device = "cpu")),
-      schur = as.matrix(schur_sym$to(device = "cpu"))
+      schur = as.matrix(schur_sym$to(device = "cpu")),
+      A = as.matrix(dr$A_t$to(device = "cpu"))
     )
   }
 
@@ -562,6 +691,10 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   Phi_cur <- matrix(0, nrow = n_unit, ncol = n_phi)
   Phi_cur[, d_u + seq_len(d_u)] <- log(0.6)
 
+  if (optimizer == "newton" && !is_grouped) {
+    warning("jaba_gva: latent variables are not grouped into equal-sized independent units; switching `optimizer` from \"newton\" to \"em\"",
+      call. = FALSE)
+  }
   opt_used <- if (optimizer == "newton" && is_grouped) "newton" else "em"
   elbo_trace <- numeric(0)
   conv <- 1L
@@ -613,7 +746,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
         psi_try <- pmin(pmax(par_cur - t_step * st$psi, lower), upper)
         Phi_try <- Phi_cur - t_step * st$Phi
         f_new <- tryCatch(
-          arrow_derivs(psi_try, Phi_try, hessian = FALSE)$f,
+          torch::with_no_grad(as.numeric(neg_elbo(tt(psi_try), tt(Phi_try))$item())),
           error = function(e) Inf
         )
         if (is.finite(f_new) && f_new <= dr$f) {
@@ -639,7 +772,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     elbo_prev <- -Inf
     for (it in seq_len(max_iter)) {
       p_det <- tt(par_cur)
-      if (!is.null(s_batch)) {
+      if (!is.null(s_batch_map)) {
         up_ve <- prog$unpack(p_det)
         base_env_ve <- new.env(parent = static_parent)
         for (v in names(up_ve$ph)) {
@@ -656,7 +789,9 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
         for (es in seq_len(e_steps)) {
           opt_ve$zero_grad()
           up_phi <- unpack_phi(Phi_t)
-          loss_ve <- eval_s_batch(base_env_ve, up_phi) - (torch::torch_sum(up_phi$log_d) + ent_const)
+          lp_su <- eval_s_unit_mat(base_env_ve, up_phi)
+          e_ll <- torch::torch_sum(w_all_t * torch::torch_sum(lp_su, dim = 2L))
+          loss_ve <- -(e_ll + torch::torch_sum(up_phi$log_d) + ent_const)
           loss_ve$backward()
           opt_ve$step()
         }
@@ -700,11 +835,33 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     Phi_cur <- as.matrix(Phi_t$detach()$to(device = "cpu"))
   }
 
-  # Schur 補數 SE（profile information P = A - sum_i C_i^T D_i^{-1} C_i）
+  if (conv != 0L) {
+    warning(sprintf("jaba_gva: %s optimizer did not converge within %d iterations (max_grad = %.3g)",
+      opt_used, max_iter, gmax), call. = FALSE)
+  }
+
+  # Schur 補數 SE（LRVB = 剖面資訊 P = A - sum_i C_i^T D_i^{-1} C_i）與包絡定理三明治 SE（對齊 book_va 第 12 章）
   par_hat <- stats::setNames(par_cur, names(prog$par))
+  Phi_hat_t <- tt(Phi_cur)
   vcov_mat <- matrix(NA_real_, d, d)
+  missing_info_max <- NA_real_
   se_type <- "conditional"
-  if (is_grouped) {
+  cached_unit_scores <- NULL
+  compute_env_scores <- function(p_num = par_cur) {
+    p_t_sc <- tt(unname(as.numeric(p_num)))$requires_grad_(TRUE)
+    elbo_u <- unit_elbo_fn(p_t_sc, Phi_hat_t)
+    nu_sc <- as.integer(elbo_u$numel())
+    S_u <- matrix(0, nrow = nu_sc, ncol = d)
+    for (ii in seq_len(nu_sc)) {
+      gi <- torch::autograd_grad(elbo_u[ii], p_t_sc, retain_graph = (ii < nu_sc), allow_unused = TRUE)[[1L]]
+      if (!is.null(gi) && !torch::is_undefined_tensor(gi)) {
+        S_u[ii, ] <- as.numeric(gi$detach()$to(device = "cpu"))
+      }
+    }
+    colnames(S_u) <- make.unique(names(par_hat), sep = "_")
+    S_u
+  }
+  if (is_grouped && se_req != "conditional") {
     if (is.null(dr_last)) {
       dr_last <- arrow_derivs(par_cur, Phi_cur, hessian = TRUE)
       gmax <- max(abs(c(dr_last$g_psi, dr_last$g_Phi)))
@@ -714,12 +871,33 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       P <- 0.5 * (st0$schur + t(st0$schur))
       ev <- eigen(P, symmetric = TRUE, only.values = TRUE)$values
       if (all(is.finite(ev)) && min(ev) > 1e-8 * max(ev)) {
-        vcov_mat <- tryCatch(solve(P), error = function(e) matrix(NA_real_, d, d))
-        se_type <- "schur"
+        P_inv <- tryCatch(solve(P), error = function(e) NULL)
+        if (!is.null(P_inv)) {
+          Hpp <- 0.5 * (st0$A + t(st0$A))
+          mf <- tryCatch(
+            max(Re(eigen(solve(Hpp, Hpp - P), only.values = TRUE)$values)),
+            error = function(e) NA_real_
+          )
+          if (is.finite(mf)) missing_info_max <- mf
+          if (identical(se_req, "sandwich")) {
+            cached_unit_scores <- compute_env_scores(par_cur)
+            meat <- crossprod(cached_unit_scores)
+            vcov_mat <- P_inv %*% meat %*% P_inv
+            vcov_mat <- 0.5 * (vcov_mat + t(vcov_mat))
+            se_type <- "sandwich"
+          } else {
+            vcov_mat <- P_inv
+            se_type <- "schur"
+          }
+        }
       }
     }
   }
   if (all(is.na(vcov_mat))) {
+    if (!identical(se_req, "conditional")) {
+      warning("jaba_gva: Schur-complement profile information is unavailable or not positive definite; falling back to conditional SEs (Phi fixed), which underestimate parameter uncertainty",
+        call. = FALSE)
+    }
     Phi_det <- tt(Phi_cur)
     gr_m_final <- function(p) {
       p_t <- tt(unname(as.numeric(p)))$requires_grad_(TRUE)
@@ -731,7 +909,11 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     vcov_mat <- tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
   }
   dimnames(vcov_mat) <- list(names(par_hat), names(par_hat))
-  se <- sqrt(pmax(0, diag(vcov_mat)))
+  dv <- diag(vcov_mat)
+  if (any(!is.na(dv) & dv <= 0)) {
+    warning("jaba_gva: non-positive diagonal entries in `vcov`; setting corresponding SEs to NA", call. = FALSE)
+  }
+  se <- ifelse(!is.na(dv) & dv > 0, sqrt(dv), NA_real_)
 
   summary_tab <- data.frame(
     par = names(par_hat),
@@ -743,7 +925,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     stringsAsFactors = FALSE
   )
 
-  up_end <- torch::with_no_grad(unpack_phi(tt(Phi_cur)))
+  up_end <- torch::with_no_grad(unpack_phi(Phi_hat_t))
   mu_mat <- as.matrix(up_end$m$to(device = "cpu"))
   if (!use_full) {
     sd_mat <- as.matrix(up_end$sd$to(device = "cpu"))
@@ -752,6 +934,46 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     Sigma_det <- torch::torch_matmul(up_end$L, up_end$L$transpose(2L, 3L))
     cov_arr <- as.array(Sigma_det$to(device = "cpu"))
     sd_mat <- sqrt(as.matrix(torch::torch_diagonal(Sigma_det, dim1 = 2L, dim2 = 3L)$to(device = "cpu")))
+  }
+
+  # 附加包絡定理逐單位剖面分數評估器 unit_score_fn 與變分重要性抽樣（IS）邊際對數概似 unit_ll_t
+  # 解決 (1) |> laplace() 宣告在 GVA 下誤落入 torch_outer_obj 的 bug，與 (2) d_u > 2 時 7^d_u 格點爆炸問題！
+  unit_score_fn <- if (is_grouped) {
+    function(p_t) unit_elbo_fn(p_t, Phi_hat_t)
+  } else {
+    NULL
+  }
+  # 對 u^{(s)} = m_i + L_i eps_s，log q(u^{(s)}) = -0.5 * ||eps_s||^2 - sum(log d_ik) - 0.5 * d_u * log(2*pi)
+  log_q_su <- -(torch::torch_sum(eps_all_t * eps_all_t, dim = 3L) * ts(0.5)) -
+    torch::torch_sum(up_end$log_d, dim = 2L)$unsqueeze(1L) -
+    ts(0.5 * d_u * log(2 * pi))
+  log_w_su <- torch::torch_log(w_all_t)$unsqueeze(2L)
+  unit_ll_is_fn <- if (is_grouped) {
+    function(p_t) {
+      oe <- eval_outer_env(p_t)
+      lp_su <- eval_s_unit_mat(oe$base_env, up_end)
+      # rule == "gh" 時 w_all_t 已含標準常態密度 phi(eps_s)，故 log p(y_i, u^{(s)}) - log q = lp_su - (-sum(log_d) + log phi(eps_s))
+      # 統一公式：log_ratio_su = lp_su - log_q_su，對 "mc" 用 log(1/S) + log_ratio_su，對 "gh" 用 log(w_gh) - log phi(eps_s) + lp_su + sum(log_d)
+      if (rule_used == "gh") {
+        log_phi_s <- -(torch::torch_sum(eps_all_t * eps_all_t, dim = 3L) * ts(0.5)) - ts(0.5 * d_u * log(2 * pi))
+        terms <- log_w_su - log_phi_s + lp_su + torch::torch_sum(up_end$log_d, dim = 2L)$unsqueeze(1L)
+        torch::torch_logsumexp(terms, dim = 1L)
+      } else {
+        torch::torch_logsumexp(log_w_su + lp_su - log_q_su, dim = 1L)
+      }
+    }
+  } else {
+    NULL
+  }
+
+  is_gap <- if (is_grouped) {
+    torch::with_no_grad({
+      ll_is_hat <- as.numeric(torch::torch_sum(unit_ll_is_fn(tt(par_cur)))$item())
+      oe_hat <- as.numeric(eval_outer_env(tt(par_cur))$outer_ll$item())
+      (ll_is_hat + oe_hat) - utils::tail(elbo_trace, 1L)
+    })
+  } else {
+    NA_real_
   }
 
   elbo_final <- utils::tail(elbo_trace, 1L)
@@ -777,10 +999,27 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       rule = rule_used,
       optimizer = opt_used,
       se_type = se_type,
+      missing_info_max = missing_info_max,
+      elbo_is_gap = is_gap,
       n_samples = S
     ),
     report = c(prog$par_list(par_hat), list(latent_mean = mu_mat, latent_sd = sd_mat)),
-    objective = NULL,
+    objective = if (is_grouped) {
+      list(
+        par = par_hat,
+        scores = function(p = par_hat) {
+          if (!is.null(cached_unit_scores) && max(abs(as.numeric(p) - par_cur)) < 1e-12) {
+            return(cached_unit_scores)
+          }
+          compute_env_scores(p)
+        },
+        env = list(program = prog, unit_ll_t = unit_ll_is_fn)
+      )
+    } else {
+      NULL
+    },
+    unit_ll_t = unit_ll_is_fn,
+    unit_score_fn = unit_score_fn,
     program = prog,
     elapsed = elapsed
   ), class = "jaba_torch_fit")

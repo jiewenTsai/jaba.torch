@@ -127,6 +127,8 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   })
   fit_ml <- jaba_fit(m_rasch, dat, method = "ml")
   fit_gva <- jaba_fit(m_rasch, dat, method = "gva", points = 11L)
+  # 確認 points = 11L 已正確轉發為 GVA gh_points = 11L（不再靜默遺失）
+  expect_equal(fit_gva$variational$n_samples, 11L)
 
   # 1. vcov + torch_draws
   expect_true(is.matrix(vcov(fit_ml)))
@@ -155,6 +157,14 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   ll_gva <- jaba_log_lik(fit_gva, S = 40L, seed = 42L)
   expect_equal(dim(ll_gva), c(40L, N))
   expect_true(all(is.finite(ll_gva)))
+  # 驗證 GVA 變分重要性抽樣逐人邊際概似與精確求積 ML 邊際概似高度一致（非僅 is.finite 煙霧測試）
+  expect_gt(cor(colMeans(ll_gva), colMeans(ll_ml)), 0.995)
+  expect_lt(max(abs(colMeans(ll_gva) - colMeans(ll_ml))), 0.12)
+
+  # 驗證 GVA 包絡定理逐單位剖面分數在最佳點總和為 0（book_va 第 12 章）
+  sc_gva <- jaba_scores(fit_gva)
+  expect_equal(dim(sc_gva), c(N, length(fit_gva$par)))
+  expect_lt(max(abs(colSums(sc_gva))), 1e-4)
 
   if (requireNamespace("loo", quietly = TRUE)) {
     w_res <- suppressWarnings(loo::waic(ll_ml))
@@ -188,10 +198,36 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
     y ~ normal(b0 + b1 * x1 + b2 * x2, sig)
   })
   fit_null <- jaba_fit(m_null, dat_lm, method = "ml")
-  st <- jaba_score_test(fit_null, m_alt, dat_lm)
+  expect_warning(st <- jaba_score_test(fit_null, m_alt, dat_lm), "OPG")
   expect_s3_class(st, "jaba_score_test")
   expect_equal(st$df, 1L)
   expect_lt(st$p_value, 1e-4)
   expect_true("b2" %in% names(st$mi))
   expect_gt(st$mi[["b2"]], 15)
+
+  # 5. 多相關預測變項同時釋放時，1-df Schur MI 必須等於單獨釋放該參數之 1-df LM 統計量（對齊 lavaan::modindices）
+  x3 <- 0.7 * x2 + rnorm(n_lm, 0, 0.5)
+  y_lm2 <- 1.0 + 0.8 * x1 + 0.08 * x2 + 0.06 * x3 + rnorm(n_lm, 0, 0.8)
+  dat_lm2 <- list(y = y_lm2, x1 = x1, x2 = x2, x3 = x3, N = n_lm)
+  m_alt_both <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    b2 ~ normal(0, 5)
+    b3 ~ normal(0, 5)
+    sig ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x1 + b2 * x2 + b3 * x3, sig)
+  })
+  m_alt_b2 <- jaba({
+    b0 ~ normal(0, 5)
+    b1 ~ normal(0, 5)
+    b2 ~ normal(0, 5)
+    sig ~ pc_sd(2, 0.01)
+    y ~ normal(b0 + b1 * x1 + b2 * x2, sig)
+  })
+  fn2 <- jaba_fit(m_null, dat_lm2, method = "ml")
+  st_both <- jaba_score_test(fn2, m_alt_both, dat_lm2)
+  st_b2 <- jaba_score_test(fn2, m_alt_b2, dat_lm2)
+  expect_equal(st_both$info_type, "hessian")
+  expect_equal(st_b2$info_type, "hessian")
+  expect_lt(abs(st_both$mi[["b2"]] - st_b2$statistic), 1e-6)
 })

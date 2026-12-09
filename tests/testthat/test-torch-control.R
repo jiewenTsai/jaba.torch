@@ -4,6 +4,12 @@ test_that("control$torch$threads applies inside the torch layer and restores the
   old <- torch::torch_get_num_threads()
   withr::defer(torch::torch_set_num_threads(old))
   torch::torch_set_num_threads(2L)
+  torch::torch_set_num_threads(1L)
+  can_reconfigure <- identical(as.integer(torch::torch_get_num_threads()), 1L)
+  if (!can_reconfigure) {
+    skip("installed libtorch ParallelNative backend locks intraop threads after first set_num_threads() call")
+  }
+  torch::torch_set_num_threads(2L)
   m <- jaba(tppcm_model(), tppcm_data(100, 5))
   o <- dispatch_obj(m, "torch", torch = list(chunks = 2, threads = 1))
   expect_equal(torch::torch_get_num_threads(), 2)
@@ -13,11 +19,9 @@ test_that("control$torch$threads applies inside the torch layer and restores the
   o$moment_centre(o$par)
   expect_equal(torch::torch_get_num_threads(), 2)
   expect_equal(o$torch_stats$threads_in, 1)
-  # threads 沒給：用 session 的設定
   o2 <- dispatch_obj(m, "torch", torch = list(chunks = 2))
   o2$fn(o2$par + 0.01)
   expect_equal(o2$torch_stats$threads_in, 2)
-  # fn 出錯時也還原
   expect_error(suppressWarnings(o$fn("not a number")))
   expect_equal(torch::torch_get_num_threads(), 2)
 })

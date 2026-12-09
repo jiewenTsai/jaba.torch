@@ -43,6 +43,13 @@ torch_cores <- function(cores, caller) {
 tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
 is_t <- function(v) inherits(v, "torch_tensor")
+ts <- function(v) {
+  if (is_t(v)) {
+    if (v$dtype == dt64()) v else v$to(dtype = dt64())
+  } else {
+    torch::torch_scalar_tensor(as.numeric(v), dtype = dt64())
+  }
+}
 log2pi <- log(2 * pi)
 t_log <- function(v) if (is_t(v)) torch_log(v) else log(v)
 
@@ -72,65 +79,158 @@ t_logit_pick <- function(st, x, z) {
 }
 
 t_pcm_core <- function(st, x, eta, discs, cuts) {
-  z <- list(eta * 0)
-  for (k in seq_along(cuts)) z[[k + 1]] <- z[[k]] + discs[[k]] * (eta - cuts[[k]])
+  et <- if (is_t(eta)) eta else tt(eta)
+  z <- list(et * ts(0))
+  for (k in seq_along(cuts)) {
+    dk <- if (is_t(discs[[k]])) discs[[k]] else tt(discs[[k]])
+    ck <- if (is_t(cuts[[k]])) cuts[[k]] else tt(cuts[[k]])
+    z[[k + 1]] <- z[[k]] + dk * (et - ck)
+  }
   t_logit_pick(st, x, z)
 }
 
-# 把 (K) 或 (N, K) 的張量拆成 K 個欄（每個是純量或長度 N 向量）
+# 把 (K)、(N, K) 或 (S, N, K) 的張量沿最後一軸拆成 K 個切片
 t_cols <- function(v) {
   vt <- if (is_t(v)) v else tt(v)
   if (vt$ndim <= 1L) {
     lapply(seq_len(max(1L, vt$numel())), \(k) vt$reshape(c(-1L))[k])
   } else {
-    lapply(seq_len(vt$shape[2L]), \(k) vt[, k])
+    k_len <- vt$shape[vt$ndim]
+    lapply(seq_len(k_len), \(k) vt$select(vt$ndim, k))
   }
+}
+
+t_ordlogit_eval <- function(st, x, eta, cuts) {
+  et <- if (is_t(eta)) eta else tt(eta)
+  cuts <- lapply(cuts, \(ck) if (is_t(ck)) ck else tt(ck))
+  k_max <- length(cuts) + 1L
+  sp <- function(v) nnf_softplus(v)
+  neg_inf <- ts(-Inf)
+  neg_one <- ts(-1)
+  lp <- vector("list", k_max)
+  lp[[1L]] <- -sp(-(cuts[[1L]] - et))
+  lp[[k_max]] <- -sp(cuts[[k_max - 1L]] - et)
+  if (k_max > 2L) {
+    for (k in seq_len(k_max)[-c(1L, k_max)]) {
+      a <- cuts[[k]] - et
+      b <- cuts[[k - 1L]] - et
+      diff_ba <- b - a
+      ok_ord <- diff_ba < ts(0)
+      diff_safe <- torch::torch_where(ok_ord, diff_ba, neg_one)
+      log_diff <- torch::torch_where(ok_ord, torchkit::td_log1mexp(diff_safe), neg_inf)
+      lp[[k]] <- a + log_diff - sp(a) - sp(b)
+    }
+  }
+  zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
+  xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+  if (zz$ndim == 1L) {
+    zz <- zz$unsqueeze(1L)$expand(c(xi$numel(), zz$shape[1L]))
+  } else if (zz$ndim == 2L && zz$shape[1L] == 1L && xi$numel() > 1L) {
+    zz <- zz$expand(c(xi$numel(), zz$shape[2L]))
+  }
+  shp <- zz$shape
+  idx <- xi$reshape(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+  torch_gather(zz, -1L, idx)$squeeze(-1L)
+}
+
+t_ordprobit_eval <- function(st, x, eta, cuts) {
+  et <- if (is_t(eta)) eta else tt(eta)
+  cuts <- lapply(cuts, \(ck) if (is_t(ck)) ck else tt(ck))
+  k_max <- length(cuts) + 1L
+  neg_inf <- ts(-Inf)
+  one_s <- ts(1)
+  lp <- vector("list", k_max)
+  lp[[1L]] <- torchkit::t_log_ndtr(cuts[[1L]] - et)
+  lp[[k_max]] <- torchkit::t_log_ndtr(-(cuts[[k_max - 1L]] - et))
+  if (k_max > 2L) {
+    for (k in seq_len(k_max)[-c(1L, k_max)]) {
+      ok_ord <- cuts[[k]] > cuts[[k - 1L]]
+      hi_safe <- torch::torch_where(ok_ord, cuts[[k]], cuts[[k - 1L]] + one_s)
+      lp_k <- torchkit::td_log_ndtr_diff_safe(cuts[[k - 1L]], hi_safe, et, one_s)
+      lp[[k]] <- torch::torch_where(ok_ord, lp_k, neg_inf)
+    }
+  }
+  zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
+  xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+  if (zz$ndim == 1L) {
+    zz <- zz$unsqueeze(1L)$expand(c(xi$numel(), zz$shape[1L]))
+  } else if (zz$ndim == 2L && zz$shape[1L] == 1L && xi$numel() > 1L) {
+    zz <- zz$expand(c(xi$numel(), zz$shape[2L]))
+  }
+  shp <- zz$shape
+  idx <- xi$reshape(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+  torch_gather(zz, -1L, idx)$squeeze(-1L)
 }
 
 make_t_dist <- function(st) {
   list(
     dnorm = function(x, mean, sd) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      -0.5 * ((x - mean) / sd)^2 - t_log(sd) - 0.5 * log2pi
+      mv <- if (is_t(mean)) mean else tt(mean)
+      sv <- if (is_t(sd)) sd else tt(sd)
+      z <- (x - mv) / sv
+      (z * z) * ts(-0.5) - torch_log(sv) - ts(0.5 * log2pi)
     },
     dunif = function(x, min, max) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      0 * x - t_log(max - min)
+      minv <- if (is_t(min)) min else tt(min)
+      maxv <- if (is_t(max)) max else tt(max)
+      lp <- x * ts(0) - torch_log(maxv - minv)
+      out_bounds <- (x < minv) | (x > maxv) | (maxv <= minv)
+      torch::torch_where(out_bounds, ts(-Inf), lp)
     },
     dlnorm = function(x, meanlog, sdlog) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      lx <- t_log(x)
-      -0.5 * ((lx - meanlog) / sdlog)^2 - lx - t_log(sdlog) - 0.5 * log2pi
+      ml <- if (is_t(meanlog)) meanlog else tt(meanlog)
+      sl <- if (is_t(sdlog)) sdlog else tt(sdlog)
+      pos <- x > ts(0)
+      x_safe <- torch::torch_where(pos, x, ts(1))
+      lx <- torch_log(x_safe)
+      z <- (lx - ml) / sl
+      lp <- (z * z) * ts(-0.5) - lx - torch_log(sl) - ts(0.5 * log2pi)
+      torch::torch_where(pos, lp, ts(-Inf))
     },
     dexp = function(x, rate) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      t_log(rate) - rate * x
+      rt <- if (is_t(rate)) rate else tt(rate)
+      lp <- torch_log(rt) - rt * x
+      torch::torch_where(x >= ts(0), lp, ts(-Inf))
     },
     dpc_sd = function(x, u, alpha) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      lam <- -t_log(alpha) / u
-      t_log(lam) - lam * x
+      uv <- if (is_t(u)) u else tt(u)
+      al <- if (is_t(alpha)) alpha else tt(alpha)
+      lam <- -torch_log(al) / uv
+      lp <- torch_log(lam) - lam * x
+      torch::torch_where(x >= ts(0), lp, ts(-Inf))
     },
     dpc_prec = function(x, u, alpha) {
       if (!is_t(x)) x <- data_tensor(st, x)
-      lam <- -t_log(alpha) / u
-      sx <- if (is_t(x)) x$sqrt() else sqrt(x)
-      t_log(lam / 2) - 1.5 * t_log(x) - lam / sx
+      uv <- if (is_t(u)) u else tt(u)
+      al <- if (is_t(alpha)) alpha else tt(alpha)
+      lam <- -torch_log(al) / uv
+      pos <- x > ts(0)
+      x_safe <- torch::torch_where(pos, x, ts(1))
+      sx <- x_safe$sqrt()
+      lp <- torch_log(lam * ts(0.5)) - torch_log(x_safe) * ts(1.5) - lam / sx
+      torch::torch_where(pos, lp, ts(-Inf))
     },
     dbern_logit = function(x, size = 1, eta) {
       xv <- data_tensor(st, x)
-      xv * eta - nnf_softplus(eta)
+      et <- if (is_t(eta)) eta else tt(eta)
+      xv * et - nnf_softplus(et)
     },
     # 二項（logit）：log C(size, x) + x eta - size log(1 + e^eta)；同 RTMB::dbinom_robust（任務 Y：g015、g016、g023）
     dbin_logit = function(x, size, eta) {
       xv <- data_tensor(st, x)
       nv <- data_tensor(st, size)
+      et <- if (is_t(eta)) eta else tt(eta)
       lc <- if (is_t(x) || is_t(size)) {
-        torch::torch_lgamma(nv + 1) - torch::torch_lgamma(xv + 1) - torch::torch_lgamma(nv - xv + 1)
+        torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
       } else {
         data_tensor(st, lchoose(size, x))
       }
-      lc + xv * eta - nv * nnf_softplus(eta)
+      lc + xv * et - nv * nnf_softplus(et)
     },
     # 部分給分（PCM／GPCM）：cut 是 (K) 或 (N, K)，disc 是純量或 (N)
     dpcm = function(x, eta, cut, disc) {
@@ -153,139 +253,133 @@ make_t_dist <- function(st) {
     },
     dcatlogit_cols = function(x, ...) t_logit_pick(st, x, list(...)),
     dordlogit_cols = function(x, eta, ...) {
-      cuts <- list(...)
-      k_max <- length(cuts) + 1
-      sp <- function(v) nnf_softplus(v)
-      lp <- vector("list", k_max)
-      lp[[1]] <- -sp(-(cuts[[1]] - eta))
-      lp[[k_max]] <- -sp(cuts[[k_max - 1]] - eta)
-      for (k in seq_len(k_max)[-c(1, k_max)]) {
-        a <- cuts[[k]] - eta
-        b <- cuts[[k - 1]] - eta
-        lp[[k]] <- a + torch_log(-torch_expm1(b - a)) - sp(a) - sp(b)
-      }
-      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
-      xi <- data_tensor(st, x, long = TRUE)
-      shp <- zz$shape
-      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
-      torch_gather(zz, -1L, idx)$squeeze(-1L)
+      t_ordlogit_eval(st, x, eta, list(...))
     },
     dordlogit = function(x, eta, cut) {
-      ct <- if (is_t(cut)) cut else tt(cut)
-      cuts <- if (ct$ndim == 1L) {
-        lapply(seq_len(ct$shape[1L]), \(k) ct[k])
-      } else {
-        lapply(seq_len(ct$shape[2L]), \(k) ct[, k])
-      }
-      k_max <- length(cuts) + 1L
-      sp <- function(v) nnf_softplus(v)
-      lp <- vector("list", k_max)
-      lp[[1L]] <- -sp(-(cuts[[1L]] - eta))
-      lp[[k_max]] <- -sp(cuts[[k_max - 1L]] - eta)
-      if (k_max > 2L) {
-        for (k in seq_len(k_max)[-c(1L, k_max)]) {
-          a <- cuts[[k]] - eta
-          b <- cuts[[k - 1L]] - eta
-          lp[[k]] <- a + torch_log(-torch_expm1(b - a)) - sp(a) - sp(b)
-        }
-      }
-      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
-      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
-      if (zz$ndim == 1L) {
-        zz <- zz$unsqueeze(1L)$expand(c(xi$numel(), zz$shape[1L]))
-      } else if (zz$ndim == 2L && zz$shape[1L] == 1L && xi$numel() > 1L) {
-        zz <- zz$expand(c(xi$numel(), zz$shape[2L]))
-      }
-      shp <- zz$shape
-      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
-      torch_gather(zz, -1L, idx)$squeeze(-1L)
+      t_ordlogit_eval(st, x, eta, t_cols(cut))
     },
     dbeta = function(x, shape1, shape2) {
       if (!is_t(x)) x <- data_tensor(st, x)
       s1 <- if (is_t(shape1)) shape1 else tt(shape1)
       s2 <- if (is_t(shape2)) shape2 else tt(shape2)
-      xc <- torch::torch_clamp(x, min = 1e-15, max = 1 - 1e-15)
-      torch::torch_lgamma(s1 + s2) - torch::torch_lgamma(s1) - torch::torch_lgamma(s2) +
-        (s1 - 1) * torch_log(xc) + (s2 - 1) * torch_log(1 - xc)
+      in_supp <- (x > ts(0)) & (x < ts(1))
+      x_safe <- torch::torch_where(in_supp, x, ts(0.5))
+      lp <- torch::torch_lgamma(s1 + s2) - torch::torch_lgamma(s1) - torch::torch_lgamma(s2) +
+        (s1 - ts(1)) * torch_log(x_safe) + (s2 - ts(1)) * torch_log(ts(1) - x_safe)
+      torch::torch_where(in_supp, lp, ts(-Inf))
     },
     ddirch = function(x, alpha) {
       if (!is_t(x)) x <- data_tensor(st, x)
       al <- if (is_t(alpha)) alpha else tt(alpha)
-      xc <- torch::torch_clamp(x, min = 1e-15)
-      torch::torch_lgamma(torch_sum(al)) - torch_sum(torch::torch_lgamma(al)) +
-        torch_sum((al - 1) * torch_log(xc))
+      in_supp <- (x > ts(0)) & (x < ts(1))
+      x_safe <- torch::torch_where(in_supp, x, ts(0.5))
+      lp <- torch::torch_lgamma(torch_sum(al, dim = -1L)) -
+        torch_sum(torch::torch_lgamma(al), dim = -1L) +
+        torch_sum((al - ts(1)) * torch_log(x_safe), dim = -1L)
+      all_ok <- in_supp$all(dim = -1L)
+      torch::torch_where(all_ok, lp, ts(-Inf))
     },
     dgamma = function(x, shape, scale) {
       if (!is_t(x)) x <- data_tensor(st, x)
       sh <- if (is_t(shape)) shape else tt(shape)
       sc <- if (is_t(scale)) scale else tt(scale)
-      -sh * t_log(sc) - torch::torch_lgamma(sh) + (sh - 1) * t_log(x) - x / sc
+      pos <- x > ts(0)
+      x_safe <- torch::torch_where(pos, x, ts(1))
+      lp <- -sh * torch_log(sc) - torch::torch_lgamma(sh) + (sh - ts(1)) * torch_log(x_safe) - x_safe / sc
+      torch::torch_where(pos, lp, ts(-Inf))
     },
     dbern = function(x, prob) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       pr <- if (is_t(prob)) prob else tt(prob)
-      pc <- torch::torch_clamp(pr, min = 1e-15, max = 1 - 1e-15)
-      xv * torch_log(pc) + (1 - xv) * torch_log(1 - pc)
+      in_01 <- (pr >= ts(0)) & (pr <= ts(1))
+      p_safe <- torch::torch_where((pr > ts(0)) & (pr < ts(1)), pr, ts(0.5))
+      lp_in <- xv * torch_log(p_safe) + (ts(1) - xv) * torch_log(ts(1) - p_safe)
+      lp_p0 <- torch::torch_where(xv == ts(0), ts(0), ts(-Inf))
+      lp_p1 <- torch::torch_where(xv == ts(1), ts(0), ts(-Inf))
+      lp <- torch::torch_where(pr == ts(0), lp_p0, torch::torch_where(pr == ts(1), lp_p1, lp_in))
+      torch::torch_where(in_01, lp, ts(-Inf))
     },
     dpois = function(x, lambda) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       lm <- if (is_t(lambda)) lambda else tt(lambda)
-      pos <- lm > 0
-      lm_safe <- torch::torch_where(pos, lm, tt(1))
-      lp_pos <- xv * t_log(lm_safe) - lm_safe - torch::torch_lgamma(xv + 1)
-      lp_zero <- torch::torch_where(xv == 0, tt(0), tt(-Inf))
-      torch::torch_where(pos, lp_pos, lp_zero)
+      pos <- lm > ts(0)
+      lm_safe <- torch::torch_where(pos, lm, ts(1))
+      lp_pos <- xv * torch_log(lm_safe) - lm_safe - torch::torch_lgamma(xv + ts(1))
+      lp_zero <- torch::torch_where(xv == ts(0), ts(0), ts(-Inf))
+      torch::torch_where(lm < ts(0), ts(-Inf), torch::torch_where(pos, lp_pos, lp_zero))
     },
     dpois_log = function(x, log_lambda) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       ll <- if (is_t(log_lambda)) log_lambda else tt(log_lambda)
-      xv * ll - torch::torch_exp(ll) - torch::torch_lgamma(xv + 1)
+      torchkit::td_pois_log(xv, ll)
     },
     dbern_probit = function(x, size = 1, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       et <- if (is_t(eta)) eta else tt(eta)
-      xv * t_log_ndtr(et) + (1 - xv) * t_log_ndtr(-et)
+      torchkit::td_bern_probit(xv, et)
     },
     dbin_probit = function(x, size, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       nv <- if (is_t(size)) size else tt(size)
       et <- if (is_t(eta)) eta else tt(eta)
-      lc <- torch::torch_lgamma(nv + 1) - torch::torch_lgamma(xv + 1) - torch::torch_lgamma(nv - xv + 1)
-      lc + xv * t_log_ndtr(et) + (nv - xv) * t_log_ndtr(-et)
+      lc <- torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
+      lc + xv * torchkit::t_log_ndtr(et) + (nv - xv) * torchkit::t_log_ndtr(-et)
     },
     dbern_cloglog = function(x, size = 1, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       et <- if (is_t(eta)) eta else tt(eta)
-      e <- torch::torch_exp(et)
-      xv * torch_log(torch::torch_clamp(-torch_expm1(-e), min = 1e-300)) - (1 - xv) * e
+      torchkit::td_bern_cloglog(xv, et)
+    },
+    dbin_cloglog = function(x, size, eta) {
+      xv <- if (is_t(x)) x else data_tensor(st, x)
+      nv <- if (is_t(size)) size else tt(size)
+      et <- if (is_t(eta)) eta else tt(eta)
+      lc <- torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
+      lp1 <- torchkit::td_bern_cloglog(ts(1), et)
+      rem <- nv - xv
+      ev_safe <- torch::torch_where(rem == ts(0), ts(0), et)
+      term2 <- torch::torch_where(rem == ts(0), ts(0), rem * torch::torch_exp(ev_safe))
+      lc + xv * lp1 - term2
     },
     dbin = function(x, prob, size) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       nv <- if (is_t(size)) size else tt(size)
       pr <- if (is_t(prob)) prob else tt(prob)
-      pc <- torch::torch_clamp(pr, min = 1e-15, max = 1 - 1e-15)
-      lc <- torch::torch_lgamma(nv + 1) - torch::torch_lgamma(xv + 1) - torch::torch_lgamma(nv - xv + 1)
-      lc + xv * torch_log(pc) + (nv - xv) * torch_log(1 - pc)
+      in_01 <- (pr >= ts(0)) & (pr <= ts(1))
+      p_safe <- torch::torch_where((pr > ts(0)) & (pr < ts(1)), pr, ts(0.5))
+      lc <- torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
+      lp_in <- lc + xv * torch_log(p_safe) + (nv - xv) * torch_log(ts(1) - p_safe)
+      lp_p0 <- torch::torch_where(xv == ts(0), ts(0), ts(-Inf))
+      lp_p1 <- torch::torch_where(xv == nv, ts(0), ts(-Inf))
+      lp <- torch::torch_where(pr == ts(0), lp_p0, torch::torch_where(pr == ts(1), lp_p1, lp_in))
+      torch::torch_where(in_01, lp, ts(-Inf))
     },
     dnegbin = function(x, prob, size) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       sz <- if (is_t(size)) size else tt(size)
       pr <- if (is_t(prob)) prob else tt(prob)
-      pc <- torch::torch_clamp(pr, min = 1e-15, max = 1 - 1e-15)
-      torch::torch_lgamma(xv + sz) - torch::torch_lgamma(sz) - torch::torch_lgamma(xv + 1) +
-        sz * torch_log(pc) + xv * torch_log(1 - pc)
+      in_01 <- (pr > ts(0)) & (pr <= ts(1))
+      p_safe <- torch::torch_where((pr > ts(0)) & (pr < ts(1)), pr, ts(0.5))
+      lp_in <- torch::torch_lgamma(xv + sz) - torch::torch_lgamma(sz) - torch::torch_lgamma(xv + ts(1)) +
+        sz * torch_log(p_safe) + xv * torch_log(ts(1) - p_safe)
+      lp_p1 <- torch::torch_where(xv == ts(0), ts(0), ts(-Inf))
+      lp <- torch::torch_where(pr == ts(1), lp_p1, lp_in)
+      torch::torch_where(in_01, lp, ts(-Inf))
     },
     dinvgamma = function(x, shape, rate) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       sh <- if (is_t(shape)) shape else tt(shape)
       rt <- if (is_t(rate)) rate else tt(rate)
-      sc <- 1 / rt
-      sh * t_log(sc) - torch::torch_lgamma(sh) - (sh + 1) * t_log(xv) - sc / xv
+      pos <- xv > ts(0)
+      x_safe <- torch::torch_where(pos, xv, ts(1))
+      sc <- ts(1) / rt
+      lp <- sh * torch_log(sc) - torch::torch_lgamma(sh) - (sh + ts(1)) * torch_log(x_safe) - sc / x_safe
+      torch::torch_where(pos, lp, ts(-Inf))
     },
     dloglik = function(x, ll) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       lv <- if (is_t(ll)) ll else tt(ll)
-      lv + 0 * xv
+      lv + xv * ts(0)
     },
     dt = function(x, df, mu, sigma) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -293,92 +387,55 @@ make_t_dist <- function(st) {
       mv <- if (is_t(mu)) mu else tt(mu)
       sv <- if (is_t(sigma)) sigma else tt(sigma)
       z <- (xv - mv) / sv
-      torch::torch_lgamma(0.5 * (dfv + 1)) - torch::torch_lgamma(0.5 * dfv) -
-        0.5 * t_log(dfv * pi) - 0.5 * (dfv + 1) * torch::torch_log1p(z^2 / dfv) - t_log(sv)
+      torch::torch_lgamma((dfv + ts(1)) * ts(0.5)) - torch::torch_lgamma(dfv * ts(0.5)) -
+        torch_log(dfv * ts(pi)) * ts(0.5) - (dfv + ts(1)) * ts(0.5) * torch::torch_log1p((z * z) / dfv) - torch_log(sv)
     },
     dweib = function(x, shape, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       sh <- if (is_t(shape)) shape else tt(shape)
       sc <- if (is_t(scale)) scale else tt(scale)
-      u <- xv / sc
-      t_log(sh) - t_log(sc) + (sh - 1) * t_log(u) - u^sh
+      pos <- xv > ts(0)
+      x_safe <- torch::torch_where(pos, xv, ts(1))
+      u_safe <- x_safe / sc
+      lp_pos <- torch_log(sh) - torch_log(sc) + (sh - ts(1)) * torch_log(u_safe) - u_safe^sh
+      lp_zero <- torch::torch_where(sh == ts(1), -torch_log(sc),
+        torch::torch_where(sh > ts(1), ts(-Inf), ts(Inf)))
+      torch::torch_where(xv < ts(0), ts(-Inf), torch::torch_where(pos, lp_pos, lp_zero))
     },
     dlogis = function(x, location, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       loc <- if (is_t(location)) location else tt(location)
       sc <- if (is_t(scale)) scale else tt(scale)
       z <- (xv - loc) / sc
-      -z - t_log(sc) - 2 * nnf_softplus(-z)
+      -z - torch_log(sc) - nnf_softplus(-z) * ts(2)
     },
     dflat = function(x) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
-      0 * xv
+      xv * ts(0)
     },
     dhalfflat = function(x) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
-      0 * xv
+      torch::torch_where(xv >= ts(0), xv * ts(0), ts(-Inf))
     },
     dzipois = function(x, lambda, zi) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       lm <- if (is_t(lambda)) lambda else tt(lambda)
       zv <- if (is_t(zi)) zi else tt(zi)
-      is_zero <- (xv == 0)$to(dtype = dt64())
-      log_p <- xv * t_log(lm) - lm - torch::torch_lgamma(xv + 1)
-      log_z0 <- torch_logsumexp(torch_stack(torch_broadcast_tensors(list(t_log(zv), t_log(1 - zv) - lm)), dim = -1L), dim = -1L)
-      is_zero * log_z0 + (1 - is_zero) * (t_log(1 - zv) + log_p)
+      pos <- lm > ts(0)
+      lm_safe <- torch::torch_where(pos, lm, ts(1))
+      log_p_pos <- xv * torch_log(lm_safe) - lm_safe - torch::torch_lgamma(xv + ts(1))
+      log_p <- torch::torch_where(pos, log_p_pos, ts(-Inf))
+      log_z0 <- torch_logsumexp(
+        torch_stack(torch_broadcast_tensors(list(torch_log(zv), torch_log(ts(1) - zv) - lm)), dim = -1L),
+        dim = -1L
+      )
+      torch::torch_where(xv == ts(0), log_z0, torch_log(ts(1) - zv) + log_p)
     },
     dordprobit = function(x, eta, cut) {
-      ct <- if (is_t(cut)) cut else tt(cut)
-      cuts <- if (ct$ndim == 1L) {
-        lapply(seq_len(ct$shape[1L]), \(k) ct[k])
-      } else {
-        lapply(seq_len(ct$shape[2L]), \(k) ct[, k])
-      }
-      k_max <- length(cuts) + 1L
-      lp <- vector("list", k_max)
-      lp[[1L]] <- t_log_ndtr(cuts[[1L]] - eta)
-      lp[[k_max]] <- t_log_ndtr(-(cuts[[k_max - 1L]] - eta))
-      if (k_max > 2L) {
-        for (k in seq_len(k_max)[-c(1L, k_max)]) {
-          la <- t_log_ndtr(cuts[[k]] - eta)
-          lb <- t_log_ndtr(cuts[[k - 1L]] - eta)
-          lp[[k]] <- la + torch_log(torch::torch_clamp(-torch_expm1(lb - la), min = 1e-300))
-        }
-      }
-      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
-      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
-      if (zz$ndim == 1L) {
-        zz <- zz$unsqueeze(1L)$expand(c(xi$numel(), zz$shape[1L]))
-      } else if (zz$ndim == 2L && zz$shape[1L] == 1L && xi$numel() > 1L) {
-        zz <- zz$expand(c(xi$numel(), zz$shape[2L]))
-      }
-      shp <- zz$shape
-      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
-      torch_gather(zz, -1L, idx)$squeeze(-1L)
+      t_ordprobit_eval(st, x, eta, t_cols(cut))
     },
     dordprobit_cols = function(x, eta, ...) {
-      cuts <- list(...)
-      k_max <- length(cuts) + 1L
-      lp <- vector("list", k_max)
-      lp[[1L]] <- t_log_ndtr(cuts[[1L]] - eta)
-      lp[[k_max]] <- t_log_ndtr(-(cuts[[k_max - 1L]] - eta))
-      if (k_max > 2L) {
-        for (k in seq_len(k_max)[-c(1L, k_max)]) {
-          la <- t_log_ndtr(cuts[[k]] - eta)
-          lb <- t_log_ndtr(cuts[[k - 1L]] - eta)
-          lp[[k]] <- la + torch_log(torch::torch_clamp(-torch_expm1(lb - la), min = 1e-300))
-        }
-      }
-      zz <- torch_stack(torch_broadcast_tensors(lp), dim = -1L)
-      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
-      if (zz$ndim == 1L) {
-        zz <- zz$unsqueeze(1L)$expand(c(xi$numel(), zz$shape[1L]))
-      } else if (zz$ndim == 2L && zz$shape[1L] == 1L && xi$numel() > 1L) {
-        zz <- zz$expand(c(xi$numel(), zz$shape[2L]))
-      }
-      shp <- zz$shape
-      idx <- xi$view(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
-      torch_gather(zz, -1L, idx)$squeeze(-1L)
+      t_ordprobit_eval(st, x, eta, list(...))
     },
     dshash = function(x, mu, sigma, nu, tau) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -388,18 +445,37 @@ make_t_dist <- function(st) {
       tv <- if (is_t(tau)) tau else tt(tau)
       z <- (xv - mv) / sv
       r <- torch::torch_sinh(tv * torch::torch_asinh(z) - nv)
-      t_log(tv) - t_log(sv) - tt(0.5 * log2pi) - tt(0.5) * (r * r) +
-        tt(0.5) * torch::torch_log1p(r * r) - tt(0.5) * torch::torch_log1p(z * z)
+      torch_log(tv) - torch_log(sv) - ts(0.5 * log2pi) - (r * r) * ts(0.5) +
+        torch::torch_log1p(r * r) * ts(0.5) - torch::torch_log1p(z * z) * ts(0.5)
     },
     dcat = function(x, prob) {
       pr <- if (is_t(prob)) prob else tt(prob)
-      p_pos <- tt(0.5) * (pr + torch::torch_sqrt(pr * pr + tt(1e-30)))
+      p_pos <- (pr + torch::torch_sqrt(pr * pr + ts(1e-30))) * ts(0.5)
       xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
       if (pr$ndim == 1L) {
-        lp <- torch_log(p_pos) - torch_log(torch_sum(pr))
+        lp <- torch_log(p_pos) - torch_log(torch_sum(p_pos))
         lp$index_select(1L, xi$reshape(c(-1L)))
       } else {
-        lp <- torch_log(p_pos) - torch_log(torch_sum(pr, dim = -1L, keepdim = TRUE))
+        lp <- torch_log(p_pos) - torch_log(torch_sum(p_pos, dim = -1L, keepdim = TRUE))
+        if (lp$ndim == 2L && lp$shape[1L] == 1L && xi$numel() > 1L) {
+          lp <- lp$expand(c(xi$numel(), lp$shape[2L]))
+        }
+        shp <- lp$shape
+        idx <- xi$reshape(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+        torch_gather(lp, -1L, idx)$squeeze(-1L)
+      }
+    },
+    dcat_sum_one = function(x, prob) {
+      pr <- if (is_t(prob)) prob else tt(prob)
+      p_pos <- (pr + torch::torch_sqrt(pr * pr + ts(1e-30))) * ts(0.5)
+      xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+      if (pr$ndim == 1L) {
+        torch_log(p_pos)$index_select(1L, xi$reshape(c(-1L)))
+      } else {
+        lp <- torch_log(p_pos)
+        if (lp$ndim == 2L && lp$shape[1L] == 1L && xi$numel() > 1L) {
+          lp <- lp$expand(c(xi$numel(), lp$shape[2L]))
+        }
         shp <- lp$shape
         idx <- xi$reshape(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
         torch_gather(lp, -1L, idx)$squeeze(-1L)
@@ -410,10 +486,15 @@ make_t_dist <- function(st) {
       xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
       if (zt$ndim == 1L) {
         lp <- zt - torch_logsumexp(zt, dim = 1L)
-        lp$index_select(1L, xi)
+        lp$index_select(1L, xi$reshape(c(-1L)))
       } else {
-        lp <- zt - torch_logsumexp(zt, dim = 2L, keepdim = TRUE)
-        lp$gather(2L, xi$unsqueeze(2L))$squeeze(2L)
+        lp <- zt - torch_logsumexp(zt, dim = -1L, keepdim = TRUE)
+        if (lp$ndim == 2L && lp$shape[1L] == 1L && xi$numel() > 1L) {
+          lp <- lp$expand(c(xi$numel(), lp$shape[2L]))
+        }
+        shp <- lp$shape
+        idx <- xi$reshape(c(rep(1L, length(shp) - 2L), shp[length(shp) - 1L], 1L))$expand(c(shp[-length(shp)], 1L))
+        torch_gather(lp, -1L, idx)$squeeze(-1L)
       }
     },
     dmnorm = function(x, mean, cov) {
@@ -422,21 +503,8 @@ make_t_dist <- function(st) {
       cv <- if (is_t(cov)) cov else tt(cov)
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
-      if (mv$ndim == 1L && xv$ndim == 2L) mv <- mv$unsqueeze(1L)
-      diff <- xv - mv
       L <- linalg_cholesky(cv)
-      if (cv$ndim == 3L) {
-        logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L, dim1 = -2L, dim2 = -1L)), dim = -1L)
-        sol <- torch::torch_cholesky_solve(diff$unsqueeze(3L), L)$squeeze(3L)
-      } else {
-        logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L)))
-        sol <- if (diff$ndim == 1L) {
-          torch::torch_cholesky_solve(diff$unsqueeze(2L), L)$squeeze(2L)
-        } else {
-          torch::torch_cholesky_solve(diff$t(), L)$t()
-        }
-      }
-      tt(-0.5) * (tt(k * log2pi) + logdet) - tt(0.5) * torch_sum(diff * sol, dim = -1L)
+      torchkit::td_mnorm_rows(xv, mv, L)
     },
     dmnorm_rows = function(x, mean, cov) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -444,42 +512,66 @@ make_t_dist <- function(st) {
       cv <- if (is_t(cov)) cov else tt(cov)
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
-      if (mv$ndim == 1L && xv$ndim == 2L) mv <- mv$unsqueeze(1L)
-      diff <- xv - mv
       L <- linalg_cholesky(cv)
-      logdet <- tt(2) * torch_sum(torch_log(torch_diagonal(L)))
-      sol <- torch::torch_cholesky_solve(diff$t(), L)$t()
-      tt(-0.5) * (tt(k * log2pi) + logdet) - tt(0.5) * torch_sum(diff * sol, dim = -1L)
+      torchkit::td_mnorm_rows(xv, mv, L)
     },
     dwish = function(x, df, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       sv <- if (is_t(scale)) scale else tt(scale)
       dfv <- if (is_t(df)) df else tt(df)
-      p <- as.integer(round(sqrt(xv$numel())))
-      if (xv$ndim == 1L) xv <- xv$view(c(p, p))$t()
+      if (xv$ndim == 1L) {
+        p <- as.integer(round(sqrt(xv$numel())))
+        xv <- xv$view(c(p, p))$t()
+      } else {
+        p <- xv$shape[xv$ndim]
+      }
       if (sv$ndim == 1L) sv <- sv$view(c(p, p))$t()
       L_x <- linalg_cholesky(xv)
       L_s <- linalg_cholesky(sv)
-      log_det_x <- tt(2) * torch_sum(torch_log(torch_diagonal(L_x)))
-      log_det_s <- tt(2) * torch_sum(torch_log(torch_diagonal(L_s)))
-      trace_term <- torch_sum(torch_diagonal(torch::torch_cholesky_solve(xv, L_s)))
-      lmgamma <- tt(p * (p - 1) / 4 * log(pi)) + torch_sum(torch::torch_lgamma(tt(0.5) * dfv + tt((1 - seq_len(p)) / 2)))
-      tt(0.5) * (dfv - p - 1) * log_det_x - tt(0.5) * trace_term - tt(0.5) * dfv * tt(p * log(2)) - tt(0.5) * dfv * log_det_s - lmgamma
+      log_det_x <- torch_sum(torch_log(torch_diagonal(L_x, dim1 = -2L, dim2 = -1L)), dim = -1L) * ts(2)
+      log_det_s <- torch_sum(torch_log(torch_diagonal(L_s, dim1 = -2L, dim2 = -1L)), dim = -1L) * ts(2)
+      sol <- torch::torch_cholesky_solve(xv, L_s)
+      trace_term <- torch_sum(torch_diagonal(sol, dim1 = -2L, dim2 = -1L), dim = -1L)
+      shifts <- tt((1 - seq_len(p)) / 2)
+      df_term <- if (dfv$ndim == 0L || dfv$numel() == 1L) {
+        torch_sum(torch::torch_lgamma(dfv * ts(0.5) + shifts))
+      } else {
+        torch_sum(torch::torch_lgamma(dfv$unsqueeze(-1L) * ts(0.5) + shifts), dim = -1L)
+      }
+      lmgamma <- ts(p * (p - 1) / 4 * log(pi)) + df_term
+      (dfv - ts(p + 1)) * log_det_x * ts(0.5) - trace_term * ts(0.5) -
+        dfv * ts(0.5 * p * log(2)) - dfv * log_det_s * ts(0.5) - lmgamma
     },
     dinvwish = function(x, df, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       sv <- if (is_t(scale)) scale else tt(scale)
       dfv <- if (is_t(df)) df else tt(df)
-      p <- as.integer(round(sqrt(xv$numel())))
-      if (xv$ndim == 1L) xv <- xv$view(c(p, p))$t()
+      if (xv$ndim == 1L) {
+        p <- as.integer(round(sqrt(xv$numel())))
+        xv <- xv$view(c(p, p))$t()
+      } else {
+        p <- xv$shape[xv$ndim]
+      }
       if (sv$ndim == 1L) sv <- sv$view(c(p, p))$t()
       L_x <- linalg_cholesky(xv)
       L_s <- linalg_cholesky(sv)
-      log_det_x <- tt(2) * torch_sum(torch_log(torch_diagonal(L_x)))
-      log_det_s <- tt(2) * torch_sum(torch_log(torch_diagonal(L_s)))
-      trace_term <- torch_sum(torch_diagonal(torch::torch_cholesky_solve(sv, L_x)))
-      lmgamma <- tt(p * (p - 1) / 4 * log(pi)) + torch_sum(torch::torch_lgamma(tt(0.5) * dfv + tt((1 - seq_len(p)) / 2)))
-      tt(0.5) * dfv * log_det_s - tt(0.5) * (dfv + p + 1) * log_det_x - tt(0.5) * trace_term - tt(0.5) * dfv * tt(p * log(2)) - lmgamma
+      log_det_x <- torch_sum(torch_log(torch_diagonal(L_x, dim1 = -2L, dim2 = -1L)), dim = -1L) * ts(2)
+      log_det_s <- torch_sum(torch_log(torch_diagonal(L_s, dim1 = -2L, dim2 = -1L)), dim = -1L) * ts(2)
+      sol <- if (sv$ndim == 2L && xv$ndim == 3L) {
+        torch::torch_cholesky_solve(sv$unsqueeze(1L)$expand(xv$shape), L_x)
+      } else {
+        torch::torch_cholesky_solve(sv, L_x)
+      }
+      trace_term <- torch_sum(torch_diagonal(sol, dim1 = -2L, dim2 = -1L), dim = -1L)
+      shifts <- tt((1 - seq_len(p)) / 2)
+      df_term <- if (dfv$ndim == 0L || dfv$numel() == 1L) {
+        torch_sum(torch::torch_lgamma(dfv * ts(0.5) + shifts))
+      } else {
+        torch_sum(torch::torch_lgamma(dfv$unsqueeze(-1L) * ts(0.5) + shifts), dim = -1L)
+      }
+      lmgamma <- ts(p * (p - 1) / 4 * log(pi)) + df_term
+      dfv * log_det_s * ts(0.5) - (dfv + ts(p + 1)) * log_det_x * ts(0.5) -
+        trace_term * ts(0.5) - dfv * ts(0.5 * p * log(2)) - lmgamma
     },
     dald = function(x, mu, sigma, tau) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -487,7 +579,8 @@ make_t_dist <- function(st) {
       sv <- if (is_t(sigma)) sigma else tt(sigma)
       tv <- if (is_t(tau)) tau else tt(tau)
       u <- (xv - mv) / sv
-      t_log(tv) + t_log(1 - tv) - t_log(sv) - tt(0.5) * (torch::torch_abs(u) + (tt(2) * tv - tt(1)) * u)
+      torch_log(tv) + torch_log(ts(1) - tv) - torch_log(sv) -
+        (torch::torch_abs(u) + (tv * ts(2) - ts(1)) * u) * ts(0.5)
     }
   )
 }

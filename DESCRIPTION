@@ -1,16 +1,18 @@
 Package: jaba.torch
 Title: jaba on an R torch Compute Backend
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
 Description: Pure R torch hierarchical latent-variable modeling engine built on
-    jaba.ir and torchkit (jaba_model(), jaba_check(), jaba_fit(),
-    as_objective()), supporting exact outer ELGM, quadrature, discrete
-    enumeration, and Laplace+IFT. Optionally supports RTMB/TMB for
+    jaba.ir and torchkit (jaba(), jaba_check(), jaba_fit(), jaba_gva(),
+    as_objective()), supporting exact outer ELGM, adaptive quadrature, discrete
+    enumeration, closed-form/bipartite-Schur/IFT Laplace (CCREM), Gaussian
+    variational approximation (LRVB/sandwich SE), and deterministic Cut /
+    Semi-Modular Inference (jaba_smi()). Optionally supports RTMB/TMB for
     cross-backend verification.
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends:
-    R (>= 4.1.0)
+    R (>= 4.4.0)
 Imports:
     R6,
     generics,
@@ -27,7 +29,10 @@ Suggests:
     TMB,
     aghq,
     coda,
+    loo,
     mvQuad,
+    posterior,
+    strucchange,
     tmbstan,
     rstan,
     blavaan,
@@ -55,3 +60,4 @@ Config/testthat/edition: 3
 Config/testthat/parallel: true
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.0
+RoxygenNote: 7.3.2

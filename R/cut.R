@@ -1069,7 +1069,8 @@ cut_bayes <- function(mods, data, start_of, run) {
   t0 <- proc.time()[["elapsed"]]
   psi <- mods$psi
   n_draw <- as.integer(mods$draws)
-  fit_b <- function(m, d, inits) run(m, d, inits, "bayes")
+  fit_b <- function(m, d, inits, extra = list()) run(m, d, inits, "bayes", extra = extra)
+  stage2_extra <- list(check_draws = 0)
   fit1 <- fit_b(mods$m1, cut_data1(mods, data), start_of(mods$m1))
   u1 <- jaba_draws(fit1, n = n_draw, seed = mods$seed)
   psi_list <- lapply(seq_len(n_draw), \(m) bayes_values(fit1, u1[m, ])[psi])
@@ -1083,7 +1084,7 @@ cut_bayes <- function(mods, data, start_of, run) {
   fails <- character()
   for (m in seq_len(n_draw)) {
     d_m <- c(data, psi_list[[m]])
-    f2 <- tryCatch(suppressMessages(fit_b(mods$m2, d_m, warm2)), error = function(e) e)
+    f2 <- tryCatch(suppressMessages(fit_b(mods$m2, d_m, warm2, extra = stage2_extra)), error = function(e) e)
     if (inherits(f2, "error")) {
       fails <- c(fails, conditionMessage(f2))
       next
