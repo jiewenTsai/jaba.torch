@@ -11,7 +11,7 @@ jaba_gva(
   inits = list(),
   bayes = FALSE,
   cov = c("full", "diag"),
-  rule = c("auto", "gh", "mc"),
+  rule = c("auto", "gvaq", "gh", "mc"),
   optimizer = c("newton", "em"),
   se = c("schur", "sandwich", "conditional"),
   n_mc = 16L,
@@ -32,7 +32,7 @@ jaba_gvem(
   inits = list(),
   bayes = FALSE,
   cov = c("full", "diag"),
-  rule = c("auto", "gh", "mc"),
+  rule = c("auto", "gvaq", "gh", "mc"),
   optimizer = c("newton", "em"),
   se = c("schur", "sandwich", "conditional"),
   n_mc = 16L,
@@ -58,13 +58,13 @@ jaba_gvem(
 
 \item{cov}{Variational covariance per unit: \code{"full"} (default) or \code{"diag"}.}
 
-\item{rule}{Integration rule for E\link{log p(y, u | psi)}: \code{"auto"} (GH for D <= 2, antithetic MC for D > 2), \code{"gh"}, or \code{"mc"}.}
+\item{rule}{Integration rule for E\link{log p(y, u | psi)}: \code{"auto"} (prefers per-term \code{"gvaq"} when eligible, else \code{"gh"} for D <= 2, \code{"mc"} for D > 2), \code{"gvaq"} (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), \code{"gh"}, or \code{"mc"}.}
 
 \item{optimizer}{Optimization algorithm: \code{"newton"} (default, arrowhead joint Newton with Levenberg damping & Schur SE) or \code{"em"} (alternating Adam VE-step + \code{nlminb} VM-step).}
 
-\item{n_mc}{Number of antithetic Monte Carlo samples when \code{rule = "mc"}. Default \code{16L}.}
+\item{n_mc}{Number of antithetic Monte Carlo samples when \code{rule = "mc"} (or for post-fit IS diagnostics under \code{"gvaq"}). Default \code{16L}.}
 
-\item{gh_points}{Quadrature points per dimension when \code{rule = "gh"}. Defaults to \code{5L} (1D) or \code{3L} (2D).}
+\item{gh_points}{Quadrature points per dimension when \code{rule = "gh"} or \code{"gvaq"}. Defaults to \code{9L} (\code{"gvaq"}), \code{5L} (\code{"gh"} 1D), or \code{3L} (\code{"gh"} 2D).}
 
 \item{max_iter}{Maximum iterations. Default \code{80L}.}
 

@@ -9,6 +9,176 @@ gva_lower_idx <- function(K) {
   as.integer((pos[, 1L] - 1L) * K + pos[, 2L])
 }
 
+# ---- GVAQ（逐項 1D 投影 Gauss-Hermite + 精確 2d Sigma-Points 常態先驗）編譯期分析 ----
+
+gvaq_expr_uses <- function(e, syms) {
+  if (length(syms) == 0L) return(FALSE)
+  if (is.name(e)) return(as.character(e) %in% syms)
+  if (!is.call(e)) return(FALSE)
+  any(vapply(as.list(e)[-1L], gvaq_expr_uses, logical(1), syms = syms))
+}
+
+gvaq_expr_is_affine <- function(e, lat_syms, determ_map, seen = character(0)) {
+  if (!is.call(e) && !is.name(e)) return(TRUE)
+  if (is.name(e)) {
+    nm <- as.character(e)
+    if (nm %in% names(determ_map)) {
+      if (nm %in% seen) return(FALSE)
+      return(gvaq_expr_is_affine(determ_map[[nm]], lat_syms, determ_map, c(seen, nm)))
+    }
+    return(TRUE)
+  }
+  all_lat <- union(lat_syms, names(determ_map))
+  if (!gvaq_expr_uses(e, all_lat)) return(TRUE)
+  op <- as.character(e[[1L]])
+  args <- as.list(e)[-1L]
+  if (op %in% c("(", "+", "-", "sum", "c", "jtp_rowvec")) {
+    return(all(vapply(args, gvaq_expr_is_affine, logical(1),
+      lat_syms = lat_syms, determ_map = determ_map, seen = seen)))
+  }
+  if (op == "[") {
+    arr_ok <- gvaq_expr_is_affine(args[[1L]], lat_syms, determ_map, seen)
+    idx_uses <- any(vapply(args[-1L], gvaq_expr_uses, logical(1), syms = all_lat))
+    return(arr_ok && !idx_uses)
+  }
+  if (op == "jtp_slice") {
+    arr_ok <- gvaq_expr_is_affine(args[[1L]], lat_syms, determ_map, seen)
+    idx_uses <- gvaq_expr_uses(args[[2L]], all_lat)
+    return(arr_ok && !idx_uses)
+  }
+  if (op %in% c("*", "%*%")) {
+    u1 <- gvaq_expr_uses(args[[1L]], all_lat)
+    u2 <- gvaq_expr_uses(args[[2L]], all_lat)
+    if (u1 && u2) return(FALSE)
+    return(gvaq_expr_is_affine(args[[1L]], lat_syms, determ_map, seen) &&
+      gvaq_expr_is_affine(args[[2L]], lat_syms, determ_map, seen))
+  }
+  if (op == "/") {
+    if (gvaq_expr_uses(args[[2L]], all_lat)) return(FALSE)
+    return(gvaq_expr_is_affine(args[[1L]], lat_syms, determ_map, seen))
+  }
+  FALSE
+}
+
+gvaq_build_plan <- function(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, block_steps, in_lat) {
+  # 1. 建立 (變數, 元素索引) -> 單位內座標 (1..d_u) 映射，並向下傳播至所有相依列
+  n_ir <- length(ir$row_decl)
+  row_coords <- vector("list", n_ir)
+  inv_perm <- order(perm)
+  elem_to_coord_flat <- ((inv_perm - 1L) %% d_u) + 1L
+  elem_to_coord <- list()
+  off <- 0L
+  for (v in lat_vars) {
+    idx_v <- as.integer(ir$layer$idx[[v]])
+    n_v <- length(idx_v)
+    c_map <- rep(NA_integer_, length(ir$values[[v]]))
+    if (n_v > 0L) c_map[idx_v] <- elem_to_coord_flat[off + seq_len(n_v)]
+    elem_to_coord[[v]] <- c_map
+    off <- off + n_v
+  }
+  for (r in lat_rows) {
+    v_r <- ir$decls[[ir$row_decl[r]]]$target
+    el_r <- jaba.ir::ir_row_elems(ir, r)
+    cs <- sort(unique(as.integer(stats::na.omit(elem_to_coord[[v_r]][el_r]))))
+    if (length(cs) > 0L) row_coords[[r]] <- cs
+  }
+  child <- jaba.ir::ir_adjacency(ir, "down")
+  frontier <- unique(lat_rows)
+  while (length(frontier) > 0L) {
+    nxt <- integer(0)
+    for (r in frontier) {
+      rc <- row_coords[[r]]
+      if (length(rc) == 0L) next
+      for (to in child[[r]]) {
+        old <- row_coords[[to]]
+        merged <- sort(unique(c(old, rc)))
+        if (!identical(old, merged)) {
+          row_coords[[to]] <- merged
+          nxt <- c(nxt, to)
+        }
+      }
+    }
+    frontier <- unique(nxt)
+  }
+  row_nc <- lengths(row_coords)
+
+  # 2. 蒐集區塊內的決定性中間變數與編譯後步驟的對應
+  determ_map <- list()
+  determ_steps <- list()
+  step_rules <- list()
+  step_idx <- 0L
+  for (k in block_k) {
+    dk <- ir$decls[[k]]
+    in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
+      in_lat & ir$row_obs
+    } else {
+      in_lat
+    }
+    if (!any(in_k[ir_decl_rows(ir, k)])) next
+    step_idx <- step_idx + 1L
+    if (step_idx > length(block_steps)) return(NULL)
+    sp <- block_steps[[step_idx]]
+    if (identical(sp$type, "determ")) {
+      if (isTRUE(sp$recursive)) return(NULL)
+      determ_map[[sp$target]] <- sp$rhs
+      determ_steps[[length(determ_steps) + 1L]] <- sp
+      next
+    }
+    rk <- ir_decl_rows(ir, k)
+    ak <- rk[in_k[rk]]
+    max_nc <- if (length(ak) > 0L) max(row_nc[ak]) else 0L
+    all_lat_syms <- union(lat_vars, names(determ_map))
+
+    if (identical(sp$type, "censor")) {
+      if (max_nc <= 1L) {
+        step_rules[[length(step_rules) + 1L]] <- list(kind = "gh1d_coord", step = sp)
+        next
+      }
+      return(NULL)
+    }
+
+    # Rule 1: 常態 / 多變量常態先驗（參數不含潛在變數）-> 精確 2*d_u sigma points
+    args_use_lat <- vapply(sp$args, gvaq_expr_uses, logical(1), syms = all_lat_syms)
+    if (sp$target %in% lat_vars && sp$dist %in% c("dnorm", "dmnorm", "dmnorm_rows") &&
+        is.null(sp$trunc) && !any(args_use_lat)) {
+      step_rules[[length(step_rules) + 1L]] <- list(kind = "sigma2d", step = sp)
+      next
+    }
+
+    # Rule 2: 單一潛在座標（每列最多依賴 1 個潛在維度）-> 1D 邊際 GHQ
+    if (max_nc <= 1L) {
+      step_rules[[length(step_rules) + 1L]] <- list(kind = "gh1d_coord", step = sp)
+      next
+    }
+
+    # Rule 3: 多潛在座標但僅透過單一仿射線性預測子進入觀測概似 -> 1D 仿射投影 GHQ
+    mv_unsupported <- c("dmnorm", "dmnorm_rows", "ddirch", "dwish", "dinvwish")
+    lhs_uses_lat <- gvaq_expr_uses(sp$lhs, all_lat_syms)
+    if (!(sp$target %in% lat_vars) && is.null(sp$trunc) && !(sp$dist %in% mv_unsupported) &&
+        !lhs_uses_lat && sum(args_use_lat) == 1L) {
+      arg_nm <- names(sp$args)[which(args_use_lat)[1L]]
+      if (gvaq_expr_is_affine(sp$args[[arg_nm]], lat_vars, determ_map)) {
+        step_rules[[length(step_rules) + 1L]] <- list(
+          kind = "gh1d_affine", step = sp, arg_nm = arg_nm
+        )
+        next
+      }
+    }
+
+    return(NULL)
+  }
+
+  if (length(step_rules) == 0L) return(NULL)
+  kinds <- vapply(step_rules, `[[`, character(1), "kind")
+  list(
+    determ_steps = determ_steps,
+    sigma_steps = lapply(step_rules[kinds == "sigma2d"], `[[`, "step"),
+    coord_steps = lapply(step_rules[kinds == "gh1d_coord"], `[[`, "step"),
+    affine_entries = step_rules[kinds == "gh1d_affine"],
+    rule_summary = table(kinds)
+  )
+}
+
 #' Fit a jaba model using Gaussian Variational Approximation (GVA) in pure torch
 #'
 #' @param model A model from [jaba()] or [jaba_model()].
@@ -16,10 +186,10 @@ gva_lower_idx <- function(K) {
 #' @param inits Optional named list of starting values.
 #' @param bayes Logical; include priors and parameter transform Jacobians? Default `FALSE`.
 #' @param cov Variational covariance per unit: `"full"` (default) or `"diag"`.
-#' @param rule Integration rule for E[log p(y, u | psi)]: `"auto"` (GH for D <= 2, antithetic MC for D > 2), `"gh"`, or `"mc"`.
+#' @param rule Integration rule for E[log p(y, u | psi)]: `"auto"` (prefers per-term `"gvaq"` when eligible, else `"gh"` for D <= 2, `"mc"` for D > 2), `"gvaq"` (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), `"gh"`, or `"mc"`.
 #' @param optimizer Optimization algorithm: `"newton"` (default, arrowhead joint Newton with Levenberg damping & Schur SE) or `"em"` (alternating Adam VE-step + `nlminb` VM-step).
-#' @param n_mc Number of antithetic Monte Carlo samples when `rule = "mc"`. Default `16L`.
-#' @param gh_points Quadrature points per dimension when `rule = "gh"`. Defaults to `5L` (1D) or `3L` (2D).
+#' @param n_mc Number of antithetic Monte Carlo samples when `rule = "mc"` (or for post-fit IS diagnostics under `"gvaq"`). Default `16L`.
+#' @param gh_points Quadrature points per dimension when `rule = "gh"` or `"gvaq"`. Defaults to `9L` (`"gvaq"`), `5L` (`"gh"` 1D), or `3L` (`"gh"` 2D).
 #' @param max_iter Maximum iterations. Default `80L`.
 #' @param e_steps Adam gradient steps per VE-step (`optimizer = "em"` only). Default `15L`.
 #' @param m_steps Maximum `nlminb` iterations per VM-step (`optimizer = "em"` only). Default `20L`.
@@ -30,7 +200,7 @@ gva_lower_idx <- function(K) {
 #' @return An object of class `jaba_torch_fit` with `$elbo`, `$elbo_trace`, `$max_grad`, `$vcov` (Schur-complement), and `$variational`.
 #' @export
 jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
-                     cov = c("full", "diag"), rule = c("auto", "gh", "mc"),
+                     cov = c("full", "diag"), rule = c("auto", "gvaq", "gh", "mc"),
                      optimizer = c("newton", "em"),
                      se = c("schur", "sandwich", "conditional"),
                      n_mc = 16L, gh_points = NULL, max_iter = 80L,
@@ -136,60 +306,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     }
   }
 
-  # 選擇期望計算規則（Gauss-Hermite 或 對偶 Monte Carlo）
-  rule_used <- if (rule == "auto") {
-    if (d_u <= 2L) "gh" else "mc"
-  } else {
-    rule
-  }
-
-  if (rule_used == "gh") {
-    if (d_u > 2L) {
-      stop("jaba_gva: Gauss-Hermite rule (`rule = \"gh\"`) only supports d_u <= 2; use `rule = \"mc\"`",
-        call. = FALSE)
-    }
-    pts <- gh_points %||% if (d_u == 1L) 5L else 3L
-    gh <- gh_rule(pts)
-    if (d_u == 1L) {
-      Z <- matrix(gh$nodes, ncol = 1L)
-      w_vec <- gh$weights
-    } else {
-      g_idx <- expand.grid(q1 = seq_along(gh$nodes), q2 = seq_along(gh$nodes))
-      Z <- cbind(gh$nodes[g_idx$q1], gh$nodes[g_idx$q2])
-      w_vec <- gh$weights[g_idx$q1] * gh$weights[g_idx$q2]
-    }
-    S <- nrow(Z)
-    eps_list <- lapply(seq_len(S), \(s) tt(as.numeric(Z[s, ]))$view(c(1L, d_u)))
-    w_list <- lapply(seq_len(S), \(s) tt(w_vec[s]))
-  } else {
-    n_half <- max(1L, as.integer(ceiling(n_mc / 2L)))
-    old_seed <- if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
-      get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-    } else {
-      NULL
-    }
-    on.exit({
-      if (is.null(old_seed)) {
-        if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
-          rm(".Random.seed", envir = .GlobalEnv)
-        }
-      } else {
-        assign(".Random.seed", old_seed, envir = .GlobalEnv)
-      }
-    }, add = TRUE)
-    set.seed(seed)
-    eps_list <- vector("list", 2L * n_half)
-    for (h in seq_len(n_half)) {
-      z_raw <- matrix(stats::rnorm(n_unit * d_u), nrow = n_unit, ncol = d_u)
-      z_t <- tt(as.numeric(t(z_raw)))$view(c(n_unit, d_u))
-      eps_list[[2L * h - 1L]] <- z_t
-      eps_list[[2L * h]] <- -z_t
-    }
-    S <- length(eps_list)
-    w_list <- rep(list(tt(1 / S)), S)
-  }
-
-  # 預先切分外層宣告與潛在區塊宣告，供 S-batch 張量化加速
+  # 預先切分外層宣告與潛在區塊宣告，供 GVAQ 編譯期分析與 S-batch 張量化加速
   row_in_obj <- ir$layer$row_in_obj
   need_det <- ir$layer$need_det
   static_env <- prog$meta$static_env
@@ -237,6 +354,82 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     }
     sp
   }))
+
+  # GVAQ 編譯期資格分析（支援任意維度 d_u 的常態先驗 2d sigma points + 1D 座標/仿射投影 GHQ）
+  gvaq_plan <- if (is_grouped && rule %in% c("auto", "gvaq")) {
+    gvaq_build_plan(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, block_steps, in_lat)
+  } else {
+    NULL
+  }
+
+  # 選擇期望計算規則（GVAQ、Gauss-Hermite 或 對偶 Monte Carlo）
+  rule_used <- if (rule == "auto") {
+    if (!is.null(gvaq_plan)) {
+      "gvaq"
+    } else if (d_u <= 2L) {
+      "gh"
+    } else {
+      "mc"
+    }
+  } else {
+    rule
+  }
+  if (rule_used == "gvaq" && is.null(gvaq_plan)) {
+    stop("jaba_gva: `rule = \"gvaq\"` requires grouped independent units whose stochastic terms are normal priors, single-coordinate likelihoods, or affine linear-predictor likelihoods; use `rule = \"mc\"` or `rule = \"gh\"`",
+      call. = FALSE)
+  }
+
+  gh1d_gvaq <- if (rule_used == "gvaq") {
+    gh_rule(gh_points %||% 9L)
+  } else {
+    NULL
+  }
+
+  if (rule_used == "gh") {
+    if (d_u > 2L) {
+      stop("jaba_gva: Gauss-Hermite rule (`rule = \"gh\"`) only supports d_u <= 2; use `rule = \"gvaq\"` or `rule = \"mc\"`",
+        call. = FALSE)
+    }
+    pts <- gh_points %||% if (d_u == 1L) 5L else 3L
+    gh <- gh_rule(pts)
+    if (d_u == 1L) {
+      Z <- matrix(gh$nodes, ncol = 1L)
+      w_vec <- gh$weights
+    } else {
+      g_idx <- expand.grid(q1 = seq_along(gh$nodes), q2 = seq_along(gh$nodes))
+      Z <- cbind(gh$nodes[g_idx$q1], gh$nodes[g_idx$q2])
+      w_vec <- gh$weights[g_idx$q1] * gh$weights[g_idx$q2]
+    }
+    S <- nrow(Z)
+    eps_list <- lapply(seq_len(S), \(s) tt(as.numeric(Z[s, ]))$view(c(1L, d_u)))
+    w_list <- lapply(seq_len(S), \(s) tt(w_vec[s]))
+  } else {
+    n_half <- max(1L, as.integer(ceiling(n_mc / 2L)))
+    old_seed <- if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+      get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+    } else {
+      NULL
+    }
+    on.exit({
+      if (is.null(old_seed)) {
+        if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+          rm(".Random.seed", envir = .GlobalEnv)
+        }
+      } else {
+        assign(".Random.seed", old_seed, envir = .GlobalEnv)
+      }
+    }, add = TRUE)
+    set.seed(seed)
+    eps_list <- vector("list", 2L * n_half)
+    for (h in seq_len(n_half)) {
+      z_raw <- matrix(stats::rnorm(n_unit * d_u), nrow = n_unit, ncol = d_u)
+      z_t <- tt(as.numeric(t(z_raw)))$view(c(n_unit, d_u))
+      eps_list[[2L * h - 1L]] <- z_t
+      eps_list[[2L * h]] <- -z_t
+    }
+    S <- length(eps_list)
+    w_list <- rep(list(tt(1 / S)), S)
+  }
 
   # 編譯期偵測：單一分組潛在變數時，將 S 個求積／MC 樣本張量化成 (S_c * n_unit, d_u)（含 S-chunking）
   build_gva_s_batch <- function(S_chunk) {
@@ -552,9 +745,119 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
         lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
         if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows)
       }
-      rows_s[[s]] <- lp_u
+    rows_s[[s]] <- lp_u
     }
     torch::torch_stack(rows_s, dim = 1L)
+  }
+
+  # GVAQ 逐單位期望對數聯合機率 E_{q_i}[log p(y_i, u_i | psi)]（零 MC 雜訊、支援任意 d_u）
+  eval_gvaq_unit_vec <- function(base_env, up_phi) {
+    make_u_env <- function(u_mat_t) {
+      u_flat <- u_mat_t$reshape(c(-1L))
+      if (is_grouped && !identical(perm, seq_len(K))) u_flat <- u_flat$index_select(1L, inv_perm_t)
+      u_list <- split_u(u_flat)
+      u_env <- new.env(parent = base_env)
+      for (v in names(u_list)) {
+        u_env[[v]] <- jtp_arr(u_list[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+      }
+      u_env
+    }
+    col_L <- function(k) {
+      if (use_full) {
+        up_phi$L[, , k]
+      } else {
+        out_k <- torch::torch_zeros_like(up_phi$m)
+        out_k[, k] <- up_phi$sd[, k]
+        out_k
+      }
+    }
+
+    lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
+
+    # 1. 常態 / 多變量常態先驗：精確 2 * d_u sigma points（權重 1 / (2 * d_u)）
+    if (length(gvaq_plan$sigma_steps) > 0L) {
+      sc_sig <- ts(sqrt(as.numeric(d_u)))
+      w_sig <- ts(0.5 / as.numeric(d_u))
+      for (k in seq_len(d_u)) {
+        Lk_sc <- col_L(k) * sc_sig
+        for (sgn in c(1, -1)) {
+          u_env <- make_u_env(up_phi$m + Lk_sc * ts(sgn))
+          for (sp in gvaq_plan$sigma_steps) {
+            lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
+            if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * w_sig)
+          }
+        }
+      }
+    }
+
+    # 2. 單座標概似（每列最多依賴 1 個潛在維度）：共享 Q 個 1D 邊際 GHQ 節點
+    if (length(gvaq_plan$coord_steps) > 0L) {
+      sd_marg <- if (use_full) {
+        torch::torch_sqrt(torch::torch_clamp(torch::torch_sum(up_phi$L * up_phi$L, dim = 3L), min = 1e-30))
+      } else {
+        up_phi$sd
+      }
+      q_nodes <- gh1d_gvaq$nodes
+      q_weights <- gh1d_gvaq$weights
+      for (q in seq_along(q_nodes)) {
+        u_env <- make_u_env(up_phi$m + sd_marg * ts(q_nodes[q]))
+        for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, u_env, dists, ir)
+        wq_t <- ts(q_weights[q])
+        for (sp in gvaq_plan$coord_steps) {
+          lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
+          if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * wq_t)
+        }
+      }
+    }
+
+    # 3. 多座標仿射線性預測子概似：m 與 m + L e_k 精確投影至 1D (mu_eta, sd_eta)，再套用 1D GHQ
+    if (length(gvaq_plan$affine_entries) > 0L) {
+      env_m <- make_u_env(up_phi$m)
+      for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, env_m, dists, ir)
+      env_ks <- vector("list", d_u)
+      for (k in seq_len(d_u)) {
+        ek <- make_u_env(up_phi$m + col_L(k))
+        for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, ek, dists, ir)
+        env_ks[[k]] <- ek
+      }
+      q_nodes <- gh1d_gvaq$nodes
+      q_weights <- gh1d_gvaq$weights
+      for (ent_a in gvaq_plan$affine_entries) {
+        sp <- ent_a$step
+        arg_nm <- ent_a$arg_nm
+        fn_dist <- dists[[sp$dist]]
+        x_val <- as_jtp_t(eval(sp$lhs, env_m))
+        arg_vals_base <- lapply(sp$args, \(ae) as_jtp_t(eval(ae, env_m)))
+        mu_eta <- arg_vals_base[[arg_nm]]
+        var_eta <- torch::torch_zeros_like(mu_eta)
+        for (k in seq_len(d_u)) {
+          eta_k <- as_jtp_t(eval(sp$args[[arg_nm]], env_ks[[k]]))
+          dk <- eta_k - mu_eta
+          var_eta <- var_eta + dk * dk
+        }
+        sd_eta <- torch::torch_where(
+          var_eta > ts(1e-28),
+          torch::torch_sqrt(torch::torch_clamp(var_eta, min = 1e-28)),
+          torch::torch_zeros_like(var_eta)
+        )
+        for (q in seq_along(q_nodes)) {
+          args_q <- arg_vals_base
+          args_q[[arg_nm]] <- mu_eta + sd_eta * ts(q_nodes[q])
+          lp_q <- do.call(fn_dist, c(list(x_val), args_q))
+          lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_q * ts(q_weights[q]))
+        }
+      }
+    }
+
+    lp_u
+  }
+
+  eval_e_lp_units <- function(base_env, up_phi) {
+    if (identical(rule_used, "gvaq")) {
+      return(eval_gvaq_unit_vec(base_env, up_phi))
+    }
+    lp_su <- eval_s_unit_mat(base_env, up_phi)
+    torch::torch_sum(w_all_t$unsqueeze(2L) * lp_su, dim = 1L)
   }
 
   eval_outer_env <- function(p_t) {
@@ -577,8 +880,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   unit_elbo_fn <- function(p_t, Phi_t) {
     up_phi <- unpack_phi(Phi_t)
     oe <- eval_outer_env(p_t)
-    lp_su <- eval_s_unit_mat(oe$base_env, up_phi)
-    e_lp_u <- torch::torch_sum(w_all_t$unsqueeze(2L) * lp_su, dim = 1L)
+    e_lp_u <- eval_e_lp_units(oe$base_env, up_phi)
     ent_u <- torch::torch_sum(up_phi$log_d, dim = 2L) + ent_const_u
     e_lp_u + ent_u
   }
@@ -588,8 +890,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     ent <- torch::torch_sum(up_phi$log_d) + ent_const
     if (is_grouped) {
       oe <- eval_outer_env(p_t)
-      lp_su <- eval_s_unit_mat(oe$base_env, up_phi)
-      e_ll <- torch::torch_sum(w_all_t * torch::torch_sum(lp_su, dim = 2L))
+      e_ll <- torch::torch_sum(eval_e_lp_units(oe$base_env, up_phi))
       return(-(e_ll + oe$outer_ll + ent))
     }
     e_nll <- tt(0)
@@ -772,7 +1073,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
     elbo_prev <- -Inf
     for (it in seq_len(max_iter)) {
       p_det <- tt(par_cur)
-      if (!is.null(s_batch_map)) {
+      if (!is.null(s_batch_map) && !identical(rule_used, "gvaq")) {
         up_ve <- prog$unpack(p_det)
         base_env_ve <- new.env(parent = static_parent)
         for (v in names(up_ve$ph)) {
@@ -1001,7 +1302,8 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       se_type = se_type,
       missing_info_max = missing_info_max,
       elbo_is_gap = is_gap,
-      n_samples = S
+      n_samples = if (identical(rule_used, "gvaq")) length(gh1d_gvaq$nodes) else S,
+      gvaq_rules = if (identical(rule_used, "gvaq")) as.list(gvaq_plan$rule_summary) else NULL
     ),
     report = c(prog$par_list(par_hat), list(latent_mean = mu_mat, latent_sd = sd_mat)),
     objective = if (is_grouped) {

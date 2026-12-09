@@ -82,7 +82,7 @@ test_that("GVA on 3D correlated MIRT (full cov + antithetic MC + Newton) recover
   inits <- list(a = rep(1.0, J), b = rep(0.0, J))
 
   fit_3d <- suppressMessages(
-    jaba_gva(m_3d, dat, inits = inits, cov = "full", n_mc = 16L, max_iter = 40L)
+    jaba_gva(m_3d, dat, inits = inits, cov = "full", rule = "mc", n_mc = 16L, max_iter = 40L)
   )
 
   expect_equal(fit_3d$convergence, 0L)
