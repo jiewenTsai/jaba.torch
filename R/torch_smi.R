@@ -17,9 +17,24 @@ smi_reweight <- function(w1, log_ml_2, eta) {
   w_raw / w_sum
 }
 
+#' Trace the Semi-Modular Inference (SMI) path \eqn{\eta \in [0, 1]} without refitting
+#'
+#' Reweights the Stage-1 deterministic quadrature weights \eqn{w_{1,g}} of a
+#' deterministic cut posterior (`cut(mode = "deterministic")` in [jaba_fit()] / [jaba_torch_cut()])
+#' by the Stage-2 marginal log-likelihood \eqn{\log p_2(Y_2 \mid \psi_g)} raised to \eqn{\eta},
+#' interpolating continuously between the pure Cut posterior (\eqn{\eta = 0}) and
+#' the joint Bayesian posterior (\eqn{\eta = 1}) in zero refits.
+#'
+#' @param fit A `jaba_torch_cut` or `jaba_cut_bayes` object fitted with deterministic ELGM cut.
+#' @param eta Numeric vector of SMI learning rates in `[0, 1]`. Default `c(0, 0.25, 0.5, 0.75, 1)`.
+#' @return An object of class `jaba_smi` with `$path`, `$psi_path`, `$weights`, `$ess`, and `$ess_ratio`.
+#' @export
 jaba_smi <- function(fit, eta = c(0, 0.25, 0.5, 0.75, 1)) {
-  if (!inherits(fit, "jaba_cut_bayes") || !identical(fit$modular$method, "cut_elgm_deterministic")) {
-    stop("jaba_smi: requires a `jaba_cut_bayes` object fitted with `cut(mode = \"deterministic\")`",
+  is_det_cut <- (inherits(fit, "jaba_torch_cut") || inherits(fit, "jaba_cut_bayes")) &&
+    !is.null(fit$modular) &&
+    identical(fit$modular$method, "cut_elgm_deterministic")
+  if (!is_det_cut) {
+    stop("jaba_smi: requires a cut fit estimated with `method = \"elgm\"` and `cut(mode = \"deterministic\")`",
       call. = FALSE)
   }
   if (!is.numeric(eta) || length(eta) < 1L || any(!is.finite(eta)) || any(eta < 0 | eta > 1)) {

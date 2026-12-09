@@ -14,9 +14,6 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   if (!allow_random && length(ir$layer$vars$random) > 0L) {
     stop("torch_quad_obj: combined |> laplace() + |> integrate() is not routed here yet", call. = FALSE)
   }
-  if (allow_random && length(ir$layer$vars$random) > 0L) {
-    adaptive <- FALSE
-  }
 
   ul <- unit_labels(ir, sr_vars, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_vars])
   n_unit <- ul$n_unit
@@ -25,8 +22,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     stop("torch_quad_obj: all units must have the same latent dimension", call. = FALSE)
   }
   d_u <- as.integer(sr_elem_counts[1L])
-  if (d_u > 5L) {
-    stop("torch_quad_obj: quadrature supports d_u <= 5; for higher dimensions use jaba_gva() or |> laplace()", call. = FALSE)
+  if (d_u > 6L) {
+    stop("torch_quad_obj: quadrature supports d_u <= 6; for higher dimensions use jaba_gva() or |> laplace()", call. = FALSE)
   }
   sr_v <- sr_vars[1L]
   sr_dims <- ir$vars[[sr_v]]$dims %||% length(ir$values[[sr_v]])
@@ -78,20 +75,66 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     out
   }
 
-  if (is.null(points)) {
-    points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
-  }
-  gh <- gh_rule(points)
-  if (d_u == 1L) {
-    Z <- matrix(gh$nodes, ncol = 1L)
-    w_prod <- gh$weights
+  sr_grid_spec <- prog$meta$sr_grid
+  has_explicit_grid <- !is.null(sr_grid_spec)
+  if (has_explicit_grid) {
+    adaptive <- FALSE
+    grid_1d_of <- function(ax) {
+      raw_g <- if (is.list(sr_grid_spec)) {
+        if (length(sr_vars) >= ax && sr_vars[ax] %in% names(sr_grid_spec)) {
+          sr_grid_spec[[sr_vars[ax]]]
+        } else {
+          sr_grid_spec[[min(ax, length(sr_grid_spec))]]
+        }
+      } else {
+        sr_grid_spec
+      }
+      nd <- sort(unique(as.numeric(raw_g)))
+      if (length(nd) == 0L || any(!is.finite(nd))) {
+        stop("torch_quad_obj: `grid(nodes = ...)` must contain finite numeric nodes", call. = FALSE)
+      }
+      wt <- if (length(nd) == 1L) {
+        1.0
+      } else {
+        df <- diff(nd)
+        c(df[1L], 0.5 * (df[-length(df)] + df[-1L]), df[length(df)])
+      }
+      list(nodes = nd, weights = wt)
+    }
+    g_axes <- lapply(seq_len(d_u), grid_1d_of)
+    if (d_u == 1L) {
+      Z <- matrix(g_axes[[1L]]$nodes, ncol = 1L)
+      w_prod <- g_axes[[1L]]$weights
+    } else {
+      g_idx <- do.call(expand.grid, lapply(g_axes, \(ga) seq_along(ga$nodes)))
+      Z <- do.call(cbind, lapply(seq_len(d_u), \(j) g_axes[[j]]$nodes[g_idx[[j]]]))
+      w_prod <- Reduce(`*`, lapply(seq_len(d_u), \(j) g_axes[[j]]$weights[g_idx[[j]]]))
+    }
+    Q <- nrow(Z)
+    log_w_raw <- log(w_prod)
+  } else if (is.null(points) && is.null(prog$meta$sr_adaptive) && d_u %in% 3:6) {
+    # 3–6 維且未強制指定乘積點數時，預設採 Stroud 7 次完全對稱正權重求積（27/49/83/137 點）
+    st7 <- stroud7_rule(d_u)
+    Z <- st7$x
+    w_prod <- st7$w
+    Q <- nrow(Z)
+    log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
   } else {
-    g_idx <- do.call(expand.grid, rep(list(seq_along(gh$nodes)), d_u))
-    Z <- do.call(cbind, lapply(seq_len(d_u), \(j) gh$nodes[g_idx[[j]]]))
-    w_prod <- Reduce(`*`, lapply(seq_len(d_u), \(j) gh$weights[g_idx[[j]]]))
+    if (is.null(points)) {
+      points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
+    }
+    gh <- gh_rule(points)
+    if (d_u == 1L) {
+      Z <- matrix(gh$nodes, ncol = 1L)
+      w_prod <- gh$weights
+    } else {
+      g_idx <- do.call(expand.grid, rep(list(seq_along(gh$nodes)), d_u))
+      Z <- do.call(cbind, lapply(seq_len(d_u), \(j) gh$nodes[g_idx[[j]]]))
+      w_prod <- Reduce(`*`, lapply(seq_len(d_u), \(j) gh$weights[g_idx[[j]]]))
+    }
+    Q <- nrow(Z)
+    log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
   }
-  Q <- nrow(Z)
-  log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
   log_w_t <- tt(log_w_raw)
   Z_t <- tt(as.numeric(t(Z)))$view(c(Q, d_u))
 
@@ -169,16 +212,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
 
-  # 編譯期偵測：1D sr 且無混合類別時，將全部 Q 個求積節點一次張量化成 Q*n_unit / Q*n_obs，消除 for(q in 1:Q) 迴圈
-  torch_quad_q_batch <- function() {
-    if (d_u != 1L || length(sr_vars) != 1L || !is.null(mz) || Q <= 1L || length(block_steps) == 0L) return(NULL)
-    if (any(vapply(block_steps, \(sp) identical(sp$type, "censor") || isTRUE(sp$trunc_add != 0), logical(1)))) return(NULL)
+  # 編譯期偵測：單一分組 sr 變數（支援 1D 與多維 d_u >= 2，並自動做 Q-chunking 控制記憶體）
+  build_quad_q_batch <- function(Q_chunk) {
+    if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !is.null(mz) ||
+        Q_chunk <= 1L || length(block_steps) == 0L) return(NULL)
+    if (any(vapply(block_steps, \(sp) identical(sp$type, "censor"), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
     if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
     n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))
-    if (max(n_rows_k) * Q > 500000L) return(NULL)
 
-    # 確認每一列都在 in_sr 裡，且列數只能是 n_unit 或單一共同的 n_obs
     for (k in block_k) {
       if (sum(in_sr[ir_decl_rows(ir, k)]) != ir$decls[[k]]$n_rows) return(NULL)
     }
@@ -191,15 +233,22 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       if (!is.call(e)) return(character(0))
       unlist(lapply(as.list(e)[-1L], collect_syms), use.names = FALSE)
     }
-    find_idx_syms <- function(e, target = NULL) {
+    find_lat_row_idx_syms <- function(e, target) {
+      if (!is.call(e)) return(character(0))
+      out <- character(0)
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && identical(e[[2L]], as.name(target))) {
+        out <- c(out, collect_syms(e[[3L]]))
+      }
+      for (a in as.list(e)[-1L]) out <- c(out, find_lat_row_idx_syms(a, target))
+      out
+    }
+    find_any_idx_syms <- function(e) {
       if (!is.call(e)) return(character(0))
       out <- character(0)
       if (identical(e[[1L]], as.name("[")) && length(e) >= 3L) {
-        if (is.null(target) || identical(e[[2L]], as.name(target))) {
-          for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
-        }
+        for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
       }
-      for (a in as.list(e)[-1L]) out <- c(out, find_idx_syms(a, target))
+      for (a in as.list(e)[-1L]) out <- c(out, find_any_idx_syms(a))
       out
     }
 
@@ -220,13 +269,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     sr_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
       d <- ir$decls[[k]]
       exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
-      unlist(lapply(exprs, \(ex) find_idx_syms(ex, sr_v)), use.names = FALSE)
+      unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, sr_v)), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
 
     any_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
       d <- ir$decls[[k]]
       exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
-      unlist(lapply(exprs, \(ex) find_idx_syms(ex, NULL)), use.names = FALSE)
+      unlist(lapply(exprs, find_any_idx_syms), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
 
     q_overrides <- list()
@@ -246,60 +295,149 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       len_v <- length(val)
       if (!len_v %in% c(n_unit, n_obs)) next
       if (nm %in% sr_idx_syms && len_v == n_obs) {
-        shifted <- rep(as.integer(val), times = Q) + rep((seq_len(Q) - 1L) * n_unit, each = n_obs)
-        q_overrides[[nm]] <- jtp_arr(tl(shifted), Q * n_obs)
+        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = n_obs)
+        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * n_obs, t_long = tl(shifted))
       } else if (nm %in% any_idx_syms) {
-        q_overrides[[nm]] <- jtp_arr(tl(rep(as.integer(val), times = Q)), Q * len_v)
+        rep_i <- rep(as.integer(val), times = Q_chunk)
+        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(rep_i)), Q_chunk * len_v, t_long = tl(rep_i))
       } else {
-        q_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = Q)), Q * len_v)
+        q_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = Q_chunk)), Q_chunk * len_v)
       }
     }
 
     const_env <- list2env(ir$inputs, parent = baseenv())
     q_steps <- list()
-    stoch_i <- 0L
     for (i in seq_along(block_k)) {
       k <- block_k[i]
       d <- ir$decls[[k]]
-      sub_q <- stats::setNames(list(seq_len(Q * d$n_rows)), colnames(d$grid)[1L])
-      prep_q <- function(e) vectorize_expr(expand_ranges(e, const_env), sub_q)
+      n_q_rows <- Q_chunk * d$n_rows
+      sub_q <- stats::setNames(list(seq_len(n_q_rows)), colnames(d$grid)[1L])
+      vec_q <- function(e, is_lhs = FALSE) {
+        if (is.name(e)) {
+          nm <- as.character(e)
+          if (nm %in% names(sub_q)) return(sub_q[[nm]])
+          if (!is_lhs && n_q_rows > 1L && nm %in% names(ir$vars)) {
+            vd <- ir$vars[[nm]]$dims
+            if (length(vd) == 1L && vd[1L] > 1L && nm != sr_v) return(call("jtp_rowvec", e, n_q_rows))
+          }
+          return(e)
+        }
+        if (!is.call(e)) return(e)
+        if (identical(e[[1L]], as.name("["))) {
+          var <- e[[2L]]
+          raw_idx <- as.list(e)[-(1:2)]
+          loop_axes <- vapply(raw_idx, \(ix) {
+            !(is.symbol(ix) && !nzchar(as.character(ix))) && any(all.vars(ix) %in% names(sub_q))
+          }, logical(1))
+          has_loop <- any(loop_axes)
+          idx <- lapply(raw_idx, \(ix) if (is.symbol(ix) && !nzchar(as.character(ix))) NULL else vec_q(ix, is_lhs = TRUE))
+          if (!has_loop) {
+            idx_c <- lapply(raw_idx, \(ix) if (is.symbol(ix) && !nzchar(as.character(ix))) quote(expr = ) else vec_q(ix, is_lhs = TRUE))
+            br_call <- as.call(c(list(as.name("["), var), idx_c))
+            if (!is_lhs && n_q_rows > 1L && length(raw_idx) == 1L) return(call("jtp_rowvec", br_call, n_q_rows))
+            return(br_call)
+          }
+          if (length(idx) == 1L) return(as.call(list(as.name("["), var, idx[[1L]])))
+          return(call("jtp_slice", var, as.call(c(list(as.name("list")), idx)), loop_axes, n_q_rows))
+        }
+        as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vec_q, is_lhs = is_lhs)))
+      }
+      prep_q <- function(e, is_lhs = FALSE) vec_q(expand_ranges(e, const_env), is_lhs = is_lhs)
       if (d$type == "determ") {
+        if (d$target %in% all.vars(d$rhs)) return(NULL)
         q_steps[[length(q_steps) + 1L]] <- list(
-          type = "determ", target = d$target, rhs = prep_q(d$rhs), n_tot = Q * d$n_rows
+          type = "determ", target = d$target, recursive = FALSE, full = TRUE,
+          rhs = prep_q(d$rhs), n_tot = n_q_rows
         )
       } else {
         rows_k <- ir_decl_rows(ir, k)
         active_k <- which(in_sr[rows_k])
         ru <- row_unit[rows_k[active_k]]
-        u_q <- rep(ru, times = Q) + rep((seq_len(Q) - 1L) * n_unit, each = length(ru))
+        u_q <- rep(ru, times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = length(ru))
         args_v <- lapply(ir_dist_args(d), prep_q)
         dist_name <- d$dist
-        if (identical(dist_name, "dbern") && is.call(args_v$prob) &&
-            identical(args_v$prob[[1L]], as.name("ilogit"))) {
-          dist_name <- "dbern_logit"
-          args_v <- list(eta = args_v$prob[[2L]])
+        if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
+          fn_nm <- as.character(args_v$prob[[1L]])
+          if (fn_nm %in% c("ilogit", "expit")) {
+            dist_name <- "dbern_logit"
+            args_v <- list(eta = args_v$prob[[2L]])
+          } else if (fn_nm %in% c("phi", "iprobit")) {
+            dist_name <- "dbern_probit"
+            args_v <- list(eta = args_v$prob[[2L]])
+          } else if (identical(fn_nm, "icloglog")) {
+            dist_name <- "dbern_cloglog"
+            args_v <- list(eta = args_v$prob[[2L]])
+          }
+        } else if (identical(dist_name, "dbin") && is.call(args_v$prob)) {
+          fn_nm <- as.character(args_v$prob[[1L]])
+          if (fn_nm %in% c("ilogit", "expit")) {
+            dist_name <- "dbin_logit"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          } else if (fn_nm %in% c("phi", "iprobit")) {
+            dist_name <- "dbin_probit"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          } else if (identical(fn_nm, "icloglog")) {
+            dist_name <- "dbin_cloglog"
+            args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+          }
+        } else if (identical(dist_name, "dpois") && is.call(args_v$lambda) &&
+                   identical(args_v$lambda[[1L]], as.name("exp"))) {
+          dist_name <- "dpois_log"
+          args_v <- list(log_lambda = args_v$lambda[[2L]])
+        }
+        trunc_spec <- NULL
+        if (isTRUE(d$truncated)) {
+          rhs_list <- as.list(d$rhs)
+          lo_raw <- rhs_list[["lower_"]]
+          hi_raw <- rhs_list[["upper_"]]
+          is_empty_sym <- function(z) is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))
+          trunc_spec <- list(
+            lo = if (is_empty_sym(lo_raw)) -Inf else prep_q(lo_raw),
+            hi = if (is_empty_sym(hi_raw)) Inf else prep_q(hi_raw)
+          )
         }
         q_steps[[length(q_steps) + 1L]] <- list(
-          type = "stoch", dist = dist_name, lhs = prep_q(d$lhs),
-          args = args_v, u_idx_q_t = tl(u_q)
+          type = "stoch", target = d$target, dist = dist_name,
+          lhs = prep_q(d$lhs, is_lhs = TRUE), args = args_v,
+          trunc = trunc_spec, trunc_add = 0, n_active = n_q_rows,
+          u_idx_q_t = tl(u_q)
         )
       }
     }
 
     list(
+      Q_chunk = Q_chunk,
+      lat_dims_q = if (d_u == 1L) Q_chunk * n_unit else c(Q_chunk * n_unit, d_u),
       q_static_parent = list2env(q_overrides, parent = static_parent),
       steps = q_steps
     )
   }
 
-  q_batch <- torch_quad_q_batch()
+  n_rows_max <- if (length(block_k) > 0L) max(vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))) else 1L
+  q_chunk_sz <- max(1L, min(Q, as.integer(floor(500000L / max(1L, n_rows_max)))))
+  q_chunks <- split(seq_len(Q), ceiling(seq_len(Q) / q_chunk_sz))
+  q_batch_map <- list()
+  can_q_batch <- TRUE
+  for (qc_len in unique(lengths(q_chunks))) {
+    qb_c <- if (qc_len > 1L) build_quad_q_batch(qc_len) else NULL
+    if (is.null(qb_c)) {
+      can_q_batch <- FALSE
+      break
+    }
+    q_batch_map[[as.character(qc_len)]] <- qb_c
+  }
+  if (!can_q_batch) q_batch_map <- NULL
 
   eval_unit_at_u <- function(u_t, class_env, dists) {
     child_env <- new.env(parent = class_env)
     if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
       child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
+    } else if (length(sr_vars) == 1L && d_u > 1L && sr_specs[[1L]]$full) {
+      # u_t 是 (n_unit, d_u)；jtp_arr 以 column-major 存放 (n_unit, d_u)，故先轉置再攤平
+      child_env[[sr_v]] <- jtp_arr(u_t$t()$contiguous()$reshape(c(-1L)), sr_dims)
     } else {
-      u_split <- split_sr_u(u_t$reshape(c(-1L)))
+      u_flat_unit <- if (d_u == 1L) u_t$reshape(c(-1L)) else u_t$reshape(c(-1L))
+      u_split <- split_sr_u(u_flat_unit)
       for (v in sr_vars) child_env[[v]] <- jtp_arr(u_split[[v]], sr_specs[[v]]$dims)
     }
     lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
@@ -307,95 +445,220 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       lp_rows <- torch_prog_eval_step(sp, child_env, dists, ir)
       if (!is.null(lp_rows)) {
         lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows)
-        if (sp$trunc_add != 0) lp_u <- lp_u + sp$trunc_add / n_unit
       }
     }
     lp_u
   }
 
-  # 對 1D sr 執行快速批次牛頓找每單位眾數與局部標準差（含熱啟動快取，外層 detach）
+  # 批次阻尼牛頓找每單位眾數與局部尺度（支援 1D 與多維 2 <= d_u <= 6，含凍結模式供中層 Laplace 求導）
   mode_cache <- new.env(parent = emptyenv())
-  mode_cache$u <- torch::torch_zeros(n_unit, dtype = dt64())
+  u_init_shape <- if (d_u == 1L) c(n_unit) else c(n_unit, d_u)
+  mode_cache$u <- torch::torch_zeros(u_init_shape, dtype = dt64())
+  mode_cache$frozen <- NULL
+  mode_cache$frozen_cls <- if (!is.null(mz)) vector("list", n_class) else NULL
+  eye_du_t <- if (d_u > 1L) torch::torch_eye(d_u, dtype = dt64())$unsqueeze(1L) else NULL
 
-  find_mode_1d <- function(class_env, dists) {
-    torch::with_enable_grad({
+  det_env_clone <- function(class_env) {
+    ce <- new.env(parent = parent.env(class_env))
+    for (nm in ls(class_env, all.names = TRUE)) {
+      obj_v <- class_env[[nm]]
+      if (inherits(obj_v, "jtp_arr")) {
+        ce[[nm]] <- jtp_arr(obj_v$t$detach(), obj_v$dims, t_long = obj_v$t_long)
+      } else if (is_t(obj_v)) {
+        ce[[nm]] <- obj_v$detach()
+      } else {
+        ce[[nm]] <- obj_v
+      }
+    }
+    ce
+  }
+
+  find_mode_nd <- function(class_env, dists, cls_idx = NULL) {
+    if (is.null(cls_idx) && !is.null(mode_cache$frozen)) {
+      return(mode_cache$frozen)
+    }
+    if (!is.null(cls_idx) && !is.null(mode_cache$frozen_cls[[cls_idx]])) {
+      return(mode_cache$frozen_cls[[cls_idx]])
+    }
+    c_env_det <- det_env_clone(class_env)
+    res_md <- torch::with_enable_grad({
+      u_zero <- torch::torch_zeros(u_init_shape, dtype = dt64())
       u_cur <- if (is.null(mz)) {
         uc <- mode_cache$u$detach()
-        ok <- tryCatch(is.finite(as.numeric(torch::with_no_grad(torch::torch_sum(eval_unit_at_u(uc, class_env, dists))$item()))),
-          error = function(e) FALSE)
-        if (ok) uc else torch::torch_zeros(n_unit, dtype = dt64())
+        lp_uc <- tryCatch(torch::with_no_grad(eval_unit_at_u(uc, c_env_det, dists)), error = function(e) NULL)
+        lp_z <- torch::with_no_grad(eval_unit_at_u(u_zero, c_env_det, dists))
+        if (!is.null(lp_uc) && isTRUE(as.logical(torch::torch_isfinite(lp_uc)$all()$item()))) {
+          use_z <- lp_z > lp_uc
+          if (d_u > 1L) use_z <- use_z$unsqueeze(2L)
+          torch::torch_where(use_z, u_zero, uc)
+        } else {
+          u_zero
+        }
       } else {
-        torch::torch_zeros(n_unit, dtype = dt64())
+        u_zero
       }
-      sd_cur <- torch::torch_ones(n_unit, dtype = dt64())
-      for (it in seq_len(6L)) {
+
+      if (d_u == 1L) {
+        for (it in seq_len(16L)) {
+          u_req <- u_cur$detach()$requires_grad_(TRUE)
+          lp_vec <- eval_unit_at_u(u_req, c_env_det, dists)
+          lp_sum <- torch::torch_sum(lp_vec)
+          g <- torch::autograd_grad(lp_sum, u_req, create_graph = TRUE)[[1L]]
+          h <- torch::autograd_grad(torch::torch_sum(g), u_req)[[1L]]
+          h_neg <- torch::torch_clamp(h$detach(), max = -1e-6)
+          step <- torch::torch_clamp(g$detach() / (-h_neg), min = -3, max = 3)
+          lp_old <- lp_vec$detach()
+          u_next <- u_req$detach()
+          alpha <- 1.0
+          for (ls in seq_len(6L)) {
+            u_try <- u_req$detach() + step * ts(alpha)
+            lp_try <- torch::with_no_grad(eval_unit_at_u(u_try, c_env_det, dists))
+            imp <- torch::torch_isfinite(lp_try) & (lp_try >= lp_old - ts(1e-8))
+            u_next <- torch::torch_where(imp, u_try, u_next)
+            lp_old <- torch::torch_where(imp, lp_try, lp_old)
+            if (isTRUE(as.logical(imp$all()$item()))) break
+            alpha <- alpha * 0.5
+          }
+          diff_u <- as.numeric(torch::torch_max(torch::torch_abs(u_next - u_cur))$item())
+          u_cur <- u_next
+          if (is.finite(diff_u) && diff_u < 1e-10) break
+        }
         u_req <- u_cur$detach()$requires_grad_(TRUE)
-        lp_sum <- torch::torch_sum(eval_unit_at_u(u_req, class_env, dists))
-        g <- torch::autograd_grad(lp_sum, u_req, create_graph = TRUE)[[1L]]
-        h <- torch::autograd_grad(torch::torch_sum(g), u_req)[[1L]]
-        h_neg <- torch::torch_clamp(h$detach(), max = -1e-4)
-        step <- g$detach() / (-h_neg)
-        step <- torch::torch_clamp(step, min = -2, max = 2)
-        u_cur <- u_req$detach() + step
-        sd_cur <- (-h_neg)^(-0.5)
-        if (as.numeric(torch::torch_max(torch::torch_abs(step))$item()) < 1e-6) break
-      }
-      if (is.null(mz)) mode_cache$u <- u_cur$detach()
-      list(u_hat = u_cur$detach(), sd_hat = sd_cur$detach())
-    })
-  }
-
-  eval_q_batch <- function(u_mat, class_env) {
-    u_flat <- u_mat$t()$contiguous()$reshape(c(-1L))
-    q_env <- new.env(parent = q_batch$q_static_parent)
-    for (nm in ls(class_env, all.names = TRUE)) {
-      q_env[[nm]] <- class_env[[nm]]
-    }
-    q_env[[sr_v]] <- jtp_arr(u_flat, Q * n_unit)
-    lp_all <- torch::torch_zeros(Q * n_unit, dtype = dt64())
-    for (sp in q_batch$steps) {
-      if (sp$type == "determ") {
-        val <- as_jtp_t(eval(sp$rhs, q_env))
-        dims_q <- if (val$ndim > 1L) as.integer(val$shape) else sp$n_tot
-        q_env[[sp$target]] <- jtp_arr(val, dims_q)
+        g_fin <- torch::autograd_grad(torch::torch_sum(eval_unit_at_u(u_req, c_env_det, dists)), u_req, create_graph = TRUE)[[1L]]
+        h_fin <- torch::autograd_grad(torch::torch_sum(g_fin), u_req)[[1L]]$detach()
+        sd_cur <- (-torch::torch_clamp(h_fin, max = -1e-8))^(-0.5)
+        if (is.null(mz)) mode_cache$u <- u_cur$detach()
+        list(u_hat = u_cur$detach(), sd_hat = sd_cur$detach(), L_H = NULL, log_scale = torch::torch_log(sd_cur$detach()))
       } else {
-        x_val <- as_jtp_t(eval(sp$lhs, q_env))
-        arg_vals <- lapply(sp$args, \(ae) as_jtp_t(eval(ae, q_env)))
-        lp_rows <- do.call(dists[[sp$dist]], c(list(x_val), arg_vals))
-        lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
+        L_cur <- eye_du_t$expand(c(n_unit, d_u, d_u))$contiguous()
+        for (it in seq_len(12L)) {
+          u_req <- u_cur$detach()$requires_grad_(TRUE)
+          lp_vec <- eval_unit_at_u(u_req, c_env_det, dists)
+          lp_sum <- torch::torch_sum(lp_vec)
+          g <- torch::autograd_grad(lp_sum, u_req, create_graph = TRUE)[[1L]]
+          cols <- lapply(seq_len(d_u), \(j) {
+            torch::autograd_grad(torch::torch_sum(g[, j]), u_req, retain_graph = (j < d_u))[[1L]]$detach()
+          })
+          H_neg <- -torch::torch_stack(cols, dim = 3L)
+          H_neg <- (H_neg + H_neg$transpose(2L, 3L)) * ts(0.5)
+          L_try <- NULL
+          for (lam in c(0, 1e-5, 1e-3, 1e-1, 1, 10)) {
+            H_d <- if (lam == 0) H_neg else H_neg + eye_du_t * ts(lam)
+            ch <- torch::linalg_cholesky_ex(H_d)
+            if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
+              L_try <- ch$L
+              break
+            }
+          }
+          if (is.null(L_try)) L_try <- eye_du_t$expand(c(n_unit, d_u, d_u))$contiguous()
+          L_cur <- L_try
+          g_det <- g$detach()
+          step <- torch::torch_cholesky_solve(g_det$unsqueeze(3L), L_cur)$squeeze(3L)
+          step_norm <- torch::torch_sqrt(torch::torch_sum(step * step, dim = 2L, keepdim = TRUE))
+          scale_st <- torch::torch_clamp(ts(3) / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
+          step <- step * scale_st
+          lp_old <- lp_vec$detach()
+          u_next <- u_req$detach()
+          alpha <- 1.0
+          for (ls in seq_len(6L)) {
+            u_try <- u_req$detach() + step * ts(alpha)
+            lp_try <- torch::with_no_grad(eval_unit_at_u(u_try, c_env_det, dists))
+            imp <- (torch::torch_isfinite(lp_try) & (lp_try >= lp_old - ts(1e-8)))$unsqueeze(2L)
+            u_next <- torch::torch_where(imp, u_try, u_next)
+            lp_old <- torch::torch_where(imp$squeeze(2L), lp_try, lp_old)
+            if (isTRUE(as.logical(imp$all()$item()))) break
+            alpha <- alpha * 0.5
+          }
+          diff_u <- as.numeric(torch::torch_max(torch::torch_abs(u_next - u_cur))$item())
+          u_cur <- u_next
+          if (is.finite(diff_u) && diff_u < 1e-7) break
+        }
+        # 再於收斂點取一次精確局部曲率 L_cur
+        u_req <- u_cur$detach()$requires_grad_(TRUE)
+        g_fin <- torch::autograd_grad(torch::torch_sum(eval_unit_at_u(u_req, c_env_det, dists)), u_req, create_graph = TRUE)[[1L]]
+        cols_f <- lapply(seq_len(d_u), \(j) {
+          torch::autograd_grad(torch::torch_sum(g_fin[, j]), u_req, retain_graph = (j < d_u))[[1L]]$detach()
+        })
+        H_fin <- -(torch::torch_stack(cols_f, dim = 3L))
+        H_fin <- (H_fin + H_fin$transpose(2L, 3L)) * ts(0.5)
+        for (lam in c(1e-8, 1e-5, 1e-3, 1e-1, 1)) {
+          ch <- torch::linalg_cholesky_ex(H_fin + eye_du_t * ts(lam))
+          if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
+            L_cur <- ch$L
+            break
+          }
+        }
+        if (is.null(mz)) mode_cache$u <- u_cur$detach()
+        log_sc <- -torch::torch_sum(torch::torch_log(torch::torch_diagonal(L_cur, dim1 = 2L, dim2 = 3L)), dim = 2L)
+        list(u_hat = u_cur$detach(), sd_hat = NULL, L_H = L_cur$detach(), log_scale = log_sc$detach())
       }
+    })
+    if (is.null(cls_idx)) {
+      mode_cache$frozen <- res_md
+    } else {
+      mode_cache$frozen_cls[[cls_idx]] <- res_md
     }
-    lp_all$view(c(Q, n_unit))$t()
+    res_md
   }
 
-  integrate_class <- function(class_env, dists) {
-    use_adapt <- isTRUE(adaptive) && d_u == 1L
+  # u_all shape: (Q, n_unit, d_u) -> 回傳 (n_unit, Q)
+  eval_q_chunks <- function(u_all, class_env) {
+    part_list <- vector("list", length(q_chunks))
+    for (ci in seq_along(q_chunks)) {
+      q_idx <- q_chunks[[ci]]
+      Qc <- length(q_idx)
+      qb <- q_batch_map[[as.character(Qc)]]
+      u_sub <- u_all[q_idx, , , drop = FALSE]$reshape(c(Qc * n_unit, d_u))
+      u_flat <- if (d_u == 1L) u_sub$reshape(c(-1L)) else u_sub$t()$contiguous()$reshape(c(-1L))
+      q_env <- new.env(parent = qb$q_static_parent)
+      for (nm in ls(class_env, all.names = TRUE)) q_env[[nm]] <- class_env[[nm]]
+      q_env[[sr_v]] <- jtp_arr(u_flat, qb$lat_dims_q)
+      lp_all <- torch::torch_zeros(Qc * n_unit, dtype = dt64())
+      for (sp in qb$steps) {
+        lp_rows <- torch_prog_eval_step(sp, q_env, dists, ir)
+        if (!is.null(lp_rows)) {
+          lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
+        }
+      }
+      part_list[[ci]] <- lp_all$view(c(Qc, n_unit))$t()
+    }
+    if (length(part_list) == 1L) part_list[[1L]] else torch::torch_cat(part_list, dim = 2L)
+  }
+
+  integrate_class <- function(class_env, dists, cls_idx = NULL) {
+    use_adapt <- isTRUE(adaptive)
     if (use_adapt) {
-      md <- find_mode_1d(class_env, dists)
+      md <- find_mode_nd(class_env, dists, cls_idx = cls_idx)
       u_hat <- md$u_hat
-      sd_hat <- md$sd_hat
-      lj_mat <- if (!is.null(q_batch)) {
-        u_mat <- u_hat$unsqueeze(2L) + sd_hat$unsqueeze(2L) * Z_t[, 1L]$unsqueeze(1L)
-        eval_q_batch(u_mat, class_env)
+      if (d_u == 1L) {
+        sd_hat <- md$sd_hat
+        # u_all: (Q, n_unit, 1)
+        u_all <- (u_hat$unsqueeze(1L) + sd_hat$unsqueeze(1L) * Z_t[, 1L]$unsqueeze(2L))$unsqueeze(3L)
+      } else {
+        # L_H^T * delta = Z^T => delta: (n_unit, d_u, Q) -> permute to (Q, n_unit, d_u)
+        zt_rhs <- Z_t$t()$unsqueeze(1L)$expand(c(n_unit, d_u, Q))
+        delta <- torch::linalg_solve_triangular(md$L_H$transpose(2L, 3L), zt_rhs, upper = TRUE)
+        u_all <- u_hat$unsqueeze(1L) + delta$permute(c(3L, 1L, 2L))$contiguous()
+        sd_hat <- NULL
+      }
+      lj_mat <- if (!is.null(q_batch_map)) {
+        eval_q_chunks(u_all, class_env)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
-          u_q <- u_hat + sd_hat * Z_t[q, 1L]
+          u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
           eval_unit_at_u(u_q, class_env, dists)
         })
         torch::torch_stack(lj_cols, dim = 2L)
       }
-      log_w_mat <- log_w_t$unsqueeze(1L) + torch::torch_log(sd_hat)$unsqueeze(2L)
+      log_w_mat <- log_w_t$unsqueeze(1L) + md$log_scale$unsqueeze(2L)
+      L_H <- md$L_H
     } else {
-      lj_mat <- if (!is.null(q_batch)) {
-        u_mat <- Z_t[, 1L]$unsqueeze(1L)$expand(c(n_unit, Q))
-        eval_q_batch(u_mat, class_env)
+      u_all <- Z_t$unsqueeze(2L)$expand(c(Q, n_unit, d_u))$contiguous()
+      lj_mat <- if (!is.null(q_batch_map)) {
+        eval_q_chunks(u_all, class_env)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
-          u_q <- if (d_u == 1L) {
-            Z_t[q, 1L]$expand(c(n_unit))
-          } else {
-            Z_t[q, ]$unsqueeze(1L)$expand(c(n_unit, d_u))
-          }
+          u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
           eval_unit_at_u(u_q, class_env, dists)
         })
         torch::torch_stack(lj_cols, dim = 2L)
@@ -403,10 +666,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       log_w_mat <- log_w_t$unsqueeze(1L)
       u_hat <- NULL
       sd_hat <- NULL
+      L_H <- NULL
     }
     log_post_q <- lj_mat + log_w_mat
     ll_unit <- torch::torch_logsumexp(log_post_q, dim = 2L)
-    list(ll_unit = ll_unit, log_post_q = log_post_q, u_hat = u_hat, sd_hat = sd_hat)
+    list(ll_unit = ll_unit, log_post_q = log_post_q, u_hat = u_hat, sd_hat = sd_hat, L_H = L_H, u_all = u_all)
   }
 
   eval_core <- function(p_t, u_list = NULL) {
@@ -450,7 +714,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       } else {
         lp_z_rows
       }
-      res_q <- integrate_class(c_env, dists)
+      res_q <- integrate_class(c_env, dists, cls_idx = c)
       cols[[c]] <- lp_z_c + res_q$ll_unit
       q_list[[c]] <- res_q
     }
@@ -470,17 +734,21 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       if (is.null(mz)) {
         rq <- ev$res_q
         w_post <- torch::nnf_softmax(rq$log_post_q, dim = 2L)
-        if (!is.null(rq$u_hat)) {
-          u_grid <- rq$u_hat$unsqueeze(2L) + rq$sd_hat$unsqueeze(2L) * Z_t[, 1L]$unsqueeze(1L)
-          eap <- torch::torch_sum(w_post * u_grid, dim = 2L)
-          eap2 <- torch::torch_sum(w_post * (u_grid - eap$unsqueeze(2L))^2, dim = 2L)
+        # rq$u_all: (Q, n_unit, d_u) -> permute to (n_unit, Q, d_u)
+        u_nqd <- rq$u_all$permute(c(2L, 1L, 3L))
+        w_nq1 <- w_post$unsqueeze(3L)
+        eap_t <- torch::torch_sum(w_nq1 * u_nqd, dim = 2L)
+        var_t <- torch::torch_sum(w_nq1 * (u_nqd - eap_t$unsqueeze(2L))^2, dim = 2L)
+        if (d_u == 1L) {
           list(
-            eap = as.numeric(eap$to(device = "cpu")),
-            post_sd = as.numeric(torch::torch_sqrt(eap2)$to(device = "cpu"))
+            eap = as.numeric(eap_t$squeeze(2L)$to(device = "cpu")),
+            post_sd = as.numeric(torch::torch_sqrt(var_t$squeeze(2L))$to(device = "cpu"))
           )
         } else {
-          eap_mat <- torch::torch_matmul(w_post, Z_t)
-          list(eap = as.matrix(eap_mat$to(device = "cpu")))
+          list(
+            eap = as.matrix(eap_t$to(device = "cpu")),
+            post_sd = as.matrix(torch::torch_sqrt(var_t)$to(device = "cpu"))
+          )
         }
       } else {
         ll_u <- torch::torch_logsumexp(ev$log_joint_mat, dim = 2L)
@@ -494,6 +762,31 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
+  if (isTRUE(adaptive)) {
+    obj$refresh_centers <- function(p_num = obj$par, u_list = NULL) {
+      old_u <- if (!is.null(mode_cache$frozen)) mode_cache$frozen$u_hat else NULL
+      old_cls <- mode_cache$frozen_cls
+      mode_cache$frozen <- NULL
+      if (!is.null(mz)) mode_cache$frozen_cls <- vector("list", n_class)
+      p_det <- if (is_t(p_num)) p_num$detach() else tt(unname(as.numeric(p_num)))
+      u_det <- if (!is.null(u_list)) {
+        lapply(u_list, \(t) if (is_t(t)) t$detach() else tt(as.numeric(t)))
+      } else {
+        NULL
+      }
+      torch::with_no_grad(eval_core(p_det, u_list = u_det))
+      if (!is.null(old_u) && !is.null(mode_cache$frozen)) {
+        return(as.numeric(torch::torch_max(torch::torch_abs(mode_cache$frozen$u_hat - old_u))$item()))
+      }
+      if (!is.null(mz) && !is.null(old_cls) && !is.null(old_cls[[1L]])) {
+        diffs <- vapply(seq_len(n_class), \(cc) {
+          as.numeric(torch::torch_max(torch::torch_abs(mode_cache$frozen_cls[[cc]]$u_hat - old_cls[[cc]]$u_hat))$item())
+        }, numeric(1))
+        return(max(diffs))
+      }
+      Inf
+    }
+  }
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
   }

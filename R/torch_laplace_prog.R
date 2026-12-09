@@ -6,8 +6,8 @@
 
 #' Build a pure-torch Laplace objective {par, fn, gr, he, report, scores, env}
 #' @noRd
-torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol = 1e-10,
-                                   eval_joint_fn = NULL) {
+torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol = 1e-10,
+                                   eval_joint_fn = NULL, refresh_inner_fn = NULL) {
   ir <- prog$meta$ir
   rnd_vars <- ir$layer$vars$random
   if (length(rnd_vars) == 0L) {
@@ -64,33 +64,67 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
     out
   }
 
-  # 偵測區塊對角結構（unit_labels）
+  # 偵測區塊對角結構（unit_labels；支援等維區塊與異質維度區塊 d_max <= 16 之精確單位補齊！）
   ul <- unit_labels(ir, rnd_vars, character(), ir$layer$idx[rnd_vars])
   counts <- tabulate(ul$elem_unit, nbins = ul$n_unit)
-  is_block <- ul$n_unit > 1L && length(unique(counts)) == 1L && !anyNA(ul$elem_unit)
+  is_block <- ul$n_unit > 1L && !anyNA(ul$elem_unit) && all(counts >= 1L) && max(counts) <= 16L
   if (is_block && length(ir$layer$vars$sr) > 0L) {
     all_lat <- c(rnd_vars, ir$layer$vars$sr)
     ul_all <- unit_labels(ir, all_lat, character(), ir$layer$idx[all_lat])
     is_block <- identical(ul_all$n_unit, ul$n_unit)
   }
 
+  has_pad <- FALSE
+  active_pad_pos_t <- NULL
+  pad_pos_t <- NULL
   if (is_block) {
     n_unit <- ul$n_unit
-    d_u <- as.integer(counts[1L])
+    d_u <- as.integer(max(counts))
+    has_pad <- length(unique(counts)) > 1L
     perm <- order(ul$elem_unit)
     inv_perm_t <- tl(order(perm))
     u_shape <- if (d_u == 1L) c(n_unit) else c(n_unit, d_u)
-    eval_joint <- function(p_t, u_t) {
-      u_flat <- if (d_u == 1L) u_t else u_t$reshape(c(-1L))
-      if (!identical(perm, seq_len(K))) {
-        u_flat <- u_flat$index_select(1L, inv_perm_t)
+    if (has_pad) {
+      # 建立 (n_unit, d_u) row-major 攤平位置表：活躍位置抽回 u_flat，補齊位置加 0.5 * u_pad^2（H_pad = 1, log(1) = 0！）
+      act_pos <- integer(K)
+      pad_pos <- integer(n_unit * d_u - K)
+      a_k <- 0L
+      p_k <- 0L
+      for (uu in seq_len(n_unit)) {
+        cu <- counts[uu]
+        base_u <- (uu - 1L) * d_u
+        if (cu > 0L) {
+          act_pos[a_k + seq_len(cu)] <- base_u + seq_len(cu)
+          a_k <- a_k + cu
+        }
+        if (cu < d_u) {
+          rem_u <- d_u - cu
+          pad_pos[p_k + seq_len(rem_u)] <- base_u + cu + seq_len(rem_u)
+          p_k <- p_k + rem_u
+        }
       }
-      joint_fn(p_t, split_u(u_flat))
+      active_pad_pos_t <- tl(act_pos)
+      pad_pos_t <- tl(pad_pos)
+    }
+    unpack_block_u <- function(u_t) {
+      u_flat <- if (d_u == 1L) u_t else u_t$reshape(c(-1L))
+      if (has_pad) u_flat <- u_flat$index_select(1L, active_pad_pos_t)
+      if (!identical(perm, seq_len(K))) u_flat <- u_flat$index_select(1L, inv_perm_t)
+      u_flat
+    }
+    eval_joint <- function(p_t, u_t) {
+      val <- joint_fn(p_t, split_u(unpack_block_u(u_t)))
+      if (has_pad) {
+        u_pad_vals <- u_t$reshape(c(-1L))$index_select(1L, pad_pos_t)
+        val <- val + ts(0.5) * torch::torch_sum(u_pad_vals * u_pad_vals)
+      }
+      val
     }
   } else {
     n_unit <- 1L
     d_u <- K
     u_shape <- c(K)
+    unpack_block_u <- function(u_t) u_t
     eval_joint <- function(p_t, u_t) {
       joint_fn(p_t, split_u(u_t))
     }
@@ -156,12 +190,16 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
     torch::torch_cholesky_solve(rhs$unsqueeze(2L), fac$L)$squeeze(2L)
   }
 
-  # 可微分的 0.5 * log|H|（供外層 fn 與 IFT gr 使用）
+  # 可微分的 0.5 * log|H|（供外層 fn 與 IFT gr 使用；非正定時回傳 Inf 讓外層線搜尋回退，絕不靜默夾成 1e-12）
   half_logdet <- function(H) {
     if (is_block && d_u == 1L) {
-      return(tt(0.5) * torch::torch_sum(torch::torch_log(torch::torch_clamp(H, min = 1e-12))))
+      bad <- H <= ts(0)
+      if (isTRUE(as.logical(bad$any()$item()))) return(ts(Inf))
+      return(torch::torch_sum(torch::torch_log(H)) * ts(0.5))
     }
-    L <- torch::linalg_cholesky(H)
+    ch <- torch::linalg_cholesky_ex(H)
+    if (max(as.integer(ch$info$to(device = "cpu"))) > 0L) return(ts(Inf))
+    L <- ch$L
     if (is_block && d_u > 1L) {
       diag_L <- torch::torch_diagonal(L, dim1 = 2L, dim2 = 3L)
       return(torch::torch_sum(torch::torch_log(diag_L)))
@@ -169,19 +207,56 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
     torch::torch_sum(torch::torch_log(torch::torch_diagonal(L)))
   }
 
-  # ---- 內層阻尼牛頓 + 回溯線搜尋（熱啟動快取） ----
+  # 隱函數定理（IFT）精確無阻尼線性求解 H v = rhs（只有在 H 奇異時才發警告並加極小數值保護）
+  solve_exact_hessian <- function(H_det, rhs) {
+    if (is_block && d_u == 1L) {
+      if (isTRUE(as.logical((H_det <= ts(0))$any()$item()))) {
+        warning("torch_laplace_obj: inner 1D Hessian is non-positive at mode during IFT gradient", call. = FALSE)
+        return(rhs / torch::torch_clamp(H_det, min = 1e-8))
+      }
+      return(rhs / H_det)
+    }
+    ch <- torch::linalg_cholesky_ex(H_det)
+    if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
+      if (is_block && d_u > 1L) {
+        return(torch::torch_cholesky_solve(rhs$unsqueeze(3L), ch$L)$squeeze(3L))
+      }
+      return(torch::torch_cholesky_solve(rhs$unsqueeze(2L), ch$L)$squeeze(2L))
+    }
+    warning("torch_laplace_obj: inner Hessian is not positive definite at mode during IFT gradient; applying ridge fallback",
+      call. = FALSE)
+    solve_hessian(factor_hessian(H_det), rhs)
+  }
+
+  # ---- 內層阻尼牛頓 + 回溯線搜尋（熱啟動快取 + fn/gr 同點 memo 快取） ----
   cache <- new.env(parent = emptyenv())
   cache$u <- torch::torch_zeros(u_shape, dtype = dt64())
+  cache$last_p <- NULL
+  cache$last_max_g <- 0
+
+  refresh_inner <- function(p_det, u_det) {
+    if (!is.null(refresh_inner_fn)) {
+      u_flat <- if (is_block && d_u > 1L) u_det$reshape(c(-1L)) else u_det
+      if (is_block && !identical(perm, seq_len(K))) u_flat <- u_flat$index_select(1L, inv_perm_t)
+      refresh_inner_fn(p_det, split_u(u_flat))
+    }
+  }
 
   find_mode <- function(p_t) {
     p_det <- p_t$detach()
+    p_key <- as.numeric(p_det$to(device = "cpu"))
+    if (!is.null(cache$last_p) && identical(p_key, cache$last_p) && cache$last_max_g < sqrt(tol)) {
+      return(cache$u)
+    }
     u_cur <- cache$u$detach()
-    f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, torch::torch_zeros(u_shape, dtype = dt64()))$item()))
+    u_zero <- torch::torch_zeros(u_shape, dtype = dt64())
+    f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, u_zero)$item()))
     fc <- tryCatch(as.numeric(torch::with_no_grad(eval_joint(p_det, u_cur)$item())), error = function(e) Inf)
     if (!is.finite(fc) || (is.finite(f0) && f0 < fc)) {
-      u_cur <- torch::torch_zeros(u_shape, dtype = dt64())
+      u_cur <- u_zero
     }
 
+    max_g <- Inf
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
       fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
@@ -201,7 +276,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
       alpha <- 1.0
       accepted <- FALSE
       for (ls in seq_len(12L)) {
-        u_try <- u_req$detach() + alpha * step
+        u_try <- u_req$detach() + step * ts(alpha)
         f_try <- tryCatch(
           as.numeric(torch::with_no_grad(eval_joint(p_det, u_try)$item())),
           error = function(e) Inf
@@ -214,10 +289,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
         alpha <- alpha * 0.5
       }
       if (!accepted) break
-      max_step <- as.numeric(torch::torch_max(torch::torch_abs(alpha * step))$item())
-      if (is.finite(max_step) && max_step < tol) break
+      max_step <- as.numeric(torch::torch_max(torch::torch_abs(step * ts(alpha)))$item())
+      if (is.finite(max_step) && max_step < tol && max_g < sqrt(tol)) break
     }
     cache$u <- u_cur$detach()
+    cache$last_p <- p_key
+    cache$last_max_g <- max_g
     cache$u
   }
 
@@ -228,18 +305,35 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
     u_hat <- find_mode(p_t)
     u_req <- u_hat$detach()$requires_grad_(TRUE)
     fgh <- torch::with_enable_grad(compute_fgh(p_t, u_req, create_graph = FALSE))
-    fgh$f + half_logdet(fgh$H) - const_log2pi
+    hld <- half_logdet(fgh$H)
+    if (!isTRUE(as.logical(torch::torch_isfinite(hld)$all()$item()))) return(ts(Inf))
+    fgh$f + hld - const_log2pi
   }
 
   obj <- torch_make_obj(prog, eval_fn = eval_fn, he_mode = "none")
+  if (!is.null(refresh_inner_fn)) {
+    obj$refresh_centers <- function(p_num = obj$par) {
+      p_det <- tt(unname(as.numeric(p_num)))
+      u_hat <- find_mode(p_det)
+      u_flat <- unpack_block_u(u_hat)
+      sh <- refresh_inner_fn(p_det, split_u(u_flat))
+      cache$last_p <- NULL
+      find_mode(p_det)
+      sh
+    }
+  }
 
-  # 覆寫 gr：使用隱函數定理（IFT）單次 VJP 精確計算外層梯度（含三階導數項）
+  # 覆寫 gr：使用隱函數定理（IFT）單次 VJP 精確計算外層梯度（含三階導數項，使用無阻尼精確 H^{-1}）
   obj$gr <- function(p = obj$par) {
     torch_state$used <- TRUE
     p_num <- unname(as.numeric(p))
     obj$env$last.par <- stats::setNames(p_num, names(obj$par))
     p_t <- tt(p_num)$requires_grad_(TRUE)
     u_hat <- find_mode(p_t)
+    if (!is.finite(cache$last_max_g) || cache$last_max_g > 1e-3) {
+      warning(sprintf("torch_laplace_obj: inner Laplace Newton did not converge (max |g_u| = %.3g); outer gradient may be inaccurate",
+        cache$last_max_g), call. = FALSE)
+    }
     u_t <- u_hat$detach()$requires_grad_(TRUE)
 
     fgh <- compute_fgh(p_t, u_t, create_graph = TRUE)
@@ -249,21 +343,29 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
     grad_p_direct <- grads[[1L]]
     grad_u_L <- grads[[2L]]$detach()
 
-    fac <- factor_hessian(fgh$H$detach())
-    v <- solve_hessian(fac, grad_u_L)$detach()
+    v <- solve_exact_hessian(fgh$H$detach(), grad_u_L)$detach()
     vjp_p <- torch::autograd_grad(torch::torch_sum(v * fgh$g), p_t)[[1L]]
 
     as.numeric((grad_p_direct - vjp_p)$to(device = "cpu"))
   }
 
-  # 覆寫 report：回傳外層參數 + 潛在變數後驗眾數與條件標準差
+  # 覆寫 report：回傳外層參數 + 潛在變數後驗眾數、條件標準差與三階 TMC 偏誤修正後驗平均
   obj$report <- function(p = obj$env$last.par) {
     p_num <- unname(as.numeric(p))
     p_t <- tt(p_num)
     u_hat <- find_mode(p_t)
     u_req <- u_hat$detach()$requires_grad_(TRUE)
-    fgh <- torch::with_enable_grad(compute_fgh(p_t, u_req, create_graph = FALSE))
+    fgh <- torch::with_enable_grad(compute_fgh(p_t, u_req, create_graph = TRUE))
     H_det <- fgh$H$detach()
+    hld_g <- tryCatch(
+      torch::with_enable_grad(torch::autograd_grad(half_logdet(fgh$H), u_req)[[1L]]$detach()),
+      error = function(e) NULL
+    )
+    tmc_v <- if (!is.null(hld_g)) {
+      tryCatch(solve_exact_hessian(H_det, hld_g)$detach(), error = function(e) NULL)
+    } else {
+      NULL
+    }
 
     sd_t <- if (is_block && d_u == 1L) {
       1 / torch::torch_sqrt(torch::torch_clamp(H_det, min = 1e-12))
@@ -277,16 +379,115 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 30L, tol =
       torch::torch_sqrt(torch::torch_clamp(torch::torch_diagonal(inv_H), min = 1e-12))
     }
 
-    u_flat <- if (is_block && d_u > 1L) u_hat$reshape(c(-1L)) else u_hat
-    sd_flat <- if (is_block && d_u > 1L) sd_t$reshape(c(-1L)) else sd_t
-    if (is_block && !identical(perm, seq_len(K))) {
-      u_flat <- u_flat$index_select(1L, inv_perm_t)
-      sd_flat <- sd_flat$index_select(1L, inv_perm_t)
-    }
+    u_flat <- unpack_block_u(u_hat)
+    sd_flat <- unpack_block_u(sd_t)
+    tmc_flat <- if (!is.null(tmc_v)) unpack_block_u(u_hat - tmc_v) else u_flat
 
     mode_list <- lapply(split_u(u_flat), \(t) as.numeric(t$to(device = "cpu")))
     sd_list <- lapply(split_u(sd_flat), \(t) as.numeric(t$to(device = "cpu")))
-    c(prog$par_list(p), list(mode = mode_list, sd = sd_list))
+    tmc_list <- lapply(split_u(tmc_flat), \(t) as.numeric(t$to(device = "cpu")))
+    c(prog$par_list(p), list(mode = mode_list, sd = sd_list, tmc_mean = tmc_list))
+  }
+
+  # 區塊對角 Laplace（且無額外 sr 內層時）：提供逐單位邊際對數概似 unit_ll_t（含 1 步可微 Newton 以支援精確 IFT scores）
+  if (is_block && length(ir$layer$vars$sr) == 0L) {
+    ru_lap <- ir_lat_row_units(ir, rnd_vars, ul)
+    row_unit_lap <- ru_lap$row_unit
+    child_lap <- ir_adjacency(ir, "down")
+    front_lap <- ru_lap$lat_rows
+    while (length(front_lap) > 0L) {
+      to_l <- unlist(child_lap[front_lap], use.names = FALSE)
+      fr_l <- rep(front_lap, lengths(child_lap[front_lap]))
+      nw_l <- is.na(row_unit_lap[to_l])
+      if (any(nw_l)) {
+        row_unit_lap[to_l[nw_l]] <- row_unit_lap[fr_l[nw_l]]
+        front_lap <- unique(to_l[nw_l])
+      } else {
+        front_lap <- integer(0)
+      }
+    }
+    in_lap <- !is.na(row_unit_lap)
+    need_det_lap <- ir$layer$need_det | in_lap
+    lap_decls <- unique(ir$row_decl[in_lap])
+    outer_lap_k <- ir$order[!ir$order %in% lap_decls]
+    block_lap_k <- ir$order[ir$order %in% lap_decls]
+    outer_det_steps <- Filter(Negate(is.null), lapply(outer_lap_k, \(k) {
+      dk <- ir$decls[[k]]
+      if (dk$type != "determ") return(NULL)
+      torch_prog_compile_decl(dk, ir, k, ir$layer$row_in_obj, need_det_lap)
+    }))
+    lap_unit_steps <- Filter(Negate(is.null), lapply(block_lap_k, \(k) {
+      dk <- ir$decls[[k]]
+      in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
+        in_lap & ir$row_obs
+      } else {
+        in_lap
+      }
+      sp <- torch_prog_compile_decl(dk, ir, k, in_k, need_det_lap)
+      if (is.null(sp)) return(NULL)
+      if (sp$type %in% c("stoch", "censor")) {
+        rk <- ir_decl_rows(ir, k)
+        ak <- which(in_k[rk])
+        sp$u_idx_t <- tl(row_unit_lap[rk[ak]])
+      }
+      sp
+    }))
+
+    eval_unit_joint_lap <- function(p_t, u_t) {
+      u_flat <- unpack_block_u(u_t)
+      u_list <- split_u(u_flat)
+      up <- prog$unpack(p_t)
+      ve <- new.env(parent = prog$meta$static_parent)
+      for (v in names(up$ph)) ve[[v]] <- jtp_arr(up$ph[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+      for (v in names(u_list)) ve[[v]] <- jtp_arr(u_list[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+      for (sp in outer_det_steps) torch_prog_eval_step(sp, ve, prog$meta$dists, ir)
+      lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
+      for (sp in lap_unit_steps) {
+        lp_r <- torch_prog_eval_step(sp, ve, prog$meta$dists, ir)
+        if (!is.null(lp_r)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_r)
+      }
+      if (has_pad) {
+        # 補齊槽位在眾數為 0，對 1 步可微 Newton 加上對應每單位 0.5 * u_pad^2
+        u_mat <- u_t$reshape(c(n_unit, d_u))
+        pad_mask <- torch::torch_ones(c(n_unit, d_u), dtype = dt64())
+        pad_mask$reshape(c(-1L))$index_fill_(1L, active_pad_pos_t, 0.0)
+        lp_u <- lp_u - ts(0.5) * torch::torch_sum(pad_mask * u_mat * u_mat, dim = 2L)
+      }
+      -lp_u
+    }
+
+    const_u_2pi <- tt(0.5 * as.numeric(counts) * log(2 * pi))
+    obj$env$unit_ll_t <- function(p_t) {
+      u_det <- find_mode(p_t$detach())
+      need_g <- is_t(p_t) && isTRUE(p_t$requires_grad)
+      if (need_g) {
+        # 1 步可微 Newton u_1 = u_det - H_det^{-1} g_u(p_t, u_det)，自動帶出完整三階 IFT 隱微分！
+        u_0 <- u_det$detach()$requires_grad_(TRUE)
+        fgh_0 <- compute_fgh(p_t, u_0, create_graph = TRUE)
+        H_det <- fgh_0$H$detach()
+        u_1 <- u_0 - solve_exact_hessian(H_det, fgh_0$g)
+        f_u <- eval_unit_joint_lap(p_t, u_1)
+        fgh_1 <- compute_fgh(p_t, u_1, create_graph = TRUE)
+        hld_u <- if (d_u == 1L) {
+          torch::torch_log(fgh_1$H) * ts(0.5)
+        } else {
+          L_u <- torch::linalg_cholesky(fgh_1$H)
+          torch::torch_sum(torch::torch_log(torch::torch_diagonal(L_u, dim1 = 2L, dim2 = 3L)), dim = 2L)
+        }
+        return(-(f_u + hld_u - const_u_2pi))
+      }
+      u_req <- u_det$detach()$requires_grad_(TRUE)
+      fgh <- torch::with_enable_grad(compute_fgh(p_t$detach(), u_req, create_graph = FALSE))
+      f_u <- torch::with_no_grad(eval_unit_joint_lap(p_t$detach(), u_det))
+      H_d <- fgh$H$detach()
+      hld_u <- if (d_u == 1L) {
+        torch::torch_log(H_d) * ts(0.5)
+      } else {
+        L_u <- torch::linalg_cholesky(H_d)
+        torch::torch_sum(torch::torch_log(torch::torch_diagonal(L_u, dim1 = 2L, dim2 = 3L)), dim = 2L)
+      }
+      -(f_u + hld_u - const_u_2pi)
+    }
   }
 
   obj

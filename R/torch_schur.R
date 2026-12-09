@@ -917,6 +917,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
 
   # ---- 常數輔助張量（padding 遮罩、單位矩陣、元件映射）----
   p_comp_t <- tl(part$p_comp)
+  p_idx_by_comp <- lapply(seq_len(n_comp), \(g) tl(which(part$p_comp == g)))
   eye_dp <- torch_eye(d_p, dtype = dt64())
   eye_m <- torch_eye(m_max, dtype = dt64())
   p_pad_mask <- matrix(0, n_p, d_p)
@@ -1426,8 +1427,19 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
       p_mat <- torch::torch_cholesky_solve(st$ev$b, lp)
       eye_m_b <- eye_m$unsqueeze(1L)$expand(c(n_comp, m_max, m_max))
       vi <- torch::linalg_solve_triangular(ls, eye_m_b, upper = FALSE)
-      vi_for_p <- if (n_comp == 1L) vi$expand(c(n_p, m_max, m_max)) else vi$index_select(1L, p_comp_t)
-      vp <- torch_matmul(vi_for_p, p_mat$transpose(2L, 3L))
+      vp <- if (n_comp == 1L) {
+        torch_matmul(vi, p_mat$transpose(2L, 3L))
+      } else {
+        vp_out <- torch_zeros(c(n_p, m_max, d_p), dtype = dt64())
+        for (gg in seq_len(n_comp)) {
+          idx_gg <- p_idx_by_comp[[gg]]
+          if (idx_gg$numel() > 0L) {
+            vp_gg <- torch_matmul(vi[gg]$unsqueeze(1L), p_mat$index_select(1L, idx_gg)$transpose(2L, 3L))
+            vp_out$index_copy_(1L, idx_gg, vp_gg)
+          }
+        }
+        vp_out
+      }
 
       bp_t <- st$bp
       bi_flat_t <- st$bi$reshape(-1L)
@@ -1476,6 +1488,94 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     })
   }
 
+  # Route B 階段 2：單一區塊之可微代理純量 s_sur（對任意上游 attached (c, g_p, g_i, aux) 皆可反傳）
+  schur_surrogate_block <- function(blk, cg, bp_const, bi_flat_const, adj_info) {
+    s <- block_s(blk, cg, bp_const, bi_flat_const)
+    dr <- schur_fam_derivs(blk, s, cg$aux, need_d3 = FALSE)
+    q_r <- block_q(blk, cg$g_p, cg$g_i, adj_info$lp_inv, adj_info$vp, adj_info$vi)
+
+    # v_const . G_r(φ)
+    vg <- torch_zeros(blk$n_r, dtype = dt64())
+    if (blk$has_p) {
+      gp_r <- if (blk$p_all_rows) cg$g_p else cg$g_p$index_select(1L, blk$p_row_t)
+      vp_r <- adj_info$v_p$index_select(1L, blk$p_blk_t)
+      vp_dot <- torch_sum(vp_r * gp_r, dim = 2L)
+      vg <- if (blk$p_all_rows) vg + vp_dot else vg$index_add(1L, blk$p_row_t, vp_dot)
+    }
+    if (blk$has_i) {
+      gi_r <- if (blk$i_all_rows) cg$g_i else cg$g_i$index_select(1L, blk$i_row_t)
+      vi_dot <- torch_zeros(nrow(blk$i_pos_sub), dtype = dt64())
+      for (ll in seq_len(d_i)) {
+        f_idx <- blk$i_flat_idx_list[[ll]]
+        if (is.null(f_idx)) next
+        v_row <- blk$i_valid_row_list[[ll]]
+        vi_l <- adj_info$v_i_flat$index_select(1L, f_idx)
+        gl_l <- if (is.null(v_row)) gi_r[, ll] else gi_r[, ll]$index_select(1L, v_row)
+        term <- vi_l * gl_l
+        vi_dot <- if (is.null(v_row)) vi_dot + term else vi_dot$index_add(1L, v_row, term)
+      }
+      vg <- if (blk$i_all_rows) vg + vi_dot else vg$index_add(1L, blk$i_row_t, vi_dot)
+    }
+
+    torch_sum(-dr$ll - dr$d2 * q_r * 0.5 + dr$d1 * vg)
+  }
+
+  detach_cg_item <- function(cg) {
+    aux_d <- list()
+    if (!is.null(cg$aux$sd)) aux_d$sd <- cg$aux$sd$detach()
+    if (!is.null(cg$aux$cuts)) aux_d$cuts <- lapply(cg$aux$cuts, \(x) x$detach())
+    list(
+      c = cg$c$detach(),
+      g_p = if (is.null(cg$g_p)) NULL else cg$g_p$detach(),
+      g_i = if (is.null(cg$g_i)) NULL else cg$g_i$detach(),
+      aux = aux_d
+    )
+  }
+
+  # 純張量可微出口（Neural-GLMM / Differentiable Mixed-Effects 切縫）：
+  # 接收任意 attached cg_list，內層 no_grad 求解並以 Straight-Through 輸出可 backward() 的負對數邊際概似
+  surrogate_from_cg <- function(cg_list, b0 = NULL, tol = tol_now()) {
+    torch_local_threads(n_threads)
+    force(cg_list)
+    cg_det <- with_no_grad(lapply(cg_list, detach_cg_item))
+    starts <- if (is.null(b0)) list(memo$b, psi_build, numeric(k)) else list(b0, numeric(k))
+    st <- NULL
+    for (b_init in starts) {
+      r <- inner_from(cg_det, b_init, tol)
+      if (isTRUE(r$ok)) {
+        r$cg_list <- cg_det
+        st <- r
+        break
+      }
+    }
+    if (is.null(st)) return(list(ok = FALSE))
+    if (!isTRUE(st$floor)) memo$b <- st$b
+
+    adj_info <- schur_adjoint_stage1(st)
+    bp_const <- st$bp
+    bi_flat_const <- st$bi$reshape(-1L)
+    s_sur <- NULL
+    for (bi_idx in seq_along(blocks)) {
+      s_b <- schur_surrogate_block(blocks[[bi_idx]], cg_list[[bi_idx]], bp_const, bi_flat_const, adj_info)
+      s_sur <- if (is.null(s_sur)) s_b else s_sur + s_b
+    }
+    nll_val <- st$f + st$half_ld - k / 2 * log(2 * pi)
+    loss <- if (!is.null(s_sur) && isTRUE(s_sur$requires_grad)) {
+      tt(nll_val) + (s_sur - s_sur$detach())
+    } else {
+      tt(nll_val)
+    }
+    list(
+      ok = TRUE,
+      loss = loss,
+      surrogate = s_sur,
+      nll = nll_val,
+      st = st,
+      adj_info = adj_info,
+      tmc_shift = -pack_b(adj_info$v_p, adj_info$v_i)
+    )
+  }
+
   gr <- function(p = par) {
     torch_local_threads(n_threads)
     t0 <- proc.time()[[3]]
@@ -1496,34 +1596,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
       blk <- blocks[[bi_idx]]
       pt <- phi_t(p, grad = TRUE)
       cg <- eval_block_cg(blk, pt$ph)
-      s <- block_s(blk, cg, bp_const, bi_flat_const)
-      dr <- schur_fam_derivs(blk, s, cg$aux, need_d3 = FALSE)
-      q_r <- block_q(blk, cg$g_p, cg$g_i, adj_info$lp_inv, adj_info$vp, adj_info$vi)
-
-      # v_const . G_r(φ)
-      vg <- torch_zeros(blk$n_r, dtype = dt64())
-      if (blk$has_p) {
-        gp_r <- if (blk$p_all_rows) cg$g_p else cg$g_p$index_select(1L, blk$p_row_t)
-        vp_r <- adj_info$v_p$index_select(1L, blk$p_blk_t)
-        vp_dot <- torch_sum(vp_r * gp_r, dim = 2L)
-        vg <- if (blk$p_all_rows) vg + vp_dot else vg$index_add(1L, blk$p_row_t, vp_dot)
-      }
-      if (blk$has_i) {
-        gi_r <- if (blk$i_all_rows) cg$g_i else cg$g_i$index_select(1L, blk$i_row_t)
-        vi_dot <- torch_zeros(nrow(blk$i_pos_sub), dtype = dt64())
-        for (ll in seq_len(d_i)) {
-          f_idx <- blk$i_flat_idx_list[[ll]]
-          if (is.null(f_idx)) next
-          v_row <- blk$i_valid_row_list[[ll]]
-          vi_l <- adj_info$v_i_flat$index_select(1L, f_idx)
-          gl_l <- if (is.null(v_row)) gi_r[, ll] else gi_r[, ll]$index_select(1L, v_row)
-          term <- vi_l * gl_l
-          vi_dot <- if (is.null(v_row)) vi_dot + term else vi_dot$index_add(1L, v_row, term)
-        }
-        vg <- if (blk$i_all_rows) vg + vi_dot else vg$index_add(1L, blk$i_row_t, vi_dot)
-      }
-
-      s_sur <- torch_sum(-dr$ll - dr$d2 * q_r * 0.5 + dr$d1 * vg)
+      s_sur <- schur_surrogate_block(blk, cg, bp_const, bi_flat_const, adj_info)
       if (isTRUE(s_sur$requires_grad)) {
         gg <- autograd_grad(s_sur, list(pt$p_t), allow_unused = TRUE)[[1]]
         g_p_out <- g_p_out + as.numeric(undef0(gg, pt$p_t))
@@ -1571,8 +1644,18 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     st <- inner(p)
     if (!isTRUE(st$ok)) return(NULL)
     adj_info <- schur_adjoint_stage1(st)
-    list(shift = -pack_b(adj_info$v_p, adj_info$v_i), sd = NULL)
+    var_p <- torch_sum(adj_info$lp_inv$pow(2L), dim = 2L) + torch_sum(adj_info$vp$pow(2L), dim = 2L)
+    var_i <- torch_sum(adj_info$vi$pow(2L), dim = 2L)
+    sd_p <- torch::torch_sqrt(torch::torch_clamp(var_p, min = 1e-12)) * p_act_t
+    sd_i <- torch::torch_sqrt(torch::torch_clamp(var_i, min = 1e-12)) * i_act_t
+    list(shift = -pack_b(adj_info$v_p, adj_info$v_i), sd = pack_b(sd_p, sd_i))
   }
+  env$eval_cg <- function(p = par, grad = FALSE) {
+    torch_local_threads(n_threads)
+    ph <- phi_t(p, grad = grad)$ph
+    if (grad) lapply(blocks, \(blk) eval_block_cg(blk, ph)) else with_no_grad(lapply(blocks, \(blk) eval_block_cg(blk, ph)))
+  }
+  env$surrogate_from_cg <- surrogate_from_cg
 
   stats$sec_build <- proc.time()[[3]] - t_build
   torch_state$used <- TRUE

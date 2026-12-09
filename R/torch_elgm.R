@@ -856,8 +856,11 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       }
       if (!is.null(gl)) {
         pf <- phi_full(p, grad = TRUE)
-        gg <- autograd_grad(glob_val(pf$phi), list(pf$p_t), allow_unused = TRUE)[[1]]
-        g_out <- g_out + as.numeric(undef0(gg, pf$p_t))
+        gv_g <- glob_val(pf$phi)
+        if (!is.null(gv_g) && isTRUE(gv_g$requires_grad)) {
+          gg <- autograd_grad(gv_g, list(pf$p_t), allow_unused = TRUE)[[1]]
+          g_out <- g_out + as.numeric(undef0(gg, pf$p_t))
+        }
       }
       if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
         g_out[ir_spec$log_jac_idx] <- g_out[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
@@ -869,6 +872,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     gv <- glob_val(pf$phi)
     if (!is.null(gv)) s_tot <- s_tot + gv
     if (isTRUE(ir_spec$bayes) && !is.null(pf$jac_t)) s_tot <- s_tot - pf$jac_t
+    if (!isTRUE(s_tot$requires_grad)) return(matrix(0, 1, n_par))
     gg <- autograd_grad(s_tot, list(pf$p_t), allow_unused = TRUE)[[1]]
     matrix(as.numeric(undef0(gg, pf$p_t)), 1)
   }
@@ -878,7 +882,11 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     if (!st$ok) stop("jaba.torch elgm: the inner problem failed")
     phi_m <- phi_full(p)$phi$unsqueeze(1L)$expand(c(n_unit, -1L))$clone()$requires_grad_(TRUE)
     s_tot <- implicit_s(phi_m, st$z)
-    sc <- as.matrix(undef0(autograd_grad(s_tot, list(phi_m), allow_unused = TRUE)[[1]], phi_m))
+    sc <- if (isTRUE(s_tot$requires_grad)) {
+      as.matrix(undef0(autograd_grad(s_tot, list(phi_m), allow_unused = TRUE)[[1]], phi_m))
+    } else {
+      matrix(0, n_unit, ncol(phi_m))
+    }
     out <- sc[, seq_len(n_par), drop = FALSE]
     if (length(ir_spec$log_p_idx) > 0L) {
       scale_p <- exp(as.numeric(p)[ir_spec$log_p_idx])
@@ -969,8 +977,8 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
   class(obj) <- c("jaba_torch_elgm", "jaba_torch_laplace")
   # 驗證（eng_Z7 §1.2）：小規模（n_unit <= 1000）對 D1 的 fn 比；大 N 改直接對既有的 TMB 物件比，避免額外建置未分批 D1 造成記憶體尖峰
   if (check && quad_points == 1) {
-    if (n_unit <= 1000L) {
-      o1 <- torch_laplace_obj(model, par, n_chunk = NULL, n_threads = n_threads)
+    if (n_unit <= 1000L || is.null(model$obj$fn)) {
+      o1 <- torch_laplace_obj(model, par, n_chunk = if (n_unit > 1000L) 8L else NULL, n_threads = n_threads)
       v1 <- o1$with_tol(1e-12, o1$fn(par))
       tol_chk <- 1e-10
     } else {

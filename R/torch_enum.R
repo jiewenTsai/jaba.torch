@@ -104,6 +104,10 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
   n_class <- mz$n_class
   u_idx <- as.integer(mz$label[rows_y[active_y]])
   j_idx <- match(as.integer(iv_act), u_items)
+  if (any(is.na(y_num) | !(y_num %in% c(0, 1)))) {
+    stop(sprintf("jaba.torch: bernoulli() observed variable `%s` must contain only 0 or 1", y_decl$target),
+      call. = FALSE)
+  }
   s1 <- y_num == 1
   s0 <- y_num == 0
   Y1_mat <- matrix(0, nrow = n_grp, ncol = J_eff)
@@ -129,12 +133,20 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
     }
     args_v <- lapply(ir_dist_args(d), prep_jc)
     dist_name <- d$dist
-    if (identical(dist_name, "dbern") && is.call(args_v$prob) &&
-        identical(args_v$prob[[1L]], as.name("ilogit"))) {
-      dist_name <- "dbern_logit"
-      args_v <- list(eta = args_v$prob[[2L]])
+    if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
+      fn_nm <- as.character(args_v$prob[[1L]])
+      if (fn_nm %in% c("ilogit", "expit")) {
+        dist_name <- "dbern_logit"
+        args_v <- list(eta = args_v$prob[[2L]])
+      } else if (fn_nm %in% c("phi", "iprobit")) {
+        dist_name <- "dbern_probit"
+        args_v <- list(eta = args_v$prob[[2L]])
+      } else if (identical(fn_nm, "icloglog")) {
+        dist_name <- "dbern_cloglog"
+        args_v <- list(eta = args_v$prob[[2L]])
+      }
     }
-    list(type = "stoch", dist = dist_name, args = args_v)
+    list(type = "stoch", target = d$target, dist = dist_name, args = args_v)
   })
 
   state_z_jc <- if (isTRUE(mz$multi)) {

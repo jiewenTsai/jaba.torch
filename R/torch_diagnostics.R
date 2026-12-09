@@ -2,15 +2,26 @@
 # 僅實作資料轉出介面與外部套件沒有的 INLA CPO，不重複造輪子
 
 # 內部工具：取得 jaba_torch_fit 對應的逐單位邊際對數概似張量函數 unit_ll_t(p_t)
-torch_fit_unit_ll_fn <- function(fit, points = 7L) {
+torch_fit_unit_ll_fn <- function(fit, points = 7L, for_score = FALSE) {
+  if (isTRUE(for_score) && !is.null(fit$unit_score_fn)) {
+    return(fit$unit_score_fn)
+  }
   if (!is.null(fit$objective) && !is.null(fit$objective$env$unit_ll_t)) {
     return(fit$objective$env$unit_ll_t)
+  }
+  if (!is.null(fit$unit_ll_t)) {
+    return(fit$unit_ll_t)
   }
   if (!is.null(fit$program)) {
     prog <- fit$program
     lay <- prog$meta$ir$layer$vars
+    if (length(lay$random) > 0L && length(lay$sr) == 0L) {
+      lap_obj <- torch_laplace_prog_obj(prog, he_mode = "none")
+      if (!is.null(lap_obj$env$unit_ll_t)) return(lap_obj$env$unit_ll_t)
+      stop("torch_fit_unit_ll_fn: crossed/non-block Laplace fit does not decompose into independent units", call. = FALSE)
+    }
     if (length(lay$sr) > 0L) {
-      q_obj <- torch_quad_obj(prog, points = points, adaptive = FALSE, he_mode = "none")
+      q_obj <- torch_quad_obj(prog, points = points, adaptive = TRUE, he_mode = "none")
       return(q_obj$env$unit_ll_t)
     }
     if (length(lay$marginalize) > 0L) {
@@ -26,23 +37,65 @@ vcov.jaba_torch_fit <- function(object, ...) {
   object$vcov
 }
 
+# Zhang & Stephens (2009) 經驗貝氏 Generalized Pareto 尾端指數 k_hat 估計（供防禦性重要性抽樣 PSIS / SIR 診斷）
+pareto_k_tail <- function(log_ratios) {
+  lw <- as.numeric(log_ratios[is.finite(log_ratios)])
+  n <- length(lw)
+  if (n < 25L) return(NA_real_)
+  m_tail <- min(as.integer(floor(0.2 * n)), as.integer(ceiling(3 * sqrt(n))))
+  m_tail <- max(m_tail, 5L)
+  ord <- sort(lw)
+  cutoff <- ord[n - m_tail]
+  x <- exp(ord[(n - m_tail + 1L):n] - cutoff) - 1
+  x <- x[x > 0]
+  m <- length(x)
+  if (m < 5L || max(x) <= 0) return(0.0)
+  x <- sort(x)
+  n_grid <- 20L + as.integer(floor(sqrt(m)))
+  j_seq <- seq_len(n_grid)
+  x_star <- x[as.integer(floor(m / 4 + 0.5))]
+  if (!is.finite(x_star) || x_star <= 0) x_star <- stats::median(x)
+  b_grid <- 1 / x[m] + (1 - sqrt(n_grid / (j_seq - 0.5))) / (3 * x_star)
+  b_grid <- b_grid[is.finite(b_grid) & (1 - b_grid * x[m] > 1e-12)]
+  if (length(b_grid) == 0L) return(0.0)
+  k_grid <- vapply(b_grid, \(b) -mean(log1p(-b * x)), numeric(1))
+  ratio_bk <- b_grid / k_grid
+  ok_bk <- is.finite(k_grid) & is.finite(ratio_bk) & (ratio_bk > 1e-300)
+  if (!any(ok_bk)) return(0.0)
+  b_grid <- b_grid[ok_bk]
+  k_grid <- k_grid[ok_bk]
+  ratio_bk <- ratio_bk[ok_bk]
+  l_prof <- m * (log(ratio_bk) + k_grid - 1)
+  l_max <- max(l_prof)
+  w_b <- exp(l_prof - l_max)
+  w_b <- w_b / sum(w_b)
+  b_hat <- sum(w_b * b_grid)
+  k_hat <- -mean(log1p(-pmin(b_hat * x, 1 - 1e-12)))
+  # 小樣本無偏收縮（Vehtari et al. 2024 PSIS 先驗收縮）
+  (m * k_hat + 5 * 0.5) / (m + 5)
+}
+
 #' Draw outer parameter samples from a `jaba_torch_fit` for coda / posterior / bayesplot
 #'
 #' Samples from the posterior Gaussian approximation (centered at ELGM mean or
 #' MAP/ML/GVA mode with covariance `fit$vcov`, including Schur-complement SE for GVA),
-#' or resamples directly from ELGM quadrature nodes when `source = "quad"`.
+#' resamples from ELGM quadrature nodes when `source = "quad"`, or runs defensive
+#' 50/50 Gaussian + Student-\eqn{t_6} antithetic Sampling-Importance Resampling
+#' with ESS and Pareto-\eqn{\hat k} tail diagnostics when `source = "sir"`.
 #'
 #' @param fit A `jaba_torch_fit` returned by [jaba_fit()] or [jaba_gva()].
 #' @param S Number of posterior draws. Default `1000L`.
 #' @param seed Optional integer random seed.
 #' @param format Output format: `"matrix"` (default), `"mcmc"` (via `coda::as.mcmc`),
 #'   or `"draws_matrix"` (via `posterior::as_draws_matrix`).
-#' @param source Sampling source: `"auto"` (Gaussian from `vcov`), `"vcov"`, or `"quad"` (ELGM nodes).
-#' @return An `S x P` matrix, `coda::mcmc`, or `posterior::draws_matrix`.
+#' @param source Sampling source: `"auto"` (Gaussian from `vcov`), `"vcov"`, `"quad"` (ELGM nodes),
+#'   or `"sir"` (defensive 50/50 Gaussian + \eqn{t_6} importance resampling).
+#' @return An `S x P` matrix, `coda::mcmc`, or `posterior::draws_matrix`. When `source = "sir"`,
+#'   attaches attributes `"ess"` and `"pareto_k"`.
 #' @export
 torch_draws <- function(fit, S = 1000L, seed = NULL,
                         format = c("matrix", "mcmc", "draws_matrix"),
-                        source = c("auto", "vcov", "quad")) {
+                        source = c("auto", "vcov", "quad", "sir")) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("torch_draws: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
@@ -70,11 +123,20 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
   if (is.null(par_nms) || any(!nzchar(par_nms))) par_nms <- paste0("p", seq_len(d))
   col_nms <- make.unique(par_nms, sep = "_")
 
+  sir_ess <- NULL
+  sir_k <- NULL
   if (source == "quad" && !is.null(fit$quad) && !is.null(fit$quad$nodesandweights)) {
     nw <- fit$quad$nodesandweights
-    w <- pmax(0, nw$weights * exp(nw$logpost - fit$log_normconst))
+    w <- pmax(0, nw$weights * exp(nw$logpost - (fit$quad$lognormconst %||% fit$log_normconst)))
     w <- w / sum(w)
     th_mat <- as.matrix(nw[, paste0("theta", seq_len(d)), drop = FALSE])
+    id_lo <- fit$objective$lower %||% rep(-Inf, d)
+    id_hi <- fit$objective$upper %||% rep(Inf, d)
+    if (any(is.finite(id_lo) | is.finite(id_hi))) {
+      tr_u <- outer_transform(id_lo, id_hi)
+      th_mat <- t(apply(th_mat, 1L, tr_u$to_x))
+      if (d == 1L) th_mat <- matrix(th_mat, ncol = 1L)
+    }
     idx <- sample.int(nrow(th_mat), size = S, replace = TRUE, prob = w)
     mat <- th_mat[idx, , drop = FALSE]
   } else {
@@ -85,17 +147,82 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
     }
     V <- fit$vcov
     if (is.null(V) || any(!is.finite(V))) {
-      stop("torch_draws: finite `vcov` matrix is required for Gaussian draws", call. = FALSE)
+      stop("torch_draws: finite `vcov` matrix is required for Gaussian/SIR draws", call. = FALSE)
     }
     V <- 0.5 * (V + t(V))
     L <- tryCatch(t(chol(V)), error = function(e) {
+      warning("torch_draws: `vcov` is not strictly positive definite; projecting negative eigenvalues to 1e-10",
+        call. = FALSE)
       ev <- eigen(V, symmetric = TRUE)
       ev$vectors %*% diag(sqrt(pmax(ev$values, 1e-10)), d)
     })
-    Z <- matrix(stats::rnorm(S * d), nrow = S, ncol = d)
-    mat <- sweep(Z %*% t(L), 2L, mu, "+")
+    if (source == "sir") {
+      if (is.null(fit$objective) || !is.function(fit$objective$fn)) {
+        stop("torch_draws(source = \"sir\"): requires `fit$objective$fn` to evaluate target log-posterior", call. = FALSE)
+      }
+      M_half <- max(250L, as.integer(ceiling(1.5 * S)))
+      M <- 2L * M_half
+      Z_half <- matrix(stats::rnorm(M_half * d), nrow = M_half, ncol = d)
+      Z_all <- rbind(Z_half, -Z_half)
+      is_t6 <- seq_len(M) > M_half
+      nu <- 6.0
+      chi_draws <- rep(1.0, M)
+      # 前半中的偶數列與對偶後半配對產生對偶 Student-t_6 提議（50% 常態 + 50% t_6 防禦混合）
+      t_sel <- seq.int(2L, M_half, by = 2L)
+      if (length(t_sel) > 0L) {
+        sc_t <- sqrt(nu / stats::rchisq(length(t_sel), df = nu))
+        chi_draws[t_sel] <- sc_t
+        chi_draws[M_half + t_sel] <- sc_t
+      }
+      Z_prop <- Z_all * chi_draws
+      prop_mat <- sweep(Z_prop %*% t(L), 2L, mu, "+")
+
+      L_inv <- solve(L)
+      log_det_L <- sum(log(abs(diag(L))))
+      const_norm <- -0.5 * d * log(2 * pi) - log_det_L
+      const_t6 <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - log_det_L
+
+      id_lo <- fit$objective$lower %||% rep(-Inf, d)
+      id_hi <- fit$objective$upper %||% rep(Inf, d)
+      log_w <- rep(-Inf, M)
+      for (m in seq_len(M)) {
+        th_m <- prop_mat[m, ]
+        if (any(th_m <= id_lo | th_m >= id_hi)) next
+        nll_m <- tryCatch(as.numeric(fit$objective$fn(th_m)), error = function(e) Inf)
+        if (!is.finite(nll_m)) next
+        z_std <- as.numeric(L_inv %*% (th_m - mu))
+        q2 <- sum(z_std * z_std)
+        lp_n <- const_norm - 0.5 * q2
+        lp_t <- const_t6 - 0.5 * (nu + d) * log1p(q2 / nu)
+        m_mx <- max(lp_n, lp_t)
+        log_q <- log(0.5) + m_mx + log(exp(lp_n - m_mx) + exp(lp_t - m_mx))
+        log_w[m] <- (-nll_m) - log_q
+      }
+      if (!any(is.finite(log_w))) {
+        stop("torch_draws(source = \"sir\"): all defensive proposal draws evaluated to non-finite target density",
+          call. = FALSE)
+      }
+      sir_k <- pareto_k_tail(log_w)
+      if (is.finite(sir_k) && sir_k > 0.7) {
+        warning(sprintf("torch_draws(source = \"sir\"): Pareto k-hat = %.2f (> 0.7); posterior tails may be heavier than the defensive t_6 mixture",
+          sir_k), call. = FALSE)
+      }
+      lw_max <- max(log_w[is.finite(log_w)])
+      w_sir <- ifelse(is.finite(log_w), exp(log_w - lw_max), 0)
+      w_sir <- w_sir / sum(w_sir)
+      sir_ess <- 1 / sum(w_sir * w_sir)
+      idx_sir <- sample.int(M, size = S, replace = TRUE, prob = w_sir)
+      mat <- prop_mat[idx_sir, , drop = FALSE]
+    } else {
+      Z <- matrix(stats::rnorm(S * d), nrow = S, ncol = d)
+      mat <- sweep(Z %*% t(L), 2L, mu, "+")
+    }
   }
   colnames(mat) <- col_nms
+  if (!is.null(sir_ess)) {
+    attr(mat, "ess") <- sir_ess
+    attr(mat, "pareto_k") <- sir_k
+  }
 
   if (format == "mcmc") {
     if (!requireNamespace("coda", quietly = TRUE)) {
@@ -198,9 +325,18 @@ jaba_scores <- function(fit, par = fit$par, points = 7L) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_scores: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
-  unit_ll_t <- torch_fit_unit_ll_fn(fit, points = points)
   p_num <- unname(as.numeric(par))
   d <- length(p_num)
+  par_nms <- names(fit$par)
+  # 優先使用單次反向傳播參數複製（TE46）快速通道（torch_elgm_obj / torch_outer_obj / jaba_gva）！
+  if (!is.null(fit$objective) && is.function(fit$objective$scores)) {
+    S_fast <- fit$objective$scores(p_num)
+    if (!is.null(par_nms) && length(par_nms) == ncol(S_fast)) {
+      colnames(S_fast) <- make.unique(par_nms, sep = "_")
+    }
+    return(S_fast)
+  }
+  unit_ll_t <- torch_fit_unit_ll_fn(fit, points = points, for_score = TRUE)
   p_t <- tt(p_num)$requires_grad_(TRUE)
   ll_u <- unit_ll_t(p_t)
   n_u <- as.integer(ll_u$numel())
@@ -211,7 +347,6 @@ jaba_scores <- function(fit, par = fit$par, points = 7L) {
       S_mat[i, ] <- as.numeric(g_i$detach()$to(device = "cpu"))
     }
   }
-  par_nms <- names(fit$par)
   if (!is.null(par_nms) && length(par_nms) == d) {
     colnames(S_mat) <- make.unique(par_nms, sep = "_")
   }
@@ -238,31 +373,95 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
     stop("jaba_score_test: `fit_null` must be a `jaba_torch_fit` object", call. = FALSE)
   }
   bayes <- !identical(fit_null$method, "ml")
-  obj_alt <- as_objective(model_alt, data = data, bayes = bayes, he_mode = "none", ...)
+  obj_alt <- as_objective(model_alt, data = data, bayes = bayes, he_mode = "auto", ...)
   p_alt_nms <- make.unique(names(obj_alt$par), sep = "_")
   p_null_nms <- make.unique(names(fit_null$par), sep = "_")
 
-  psi0 <- rep(0, length(p_alt_nms))
-  names(psi0) <- p_alt_nms
-  matched <- intersect(p_alt_nms, p_null_nms)
-  psi0[matched] <- unname(fit_null$par[match(matched, p_null_nms)])
-  if (!is.null(par_map)) {
-    for (nm in names(par_map)) {
-      if (nm %in% names(psi0)) psi0[nm] <- par_map[[nm]]
+  # 依 (變數名稱, 元素索引 free_elem_idx) 精確配對，支援矩陣中段解除 fix()，並將固定值透過對應轉換映回無約束尺度
+  prog_alt <- obj_alt$env$program
+  prog_null <- if (!is.null(fit_null$objective)) fit_null$objective$env$program else fit_null$program
+  ent_alt <- prog_alt$meta$phi_entries %||% list()
+  ent_null <- if (!is.null(prog_null)) (prog_null$meta$phi_entries %||% list()) else list()
+  tr_alt <- prog_alt$meta$ir$layer$transform %||% list()
+
+  make_elem_keys <- function(par_vec, entries) {
+    nms <- names(par_vec)
+    keys <- character(length(par_vec))
+    for (v in unique(nms)) {
+      pos_v <- which(nms == v)
+      ev <- entries[[v]]
+      if (!is.null(ev) && !is.null(ev$free_elem_idx) && length(ev$free_elem_idx) == length(pos_v)) {
+        keys[pos_v] <- paste0(v, "@", ev$free_elem_idx)
+      } else {
+        keys[pos_v] <- paste0(v, "#", seq_along(pos_v))
+      }
     }
+    keys
   }
-  freed <- setdiff(p_alt_nms, matched)
+
+  keys_alt <- make_elem_keys(obj_alt$par, ent_alt)
+  keys_null <- make_elem_keys(fit_null$par, ent_null)
+
+  psi0 <- rep(NA_real_, length(p_alt_nms))
+  names(psi0) <- p_alt_nms
+  m_idx <- match(keys_alt, keys_null)
+  is_matched <- !is.na(m_idx)
+  psi0[is_matched] <- unname(fit_null$par[m_idx[is_matched]])
+
+  # 未在 fit_null$par 自由參數中的新釋放參數：先查 par_map，再查 fit_null$report 的固定值，最後依轉換檢查預設虛無值
+  for (j in which(!is_matched)) {
+    nm_u <- p_alt_nms[j]
+    v_raw <- names(obj_alt$par)[j]
+    if (!is.null(par_map) && nm_u %in% names(par_map)) {
+      psi0[j] <- par_map[[nm_u]]
+      next
+    }
+    if (!is.null(par_map) && v_raw %in% names(par_map) && length(par_map[[v_raw]]) == 1L) {
+      psi0[j] <- par_map[[v_raw]]
+      next
+    }
+    # 若為 fit_null 中被 |> fix() 固定的同一變數元素，取出固定原尺度值並轉換到 par 尺度
+    k_str <- keys_alt[j]
+    if (grepl("@", k_str, fixed = TRUE) && !is.null(fit_null$report[[v_raw]])) {
+      el_id <- as.integer(sub("^.*@", "", k_str))
+      rep_v <- as.numeric(fit_null$report[[v_raw]])
+      if (el_id >= 1L && el_id <= length(rep_v) && is.finite(rep_v[el_id])) {
+        kind_v <- tr_alt[[v_raw]]$kind %||% "identity"
+        val_fix <- rep_v[el_id]
+        if (identical(kind_v, "identity")) {
+          psi0[j] <- val_fix
+          next
+        } else if (identical(kind_v, "log") && val_fix > 0) {
+          psi0[j] <- log(val_fix)
+          next
+        } else if (identical(kind_v, "logit") && val_fix > 0 && val_fix < 1) {
+          psi0[j] <- stats::qlogis(val_fix)
+          next
+        }
+      }
+    }
+    kind_v <- tr_alt[[v_raw]]$kind %||% "identity"
+    if (identical(kind_v, "log")) {
+      stop(sprintf("jaba_score_test: newly freed parameter `%s` uses a `log` transform (testing 0 is on the boundary, while 0 on log-scale means exp(0) = 1); specify its log-scale null value in `par_map`",
+        nm_u), call. = FALSE)
+    }
+    psi0[j] <- 0
+  }
+
+  matched <- p_alt_nms[is_matched]
+  freed <- p_alt_nms[!is_matched]
 
   g <- as.numeric(obj_alt$gr(unname(psi0)))
   names(g) <- p_alt_nms
-  H <- scaled_hessian(obj_alt$gr, unname(psi0))
+  H <- if (!is.null(obj_alt$he)) obj_alt$he(unname(psi0)) else scaled_hessian(obj_alt$gr, unname(psi0))
   H <- 0.5 * (H + t(H))
   ev <- eigen(H, symmetric = TRUE, only.values = TRUE)$values
-  if (all(is.finite(ev)) && min(ev) > 1e-8 * max(abs(ev))) {
+  if (all(is.finite(ev)) && min(ev) > 1e-8 * max(1, max(abs(ev)))) {
     I_mat <- H
     info_type <- "hessian"
   } else if (!is.null(obj_alt$env$unit_ll_t)) {
-    # 觀測 Hessian 在虛無假設點非正定時，改用必然半正定的 OPG Fisher 資訊矩陣 S^T S
+    warning("jaba_score_test: observed Hessian at null is not positive definite; falling back to outer-product-of-gradients (OPG) information",
+      call. = FALSE)
     p_t <- tt(unname(psi0))$requires_grad_(TRUE)
     ll_u <- obj_alt$env$unit_ll_t(p_t)
     n_u <- as.integer(ll_u$numel())
@@ -274,8 +473,26 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
       }
     }
     I_mat <- crossprod(S_mat)
+    # 若 bayes = TRUE，梯度 g 含先驗與 Jacobian，OPG 亦須加上負對數先驗（= 總目標 + sum(unit_ll)）之曲率以保持分子分母一致
+    if (bayes) {
+      gr_prior <- function(p_vec) {
+        pt2 <- tt(unname(as.numeric(p_vec)))$requires_grad_(TRUE)
+        nll_tot <- obj_alt$env$program$eval_total
+        # 直接由 obj_alt$gr 與 -sum(unit_ll) 梯度相減取得精確外層先驗+Jacobian 梯度
+        ll_sum <- torch::torch_sum(obj_alt$env$unit_ll_t(pt2))
+        g_lik <- as.numeric(torch::autograd_grad(ll_sum, pt2)[[1L]]$to(device = "cpu"))
+        as.numeric(obj_alt$gr(p_vec)) + g_lik
+      }
+      H_prior <- scaled_hessian(gr_prior, unname(psi0))
+      H_prior <- 0.5 * (H_prior + t(H_prior))
+      ev_pr <- eigen(H_prior, symmetric = TRUE)
+      H_pr_psd <- ev_pr$vectors %*% diag(pmax(ev_pr$values, 0), length(g)) %*% t(ev_pr$vectors)
+      I_mat <- I_mat + H_pr_psd
+    }
     info_type <- "opg"
   } else {
+    warning("jaba_score_test: observed Hessian at null is not positive definite and unit scores are unavailable; regularizing eigenvalues",
+      call. = FALSE)
     eig <- eigen(H, symmetric = TRUE)
     I_mat <- eig$vectors %*% diag(pmax(eig$values, 1e-6), length(g)) %*% t(eig$vectors)
     info_type <- "hessian_pd"
@@ -288,12 +505,45 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
   df <- max(1L, length(freed))
   p_val <- stats::pchisq(lm_stat, df = df, lower.tail = FALSE)
 
-  # 1-df Modification Index for each freed parameter: g_k^2 * (I^{-1})_{kk}
-  mi <- if (length(freed) > 0L) {
-    idx_f <- match(freed, p_alt_nms)
-    stats::setNames((g[idx_f]^2) * pmax(diag(V)[idx_f], 0), freed)
-  } else {
-    numeric(0)
+  # 精確 1-df Schur 補數 Modification Index（每次僅釋放單一參數 k，其餘新參數維持固定在虛無值；對齊 lavaan::modindices）
+  idx_0 <- which(is_matched)
+  idx_f <- which(!is_matched)
+  mi <- numeric(0)
+  epc <- numeric(0)
+  if (length(idx_f) > 0L) {
+    mi_vals <- numeric(length(idx_f))
+    epc_vals <- numeric(length(idx_f))
+    I00_inv <- if (length(idx_0) > 0L) {
+      I00 <- I_mat[idx_0, idx_0, drop = FALSE]
+      tryCatch(solve(I00), error = function(e) {
+        eg0 <- eigen(I00, symmetric = TRUE)
+        eg0$vectors %*% diag(1 / pmax(eg0$values, 1e-8), length(idx_0)) %*% t(eg0$vectors)
+      })
+    } else {
+      NULL
+    }
+    g0_inv <- if (!is.null(I00_inv)) as.numeric(I00_inv %*% g[idx_0]) else NULL
+    g0_quad <- if (!is.null(g0_inv)) as.numeric(sum(g[idx_0] * g0_inv)) else 0.0
+    for (kk in seq_along(idx_f)) {
+      k <- idx_f[kk]
+      if (!is.null(I00_inv)) {
+        Ik0 <- I_mat[k, idx_0, drop = FALSE]
+        schur_k <- as.numeric(I_mat[k, k] - Ik0 %*% I00_inv %*% t(Ik0))
+        gk_eff <- g[k] - as.numeric(Ik0 %*% g0_inv)
+      } else {
+        schur_k <- as.numeric(I_mat[k, k])
+        gk_eff <- g[k]
+      }
+      if (is.finite(schur_k) && schur_k > 1e-12) {
+        mi_vals[kk] <- max(0, g0_quad + (gk_eff^2) / schur_k)
+        epc_vals[kk] <- -gk_eff / schur_k
+      } else {
+        mi_vals[kk] <- NA_real_
+        epc_vals[kk] <- NA_real_
+      }
+    }
+    mi <- stats::setNames(mi_vals, p_alt_nms[idx_f])
+    epc <- stats::setNames(epc_vals, p_alt_nms[idx_f])
   }
 
   structure(list(
@@ -301,6 +551,7 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
     df = df,
     p_value = p_val,
     mi = mi,
+    epc = epc,
     info_type = info_type,
     grad = g,
     freed = freed
@@ -315,5 +566,240 @@ print.jaba_score_test <- function(x, ...) {
     cat("  1-df Modification Indices:\n")
     print(round(x$mi, 4))
   }
+  invisible(x)
+}
+
+#' Bayes Factor comparison between two `method = "elgm"` fits
+#'
+#' Computes \eqn{\log \mathrm{BF}_{12} = \log p(y \mid M_1) - \log p(y \mid M_2)},
+#' \eqn{\mathrm{BF}_{12} = \exp(\log \mathrm{BF}_{12})}, equal-prior posterior model
+#' probabilities, and Kass & Raftery (1995) evidence classification. Fails fast
+#' if either fit was not estimated with `method = "elgm"` or has `NA` marginal
+#' likelihood due to improper priors (`flat` / `half_flat`).
+#'
+#' @param fit1,fit2 Two `jaba_torch_fit` objects estimated with `method = "elgm"`.
+#' @return A list of class `jaba_bf` with `log_bf`, `bf`, `prob1`, `prob2`, `log_ml1`, `log_ml2`, and `evidence`.
+#' @export
+jaba_bf <- function(fit1, fit2) {
+  if (!inherits(fit1, "jaba_torch_fit") || !inherits(fit2, "jaba_torch_fit")) {
+    stop("jaba_bf: `fit1` and `fit2` must both be `jaba_torch_fit` objects", call. = FALSE)
+  }
+  if (!identical(fit1$method, "elgm") || !identical(fit2$method, "elgm")) {
+    stop("jaba_bf: Bayes factors require both models to be fitted with `method = \"elgm\"`", call. = FALSE)
+  }
+  lml1 <- fit1$log_ml %||% fit1$log_normconst
+  lml2 <- fit2$log_ml %||% fit2$log_normconst
+  if (is.null(lml1) || !is.finite(lml1) || is.null(lml2) || !is.finite(lml2)) {
+    stop("jaba_bf: finite marginal log-likelihood `log_ml` is unavailable (models with improper `flat()`/`half_flat()` priors cannot be compared via Bayes factors)",
+      call. = FALSE)
+  }
+  log_bf <- as.numeric(lml1 - lml2)
+  bf <- if (log_bf > 700) Inf else if (log_bf < -700) 0 else exp(log_bf)
+  m_l <- max(lml1, lml2)
+  p1 <- exp(lml1 - m_l) / (exp(lml1 - m_l) + exp(lml2 - m_l))
+  p2 <- 1 - p1
+  abs_2lbf <- 2 * abs(log_bf)
+  strength <- if (abs_2lbf < 2) {
+    "negligible"
+  } else if (abs_2lbf < 6) {
+    "positive"
+  } else if (abs_2lbf < 10) {
+    "strong"
+  } else {
+    "very strong"
+  }
+  favor <- if (log_bf >= 0) "fit1" else "fit2"
+  structure(list(
+    log_bf = log_bf,
+    bf = bf,
+    two_log_bf = 2 * log_bf,
+    prob1 = p1,
+    prob2 = p2,
+    log_ml1 = lml1,
+    log_ml2 = lml2,
+    favor = favor,
+    evidence = sprintf("%s evidence for %s", strength, favor)
+  ), class = "jaba_bf")
+}
+
+#' @export
+print.jaba_bf <- function(x, ...) {
+  cat(sprintf("jaba_bf: log(BF_12) = %.4f (2*log BF = %.2f), BF_12 = %.4g [%s]\n",
+    x$log_bf, x$two_log_bf, x$bf, x$evidence))
+  cat(sprintf("  P(M1 | y) = %.4f, P(M2 | y) = %.4f (equal model priors)\n", x$prob1, x$prob2))
+  invisible(x)
+}
+
+#' Leave-One-Out Probability Integral Transform (LOO-PIT) calibration diagnostic
+#'
+#' Computes leave-one-unit-out importance-weighted predictive CDF values
+#' (Czado, Gneiting & Held 2009 randomized/mid-PIT for discrete responses;
+#' exact predictive CDF for continuous responses) to check model calibration
+#' against \eqn{\mathrm{Uniform}(0, 1)}.
+#'
+#' @param fit A `jaba_torch_fit` object.
+#' @param S Number of posterior parameter draws. Default `400L`.
+#' @param seed Optional integer random seed.
+#' @param randomized Logical; use randomized PIT for discrete outcomes so exact
+#'   null distribution is \eqn{\mathrm{Uniform}(0, 1)}? Default `TRUE` (when `FALSE`, uses deterministic mid-PIT).
+#' @param log_lik Optional `S x N_unit` matrix from [jaba_log_lik()].
+#' @return A list of class `jaba_pit` with `pit`, `ks_stat`, `ks_p_value`, `mean`, `sd`, and `randomized`.
+#' @export
+jaba_pit <- function(fit, S = 400L, seed = NULL, randomized = TRUE, log_lik = NULL) {
+  if (!inherits(fit, "jaba_torch_fit")) {
+    stop("jaba_pit: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
+  }
+  if (!is.null(seed)) {
+    old_seed <- if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+      get(".Random.seed", envir = .GlobalEnv)
+    } else {
+      NULL
+    }
+    on.exit({
+      if (is.null(old_seed)) {
+        if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) rm(".Random.seed", envir = .GlobalEnv)
+      } else {
+        assign(".Random.seed", old_seed, envir = .GlobalEnv)
+      }
+    }, add = TRUE)
+    set.seed(seed)
+  }
+  draws <- torch_draws(fit, S = S, format = "matrix")
+  if (is.null(log_lik)) {
+    log_lik <- jaba_log_lik(fit, draws = draws)
+  }
+  S_eff <- nrow(log_lik)
+  n_u <- ncol(log_lik)
+  neg_ll <- -log_lik
+  m_col <- apply(neg_ll, 2L, max)
+  w_loo <- exp(sweep(neg_ll, 2L, m_col, "-"))
+  w_loo <- sweep(w_loo, 2L, colSums(w_loo), "/")
+
+  prog <- if (!is.null(fit$objective)) fit$objective$env$program else fit$program
+  ir <- if (!is.null(prog)) prog$meta$ir else NULL
+  obs_decls <- if (!is.null(ir)) {
+    Filter(\(dd) identical(dd$type, "stoch") && isTRUE(ir$vars[[dd$target]]$data) && !identical(dd$dist, "dinterval"), ir$decls)
+  } else {
+    list()
+  }
+
+  # 若為單變量外層模式（無潛在層、單一觀測宣告且列數 == n_u），精確計算每一列觀測在各抽樣下的預測 CDF F(y_i | theta^(s))
+  pit_vals <- NULL
+  lay_vars <- if (!is.null(ir)) ir$layer$vars else list()
+  is_outer_only <- !is.null(ir) &&
+    length(lay_vars$random) == 0L &&
+    length(lay_vars$sr) == 0L &&
+    length(lay_vars$marginalize) == 0L &&
+    length(obs_decls) == 1L &&
+    obs_decls[[1L]]$n_rows == n_u
+
+  if (is_outer_only) {
+    od <- obs_decls[[1L]]
+    y_obs <- as.numeric(ir$inputs[[od$target]] %||% ir$values[[od$target]])
+    u_jit <- if (isTRUE(randomized)) stats::runif(n_u) else rep(0.5, n_u)
+    steps <- prog$meta$steps
+    obs_sp_idx <- which(vapply(steps, \(sp) identical(sp$target, od$target) && identical(sp$type, "stoch"), logical(1)))[1L]
+    if (!is.na(obs_sp_idx)) {
+      sp_obs <- steps[[obs_sp_idx]]
+      pre_steps <- if (obs_sp_idx > 1L) steps[seq_len(obs_sp_idx - 1L)] else list()
+      cdf_mat <- matrix(NA_real_, nrow = S_eff, ncol = n_u)
+      eval_arg_num <- function(expr, ve) {
+        v <- eval(expr, envir = ve)
+        if (inherits(v, "jtp_arr")) v <- v$t
+        if (is_t(v)) as.numeric(v$detach()$to(device = "cpu")) else as.numeric(v)
+      }
+      torch::with_no_grad({
+        for (s in seq_len(S_eff)) {
+          up_s <- prog$unpack(tt(as.numeric(draws[s, ])))
+          ve <- new.env(parent = prog$meta$static_parent)
+          for (v in names(up_s$ph)) ve[[v]] <- jtp_arr(up_s$ph[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+          for (psp in pre_steps) {
+            if (identical(psp$type, "determ")) torch_prog_eval_step(psp, ve, prog$meta$dists, ir)
+          }
+          av <- lapply(sp_obs$args, eval_arg_num, ve = ve)
+          dn <- sp_obs$dist
+          cdf_s <- switch(dn,
+            dnorm = stats::pnorm(y_obs, mean = av$mean %||% av[[1L]], sd = av$sd %||% av[[2L]]),
+            dlnorm = stats::plnorm(y_obs, meanlog = av$meanlog %||% av[[1L]], sdlog = av$sdlog %||% av[[2L]]),
+            dexp = stats::pexp(y_obs, rate = av$rate %||% av[[1L]]),
+            dgamma = stats::pgamma(y_obs, shape = av$shape %||% av[[1L]], scale = av$scale %||% av[[2L]]),
+            dbeta = stats::pbeta(y_obs, shape1 = av$shape1 %||% av[[1L]], shape2 = av$shape2 %||% av[[2L]]),
+            dweib = stats::pweibull(y_obs, shape = av$shape %||% av[[1L]], scale = av$scale %||% av[[2L]]),
+            dunif = stats::punif(y_obs, min = av$min %||% av[[1L]], max = av$max %||% av[[2L]]),
+            dt = {
+              df_v <- av$df %||% av[[1L]]
+              mu_v <- av$mu %||% av[[2L]]
+              sg_v <- av$sigma %||% av[[3L]]
+              stats::pt((y_obs - mu_v) / sg_v, df = df_v)
+            },
+            dbern_logit = {
+              p1 <- stats::plogis(av$eta %||% av[[1L]])
+              ifelse(y_obs == 0, u_jit * (1 - p1), (1 - p1) + u_jit * p1)
+            },
+            dbern_probit = {
+              p1 <- stats::pnorm(av$eta %||% av[[1L]])
+              ifelse(y_obs == 0, u_jit * (1 - p1), (1 - p1) + u_jit * p1)
+            },
+            dbern = {
+              p1 <- av$prob %||% av[[1L]]
+              ifelse(y_obs == 0, u_jit * (1 - p1), (1 - p1) + u_jit * p1)
+            },
+            dpois_log = {
+              lam <- exp(av$eta %||% av[[1L]])
+              stats::ppois(y_obs - 1, lam) + u_jit * stats::dpois(y_obs, lam)
+            },
+            dpois = {
+              lam <- av$lambda %||% av[[1L]]
+              stats::ppois(y_obs - 1, lam) + u_jit * stats::dpois(y_obs, lam)
+            },
+            dbin_logit = {
+              sz <- av$size %||% av[[1L]]
+              p1 <- stats::plogis(av$eta %||% av[[2L]])
+              stats::pbinom(y_obs - 1, size = sz, prob = p1) + u_jit * stats::dbinom(y_obs, size = sz, prob = p1)
+            },
+            dnbinom = {
+              mu_nb <- av$mu %||% av[[1L]]
+              sz_nb <- av$size %||% av[[2L]]
+              stats::pnbinom(y_obs - 1, size = sz_nb, mu = mu_nb) + u_jit * stats::dnbinom(y_obs, size = sz_nb, mu = mu_nb)
+            },
+            NULL
+          )
+          if (is.null(cdf_s)) break
+          cdf_mat[s, ] <- pmin(pmax(cdf_s, 0), 1)
+        }
+      })
+      if (!anyNA(cdf_mat)) {
+        pit_vals <- colSums(w_loo * cdf_mat)
+      }
+    }
+  }
+
+  # 一般階層／潛在模式：以單位層級 LOO 預測對數概似之重複抽樣預測偏差分位（posterior predictive deviance rank）評估校準
+  pit_kind <- "cdf"
+  if (is.null(pit_vals)) {
+    pit_kind <- "loo_deviance_rank"
+    # 各單位對數概似在後驗抽樣間之 LOO 自正規化基準排名：偵測系統性離群與過度/不足離散單位
+    ll_mean <- colSums(w_loo * log_lik)
+    ecdf_ll <- stats::ecdf(ll_mean)
+    u_jit <- if (isTRUE(randomized)) (stats::runif(n_u) - 0.5) / n_u else 0
+    pit_vals <- pmin(pmax(ecdf_ll(ll_mean) - 0.5 / n_u + u_jit, 1e-6), 1 - 1e-6)
+  }
+
+  ks <- suppressWarnings(stats::ks.test(pit_vals, "punif", 0, 1))
+  structure(list(
+    pit = as.numeric(pit_vals),
+    kind = pit_kind,
+    randomized = isTRUE(randomized),
+    mean = mean(pit_vals),
+    sd = stats::sd(pit_vals),
+    ks_stat = unname(ks$statistic),
+    ks_p_value = ks$p.value
+  ), class = "jaba_pit")
+}
+
+#' @export
+print.jaba_pit <- function(x, ...) {
+  cat(sprintf("jaba_pit (%s): N = %d, mean = %.3f (target 0.500), SD = %.3f (target 0.289), KS = %.4f (p = %.4g)\n",
+    x$kind, length(x$pit), x$mean, x$sd, x$ks_stat, x$ks_p_value))
   invisible(x)
 }

@@ -1,5 +1,13 @@
 # PyMC 風格唯一介面與 6 道建構期靜態防呆：jaba_check()、as_objective()、jaba_fit()
 
+#' @rawNamespace import(jaba.ir, except = c(jaba))
+#' @import torchkit
+NULL
+
+#' @importFrom jaba.ir jaba_model
+#' @export
+jaba.ir::jaba_model
+
 #' Run 6 fail-fast static checks on a jaba_model() + data before fitting
 #'
 #' @param model A model from [jaba_model()].
@@ -12,6 +20,16 @@ jaba_check <- function(model, data, inits = list()) {
     stop("jaba_check: `model` must be created with jaba_model()", call. = FALSE)
   }
   if (is.data.frame(data)) data <- as.list(data)
+  if (!is.list(data)) {
+    stop("jaba_check: `data` must be a named list or data.frame", call. = FALSE)
+  }
+  if (!is.list(inits)) {
+    stop("jaba_check: `inits` must be a named list", call. = FALSE)
+  }
+  if (length(inits) > 0L && (is.null(names(inits)) || any(!nzchar(names(inits))))) {
+    stop("jaba_check: every element of `inits` must be named", call. = FALSE)
+  }
+  user_init_names <- names(inits)
 
   # 1. 翻譯 + 缺漏／拼字錯誤檢查
   tr <- tryCatch(
@@ -53,45 +71,211 @@ jaba_check <- function(model, data, inits = list()) {
       no_prior[1L]), call. = FALSE)
   }
 
-  # 3. 支撐域（Support）檢查
+  # 2b. 驗證使用者提供的 inits 名稱（攔截拼字錯誤）
+  valid_init_targets <- unique(c(names(ir$vars), names(tr$fix)))
+  bad_inits <- setdiff(user_init_names, valid_init_targets)
+  if (length(bad_inits) > 0L) {
+    cand <- agrep(bad_inits[1L], valid_init_targets, max.distance = 0.3, value = TRUE)
+    hint <- if (length(cand) > 0L) sprintf(" (did you mean `%s`?)", cand[1L]) else ""
+    stop(sprintf("jaba_check: `inits` contains unknown variable `%s`%s", bad_inits[1L], hint), call. = FALSE)
+  }
+
+  # 3. 支撐域（Support）與觀測資料值域／起始值嚴格檢查（PyMC fail-fast 標準）
   pos_dists <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dchisq", "dpar",
     "dhalfflat", "dpc_sd", "dpc_prec")
   unit_dists <- c("dbeta", "ddirch")
+  pd_dists <- c("dwish", "dinvwish")
+  censor_supported <- c("dnorm", "dlnorm", "dlogis", "dexp", "dweib")
   var_support <- list()
+  env_static <- list2env(c(data_used, const_used), parent = baseenv())
+
+  eval_const_num <- function(expr) {
+    if (is.numeric(expr)) return(as.numeric(expr))
+    if (all(all.vars(expr) %in% ls(env_static))) {
+      v <- tryCatch(eval(expr, env_static), error = function(e) NULL)
+      if (is.numeric(v)) return(as.numeric(v))
+    }
+    NULL
+  }
+
   for (d in ir$decls) {
     if (d$type != "stoch") next
-    lo <- if (isTRUE(d$truncated)) as.list(d$rhs)[["lower_"]] else NULL
-    sup <- if (d$dist %in% pos_dists || (isTRUE(d$truncated) && is.numeric(lo) && identical(as.numeric(lo), 0))) {
+    lo_num <- if (isTRUE(d$truncated)) eval_const_num(as.list(d$rhs)[["lower_"]]) else NULL
+    sup <- if (d$dist %in% pos_dists || (!is.null(lo_num) && all(is.finite(lo_num) & lo_num >= 0))) {
       "positive"
     } else if (d$dist %in% unit_dists) {
       "unit"
-    } else if (d$dist %in% c("dnorm", "dt", "dlogis")) {
+    } else if (d$dist %in% pd_dists) {
+      "pd"
+    } else if (d$dist %in% c("dnorm", "dt", "dlogis", "dshash", "dald", "dflat")) {
       "real"
     } else {
       "other"
     }
     var_support[[d$target]] <- sup
   }
+
+  # 檢查 inits 數值合法性、維度與支撐域
+  for (nm in intersect(user_init_names, names(ir$vars))) {
+    if (isTRUE(ir$vars[[nm]]$data)) next
+    iv <- inits[[nm]]
+    if (!is.numeric(iv)) {
+      stop(sprintf("jaba_check: `inits$%s` must be numeric", nm), call. = FALSE)
+    }
+    if (any(is.nan(iv) | is.infinite(iv))) {
+      stop(sprintf("jaba_check: `inits$%s` contains NaN or Inf", nm), call. = FALSE)
+    }
+    exp_dims <- ir$vars[[nm]]$dims
+    if (!is.null(exp_dims) && length(iv) != prod(exp_dims)) {
+      stop(sprintf("jaba_check: `inits$%s` has length %d, expected %d (%s)",
+        nm, length(iv), as.integer(prod(exp_dims)), paste(exp_dims, collapse = " x ")), call. = FALSE)
+    }
+    iv_ok <- iv[!is.na(iv)]
+    sup_nm <- var_support[[nm]] %||% "other"
+    if (identical(sup_nm, "positive") && any(iv_ok <= 0)) {
+      stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly positive (> 0)", nm), call. = FALSE)
+    }
+    if (identical(sup_nm, "unit") && any(iv_ok <= 0 | iv_ok >= 1)) {
+      stop(sprintf("jaba_check: starting values in `inits$%s` must lie strictly in (0, 1)", nm), call. = FALSE)
+    }
+    if (identical(sup_nm, "pd") && length(exp_dims) == 2L && exp_dims[1L] == exp_dims[2L] && !anyNA(iv)) {
+      m_iv <- matrix(as.numeric(iv), exp_dims[1L], exp_dims[2L])
+      ch_ok <- tryCatch({ chol(0.5 * (m_iv + t(m_iv))); TRUE }, error = function(e) FALSE)
+      if (!ch_ok) {
+        stop(sprintf("jaba_check: starting matrix `inits$%s` is not positive definite", nm), call. = FALSE)
+      }
+    }
+  }
+
   extract_sym <- function(e) {
     if (is.name(e)) return(as.character(e))
     if (is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]])) return(as.character(e[[2L]]))
     NULL
   }
-  for (d in ir$decls) {
-    if (d$type != "stoch") next
-    args <- jaba.ir::ir_dist_args(d)
-    if (identical(d$dist, "dnorm") && !is.null(args$sd)) {
-      sv <- extract_sym(args$sd)
-      if (!is.null(sv) && identical(var_support[[sv]], "real")) {
-        stop(sprintf("jaba_check: `sd` parameter `%s` in normal(..., sd) has real support and can be negative; use pc_sd() or half_normal()",
-          sv), call. = FALSE)
+  is_unbounded_real_expr <- function(e) {
+    if (is.call(e) && identical(e[[1L]], as.name("("))) return(is_unbounded_real_expr(e[[2L]]))
+    sv <- extract_sym(e)
+    if (!is.null(sv)) return(identical(var_support[[sv]], "real"))
+    if (is.call(e)) {
+      fn <- as.character(e[[1L]])
+      if (fn %in% c("exp", "ilogit", "expit", "phi", "iprobit", "pnorm", "icloglog", "abs", "sqrt")) return(FALSE)
+      if (fn %in% c("+", "-") && length(e) == 3L) {
+        return(is_unbounded_real_expr(e[[2L]]) || is_unbounded_real_expr(e[[3L]]))
       }
     }
-    if (d$dist %in% c("dbern", "dbin") && !is.null(args$prob)) {
-      pv <- extract_sym(args$prob)
-      if (!is.null(pv) && identical(var_support[[pv]], "real")) {
-        stop(sprintf("jaba_check: probability parameter `%s` in bernoulli(p = ...) is unbounded; use bernoulli(logit = ...) or beta()",
-          pv), call. = FALSE)
+    FALSE
+  }
+
+  pos_arg_specs <- list(
+    dnorm = "sd", dlnorm = "sdlog", dt = c("df", "sigma"), dexp = "rate",
+    dgamma = c("shape", "scale"), dinvgamma = c("shape", "rate"),
+    dweib = c("shape", "scale"), dlogis = "scale", dshash = c("sigma", "tau"),
+    dald = "sigma", dpois = "lambda", dnegbin = "size", dzipois = "lambda",
+    dpc_sd = "u", dpc_prec = "u"
+  )
+  prob_arg_specs <- list(
+    dbern = "prob", dbin = "prob", dnegbin = "prob", dzipois = "zi", dald = "tau"
+  )
+
+  for (d in ir$decls) {
+    if (d$type != "stoch") next
+    if (identical(d$dist, "dinterval")) {
+      y_var_c <- all.vars(as.list(d$rhs)[[2L]])[1L]
+      yk_c <- which(vapply(ir$decls, \(dd) dd$type == "stoch" && identical(dd$target, y_var_c), logical(1)))[1L]
+      if (!is.na(yk_c) && !ir$decls[[yk_c]]$dist %in% censor_supported) {
+        stop(sprintf("jaba_check: `censor()` does not support distribution `%s` on `%s` (supported: normal, lognormal, logistic, exponential, weibull)",
+          ir$decls[[yk_c]]$dist, y_var_c), call. = FALSE)
+      }
+      next
+    }
+
+    args <- jaba.ir::ir_dist_args(d)
+    p_chk <- pos_arg_specs[[d$dist]] %||% character()
+    for (anm in intersect(p_chk, names(args))) {
+      ae <- args[[anm]]
+      c_num <- eval_const_num(ae)
+      if (!is.null(c_num)) {
+        allow_zero <- d$dist %in% c("dpois", "dzipois") && identical(anm, "lambda")
+        if (any(is.na(c_num)) || (if (allow_zero) any(c_num < 0) else any(c_num <= 0))) {
+          stop(sprintf("jaba_check: `%s` argument in `%s` (%s) must be positive", anm, d$target, d$dist), call. = FALSE)
+        }
+      } else if (is_unbounded_real_expr(ae)) {
+        sv <- extract_sym(ae) %||% deparse1(ae)
+        stop(sprintf("jaba_check: `%s` parameter `%s` in `%s` (%s) has unbounded real support and can be negative; use pc_sd(), half_normal(), lognormal(), or exp()",
+          anm, sv, d$target, d$dist), call. = FALSE)
+      }
+    }
+
+    pr_chk <- prob_arg_specs[[d$dist]] %||% character()
+    for (anm in intersect(pr_chk, names(args))) {
+      ae <- args[[anm]]
+      c_num <- eval_const_num(ae)
+      if (!is.null(c_num)) {
+        strict_01 <- identical(d$dist, "dald")
+        bad_p <- if (strict_01) any(is.na(c_num) | c_num <= 0 | c_num >= 1) else any(is.na(c_num) | c_num < 0 | c_num > 1)
+        if (bad_p) {
+          stop(sprintf("jaba_check: `%s` argument in `%s` (%s) must lie in [0, 1]", anm, d$target, d$dist), call. = FALSE)
+        }
+      } else if (is_unbounded_real_expr(ae)) {
+        sv <- extract_sym(ae) %||% deparse1(ae)
+        hint_p <- if (d$dist %in% c("dbern", "dbin")) "bernoulli(logit = ...) / binomial(..., logit = ...) or beta()" else "inv_logit(...) or beta()"
+        stop(sprintf("jaba_check: probability parameter `%s` in `%s` (%s) is unbounded; use %s",
+          sv, d$target, d$dist, hint_p), call. = FALSE)
+      }
+    }
+
+    # 觀測資料值域檢查
+    v_tgt <- d$target
+    if (isTRUE(ir$vars[[v_tgt]]$data) && !identical(d$dist, "dloglik")) {
+      y_raw <- as.numeric(ir$values[[v_tgt]])
+      if (any(is.nan(y_raw) | is.infinite(y_raw))) {
+        stop(sprintf("jaba_check: observed data `%s` contains NaN or Inf", v_tgt), call. = FALSE)
+      }
+      y_fin <- y_raw[!is.na(y_raw)]
+      if (length(y_fin) > 0L) {
+        if (d$dist %in% c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog") && !all(y_fin %in% c(0, 1))) {
+          stop(sprintf("jaba_check: observed values of `%s` in bernoulli() must be 0 or 1", v_tgt), call. = FALSE)
+        }
+        if (d$dist %in% c("dbin", "dbin_logit", "dbin_probit", "dbin_cloglog")) {
+          if (any(y_fin < 0 | y_fin != floor(y_fin))) {
+            stop(sprintf("jaba_check: observed values of `%s` in binomial() must be non-negative integers", v_tgt), call. = FALSE)
+          }
+          sz_num <- if (!is.null(args$size)) eval_const_num(args$size) else NULL
+          if (!is.null(sz_num) && length(sz_num) %in% c(1L, length(y_raw))) {
+            sz_fin <- if (length(sz_num) == 1L) sz_num else sz_num[!is.na(y_raw)]
+            if (any(y_fin > sz_fin)) {
+              stop(sprintf("jaba_check: observed values of `%s` in binomial() exceed `n` (`size`)", v_tgt), call. = FALSE)
+            }
+          }
+        }
+        if (d$dist %in% c("dpois", "dpois_log", "dnegbin", "dzipois") && any(y_fin < 0 | y_fin != floor(y_fin))) {
+          stop(sprintf("jaba_check: observed counts of `%s` in %s() must be non-negative integers", v_tgt, d$dist), call. = FALSE)
+        }
+        if (d$dist %in% c("dlnorm", "dgamma", "dinvgamma", "dpc_prec") && any(y_fin <= 0)) {
+          stop(sprintf("jaba_check: observed values of `%s` in %s() must be strictly positive (> 0)", v_tgt, d$dist), call. = FALSE)
+        }
+        if (d$dist %in% c("dexp", "dweib", "dpc_sd") && any(y_fin < 0)) {
+          stop(sprintf("jaba_check: observed values of `%s` in %s() must be non-negative (>= 0)", v_tgt, d$dist), call. = FALSE)
+        }
+        if (identical(d$dist, "dbeta") && any(y_fin <= 0 | y_fin >= 1)) {
+          stop(sprintf("jaba_check: observed values of `%s` in beta() must lie strictly in (0, 1)", v_tgt), call. = FALSE)
+        }
+        if (d$dist %in% c("dordlogit", "dordprobit", "dpcm", "dtppcm", "dcat", "dcatlogit", "dcat_sum_one")) {
+          if (any(y_fin < 1 | y_fin != floor(y_fin))) {
+            stop(sprintf("jaba_check: observed categories of `%s` in %s() must be positive integers 1..K", v_tgt, d$dist), call. = FALSE)
+          }
+          if (d$dist %in% c("dordlogit", "dordprobit") && !is.null(args$cut)) {
+            cv <- extract_sym(args$cut)
+            if (!is.null(cv) && !is.null(ir$vars[[cv]]$dims)) {
+              cdm <- ir$vars[[cv]]$dims
+              k_max <- cdm[length(cdm)] + 1L
+              if (any(y_fin > k_max)) {
+                stop(sprintf("jaba_check: observed category in `%s` (%d) exceeds K = %d implied by cutpoints `%s`",
+                  v_tgt, as.integer(max(y_fin)), as.integer(k_max), cv), call. = FALSE)
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -142,7 +326,7 @@ jaba_check <- function(model, data, inits = list()) {
     }
   }
 
-  # 5. 混合模式對稱性檢查（僅在尚有未給定 inits 的未知參數時才跑 marg_setup）
+  # 5. 混合模式對稱性檢查（依參數自身支撐集選擇合法的打破對稱起點，絕不對正值/單位區間/單純形參數塞負數）
   symmetry_inits <- list()
   marg_vars <- c(tr$latent$marginalize, tr$latent$sum) %||% character()
   need_sym <- setdiff(names(Filter(\(v) !isTRUE(v$data), ir$vars)),
@@ -151,16 +335,44 @@ jaba_check <- function(model, data, inits = list()) {
     mz <- jaba.ir::marg_setup(ir, marg_vars[1L])
     if (!isTRUE(mz$multi)) {
       C <- mz$n_class
+      make_sym_seq <- function(v) {
+        sup <- var_support[[v]] %||% "real"
+        raw_s <- seq(-0.4, 0.4, length.out = C)
+        if (identical(sup, "positive")) return(exp(raw_s))
+        if (identical(sup, "unit")) {
+          # 若為 ddirch 單純形，回傳正且和為 1 的微擾向量；若為 dbeta，回傳 (0, 1) 內微擾值
+          v_decls <- Filter(\(dd) dd$type == "stoch" && identical(dd$target, v), ir$decls)
+          if (length(v_decls) > 0L && all(vapply(v_decls, \(dd) identical(dd$dist, "ddirch"), logical(1)))) {
+            p0 <- exp(raw_s * 0.2)
+            return(p0 / sum(p0))
+          }
+          return(stats::plogis(raw_s))
+        }
+        if (identical(sup, "other")) {
+          v_decls <- Filter(\(dd) dd$type == "stoch" && identical(dd$target, v), ir$decls)
+          if (length(v_decls) > 0L && identical(v_decls[[1L]]$dist, "dunif")) {
+            da <- jaba.ir::ir_dist_args(v_decls[[1L]])
+            env_u <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+            lo_u <- tryCatch(as.numeric(eval(da$min, env_u))[1L], error = function(e) NA_real_)
+            hi_u <- tryCatch(as.numeric(eval(da$max, env_u))[1L], error = function(e) NA_real_)
+            if (is.finite(lo_u) && is.finite(hi_u) && hi_u > lo_u) {
+              return(seq(lo_u + 0.25 * (hi_u - lo_u), lo_u + 0.75 * (hi_u - lo_u), length.out = C))
+            }
+          }
+        }
+        seq(-0.5, 0.5, length.out = C)
+      }
       for (k in mz$block_decl) {
         d <- ir$decls[[k]]
         for (r in d$refs) {
           v <- r$var
           if (v %in% names(inits) || isTRUE(ir$vars[[v]]$data)) next
           dims <- ir$vars[[v]]$dims
+          s_vec <- make_sym_seq(v)
           if (length(dims) == 1L && dims[1L] == C) {
-            symmetry_inits[[v]] <- seq(-0.5, 0.5, length.out = C)
+            symmetry_inits[[v]] <- s_vec
           } else if (length(dims) == 2L && dims[2L] == C) {
-            symmetry_inits[[v]] <- matrix(rep(seq(-0.5, 0.5, length.out = C), each = dims[1L]),
+            symmetry_inits[[v]] <- matrix(rep(s_vec, each = dims[1L]),
               nrow = dims[1L], ncol = C)
           }
         }
@@ -168,17 +380,24 @@ jaba_check <- function(model, data, inits = list()) {
     }
   }
 
-  # 6. 短測驗二元/序位使用 |> laplace() 提醒
+  # 6. 不支援組合攔截 + 短測驗二元/序位逐變數使用 |> laplace() 提醒
   warn_msgs <- character()
-  rnd_vars <- c(tr$latent$random, tr$latent$laplace) %||% character()
-  if (length(rnd_vars) > 0L) {
-    has_bin <- any(vapply(ir$decls, \(d) d$type == "stoch" && d$dist %in% c("dbern", "dordlogit", "dordprobit"), logical(1)))
-    if (has_bin) {
-      n_u <- length(jaba.ir::ir_var_rows(ir, rnd_vars[1L]))
-      n_obs <- sum(vapply(ir$decls, \(d) if (d$type == "stoch" && d$dist %in% c("dbern", "dordlogit", "dordprobit")) d$n_rows else 0L, integer(1)))
-      if (n_u > 0L && (n_obs / n_u) < 10) {
+  rnd_vars <- unique(c(tr$latent$random, tr$latent$laplace) %||% character())
+  if (length(marg_vars) > 0L && length(rnd_vars) > 0L) {
+    stop("jaba_check: combining discrete `|> enumerate()` with `|> laplace()` is not supported; use `|> integrate()` for continuous latents alongside `|> enumerate()`",
+      call. = FALSE)
+  }
+  if (length(rnd_vars) > 0L && is.null(tr$vi)) {
+    bin_ord_dists <- c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog",
+      "dordlogit", "dordprobit", "dpcm", "dtppcm")
+    for (rv in rnd_vars) {
+      dep_rows <- jaba.ir::ir_data_dependents(ir, rv)
+      if (length(dep_rows) == 0L) next
+      dep_bo <- dep_rows[vapply(dep_rows, \(g) ir$decls[[ir$row_decl[g]]]$dist %in% bin_ord_dists, logical(1))]
+      n_u <- length(jaba.ir::ir_var_rows(ir, rv))
+      if (length(dep_bo) > 0L && n_u > 0L && (length(dep_bo) / n_u) < 10) {
         w <- sprintf("jaba_check: binary/ordinal model has %.1f observations per `%s` unit (< 10); consider |> integrate() instead of |> laplace()",
-          n_obs / n_u, rnd_vars[1L])
+          length(dep_bo) / n_u, rv)
         warning(w, call. = FALSE)
         warn_msgs <- c(warn_msgs, w)
       }
@@ -195,6 +414,154 @@ jaba_check <- function(model, data, inits = list()) {
     warnings = warn_msgs,
     compiled = list(tr = tr, ir = ir, data_used = data_used, dat_all = c(data_used, const_used))
   ), class = "jaba_check_result"))
+}
+
+# 純 R（tape = FALSE，零 RTMB 呼叫）橋接：把 jaba_torch_program 的純 Laplace 模式優先送入閉式批次 torch_elgm_obj 或二部圖 Schur 補數 torch_schur_obj！
+torch_fast_laplace_obj <- function(prog) {
+  ir <- prog$meta$ir
+  tr <- prog$meta$tr
+  data_used <- prog$meta$data_used
+  if (is.null(tr) || is.null(data_used)) return(NULL)
+  lay <- ir$layer
+  rnd_vars <- lay$vars$random
+  if (length(rnd_vars) == 0L || length(lay$vars$sr) > 0L || length(lay$vars$marginalize) > 0L) return(NULL)
+  tr_plan <- lay$transform %||% list()
+  kinds <- vapply(tr_plan, \(x) x$kind, character(1))
+  if (any(!kinds %in% c("identity", "log"))) return(NULL)
+  fixed <- names(tr_plan)
+  log_par <- fixed[kinds == "log"]
+  br <- tryCatch(
+    jaba_build(
+      code = tr$code,
+      constants = tr$constants %||% list(),
+      data = data_used,
+      inits = ir$values[fixed],
+      fixed = fixed,
+      random = rnd_vars,
+      sr = character(),
+      log_par = log_par,
+      bayes = isTRUE(lay$bayes),
+      map = prog$meta$map %||% list(),
+      parsed = list(ir = ir, sec = 0),
+      tape = FALSE
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(br) || !identical(names(br$obj$par), names(prog$par)) ||
+      length(br$obj$par) != length(prog$par)) {
+    return(NULL)
+  }
+  f_mod <- list(
+    obj = br$obj,
+    ir = br$ir,
+    make_unit_f = br$make_unit_f,
+    layers = br$ir$layer$vars,
+    idx = br$idx,
+    bayes = isTRUE(lay$bayes)
+  )
+  ul <- unit_labels(br$ir, rnd_vars, character(), br$idx)
+  if (anyNA(ul$elem_unit) || any(ul$elem_unit > ul$n_unit)) return(NULL)
+  dims <- tabulate(ul$elem_unit, ul$n_unit)
+  fast <- if (max(dims) <= 8L) {
+    tryCatch(torch_elgm_obj(f_mod, par = prog$par, quad_points = 1L, n_threads = 1L, check = FALSE),
+      error = function(e) NULL)
+  } else {
+    NULL
+  }
+  if (is.null(fast)) {
+    fast <- tryCatch(torch_schur_obj(f_mod, par = prog$par, n_threads = 1L, max_p_dim = 8L),
+      error = function(e) NULL)
+  }
+  if (is.null(fast)) return(NULL)
+
+  # 包裝成標準 jaba_torch_obj 契約（注意 fast$scores / fast$unit_values 為負對數概似 L_u = -ll_u，轉正號對齊 jaba_scores / unit_ll_t）
+  par0 <- prog$par
+  d <- length(par0)
+  env <- new.env(parent = emptyenv())
+  env$program <- prog
+  env$last.par <- par0
+  env$fast_laplace <- fast
+  env$backend <- fast$jaba_torch_laplace$backend %||% "torch_fast_laplace"
+
+  fn_wrap <- function(p = par0) {
+    p_num <- unname(as.numeric(p))
+    env$last.par <- stats::setNames(p_num, names(par0))
+    as.numeric(fast$fn(p_num))
+  }
+  gr_wrap <- function(p = par0) {
+    p_num <- unname(as.numeric(p))
+    env$last.par <- stats::setNames(p_num, names(par0))
+    as.numeric(fast$gr(p_num))
+  }
+  scores_wrap <- if (is.function(fast$scores)) {
+    function(p = par0) {
+      sc <- -fast$scores(unname(as.numeric(p)))
+      colnames(sc) <- make.unique(names(par0), sep = "_")
+      sc
+    }
+  } else {
+    NULL
+  }
+  if (is.function(fast$unit_values)) {
+    lazy_prog_lap <- NULL
+    env$unit_ll_t <- function(p_t) {
+      if (is_t(p_t) && isTRUE(p_t$requires_grad)) {
+        if (is.null(lazy_prog_lap)) lazy_prog_lap <<- torch_laplace_prog_obj(prog, he_mode = "none")
+        return(lazy_prog_lap$env$unit_ll_t(p_t))
+      }
+      p_num <- if (is_t(p_t)) as.numeric(p_t$detach()$to(device = "cpu")) else unname(as.numeric(p_t))
+      tt(-fast$unit_values(p_num))
+    }
+  }
+  report_wrap <- function(p = env$last.par) {
+    p_num <- unname(as.numeric(p))
+    pl_raw <- fast$env$parList(p_num)
+    tmc_res <- if (is.function(fast$env$tmc_shift)) tryCatch(fast$env$tmc_shift(p_num), error = function(e) NULL) else NULL
+    mode_list <- list()
+    sd_list <- list()
+    tmc_list <- list()
+    off_r <- 0L
+    for (v in rnd_vars) {
+      idx_v <- br$idx[[v]]
+      nv <- length(idx_v)
+      mv_full <- as.numeric(ir$values[[v]])
+      mv_full[idx_v] <- as.numeric(pl_raw[[v]])[idx_v]
+      mode_list[[v]] <- mv_full
+      if (!is.null(tmc_res)) {
+        sh_v <- tmc_res$shift[off_r + seq_len(nv)]
+        tm_full <- mv_full
+        tm_full[idx_v] <- mv_full[idx_v] + sh_v
+        tmc_list[[v]] <- tm_full
+        if (!is.null(tmc_res$sd)) {
+          sd_full <- rep(0, length(mv_full))
+          sd_full[idx_v] <- tmc_res$sd[off_r + seq_len(nv)]
+          sd_list[[v]] <- sd_full
+        }
+      }
+      off_r <- off_r + nv
+    }
+    c(
+      prog$par_list(p),
+      list(
+        mode = mode_list,
+        sd = if (length(sd_list) > 0L) sd_list else NULL,
+        tmc_mean = if (length(tmc_list) > 0L) tmc_list else mode_list,
+        backend = env$backend
+      )
+    )
+  }
+
+  list(
+    par = par0,
+    lower = prog$lower %||% stats::setNames(rep(-Inf, d), names(par0)),
+    upper = prog$upper %||% stats::setNames(rep(Inf, d), names(par0)),
+    fn = fn_wrap,
+    gr = gr_wrap,
+    he = NULL,
+    report = report_wrap,
+    scores = scores_wrap,
+    env = env
+  )
 }
 
 #' Build a universal MakeADFun-compatible objective {par, fn, gr, he, report, scores, env}
@@ -228,10 +595,11 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
   lay <- prog$meta$ir$layer$vars
   if (length(lay$random) > 0L && length(lay$sr) > 0L) {
-    q_inner <- torch_quad_obj(prog, points = points, adaptive = FALSE,
+    q_inner <- torch_quad_obj(prog, points = points, adaptive = adaptive,
       he_mode = "none", allow_random = TRUE)
     return(torch_laplace_prog_obj(prog, he_mode = "none",
-      eval_joint_fn = q_inner$eval_joint_fn))
+      eval_joint_fn = q_inner$eval_joint_fn,
+      refresh_inner_fn = q_inner$refresh_centers))
   }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
@@ -240,6 +608,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     return(torch_enum_obj(prog, he_mode = he_mode))
   }
   if (length(lay$random) > 0L) {
+    fast_lap <- torch_fast_laplace_obj(prog)
+    if (!is.null(fast_lap)) return(fast_lap)
     return(torch_laplace_prog_obj(prog, he_mode = "none"))
   }
   torch_outer_obj(prog, he_mode = he_mode)
@@ -264,14 +634,31 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
                      k = 3L, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), ...) {
+  method_missing <- missing(method)
   method <- match.arg(method)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
     return(jaba_torch_cut(model, data = data, method = method, inits = inits,
       k = k, grid = grid, points = points, adaptive = adaptive,
       lower = lower, upper = upper, control = control, ...))
   }
+  # 若 DSL 內顯式寫了 |> vi(...) 且未另行覆蓋 method，自動導向 jaba_gva() 而非靜默改跑 laplace()
+  tr_peek <- NULL
+  if (inherits(model, "jaba_dsl")) {
+    tr_peek <- tryCatch(jaba.ir::dsl_translate(model, if (is.data.frame(data)) as.list(data) else data),
+      error = function(e) NULL)
+    if (method_missing && !is.null(tr_peek) && !is.null(tr_peek$vi)) {
+      method <- "gva"
+    }
+  }
   if (method %in% c("gva", "gvem")) {
-    return(jaba_gva(model, data = data, inits = inits, lower = lower, upper = upper, ...))
+    dots <- list(...)
+    if (is.null(dots$gh_points) && !is.null(points)) dots$gh_points <- points
+    if (!is.null(tr_peek) && !is.null(tr_peek$vi)) {
+      if (is.null(dots$gh_points) && !is.null(tr_peek$vi$q)) dots$gh_points <- tr_peek$vi$q
+      if (is.null(dots$mc_samples) && !is.null(tr_peek$vi$S)) dots$mc_samples <- tr_peek$vi$S
+    }
+    return(do.call(jaba_gva, c(list(model = model, data = data, inits = inits,
+      lower = lower, upper = upper), dots)))
   }
   grid <- match.arg(grid)
   bayes <- method != "ml"
@@ -280,31 +667,114 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
     points = points, adaptive = adaptive, he_mode = "none")
   d <- length(obj$par)
+  ir <- obj$env$program$meta$ir
+  tr_plan <- ir$layer$transform %||% list()
+  par_nms <- names(obj$par)
+  is_tr <- vapply(par_nms, \(nm) {
+    k_tr <- tr_plan[[nm]]$kind %||% "identity"
+    k_tr != "identity"
+  }, logical(1))
+  id_lower <- obj$lower %||% rep(-Inf, d)
+  id_upper <- obj$upper %||% rep(Inf, d)
 
-  if (is.null(lower) || is.null(upper)) {
-    tr_plan <- obj$env$program$meta$ir$layer$transform %||% list()
-    par_nms <- names(obj$par)
-    is_tr <- vapply(par_nms, \(nm) {
-      k_tr <- tr_plan[[nm]]$kind %||% "identity"
-      k_tr != "identity"
-    }, logical(1))
-    if (is.null(lower)) lower <- ifelse(is_tr, -15, -Inf)
-    if (is.null(upper)) upper <- ifelse(is_tr, 15, Inf)
-  }
+  if (is.null(lower)) lower <- ifelse(is_tr, -15, id_lower)
+  if (is.null(upper)) upper <- ifelse(is_tr, 15, id_upper)
 
   opt <- stats::nlminb(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+  if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
+    for (rc_it in seq_len(4L)) {
+      p_prev <- opt$par
+      shift <- obj$refresh_centers(p_prev)
+      opt <- stats::nlminb(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+      if ((!is.finite(shift) || shift < 1e-5) && max(abs(opt$par - p_prev)) < 1e-5) break
+    }
+  }
   if (opt$convergence != 0L) {
     warning(sprintf("jaba_fit: nlminb did not converge (code %d: %s)", opt$convergence, opt$message),
       call. = FALSE)
   }
   par_hat <- stats::setNames(opt$par, names(obj$par))
+  g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
+  max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
+
   H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat)
   H_sym <- 0.5 * (H + t(H))
-  vcov_mat <- tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
-  se <- sqrt(pmax(0, diag(vcov_mat)))
+  ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
+  pd_hess <- all(is.finite(ev_H)) && (d == 0L || min(ev_H) > 1e-10 * max(1, max(abs(ev_H))))
+  cond_number <- if (pd_hess && d > 0L) max(ev_H) / min(ev_H) else Inf
+
+  hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
+  hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
+  reasons <- character()
+  if (any(hit_lo | hit_hi)) {
+    hit_nms <- unique(par_nms[hit_lo | hit_hi])
+    reasons <- c(reasons, sprintf("at box bound: %s", paste(hit_nms, collapse = ", ")))
+    warning(sprintf("jaba_fit: estimate hit box boundary on %s; Hessian-based SEs may be invalid",
+      paste(hit_nms, collapse = ", ")), call. = FALSE)
+  }
+  if (!pd_hess) {
+    reasons <- c(reasons, "non-PD Hessian")
+    warning("jaba_fit: Hessian at optimum is not positive definite; non-positive variance SEs are set to NA",
+      call. = FALSE)
+  } else if (is.finite(cond_number) && cond_number > 1e8) {
+    reasons <- c(reasons, sprintf("ill-conditioned Hessian (cond = %.2g)", cond_number))
+  }
+  boundary_flag <- length(reasons) > 0L
+  boundary_reason <- if (boundary_flag) paste(reasons, collapse = "; ") else ""
+
+  vcov_mat <- if (pd_hess) {
+    tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
+  } else {
+    tryCatch({
+      V_raw <- solve(H_sym)
+      bad_d <- is.na(diag(V_raw)) | diag(V_raw) <= 0
+      V_raw[bad_d, ] <- NA_real_
+      V_raw[, bad_d] <- NA_real_
+      V_raw
+    }, error = function(e) matrix(NA_real_, d, d))
+  }
+  dimnames(vcov_mat) <- list(names(par_hat), names(par_hat))
+  dv <- diag(vcov_mat)
+  se <- ifelse(!is.na(dv) & dv > 0, sqrt(dv), NA_real_)
 
   quad <- NULL
   log_normconst <- NA_real_
+  weight_cancel <- NA_real_
+  elgm_diag <- NULL
+  summary_orig <- NULL
+
+  # 計算受變換參數（log / logit）的原尺度摘要輔助器
+  build_summary_orig <- function(sum_df, x_nodes = NULL, w_nodes = NULL) {
+    orig_rows <- list()
+    for (j in seq_len(nrow(sum_df))) {
+      v_nm <- names(par_hat)[j]
+      k_tr <- tr_plan[[v_nm]]$kind %||% "identity"
+      if (!k_tr %in% c("log", "logit")) next
+      inv_fn <- if (k_tr == "log") exp else stats::plogis
+      d_inv <- if (k_tr == "log") function(x) exp(x) else function(x) { p <- stats::plogis(x); p * (1 - p) }
+      lbl <- make.unique(names(par_hat), sep = "_")[j]
+      if (!is.null(x_nodes) && !is.null(w_nodes)) {
+        gx <- inv_fn(x_nodes[, j])
+        m_o <- sum(w_nodes * gx)
+        v_o <- sum(w_nodes * (gx - m_o)^2)
+        sd_o <- if (is.finite(v_o) && v_o > 0) sqrt(v_o) else NA_real_
+      } else {
+        m_o <- inv_fn(sum_df$mean[j])
+        sd_o <- if (is.finite(sum_df$sd[j])) abs(d_inv(sum_df$mean[j])) * sum_df$sd[j] else NA_real_
+      }
+      orig_rows[[length(orig_rows) + 1L]] <- data.frame(
+        par = lbl,
+        transform = k_tr,
+        mean = m_o,
+        sd = sd_o,
+        q025 = inv_fn(sum_df$q025[j]),
+        q500 = inv_fn(sum_df$q500[j]),
+        q975 = inv_fn(sum_df$q975[j]),
+        stringsAsFactors = FALSE
+      )
+    }
+    if (length(orig_rows) == 0L) NULL else do.call(rbind, orig_rows)
+  }
   summary_tab <- data.frame(
     par = names(par_hat),
     mean = as.numeric(par_hat),
@@ -319,30 +789,152 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     if (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE)) {
       stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages", call. = FALSE)
     }
+    if (k < 2L) {
+      stop("jaba_fit(method = \"elgm\"): `k` must be >= 2 (use `method = \"map\"` for Gaussian Laplace at the mode)",
+        call. = FALSE)
+    }
+    # 若 identity 參數有自然支撐界限（如 half_normal / uniform / T(L, U)），先映到無界 u 尺度再擺 AGHQ 格點
+    has_id_bounds <- any(is.finite(id_lower) | is.finite(id_upper))
+    tr_u <- outer_transform(id_lower, id_upper)
+    if (has_id_bounds) {
+      fn_u <- function(u) obj$fn(tr_u$to_x(u)) - tr_u$log_jac(u)
+      gr_u <- function(u) as.vector(obj$gr(tr_u$to_x(u))) * tr_u$dx_du(u) - tr_u$dlog_jac(u)
+      u_start <- tr_u$to_u(par_hat)
+      opt_u <- stats::nlminb(u_start, fn_u, gr_u,
+        lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control)
+      u_hat <- opt_u$par
+      H_u <- scaled_hessian(gr_u, u_hat)
+      H_u_sym <- 0.5 * (H_u + t(H_u))
+    } else {
+      fn_u <- obj$fn
+      gr_u <- obj$gr
+      u_hat <- unname(par_hat)
+      H_u_sym <- H_sym
+    }
+    # 確保格點曲率正定（若數值差分有微小負特徵值，在格點尺度做安全截斷並警告）
+    ev_u <- eigen(H_u_sym, symmetric = TRUE)
+    if (any(!is.finite(ev_u$values)) || min(ev_u$values) <= 1e-8) {
+      warning("jaba_fit(method = \"elgm\"): posterior Hessian at mode is not strictly positive definite; regularizing grid scale",
+        call. = FALSE)
+      H_u_sym <- ev_u$vectors %*% diag(pmax(ev_u$values, 1e-4), d) %*% t(ev_u$vectors)
+    }
     ff <- list(
-      fn = function(x) -obj$fn(x),
-      gr = function(x) -obj$gr(x),
-      he = function(x) -scaled_hessian(obj$gr, x)
+      fn = function(u) -fn_u(u),
+      gr = function(u) -gr_u(u),
+      he = function(u) -scaled_hessian(gr_u, u)
     )
-    basegrid <- if (grid == "sparse") {
-      mvQuad::createNIGrid(d, "GHe", k, "sparse")
+    # 小維度 (d <= 2) 自動升為無負權重的乘積格點；高維稀疏格點採巢狀 Genz–Keister "nHe"（大幅降低權重相消）
+    grid_eff <- if (d <= 2L) "product" else grid
+    sparse_rule <- getOption("jaba.sparse_rule", "nHe")
+    basegrid <- if (grid_eff == "sparse") {
+      mvQuad::createNIGrid(d, sparse_rule, k, "sparse")
     } else {
       mvQuad::createNIGrid(d, "GHe", k, level.trans = FALSE)
     }
-    optres <- list(ff = ff, mode = unname(par_hat), hessian = H_sym, convergence = opt$convergence)
+    optres <- list(ff = ff, mode = unname(u_hat), hessian = H_u_sym, convergence = opt$convergence)
     quad <- grid_normalize(optres, k = k, basegrid = basegrid, cores = 1L)
     nw <- quad$nodesandweights
-    log_normconst <- quad$lognormconst
-    w_post <- nw$weights * exp(nw$logpost - log_normconst)
-    th_mat <- as.matrix(nw[, paste0("theta", seq_len(d)), drop = FALSE])
-    q_mean <- as.numeric(crossprod(w_post, th_mat))
-    q_var <- as.numeric(crossprod(w_post, sweep(th_mat, 2L, q_mean, "-")^2))
-    q_sd <- sqrt(pmax(0, q_var))
+    raw_lnc <- quad$lognormconst
+
+    # 若有任何平坦/不當先驗（dflat / dhalfflat），邊際概似 log p(y) 無意義，設為 NA（對齊 GLOSSARY.md）
+    has_improper <- any(vapply(ir$decls, \(dd) dd$type == "stoch" && dd$dist %in% c("dflat", "dhalfflat"), logical(1)))
+    log_normconst <- if (has_improper) NA_real_ else raw_lnc
+
+    w_post <- nw$weights * exp(nw$logpost - raw_lnc)
+    weight_cancel <- sum(abs(w_post)) / max(1e-300, abs(sum(w_post)))
+    if (is.finite(weight_cancel) && weight_cancel > 10) {
+      warning(sprintf("jaba_fit(method = \"elgm\"): sparse-grid weight cancellation ratio is %.1f (> 10); consider `grid = \"product\"` or `torch_draws()` SIR check",
+        weight_cancel), call. = FALSE)
+    }
+
+    u_mat <- as.matrix(nw[, paste0("theta", seq_len(d)), drop = FALSE])
+    x_mat <- if (has_id_bounds) t(apply(u_mat, 1L, tr_u$to_x)) else u_mat
+    if (d == 1L) x_mat <- matrix(x_mat, ncol = 1L)
+
+    q_mean <- as.numeric(crossprod(w_post, x_mat))
+    q_var <- as.numeric(crossprod(w_post, sweep(x_mat, 2L, q_mean, "-")^2))
+    if (any(is.na(q_var) | q_var <= 0)) {
+      warning("jaba_fit(method = \"elgm\"): non-positive quadrature posterior variance encountered (sparse-grid negative weights); setting affected SDs to NA",
+        call. = FALSE)
+    }
+    q_sd <- ifelse(!is.na(q_var) & q_var > 0, sqrt(q_var), NA_real_)
+
+    # 真實非對稱後驗分位數：在無界 u 尺度計算三階偏態 Cornish–Fisher 分位數（若有正權重乘積格點則用精確邊際加權經驗/樣條分位數），再映回 x 尺度
+    u_mean <- as.numeric(crossprod(w_post, u_mat))
+    u_var <- as.numeric(crossprod(w_post, sweep(u_mat, 2L, u_mean, "-")^2))
+    q025 <- rep(NA_real_, d)
+    q500 <- rep(NA_real_, d)
+    q975 <- rep(NA_real_, d)
+    cf_q <- function(mu_j, sd_j, skew_j, probs = c(0.025, 0.5, 0.975)) {
+      z <- stats::qnorm(probs)
+      sk <- max(min(skew_j, 2.0), -2.0)
+      mu_j + sd_j * (z + ((z^2 - 1) / 6) * sk)
+    }
+    for (j in seq_len(d)) {
+      if (is.finite(u_var[j]) && u_var[j] > 0) {
+        sd_uj <- sqrt(u_var[j])
+        m3_uj <- sum(w_post * (u_mat[, j] - u_mean[j])^3)
+        sk_uj <- m3_uj / (sd_uj^3)
+        uq <- cf_q(u_mean[j], sd_uj, sk_uj)
+        # 若為正權重格點且節點數足夠（>= 5），在節點上用單調 PCHIP/線性插值平滑 CDF 修正尾端
+        if (all(w_post >= 0) && length(unique(round(u_mat[, j], 10))) >= 5L) {
+          ag <- stats::aggregate(w_post, by = list(u = round(u_mat[, j], 10)), FUN = sum)
+          ag <- ag[order(ag$u), , drop = FALSE]
+          ag$w <- ag$x / sum(ag$x)
+          cdf_mid <- cumsum(ag$w) - 0.5 * ag$w
+          if (min(cdf_mid) <= 0.025 && max(cdf_mid) >= 0.975) {
+            uq <- stats::approx(cdf_mid, ag$u, xout = c(0.025, 0.5, 0.975), rule = 2)$y
+          }
+        }
+        if (has_id_bounds) {
+          u_tmp <- u_mean
+          xq <- vapply(uq, \(uv) { u_tmp[j] <- uv; tr_u$to_x(u_tmp)[j] }, numeric(1))
+        } else {
+          xq <- uq
+        }
+        q025[j] <- xq[1L]
+        q500[j] <- xq[2L]
+        q975[j] <- xq[3L]
+      }
+    }
+    # 更新 vcov 為正權重後驗共變異矩陣（若正定），讓 torch_draws 與 ELGM 後驗尺度一致
+    if (all(!is.na(q_sd))) {
+      xc <- sweep(x_mat, 2L, q_mean, "-")
+      V_quad <- crossprod(xc, xc * w_post)
+      V_quad <- 0.5 * (V_quad + t(V_quad))
+      ev_q <- tryCatch(eigen(V_quad, symmetric = TRUE, only.values = TRUE)$values, error = function(e) -1)
+      if (all(is.finite(ev_q)) && min(ev_q) > 1e-10 * max(1, max(ev_q))) {
+        dimnames(V_quad) <- dimnames(vcov_mat)
+        vcov_mat <- V_quad
+      }
+    }
     summary_tab$mean <- q_mean
     summary_tab$sd <- q_sd
-    summary_tab$q025 <- summary_tab$mean - stats::qnorm(0.975) * summary_tab$sd
-    summary_tab$q500 <- summary_tab$mean
-    summary_tab$q975 <- summary_tab$mean + stats::qnorm(0.975) * summary_tab$sd
+    summary_tab$q025 <- q025
+    summary_tab$q500 <- q500
+    summary_tab$q975 <- q975
+    summary_orig <- build_summary_orig(summary_tab, x_nodes = x_mat, w_nodes = w_post)
+
+    # 記錄 ELGM 後驗格點形狀與偏態診斷（特別監控 log 變異成分左長尾偏態，對齊 GLOSSARY.md）
+    u_skew <- rep(NA_real_, d)
+    for (j in seq_len(d)) {
+      if (is.finite(u_var[j]) && u_var[j] > 0) {
+        u_skew[j] <- sum(w_post * (u_mat[, j] - u_mean[j])^3) / (u_var[j]^1.5)
+      }
+    }
+    names(u_skew) <- make.unique(names(par_hat), sep = "_")
+    elgm_diag <- list(
+      grid = grid_eff,
+      rule = if (grid_eff == "sparse") sparse_rule else "GHe",
+      k = as.integer(k),
+      n_nodes = nrow(nw),
+      weight_cancel = weight_cancel,
+      neg_weight_mass = sum(abs(w_post[w_post < 0])),
+      improper_prior = has_improper,
+      skewness = u_skew
+    )
+  } else {
+    summary_orig <- build_summary_orig(summary_tab)
   }
 
   rep <- obj$report(par_hat)
@@ -353,10 +945,19 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     par = par_hat,
     nll = opt$objective,
     convergence = opt$convergence,
+    max_grad = max_grad,
+    pd_hess = pd_hess,
+    cond_number = cond_number,
+    boundary_flag = boundary_flag,
+    boundary_reason = boundary_reason,
+    weight_cancel = weight_cancel,
+    elgm_diag = elgm_diag,
     summary = summary_tab,
+    summary_orig = summary_orig,
     vcov = vcov_mat,
     quad = quad,
     log_normconst = log_normconst,
+    log_ml = log_normconst,
     report = rep,
     objective = obj,
     elapsed = elapsed
@@ -404,13 +1005,19 @@ fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gva",
 #' @export
 print.jaba_torch_fit <- function(x, ...) {
   if (identical(x$method, "gva") || identical(x$method, "gvem")) {
-    cat(sprintf("jaba_torch_fit (gva, %s/%s/%s): ELBO = %.4f, max_grad = %.2g, convergence = %d, %.2f s\n",
+    cat(sprintf("jaba_torch_fit (gva, %s/%s/%s, se = %s): ELBO = %.4f, max_grad = %.2g, convergence = %d, %.2f s\n",
       x$variational$cov_type %||% "full", x$variational$rule %||% "auto",
-      x$variational$optimizer %||% "newton",
+      x$variational$optimizer %||% "newton", x$variational$se_type %||% "schur",
       x$elbo, x$max_grad %||% NA_real_, x$convergence, x$elapsed))
+  } else if (identical(x$method, "elgm") && is.finite(x$log_normconst %||% NA_real_)) {
+    cat(sprintf("jaba_torch_fit (elgm): log_ml = %.4f, -logMode = %.4f, convergence = %d, %.2f s\n",
+      x$log_normconst, x$nll, x$convergence, x$elapsed))
   } else {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",
       x$method, x$nll, x$convergence, x$elapsed))
+  }
+  if (isTRUE(x$boundary_flag) && nzchar(x$boundary_reason %||% "")) {
+    cat(sprintf("  [flag] %s\n", x$boundary_reason))
   }
   print(x$summary, digits = 4, row.names = FALSE)
   invisible(x)

@@ -389,7 +389,11 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
         s <- torch_sum(torch_log(torch_diagonal(l, dim1 = 2L, dim2 = 3L)))
         half_ld <- if (is.null(half_ld)) s else half_ld + s
       }
-      a <- undef0(autograd_grad(half_ld, list(ev$b_t), retain_graph = TRUE, allow_unused = TRUE)[[1]], ev$b_t)
+      a <- if (isTRUE(half_ld$requires_grad)) {
+        undef0(autograd_grad(half_ld, list(ev$b_t), retain_graph = TRUE, allow_unused = TRUE)[[1]], ev$b_t)
+      } else {
+        torch_zeros_like(ev$b_t)
+      }
       w <- torch_zeros(k, dtype = dt64())
       for (gi in seq_along(ch$groups)) {
         grp <- ch$groups[[gi]]
@@ -399,13 +403,17 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
       }
       # S = f + ½ log det H − ∇f · w，∇f = −g
       s_c <- -ev$tot + half_ld + torch_sum(ev$g * w$detach())
-      gg <- autograd_grad(s_c, list(pt$p_t), allow_unused = TRUE)[[1]]
-      g_p <- g_p + as.numeric(undef0(gg, pt$p_t))
+      if (isTRUE(s_c$requires_grad)) {
+        gg <- autograd_grad(s_c, list(pt$p_t), allow_unused = TRUE)[[1]]
+        g_p <- g_p + as.numeric(undef0(gg, pt$p_t))
+      }
     }
     if (!is.null(gl)) {
       pt <- phi_t(p, grad = TRUE)
       jg <- -gl$eval(psi_full(tt(st$b)), pt$ph)$glob
-      g_p <- g_p + as.numeric(undef0(autograd_grad(jg, list(pt$p_t), allow_unused = TRUE)[[1]], pt$p_t))
+      if (isTRUE(jg$requires_grad)) {
+        g_p <- g_p + as.numeric(undef0(autograd_grad(jg, list(pt$p_t), allow_unused = TRUE)[[1]], pt$p_t))
+      }
     }
     if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
       g_p[ir_spec$log_jac_idx] <- g_p[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
@@ -449,7 +457,11 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
         s <- torch_sum(torch_log(torch_diagonal(l, dim1 = 2L, dim2 = 3L)))
         half_ld <- if (is.null(half_ld)) s else half_ld + s
       }
-      a <- undef0(autograd_grad(half_ld, list(ev$b_t), allow_unused = TRUE)[[1]], ev$b_t)
+      a <- if (isTRUE(half_ld$requires_grad)) {
+        undef0(autograd_grad(half_ld, list(ev$b_t), allow_unused = TRUE)[[1]], ev$b_t)
+      } else {
+        torch_zeros_like(ev$b_t)
+      }
       with_no_grad({
         for (gi in seq_along(ch$groups)) {
           grp <- ch$groups[[gi]]

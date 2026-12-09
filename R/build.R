@@ -18,7 +18,7 @@ rtmb_cenv_parent <- function() {
 jaba_build <- function(code, constants, data, inits, fixed, random = character(), sr = character(),
                      log_par = character(), bayes = FALSE, sr_grid = seq(-7, 7, 0.2), integrate = NULL,
                      map = list(), silent = TRUE, marginalize = character(), pd_par = character(),
-                     dcat_sum_one = FALSE, sr_adaptive = FALSE, parsed = NULL) {
+                     dcat_sum_one = FALSE, sr_adaptive = FALSE, parsed = NULL, tape = TRUE) {
   # pd_par：fixed 裡的正定矩陣參數（例如 ibpsi[1:3, 1:3, 1] ~ dwish(...)），用 log-Cholesky 估計：
   #   每個 p × p 節點 p(p + 1)/2 個參數，M = L L'，L 下三角、對角在 log 尺度
   # sr_grid：一個格點向量（所有 sr 變數共用），或以變數名稱命名的格點清單
@@ -48,16 +48,24 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   # 使用者用 jaba_register() 加的分配與函數覆蓋內建的
   vec_dist <- utils::modifyList(vec_dist, .jaba_reg$dist)
   vec_fun <- utils::modifyList(vec_fun, .jaba_reg$fun)
-  cenv <- new.env(parent = rtmb_cenv_parent())
-  # 套件內要明確設定 AD 版的 [<-，否則把 AD 值寫進一般陣列時會掉回數值（RTMB 套件內使用的規定）
-  assign("[<-", RTMB::ADoverload("[<-"), envir = cenv)
-  assign("diag<-", RTMB::ADoverload("diag<-"), envir = cenv)
+  if (isTRUE(tape)) {
+    cenv <- new.env(parent = rtmb_cenv_parent())
+    # 套件內要明確設定 AD 版的 [<-，否則把 AD 值寫進一般陣列時會掉回數值（RTMB 套件內使用的規定）
+    assign("[<-", RTMB::ADoverload("[<-"), envir = cenv)
+    assign("diag<-", RTMB::ADoverload("diag<-"), envir = cenv)
+    assign(".lse", function(v) Reduce(RTMB::logspace_add, lapply(seq_along(v), \(i) v[i])), envir = cenv)
+    assign(".lse_n", function(...) Reduce(RTMB::logspace_add, list(...)), envir = cenv)
+  } else {
+    cenv <- new.env(parent = environment(jaba_build))
+    assign(".lse", function(v) { m <- max(v); m + log(sum(exp(v - m))) }, envir = cenv)
+    assign(".lse_n", function(...) {
+      mat <- do.call(cbind, list(...))
+      m <- apply(mat, 1L, max)
+      m + log(rowSums(exp(sweep(mat, 1L, m, "-"))))
+    }, envir = cenv)
+  }
   for (nm in names(vec_fun)) assign(nm, vec_fun[[nm]], envir = cenv)
   for (nm in names(vec_dist)) assign(paste0(".d_", nm), vec_dist[[nm]], envir = cenv)
-  # log-sum-exp（softmax 改存 log 尺度時用，見 link_vars）
-  assign(".lse", function(v) Reduce(RTMB::logspace_add, lapply(seq_along(v), \(i) v[i])), envir = cenv)
-  # 逐項的 log-sum-exp（向量化版，見 expand_ranges）：每個引數是一個向量，逐元素相加
-  assign(".lse_n", function(...) Reduce(RTMB::logspace_add, list(...)), envir = cenv)
   for (nm in names(constants)) assign(nm, constants[[nm]], envir = cenv)
   for (nm in names(data)) assign(nm, ir$values[[nm]] %||% data[[nm]], envir = cenv)
 
@@ -429,7 +437,7 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   code_text <- c("function(pars) {", "  .ll <- 0", "  .jac <- 0", paste0("  ", obs_lines), paste0("  ", head_lines),
     paste0("  ", par_lines), paste0("  ", lines), paste0("  ", tail_line), "}")
   assign(".put_random", put_random, envir = cenv)
-  f <- eval(parse(text = code_text), envir = cenv)
+  f <- if (isTRUE(tape)) eval(parse(text = code_text), envir = cenv) else NULL
   sec_gen <- proc.time()[["elapsed"]] - t_gen
 
   par0 <- lapply(setNames(vars_est, vars_est), \(v) {
@@ -445,36 +453,91 @@ jaba_build <- function(code, constants, data, inits, fixed, random = character()
   check_start(par0, log_par)
   # sr_adaptive：先用 Laplace 錄帶，jaba_ml() 再換成適應性 Gauss–Hermite（見 adaptive_obj()）
   check_latent_support(ir, sr, random, sr_grid, sr_adaptive)
-  if (is.null(integrate) && !sr_adaptive) check_sr_memory(ir, sr, random, sr_grid)
-  integ <- NULL
-  if (length(sr) > 0 && !sr_adaptive) {
-    if (!requireNamespace("TMB", quietly = TRUE)) {
-      stop("jaba_build: `sr` in the legacy RTMB backend requires the optional `TMB` package; use jaba_fit() instead",
-        call. = FALSE)
+  if (!isTRUE(tape)) {
+    par_chunks <- list()
+    par_pos <- list()
+    off_p <- 0L
+    for (v in fixed) {
+      p0_v <- as.numeric(par0[[v]])
+      fm <- map[[v]]
+      if (is.null(fm)) {
+        n_f <- length(p0_v)
+        par_chunks[[v]] <- stats::setNames(p0_v, rep(v, n_f))
+        par_pos[[v]] <- off_p + seq_len(n_f)
+        off_p <- off_p + n_f
+      } else {
+        sel <- !is.na(fm)
+        lev <- as.integer(factor(fm[sel]))
+        n_f <- if (length(lev) > 0L) max(lev) else 0L
+        vals_f <- if (n_f > 0L) {
+          vapply(seq_len(n_f), \(k) p0_v[which(sel)[which(lev == k)[1L]]], numeric(1))
+        } else {
+          numeric(0)
+        }
+        par_chunks[[v]] <- stats::setNames(vals_f, rep(v, n_f))
+        par_pos[[v]] <- off_p + seq_len(n_f)
+        off_p <- off_p + n_f
+      }
     }
-    grids <- lapply(setNames(sr, sr), \(v) sr_grid_of(sr_grid, v))
-    integ <- eng_sr_integrate(setNames(lapply(grids, \(g) TMB::SR(g)), sr), lengths(idx[sr]))
-  }
-  if (!is.null(integrate)) integ <- integrate
-  t1 <- proc.time()[["elapsed"]]
-  # 錄帶出錯時印出產生的程式，方便找是哪一行
-  obj <- withCallingHandlers(
-    RTMB::MakeADFun(f, par0, random = if (length(c(random, sr)) > 0) c(random, sr) else NULL,
-      integrate = integ, map = map, silent = silent),
-    error = function(e) message("jaba: taping failed; generated code:\n", paste(code_text, collapse = "\n")))
-  sec_tape <- proc.time()[["elapsed"]] - t1
-  # sr 單位的最大維度：3 維以上時 ad_hessian() 不呼叫 obj$he()（見那裡的說明）
-  if (length(sr) > 0 && !is.null(integ)) obj$jaba_sr_dim <- sr_max_unit_dim(ir, sr, idx)
-  # 有 Laplace 層：TMB 不提供 obj$he()（ad_hessian() 不呼叫它）
-  obj$jaba_laplace <- length(random) > 0
-  # NA 的常數（例如沒建模的共變數）會讓目標函數變 NA：指出是哪個
-  if (!is.finite(obj$fn(obj$par))) {
-    na_const <- names(constants)[vapply(constants, \(x) is.numeric(x) && anyNA(x), logical(1))]
-    na_const <- intersect(na_const, all.vars(code))
-    if (length(na_const) > 0) {
-      stop("jaba: the objective is NA at the start, and constants ", paste(na_const, collapse = ", "),
-        " contain NA. A covariate with missing values must be modeled (x[i] ~ dnorm(...)) and passed as data, ",
-        "or the rows with missing values removed.", call. = FALSE)
+    par_stub <- unlist(par_chunks, use.names = FALSE)
+    par_stub_nms <- unlist(lapply(par_chunks, names), use.names = FALSE)
+    par_stub <- if (length(par_stub) > 0L) stats::setNames(as.numeric(par_stub), par_stub_nms) else stats::setNames(numeric(0), character(0))
+    stub_env <- new.env(parent = emptyenv())
+    stub_env$map <- map
+    stub_env$parameters <- par0
+    stub_env$random <- integer(0)
+    stub_env$par <- par_stub
+    stub_env$parList <- function(x = par_stub, par = NULL) {
+      out_pl <- par0
+      for (v in fixed) {
+        pos_v <- par_pos[[v]]
+        fm <- map[[v]]
+        if (is.null(fm)) {
+          if (length(pos_v) > 0L) out_pl[[v]][] <- x[pos_v]
+        } else {
+          sel <- !is.na(fm)
+          if (any(sel) && length(pos_v) > 0L) {
+            lev <- as.integer(factor(fm[sel]))
+            out_pl[[v]][sel] <- x[pos_v][lev]
+          }
+        }
+      }
+      out_pl
+    }
+    obj <- list(par = par_stub, fn = NULL, gr = NULL, he = NULL, env = stub_env, jaba_laplace = length(random) > 0L)
+    sec_tape <- 0
+  } else {
+    if (is.null(integrate) && !sr_adaptive) check_sr_memory(ir, sr, random, sr_grid)
+    integ <- NULL
+    if (length(sr) > 0 && !sr_adaptive) {
+      if (!requireNamespace("TMB", quietly = TRUE)) {
+        stop("jaba_build: `sr` in the legacy RTMB backend requires the optional `TMB` package; use jaba_fit() instead",
+          call. = FALSE)
+      }
+      grids <- lapply(setNames(sr, sr), \(v) sr_grid_of(sr_grid, v))
+      integ <- eng_sr_integrate(setNames(lapply(grids, \(g) TMB::SR(g)), sr), lengths(idx[sr]))
+    }
+    if (!is.null(integrate)) integ <- integrate
+    t1 <- proc.time()[["elapsed"]]
+    # 錄帶出錯時印出產生的程式，方便找是哪一行
+    obj <- withCallingHandlers(
+      RTMB::MakeADFun(f, par0, random = if (length(c(random, sr)) > 0) c(random, sr) else NULL,
+        integrate = integ, map = map, silent = silent),
+      error = function(e) message("jaba: taping failed; generated code:\n", paste(code_text, collapse = "\n")))
+    sec_tape <- proc.time()[["elapsed"]] - t1
+    # sr 單位的最大維度：3 維以上時 ad_hessian() 不呼叫 obj$he()（見那裡的說明）
+    if (length(sr) > 0 && !is.null(integ)) obj$jaba_sr_dim <- sr_max_unit_dim(ir, sr, idx)
+    # 有 Laplace 層：TMB 不提供 obj$he()（ad_hessian() 不呼叫它）
+    obj$jaba_laplace <- length(random) > 0
+    # NA 的常數（例如沒建模的共變數）會讓目標函數變 NA：指出是哪個
+    if (!is.finite(obj$fn(obj$par))) {
+      na_const <- names(constants)[vapply(constants, \(x) is.numeric(x) && anyNA(x), logical(1))]
+      na_const <- intersect(na_const, all.vars(code))
+      if (length(na_const) > 0) {
+        stop("jaba: the objective is NA at the start, and constants ", paste(na_const, collapse = ", "),
+          " contain NA. A covariate with missing values must be modeled (x[i] ~ dnorm(...)) and passed as data, ",
+          "or the rows with missing values removed.", call. = FALSE)
+      }
     }
   }
   # 逐單位的對數概似函數（正號，長度 n_unit + 1），由 jaba_casewise() 依單位標記產生。

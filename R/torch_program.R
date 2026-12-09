@@ -1,28 +1,114 @@
 # M0: 純 torch 編譯層（IR -> torch_program，完全不經過 RTMB::MakeADFun）
 # 產出通用的 {par, fn, gr, he, report, scores, env} 目標物件契約。
 
-# 將 IR 變數張量（column-major 扁平或原始形狀）包裝成支援 R 多維與 cbind 元素索引的輕量容器
-jtp_arr <- function(t, dims) {
-  structure(list(t = t, dims = as.integer(dims)), class = "jtp_arr")
+# 將 IR 變數張量（column-major 扁平或原始形狀）包裝成支援 R 多維與切片索引的輕量容器
+jtp_arr <- function(t, dims, t_long = NULL) {
+  structure(list(t = t, dims = as.integer(dims), t_long = t_long), class = "jtp_arr")
+}
+
+# 標記多列迴圈（n_loop > 1）內的「每列長度 K 切片」（如 k01[1:2]、cut[1:3]），避免與一般 1D 向量混淆
+jtp_rowvec <- function(x, n_loop) {
+  t <- as_jtp_t(x)
+  if (n_loop > 1L && t$ndim == 1L && t$numel() > 1L) {
+    return(structure(list(t = t, n_loop = as.integer(n_loop)), class = "jtp_rowvec"))
+  }
+  t
 }
 
 as_jtp_t <- function(x) {
   if (inherits(x, "jtp_arr")) return(x$t)
+  if (inherits(x, "jtp_rowvec")) return(x$t)
   if (is_t(x)) return(x)
   tt(as.numeric(x))
+}
+
+jtp_to_long_t <- function(v) {
+  if (inherits(v, "jtp_arr")) {
+    if (!is.null(v$t_long)) return(v$t_long)
+    return(v$t$to(dtype = torch::torch_long()))
+  }
+  if (inherits(v, "jtp_rowvec")) v <- v$t
+  if (is_t(v)) {
+    if (v$dtype == torch::torch_long()) v else v$to(dtype = torch::torch_long())
+  } else {
+    tl(as.integer(v))
+  }
+}
+
+# 編譯期明確標註哪些軸含迴圈變數（loop_axes），消除 N <= K 或 N == Km1 時的長度猜測歧義
+jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
+  if (!inherits(x, "jtp_arr")) {
+    return(do.call(`[`, c(list(x), idx_list)))
+  }
+  dims <- x$dims
+  m_ax <- length(idx_list)
+  if (m_ax == 1L) {
+    idx_t <- jtp_to_long_t(idx_list[[1L]])$reshape(c(-1L))
+    return(x$t$reshape(c(-1L))$index_select(1L, idx_t))
+  }
+  stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
+  col_ts <- lapply(seq_len(m_ax), \(ax) {
+    ix <- idx_list[[ax]]
+    if (is.null(ix)) return(tl(seq_len(dims[ax])))
+    jtp_to_long_t(ix)$reshape(c(-1L))
+  })
+  lens <- vapply(col_ts, \(ct) ct$numel(), integer(1))
+  is_slice_ax <- (!loop_axes) & (lens > 1L)
+
+  if (!any(is_slice_ax)) {
+    flat_t <- col_ts[[1L]]
+    for (ax in seq.int(2L, m_ax)) {
+      flat_t <- flat_t + (col_ts[[ax]] - 1L) * stride[ax]
+    }
+    return(x$t$reshape(c(-1L))$index_select(1L, flat_t))
+  }
+
+  if (m_ax == 3L && is_slice_ax[1L] && is_slice_ax[2L] && !is_slice_ax[3L]) {
+    k1 <- lens[1L]
+    k2 <- lens[2L]
+    n_b <- lens[3L]
+    flat_t <- (col_ts[[1L]]$view(c(1L, k1, 1L)) +
+      (col_ts[[2L]]$view(c(1L, 1L, k2)) - 1L) * stride[2L] +
+      (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$reshape(c(-1L))
+    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)))
+  }
+
+  if (is_slice_ax[m_ax] && !any(is_slice_ax[-m_ax])) {
+    n_row <- max(lens[-m_ax])
+    base_flat <- col_ts[[1L]]
+    if (m_ax > 2L) {
+      for (ax in seq.int(2L, m_ax - 1L)) {
+        base_flat <- base_flat + (col_ts[[ax]] - 1L) * stride[ax]
+      }
+    }
+    if (base_flat$numel() == 1L && n_row > 1L) base_flat <- base_flat$expand(n_row)
+    flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$reshape(c(-1L))
+    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(max(1L, base_flat$numel()), lens[m_ax])))
+  }
+
+  n_row <- max(c(1L, lens[!is_slice_ax]))
+  base_flat <- tl(1L)
+  for (ax in which(!is_slice_ax)) {
+    base_flat <- base_flat + (col_ts[[ax]] - 1L) * stride[ax]
+  }
+  if (base_flat$numel() == 1L && n_row > 1L) base_flat <- base_flat$expand(n_row)
+  sl_axes <- which(is_slice_ax)
+  cur <- base_flat
+  out_dims <- cur$numel()
+  for (ax in sl_axes) {
+    m_k <- lens[ax]
+    cur <- (cur$unsqueeze(2L) + (col_ts[[ax]]$unsqueeze(1L) - 1L) * stride[ax])$reshape(c(-1L))
+    out_dims <- c(out_dims, m_k)
+  }
+  x$t$reshape(c(-1L))$index_select(1L, cur)$view(out_dims)
 }
 
 #' @export
 `[.jtp_arr` <- function(x, i, j, ...) {
   dims <- x$dims
-  to_long_t <- function(v) {
-    if (is_t(v)) {
-      if (v$dtype == torch::torch_long()) v else v$to(dtype = torch::torch_long())
-    } else {
-      tl(as.integer(v))
-    }
-  }
-  if (missing(j)) {
+  n_call <- nargs() - 1L
+  if (n_call == 0L) return(x$t)
+  if (n_call == 1L) {
     if (missing(i)) return(x$t)
     if (inherits(i, "jtp_cbind") || is.matrix(i)) {
       cols <- if (inherits(i, "jtp_cbind")) {
@@ -31,33 +117,29 @@ as_jtp_t <- function(x) {
         lapply(seq_len(ncol(i)), \(ax) unlist(i[, ax], use.names = FALSE))
       }
       stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
-      col_ts <- lapply(cols, to_long_t)
+      col_ts <- lapply(cols, \(v) jtp_to_long_t(v)$reshape(c(-1L)))
       lens <- vapply(col_ts, \(ct) ct$numel(), integer(1))
       m_ax <- length(col_ts)
       if (m_ax == 3L && lens[1L] > 1L && lens[2L] > 1L && lens[3L] > max(lens[1L], lens[2L])) {
-        # (N, K1, K2) 批次矩陣切片，例如 ibpsi[1:3, 1:3, g[1:N]]
         k1 <- lens[1L]
         k2 <- lens[2L]
         n_b <- lens[3L]
         flat_t <- (col_ts[[1L]]$view(c(1L, k1, 1L)) +
           (col_ts[[2L]]$view(c(1L, 1L, k2)) - 1L) * stride[2L] +
-          (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$
-          reshape(c(-1L))$to(dtype = torch::torch_long())
+          (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$reshape(c(-1L))
         return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)))
       }
       if (m_ax >= 2L && lens[m_ax] > 1L) {
         head_lens <- lens[-m_ax]
         n_row <- max(head_lens)
         if (n_row > 1L && n_row != lens[m_ax] && all(head_lens == n_row | head_lens == 1L)) {
-          # (N, M) 矩陣切片，例如 cut[item[1:N], 1:Km1] 或 e[p[1:N], j[1:N], 1:K]
           base_flat <- col_ts[[1L]]
           if (m_ax > 2L) {
             for (ax in seq.int(2L, m_ax - 1L)) {
               base_flat <- base_flat + (col_ts[[ax]] - 1L) * stride[ax]
             }
           }
-          flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$
-            reshape(c(-1L))$to(dtype = torch::torch_long())
+          flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$reshape(c(-1L))
           return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_row, lens[m_ax])))
         }
       }
@@ -67,32 +149,58 @@ as_jtp_t <- function(x) {
           flat_t <- flat_t + (col_ts[[ax]] - 1L) * stride[ax]
         }
       }
-      flat_t <- flat_t$to(dtype = torch::torch_long())
       return(x$t$reshape(c(-1L))$index_select(1L, flat_t))
     }
-    idx_t <- to_long_t(i)
+    idx_t <- jtp_to_long_t(i)
     if (idx_t$ndim == 0L) idx_t <- idx_t$unsqueeze(1L)
     if (length(dims) == 1L) {
       return(x$t$index_select(1L, idx_t))
     }
     return(x$t$reshape(c(-1L))$index_select(1L, idx_t))
   }
-  # 2D 索引 x[i, j]（可能是 x[i, ] 整列切片，或 x[i, k]）
-  if (missing(i)) i <- seq_len(dims[1L])
-  if (missing(j)) j <- seq_len(dims[2L])
-  to_int <- function(v) if (is_t(v)) as.integer(v$to(device = "cpu")) else as.integer(v)
-  ii <- to_int(i)
-  jj <- to_int(j)
-  if (length(ii) == 1L && length(jj) == 1L) {
-    flat <- ii + (jj - 1L) * dims[1L]
-    return(x$t$reshape(c(-1L))$index_select(1L, tl(flat))$squeeze(1L))
+
+  mc <- match.call(expand.dots = FALSE)
+  raw_dots <- as.list(mc$`...`)
+  m_tot <- 2L + length(raw_dots)
+  if (m_tot != length(dims)) {
+    stop(sprintf("jaba.torch: incorrect number of dimensions (%d given for %dD array)", m_tot, length(dims)),
+      call. = FALSE)
   }
-  # 回傳 (length(ii), length(jj)) 張量（column-major 展開）
-  grid <- expand.grid(ii = ii, jj = jj)
-  flat <- grid$ii + (grid$jj - 1L) * dims[1L]
-  out <- x$t$reshape(c(-1L))$index_select(1L, tl(flat))
-  if (length(ii) == 1L || length(jj) == 1L) return(out)
-  out$view(c(length(jj), length(ii)))$t()
+  eval_env <- parent.frame()
+  idx_vecs <- vector("list", m_tot)
+  idx_vecs[[1L]] <- if (missing(i)) seq_len(dims[1L]) else i
+  idx_vecs[[2L]] <- if (missing(j)) seq_len(dims[2L]) else j
+  for (d_k in seq_along(raw_dots)) {
+    ek <- raw_dots[[d_k]]
+    if (is.symbol(ek) && !nzchar(as.character(ek))) {
+      idx_vecs[[2L + d_k]] <- seq_len(dims[2L + d_k])
+    } else {
+      idx_vecs[[2L + d_k]] <- eval(ek, eval_env)
+    }
+  }
+  idx_ts <- lapply(idx_vecs, \(v) jtp_to_long_t(v)$reshape(c(-1L)))
+  lens <- vapply(idx_ts, \(ct) ct$numel(), integer(1))
+  stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
+  if (all(lens == 1L)) {
+    flat_t <- idx_ts[[1L]]
+    for (ax in seq.int(2L, m_tot)) {
+      flat_t <- flat_t + (idx_ts[[ax]] - 1L) * stride[ax]
+    }
+    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$squeeze(1L))
+  }
+  rev_shape <- rev(lens)
+  flat_grid <- tl(1L)$view(rep(1L, m_tot))
+  for (ax in seq_len(m_tot)) {
+    sh_ax <- rep(1L, m_tot)
+    sh_ax[m_tot - ax + 1L] <- lens[ax]
+    term <- ((idx_ts[[ax]] - 1L) * stride[ax])$view(sh_ax)
+    flat_grid <- flat_grid + term
+  }
+  out <- x$t$reshape(c(-1L))$index_select(1L, flat_grid$reshape(c(-1L)))$view(rev_shape)
+  out <- out$permute(rev(seq_len(m_tot)))$contiguous()
+  keep_dims <- lens[lens > 1L]
+  if (length(keep_dims) == 1L) return(out$reshape(c(keep_dims)))
+  out$view(keep_dims)
 }
 
 # 根據 ir$layer$transform、ir$values 與 map 建立初始無限制向量 par 與解包器
@@ -138,7 +246,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         par_vec <- c(par_vec, free_th)
         par_names <- c(par_names, rep(v, n_free))
 
-        # est_idx 對應到 fm 的位置
+        # est_idx 對應到 fm 的位置；unique_pos_t 只含唯一自由參數（防止綁定參數重複計入 Jacobian）
         free_map_pos <- pos[lev]
         fix_local <- which(!sel)
         fix_vals <- as.numeric(val0)[est_idx[fix_local]]
@@ -149,36 +257,89 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         } else {
           integer(0)
         }
+        ord_vec <- c(if (any(sel)) which(sel) else integer(0), fix_local)
         entries[[v]] <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx,
-          sel = sel, free_pos = free_map_pos,
+          sel = sel, free_pos = free_map_pos, unique_pos = pos,
           free_pos_t = if (any(sel)) tl(free_map_pos) else NULL,
+          unique_pos_t = if (n_free > 0L) tl(pos) else NULL,
           fix_local = fix_local, fix_const_idx = fix_c_idx,
+          fix_const_t = if (length(fix_c_idx) > 0L) tl(fix_c_idx) else NULL,
+          ord_t = if (length(ord_vec) > 0L) tl(order(ord_vec)) else NULL,
+          free_elem_idx = if (n_free > 0L) {
+            vapply(seq_len(n_free), \(k) est_idx[which(sel)[which(lev == k)[1L]]], integer(1))
+          } else {
+            integer(0)
+          },
           all_raw = as.numeric(val0))
       }
-      # 若變數中還有未估計到的元素（例如部份元素是資料），補進常數區
+      if (is.null(fm)) {
+        entries[[v]]$unique_pos <- entries[[v]]$free_pos
+        entries[[v]]$unique_pos_t <- entries[[v]]$free_pos_t
+        entries[[v]]$free_elem_idx <- est_idx
+      }
       rem <- setdiff(seq_len(n_tot), est_idx)
       if (length(rem) > 0L) {
         c_start <- length(const_vals) + 1L
         const_vals <- c(const_vals, as.numeric(val0)[rem])
+        rem_c_idx <- seq.int(c_start, length(const_vals))
         entries[[v]]$rem_idx <- rem
-        entries[[v]]$rem_const_idx <- seq.int(c_start, length(const_vals))
+        entries[[v]]$rem_const_idx <- rem_c_idx
+        entries[[v]]$rem_const_t <- tl(rem_c_idx)
+        entries[[v]]$rem_ord_t <- tl(order(c(est_idx, rem)))
       } else {
         entries[[v]]$rem_idx <- integer(0)
       }
-    } else if (kind == "simplex") {
-      raw_th <- value_tr$simplex$forward(val0, info, v)
-      pos <- length(par_vec) + seq_along(raw_th)
-      par_vec <- c(par_vec, raw_th)
-      par_names <- c(par_names, rep(v, length(raw_th)))
-      entries[[v]] <- list(kind = "simplex", n_tot = n_tot, dims = dims,
-        blocks = info$blocks, free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
-    } else if (kind == "pd") {
-      raw_th <- value_tr$pd$forward(val0, info, v)
-      pos <- length(par_vec) + seq_along(raw_th)
-      par_vec <- c(par_vec, raw_th)
-      par_names <- c(par_names, rep(v, length(raw_th)))
-      entries[[v]] <- list(kind = "pd", n_tot = n_tot, dims = dims,
-        blocks = info$blocks, free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
+    } else if (kind %in% c("simplex", "pd")) {
+      fm <- map[[v]]
+      if (!is.null(fm)) {
+        if (all(is.na(fm))) {
+          c_start <- length(const_vals) + 1L
+          const_vals <- c(const_vals, as.numeric(val0))
+          c_idx <- seq.int(c_start, length(const_vals))
+          entries[[v]] <- list(kind = "fixed_const", n_tot = n_tot, dims = dims,
+            const_t = tl(c_idx), val0 = as.numeric(val0), free_pos = integer(0))
+          next
+        }
+        stop("jaba.torch: partial elementwise `fix()` on `", v, "` (", kind,
+          " constraint) is not supported; fix the entire variable or parameterize elementwise", call. = FALSE)
+      }
+      if (kind == "simplex") {
+        raw_th <- value_tr$simplex$forward(val0, info, v)
+        pos <- length(par_vec) + seq_along(raw_th)
+        par_vec <- c(par_vec, raw_th)
+        par_names <- c(par_names, rep(v, length(raw_th)))
+        blk_slices <- list()
+        off_b <- 0L
+        out_pos_b <- integer(0)
+        for (bi_k in seq_along(info$blocks)) {
+          blk <- info$blocks[[bi_k]]
+          n_th <- length(blk) - 1L
+          blk_slices[[bi_k]] <- tl(off_b + seq_len(n_th))
+          out_pos_b <- c(out_pos_b, blk)
+          off_b <- off_b + n_th
+        }
+        entries[[v]] <- list(kind = "simplex", n_tot = n_tot, dims = dims,
+          blocks = info$blocks, blk_slices = blk_slices, out_ord_t = tl(order(out_pos_b)),
+          free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
+      } else {
+        raw_th <- value_tr$pd$forward(val0, info, v)
+        pos <- length(par_vec) + seq_along(raw_th)
+        par_vec <- c(par_vec, raw_th)
+        par_names <- c(par_names, rep(v, length(raw_th)))
+        blk_slices <- list()
+        off_b <- 0L
+        out_pos_b <- integer(0)
+        for (bi_k in seq_along(info$blocks)) {
+          bi <- info$blocks[[bi_k]]
+          n_th <- length(bi$lt)
+          blk_slices[[bi_k]] <- tl(off_b + seq_len(n_th))
+          out_pos_b <- c(out_pos_b, bi$pos)
+          off_b <- off_b + n_th
+        }
+        entries[[v]] <- list(kind = "pd", n_tot = n_tot, dims = dims,
+          blocks = info$blocks, blk_slices = blk_slices, out_ord_t = tl(order(out_pos_b)),
+          free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
+      }
     } else {
       stop("torch_program: unsupported transform kind `", kind, "` on `", v, "`", call. = FALSE)
     }
@@ -192,7 +353,9 @@ torch_prog_phi_spec <- function(ir, map = list()) {
     jac_t <- if (bayes) tt(0) else NULL
     for (v in fixed) {
       e <- entries[[v]]
-      if (e$kind %in% c("identity", "log", "logit")) {
+      if (e$kind == "fixed_const") {
+        ph[[v]] <- const_t$index_select(1L, e$const_t)
+      } else if (e$kind %in% c("identity", "log", "logit")) {
         if (is.null(e$sel)) {
           th <- p_t$index_select(1L, e$free_pos_t)
           if (e$kind == "log") {
@@ -206,89 +369,82 @@ torch_prog_phi_spec <- function(ir, map = list()) {
             vals <- th
           }
         } else {
-          # map / fix() 遮罩：組裝自由元素與固定常數元素
-          n_est <- length(e$est_idx)
-          slots <- vector("list", n_est)
-          ord <- integer(0)
           parts <- list()
           if (any(e$sel)) {
             th_free <- p_t$index_select(1L, e$free_pos_t)
+            th_uniq <- p_t$index_select(1L, e$unique_pos_t)
             if (e$kind == "log") {
               vals_free <- torch::torch_exp(th_free)
-              if (bayes) jac_t <- jac_t + torch::torch_sum(th_free)
+              if (bayes) jac_t <- jac_t + torch::torch_sum(th_uniq)
             } else if (e$kind == "logit") {
-              res <- t_logit_constrain(th_free)
-              vals_free <- res$x
-              if (bayes) jac_t <- jac_t + res$jac
+              vals_free <- t_logit_constrain(th_free)$x
+              if (bayes) jac_t <- jac_t + t_logit_constrain(th_uniq)$jac
             } else {
               vals_free <- th_free
             }
-            ord <- c(ord, which(e$sel))
             parts <- c(parts, list(vals_free))
           }
           if (length(e$fix_local) > 0L) {
-            c_fix <- const_t$index_select(1L, tl(e$fix_const_idx))
-            ord <- c(ord, e$fix_local)
+            c_fix <- const_t$index_select(1L, e$fix_const_t)
             parts <- c(parts, list(c_fix))
           }
-          vals <- torch::torch_cat(parts, dim = 1L)$index_select(1L, tl(order(ord)))
+          vals <- if (length(parts) == 1L) {
+            parts[[1L]]$index_select(1L, e$ord_t)
+          } else {
+            torch::torch_cat(parts, dim = 1L)$index_select(1L, e$ord_t)
+          }
         }
         if (length(e$rem_idx) > 0L) {
-          c_rem <- const_t$index_select(1L, tl(e$rem_const_idx))
-          full <- torch::torch_cat(list(vals, c_rem), dim = 1L)$index_select(
-            1L, tl(order(c(e$est_idx, e$rem_idx))))
+          c_rem <- const_t$index_select(1L, e$rem_const_t)
+          full <- torch::torch_cat(list(vals, c_rem), dim = 1L)$index_select(1L, e$rem_ord_t)
         } else {
           full <- vals
         }
         ph[[v]] <- full
       } else if (e$kind == "simplex") {
         th_all <- p_t$index_select(1L, e$free_pos_t)
-        off <- 0L
         if (length(e$blocks) == 1L && length(e$blocks[[1L]]) == e$n_tot &&
             identical(as.integer(e$blocks[[1L]]), seq_len(e$n_tot))) {
           res <- t_simplex_constrain(th_all)
           ph[[v]] <- res$x
           if (bayes) jac_t <- jac_t + res$jac
         } else {
-          out_parts <- list()
-          out_pos <- integer(0)
-          for (blk in e$blocks) {
-            n_th <- length(blk) - 1L
-            th_b <- th_all$index_select(1L, tl(off + seq_len(n_th)))
+          out_parts <- vector("list", length(e$blocks))
+          for (bi_k in seq_along(e$blocks)) {
+            th_b <- th_all$index_select(1L, e$blk_slices[[bi_k]])
             res <- t_simplex_constrain(th_b)
-            out_parts <- c(out_parts, list(res$x))
-            out_pos <- c(out_pos, blk)
+            out_parts[[bi_k]] <- res$x
             if (bayes) jac_t <- jac_t + res$jac
-            off <- off + n_th
           }
-          ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, tl(order(out_pos)))
+          ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, e$out_ord_t)
         }
       } else if (e$kind == "pd") {
         th_all <- p_t$index_select(1L, e$free_pos_t)
-        off <- 0L
-        out_parts <- list()
-        out_pos <- integer(0)
-        for (bi in e$blocks) {
-          n_th <- length(bi$lt)
-          th_b <- th_all$index_select(1L, tl(off + seq_len(n_th)))
+        out_parts <- vector("list", length(e$blocks))
+        for (bi_k in seq_along(e$blocks)) {
+          bi <- e$blocks[[bi_k]]
+          th_b <- th_all$index_select(1L, e$blk_slices[[bi_k]])
           res <- t_pd_cholesky_constrain(th_b, bi$p, bi$lt, bi$dg)
-          out_parts <- c(out_parts, list(res$x))
-          out_pos <- c(out_pos, bi$pos)
+          out_parts[[bi_k]] <- res$x
           if (bayes) jac_t <- jac_t + res$jac
-          off <- off + n_th
         }
-        ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, tl(order(out_pos)))
+        ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, e$out_ord_t)
       }
     }
     list(ph = ph, jac_t = jac_t)
   }
 
   par_list <- function(p = par_vec) {
+    if (is.null(names(p)) && length(p) == length(par_vec)) {
+      names(p) <- names(par_vec)
+    }
     out <- list()
     for (v in fixed) {
       e <- entries[[v]]
       th <- unname(as.numeric(p[names(p) == v]))
-      if (e$kind %in% c("identity", "log", "logit")) {
+      if (e$kind == "fixed_const") {
+        x <- e$val0
+      } else if (e$kind %in% c("identity", "log", "logit")) {
         if (is.null(e$sel)) {
           vals <- if (e$kind == "log") exp(th) else if (e$kind == "logit") stats::plogis(th) else th
           x <- e$all_raw %||% numeric(e$n_tot)
@@ -311,8 +467,203 @@ torch_prog_phi_spec <- function(ir, map = list()) {
     out
   }
 
-  list(par = par_vec, bayes = bayes, fixed = fixed, entries = entries,
+  # 每個自由參數的自然支撐界限（identity 尺度的 half_normal / T(L, U) / uniform(a, b) / dhalfflat）
+  lower_vec <- rep(-Inf, length(par_vec))
+  upper_vec <- rep(Inf, length(par_vec))
+  for (v in fixed) {
+    e <- entries[[v]]
+    if (!identical(e$kind, "identity") || length(e$unique_pos) == 0L) next
+    elem_idx <- e$free_elem_idx
+    pos_u <- e$unique_pos
+    for (ii in seq_along(pos_u)) {
+      el <- elem_idx[ii]
+      g <- ir$def[[v]][el]
+      if (is.null(g) || is.na(g) || !isTRUE(ir$row_stoch[g])) next
+      dk <- ir$row_decl[g]
+      d_row <- ir$decls[[dk]]
+      r_local <- g - ir$gid0[dk]
+      env_b <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+      if (ncol(d_row$grid) > 0L && r_local >= 1L && r_local <= nrow(d_row$grid)) {
+        for (ax in seq_len(ncol(d_row$grid))) {
+          env_b[[colnames(d_row$grid)[ax]]] <- as.integer(d_row$grid[r_local, ax])
+        }
+      }
+      if (d_row$dist %in% c(positive_dists, "dbeta")) {
+        lower_vec[pos_u[ii]] <- max(lower_vec[pos_u[ii]], 1e-8)
+      }
+      if (identical(d_row$dist, "dbeta")) {
+        upper_vec[pos_u[ii]] <- min(upper_vec[pos_u[ii]], 1 - 1e-8)
+      }
+      if (identical(d_row$dist, "dunif")) {
+        da <- ir_dist_args(d_row)
+        lo_u <- tryCatch(as.numeric(eval(da$min, env_b))[1L], error = function(e) NA_real_)
+        hi_u <- tryCatch(as.numeric(eval(da$max, env_b))[1L], error = function(e) NA_real_)
+        if (is.finite(lo_u) && is.finite(hi_u) && hi_u > lo_u) {
+          w_u <- hi_u - lo_u
+          lower_vec[pos_u[ii]] <- max(lower_vec[pos_u[ii]], lo_u + 1e-8 * w_u)
+          upper_vec[pos_u[ii]] <- min(upper_vec[pos_u[ii]], hi_u - 1e-8 * w_u)
+        }
+      }
+      if (isTRUE(d_row$truncated)) {
+        va <- as.list(d_row$rhs)
+        lo_e <- va[["lower_"]]
+        hi_e <- va[["upper_"]]
+        if (!is.null(lo_e) && !(is.symbol(lo_e) && !nzchar(as.character(lo_e)))) {
+          lo_t <- tryCatch(as.numeric(eval(lo_e, env_b))[1L], error = function(e) NA_real_)
+          if (is.finite(lo_t)) lower_vec[pos_u[ii]] <- max(lower_vec[pos_u[ii]], lo_t + 1e-8)
+        }
+        if (!is.null(hi_e) && !(is.symbol(hi_e) && !nzchar(as.character(hi_e)))) {
+          hi_t <- tryCatch(as.numeric(eval(hi_e, env_b))[1L], error = function(e) NA_real_)
+          if (is.finite(hi_t)) upper_vec[pos_u[ii]] <- min(upper_vec[pos_u[ii]], hi_t - 1e-8)
+        }
+      }
+    }
+  }
+  names(lower_vec) <- par_names
+  names(upper_vec) <- par_names
+
+  list(par = par_vec, lower = lower_vec, upper = upper_vec, bayes = bayes, fixed = fixed, entries = entries,
     unpack = unpack, par_list = par_list)
+}
+
+# 逐列評估截斷分配對數密度 log p(x) - log(F(hi) - F(lo))，對所有不支援微分的情形立即 fail-fast
+torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dists) {
+  if (identical(dist_name, "dnorm")) {
+    return(torchkit::td_norm_trunc(x_val, arg_vals$mean, arg_vals$sd, lo_val, hi_val))
+  }
+  lp_base <- do.call(dists[[dist_name]], c(list(x_val), arg_vals))
+  in_bounds <- (x_val >= lo_val) & (x_val <= hi_val) & (hi_val > lo_val)
+
+  if (identical(dist_name, "dlnorm")) {
+    lo_pos <- lo_val > ts(0)
+    lo_log <- torch::torch_where(lo_pos, torch::torch_log(torch::torch_where(lo_pos, lo_val, ts(1))), ts(-Inf))
+    hi_pos <- hi_val > ts(0)
+    hi_fin <- torch::torch_isfinite(hi_val)
+    hi_log <- torch::torch_where((!hi_fin) & hi_pos, ts(Inf),
+      torch::torch_where(hi_pos, torch::torch_log(torch::torch_where(hi_pos & hi_fin, hi_val, ts(1))), ts(-Inf)))
+    log_mass <- torchkit::td_log_ndtr_diff_safe(lo_log, hi_log, arg_vals$meanlog, arg_vals$sdlog)
+    return(torch::torch_where(in_bounds & (x_val > ts(0)), lp_base - log_mass, ts(-Inf)))
+  }
+
+  if (dist_name %in% c("dexp", "dpc_sd")) {
+    rt <- if (identical(dist_name, "dexp")) arg_vals$rate else (-torch::torch_log(arg_vals$alpha) / arg_vals$u)
+    a <- torch::torch_maximum(lo_val, ts(0))
+    b <- hi_val
+    b_fin <- torch::torch_isfinite(b)
+    ok_ab <- b > a
+    b_safe <- torch::torch_where(b_fin & ok_ab, b, a + ts(1))
+    log_mass_fin <- -rt * a + torchkit::td_log1mexp(-rt * (b_safe - a))
+    log_mass <- torch::torch_where(torch::torch_isposinf(b), -rt * a, log_mass_fin)
+    return(torch::torch_where(in_bounds & (x_val >= a) & ok_ab, lp_base - log_mass, ts(-Inf)))
+  }
+
+  if (identical(dist_name, "dlogis")) {
+    loc <- arg_vals$location
+    sc <- arg_vals$scale
+    lo_inf <- torch::torch_isneginf(lo_val)
+    hi_inf <- torch::torch_isposinf(hi_val)
+    both_inf <- lo_inf & hi_inf
+    only_lo <- (!lo_inf) & hi_inf
+    only_hi <- lo_inf & (!hi_inf)
+    both_fin <- (!lo_inf) & (!hi_inf)
+    lo_s <- torch::torch_where(lo_inf, loc$detach(), lo_val)
+    hi_s <- torch::torch_where(hi_inf, loc$detach() + ts(1), hi_val)
+    l_hi <- -torch::nnf_softplus(-(hi_s - loc) / sc)
+    l_lo <- -torch::nnf_softplus(-(lo_s - loc) / sc)
+    diff_l <- torch::torch_where(both_fin & (hi_s > lo_s), l_lo - l_hi, ts(-1))
+    lm_fin <- l_hi + torchkit::td_log1mexp(diff_l)
+    lm_only_lo <- -torch::nnf_softplus((lo_s - loc) / sc)
+    lm_only_hi <- l_hi
+    log_mass <- torch::torch_where(both_inf, ts(0),
+      torch::torch_where(only_lo, lm_only_lo, torch::torch_where(only_hi, lm_only_hi, lm_fin)))
+    return(torch::torch_where(in_bounds, lp_base - log_mass, ts(-Inf)))
+  }
+
+  if (identical(dist_name, "dweib")) {
+    sh <- arg_vals$shape
+    sc <- arg_vals$scale
+    a <- torch::torch_maximum(lo_val, ts(0))
+    b <- hi_val
+    ok_ab <- b > a
+    a_pos <- a > ts(0)
+    a_safe <- torch::torch_where(a_pos, a, sc$detach())
+    ua <- torch::torch_where(a_pos, (a_safe / sc)^sh, ts(0))
+    b_fin <- torch::torch_isfinite(b)
+    b_safe <- torch::torch_where(b_fin & ok_ab, b, a + sc$detach())
+    ub <- (b_safe / sc)^sh
+    diff_u <- torch::torch_where(b_fin & ok_ab, ua - ub, ts(-1))
+    log_mass <- torch::torch_where(torch::torch_isposinf(b), -ua, -ua + torchkit::td_log1mexp(diff_u))
+    return(torch::torch_where(in_bounds & (x_val >= a) & ok_ab, lp_base - log_mass, ts(-Inf)))
+  }
+
+  if (identical(dist_name, "dunif")) {
+    a <- torch::torch_maximum(lo_val, arg_vals$min)
+    b <- torch::torch_minimum(hi_val, arg_vals$max)
+    ok_ab <- b > a
+    b_safe <- torch::torch_where(ok_ab, b, a + ts(1))
+    return(torch::torch_where((x_val >= a) & (x_val <= b) & ok_ab, -torch::torch_log(b_safe - a), ts(-Inf)))
+  }
+
+  if (dist_name %in% c("dflat", "dhalfflat")) {
+    a <- if (identical(dist_name, "dhalfflat")) torch::torch_maximum(lo_val, ts(0)) else lo_val
+    return(torch::torch_where((x_val >= a) & (x_val <= hi_val) & (hi_val > a), x_val * ts(0), ts(-Inf)))
+  }
+
+  has_grad <- function(t) is_t(t) && isTRUE(t$requires_grad)
+  to_num <- function(t) as.numeric(t$detach()$to(device = "cpu"))
+
+  if (identical(dist_name, "dt")) {
+    if (!has_grad(arg_vals$mu) && !has_grad(lo_val) && !has_grad(hi_val)) {
+      mu_n <- to_num(arg_vals$mu)
+      lo_n <- to_num(lo_val)
+      hi_n <- to_num(hi_val)
+      if ((all(lo_n == mu_n) && all(is.infinite(hi_n) & hi_n > 0)) ||
+          (all(hi_n == mu_n) && all(is.infinite(lo_n) & lo_n < 0))) {
+        return(torch::torch_where(in_bounds, lp_base + ts(log(2)), ts(-Inf)))
+      }
+      if (!has_grad(arg_vals$df) && !has_grad(arg_vals$sigma)) {
+        df_n <- to_num(arg_vals$df)
+        sg_n <- to_num(arg_vals$sigma)
+        mass <- stats::pt((hi_n - mu_n) / sg_n, df = df_n) - stats::pt((lo_n - mu_n) / sg_n, df = df_n)
+        if (any(!is.finite(mass) | mass <= 0)) {
+          stop("jaba.torch: truncated `student_t` interval has zero probability mass", call. = FALSE)
+        }
+        return(torch::torch_where(in_bounds, lp_base - tt(log(mass)), ts(-Inf)))
+      }
+    }
+    stop("jaba.torch: asymmetric truncation on `student_t` with unknown distribution parameters is not differentiable in libtorch",
+      call. = FALSE)
+  }
+
+  if (dist_name %in% c("dgamma", "dinvgamma", "dbeta")) {
+    any_g <- any(vapply(arg_vals, has_grad, logical(1))) || has_grad(lo_val) || has_grad(hi_val)
+    if (!any_g) {
+      lo_n <- to_num(lo_val)
+      hi_n <- to_num(hi_val)
+      mass <- if (identical(dist_name, "dgamma")) {
+        stats::pgamma(hi_n, shape = to_num(arg_vals$shape), scale = to_num(arg_vals$scale)) -
+          stats::pgamma(lo_n, shape = to_num(arg_vals$shape), scale = to_num(arg_vals$scale))
+      } else if (identical(dist_name, "dinvgamma")) {
+        sh_n <- to_num(arg_vals$shape)
+        rt_n <- to_num(arg_vals$rate)
+        # X ~ InvGamma(shape, rate=rt) => 1/X ~ Gamma(shape, scale = rt) (since d_invgamma uses sc = 1/rt, lp has -sc/x)
+        sc_ig <- 1 / rt_n
+        p_inv <- function(q) ifelse(q <= 0, 0, ifelse(is.infinite(q), 1, stats::pgamma(1 / q, shape = sh_n, rate = sc_ig, lower.tail = FALSE)))
+        p_inv(hi_n) - p_inv(lo_n)
+      } else {
+        stats::pbeta(hi_n, shape1 = to_num(arg_vals$shape1), shape2 = to_num(arg_vals$shape2)) -
+          stats::pbeta(lo_n, shape1 = to_num(arg_vals$shape1), shape2 = to_num(arg_vals$shape2))
+      }
+      if (any(!is.finite(mass) | mass <= 0)) {
+        stop("jaba.torch: truncated `", dist_name, "` interval has zero probability mass", call. = FALSE)
+      }
+      return(torch::torch_where(in_bounds, lp_base - tt(log(mass)), ts(-Inf)))
+    }
+    stop("jaba.torch: truncation on `", dist_name, "` with unknown distribution parameters is not differentiable in libtorch",
+      call. = FALSE)
+  }
+
+  stop("jaba.torch: truncation is not supported for distribution `", dist_name, "`", call. = FALSE)
 }
 
 # 把單一宣告編譯成純 torch 向量化求值步驟（不經由 RTMB）
@@ -334,27 +685,53 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   }
   const_env <- list2env(ir$inputs, parent = baseenv())
 
-  vectorize_expr_torch <- function(e, sub) {
+  n_loop <- nrow(grid)
+
+  vectorize_expr_torch <- function(e, sub, is_lhs = FALSE) {
     if (is.name(e)) {
       nm <- as.character(e)
       if (nm %in% names(sub)) return(sub[[nm]])
+      if (!is_lhs && n_loop > 1L && nm %in% names(ir$vars)) {
+        vd <- ir$vars[[nm]]$dims
+        if (length(vd) == 1L && vd[1L] > 1L) {
+          return(call("jtp_rowvec", e, n_loop))
+        }
+      }
       return(e)
     }
     if (!is.call(e)) return(e)
     if (identical(e[[1L]], as.name("["))) {
       var <- e[[2L]]
       raw_idx <- as.list(e)[-(1:2)]
-      has_loop <- length(sub) > 0L && any(vapply(raw_idx, \(ix) any(all.vars(ix) %in% names(sub)), logical(1)))
-      idx <- lapply(raw_idx, vectorize_expr_torch, sub = sub)
-      if (length(idx) == 1L || !has_loop) return(as.call(c(list(as.name("["), var), idx)))
-      return(as.call(list(as.name("["), var, as.call(c(list(as.name("cbind")), idx)))))
+      loop_axes <- vapply(raw_idx, \(ix) {
+        !(is.symbol(ix) && !nzchar(as.character(ix))) &&
+          length(sub) > 0L && any(all.vars(ix) %in% names(sub))
+      }, logical(1))
+      has_loop <- any(loop_axes)
+      idx <- lapply(raw_idx, \(ix) {
+        if (is.symbol(ix) && !nzchar(as.character(ix))) return(NULL)
+        vectorize_expr_torch(ix, sub, is_lhs = TRUE)
+      })
+      if (!has_loop) {
+        idx_clean <- lapply(raw_idx, \(ix) {
+          if (is.symbol(ix) && !nzchar(as.character(ix))) return(quote(expr = ))
+          vectorize_expr_torch(ix, sub, is_lhs = TRUE)
+        })
+        br_call <- as.call(c(list(as.name("["), var), idx_clean))
+        if (!is_lhs && n_loop > 1L && length(raw_idx) == 1L) {
+          return(call("jtp_rowvec", br_call, n_loop))
+        }
+        return(br_call)
+      }
+      if (length(idx) == 1L) return(as.call(list(as.name("["), var, idx[[1L]])))
+      return(call("jtp_slice", var, as.call(c(list(as.name("list")), idx)), loop_axes, n_loop))
     }
-    as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vectorize_expr_torch, sub = sub)))
+    as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vectorize_expr_torch, sub = sub, is_lhs = is_lhs)))
   }
 
-  prep_expr <- function(e) {
+  prep_expr <- function(e, is_lhs = FALSE) {
     e <- expand_ranges(e, const_env)
-    vectorize_expr_torch(e, sub)
+    vectorize_expr_torch(e, sub, is_lhs = is_lhs)
   }
 
   if (d$type == "determ") {
@@ -408,12 +785,19 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
         is_na[r] <- TRUE
         cval <- as.numeric(eval(d$lhs, env_vals))
         cuts <- as.numeric(eval(c_expr, env_vals))
+        if (anyNA(cval) || anyNA(cuts)) {
+          stop("jaba.torch: dinterval() censoring indicator and cutpoints must not contain NA where `",
+            y_var, "` is missing", call. = FALSE)
+        }
         lo[r] <- if (cval == 0) -Inf else cuts[cval]
         hi[r] <- if (cval >= length(cuts)) Inf else cuts[cval + 1L]
       }
     }
     na_pos <- which(is_na)
     if (length(na_pos) == 0L) return(NULL)
+    if (anyNA(c(lo[na_pos], hi[na_pos]))) {
+      stop("jaba.torch: dinterval() censoring bounds resolved to NA for `", y_var, "`", call. = FALSE)
+    }
 
     sub_y <- stats::setNames(as.list(t_expr)[-(1:2)], vapply(y_idx, as.character, character(1L)))
     sub_na <- if (ncol(grid) > 0L) {
@@ -421,22 +805,57 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
     } else {
       list()
     }
+    n_na <- length(na_pos)
+    vec_na <- function(e) {
+      if (is.name(e)) {
+        nm <- as.character(e)
+        if (nm %in% names(sub_na)) return(sub_na[[nm]])
+        return(e)
+      }
+      if (!is.call(e)) return(e)
+      if (identical(e[[1L]], as.name("["))) {
+        var <- e[[2L]]
+        raw_idx <- as.list(e)[-(1:2)]
+        loop_axes <- vapply(raw_idx, \(ix) {
+          !(is.symbol(ix) && !nzchar(as.character(ix))) &&
+            length(sub_na) > 0L && any(all.vars(ix) %in% names(sub_na))
+        }, logical(1))
+        idx <- lapply(raw_idx, \(ix) {
+          if (is.symbol(ix) && !nzchar(as.character(ix))) return(NULL)
+          vec_na(ix)
+        })
+        if (!any(loop_axes)) {
+          idx_clean <- lapply(raw_idx, \(ix) if (is.symbol(ix) && !nzchar(as.character(ix))) quote(expr = ) else vec_na(ix))
+          return(as.call(c(list(as.name("["), var), idx_clean)))
+        }
+        if (length(idx) == 1L) return(as.call(list(as.name("["), var, idx[[1L]])))
+        return(call("jtp_slice", var, as.call(c(list(as.name("list")), idx)), loop_axes, n_na))
+      }
+      as.call(c(list(e[[1L]]), lapply(as.list(e)[-1L], vec_na)))
+    }
     y_args_raw <- ir_dist_args(dy)
     y_args_v <- lapply(y_args_raw, \(ae) {
       ae_sub <- do.call(substitute, list(ae, sub_y))
-      vectorize_expr_torch(expand_ranges(ae_sub, const_env), sub_na)
+      vec_na(expand_ranges(ae_sub, const_env))
     })
+    lo_na <- lo[na_pos]
+    hi_na <- hi[na_pos]
+    lo_log_na <- ifelse(lo_na <= 0, -Inf, log(pmax(lo_na, 1e-300)))
+    hi_log_na <- ifelse(is.infinite(hi_na) & hi_na > 0, Inf, ifelse(hi_na <= 0, -Inf, log(pmax(hi_na, 1e-300))))
     return(list(
       type = "censor", target = d$target, y_dist = dy$dist, y_args = y_args_v,
-      lo = lo[na_pos], hi = hi[na_pos],
-      lo_t = tt(lo[na_pos]), hi_t = tt(hi[na_pos]),
-      is_left = is.infinite(lo[na_pos]), is_right = is.infinite(hi[na_pos]),
+      lo = lo_na, hi = hi_na,
+      lo_t = tt(lo_na), hi_t = tt(hi_na),
+      lo_log_t = tt(lo_log_na), hi_log_t = tt(hi_log_na),
+      is_left = is.infinite(lo_na), is_right = is.infinite(hi_na),
+      is_left_t = torch::torch_tensor(is.infinite(lo_na), dtype = torch::torch_bool())$clone(),
+      is_right_t = torch::torch_tensor(is.infinite(hi_na), dtype = torch::torch_bool())$clone(),
       na_pos = na_pos, na_pos_t = tl(na_pos), n_active = nrow(grid), trunc_add = 0
     ))
   }
 
   # stoch 宣告
-  lhs_v <- prep_expr(d$lhs)
+  lhs_v <- prep_expr(d$lhs, is_lhs = TRUE)
   args_raw <- ir_dist_args(d)
   args_v <- lapply(args_raw, prep_expr)
 
@@ -444,10 +863,10 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   dist_name <- d$dist
   if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
     fn_nm <- as.character(args_v$prob[[1L]])
-    if (identical(fn_nm, "ilogit")) {
+    if (fn_nm %in% c("ilogit", "expit")) {
       dist_name <- "dbern_logit"
       args_v <- list(eta = args_v$prob[[2L]])
-    } else if (identical(fn_nm, "phi")) {
+    } else if (fn_nm %in% c("phi", "iprobit")) {
       dist_name <- "dbern_probit"
       args_v <- list(eta = args_v$prob[[2L]])
     } else if (identical(fn_nm, "icloglog")) {
@@ -456,11 +875,14 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
     }
   } else if (identical(dist_name, "dbin") && is.call(args_v$prob)) {
     fn_nm <- as.character(args_v$prob[[1L]])
-    if (identical(fn_nm, "ilogit")) {
+    if (fn_nm %in% c("ilogit", "expit")) {
       dist_name <- "dbin_logit"
       args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
-    } else if (identical(fn_nm, "phi")) {
+    } else if (fn_nm %in% c("phi", "iprobit")) {
       dist_name <- "dbin_probit"
+      args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
+    } else if (identical(fn_nm, "icloglog")) {
+      dist_name <- "dbin_cloglog"
       args_v <- list(size = args_v$size, eta = args_v$prob[[2L]])
     }
   } else if (identical(dist_name, "dpois") && is.call(args_v$lambda) &&
@@ -469,76 +891,114 @@ torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
     args_v <- list(log_lambda = args_v$lambda[[2L]])
   }
 
-  # 截斷常數（例如 half_normal: T(dnorm(0, sd), 0, Inf) -> + log(2) per row）
-  trunc_add <- 0
+  # 截斷規範（在求值階段逐列計算 -log(F(hi) - F(lo))，不再靜默遺漏正規化常數）
+  trunc_spec <- NULL
   if (isTRUE(d$truncated)) {
     rhs_list <- as.list(d$rhs)
-    lo <- rhs_list[["lower_"]]
-    hi <- rhs_list[["upper_"]]
-    if (identical(dist_name, "dnorm") && identical(as.numeric(lo), 0) &&
-        identical(as.numeric(hi), Inf)) {
-      if (is.numeric(args_raw$mean) && all(args_raw$mean == 0)) {
-        trunc_add <- length(active) * log(2)
-      }
-    }
+    lo_raw <- rhs_list[["lower_"]]
+    hi_raw <- rhs_list[["upper_"]]
+    is_empty_sym <- function(z) is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))
+    lo_expr <- if (is_empty_sym(lo_raw)) -Inf else prep_expr(lo_raw)
+    hi_expr <- if (is_empty_sym(hi_raw)) Inf else prep_expr(hi_raw)
+    trunc_spec <- list(lo = lo_expr, hi = hi_expr)
   }
 
   list(type = "stoch", target = d$target, dist = dist_name,
-    lhs = lhs_v, args = args_v, trunc_add = trunc_add)
+    lhs = lhs_v, args = args_v, trunc = trunc_spec, trunc_add = 0, n_active = length(active))
 }
 
-# 編譯期把資料與常數轉為 float64 jtp_arr（供 torch_program 與 torch_enum_obj 共用）
+# 編譯期把資料與常數轉為 float64 jtp_arr（整數同時快取 torch_long 以省去每步轉型）
 torch_prog_static_env <- function(ir) {
+  make_static_arr <- function(val, dims) {
+    num <- as.numeric(val)
+    is_int_like <- is.integer(val) || (length(num) > 0L && all(is.finite(num) & num == floor(num) & abs(num) <= .Machine$integer.max))
+    t_l <- if (is_int_like) tl(as.integer(num)) else NULL
+    jtp_arr(tt(num), dims, t_long = t_l)
+  }
   static_env <- list()
   for (nm in names(ir$inputs)) {
     val <- ir$inputs[[nm]]
     if (is.numeric(val) || is.logical(val)) {
-      if (length(dim(val)) > 1L) {
-        static_env[[nm]] <- jtp_arr(tt(as.numeric(val)), dim(val))
-      } else {
-        static_env[[nm]] <- jtp_arr(tt(as.numeric(val)), length(val))
-      }
+      dims <- if (length(dim(val)) > 1L) dim(val) else length(val)
+      static_env[[nm]] <- make_static_arr(val, dims)
     }
   }
   for (nm in names(ir$vars)) {
     if (isTRUE(ir$vars[[nm]]$data) && !nm %in% names(static_env)) {
       val <- ir$values[[nm]]
       dims <- ir$vars[[nm]]$dims %||% length(val)
-      static_env[[nm]] <- jtp_arr(tt(as.numeric(val)), dims)
+      static_env[[nm]] <- make_static_arr(val, dims)
     }
   }
   static_env
 }
 
-# R 的循環規則翻成 torch 廣播（任務 golden 對拍：g315、g323、g332、g335）：
-# - (N, K) 矩陣 op 長度 N 向量：R 沿欄循環，向量對齊每一列 → 向量補成 (N, 1)
-# - 長度 N 的迴圈向量 op 長度 K 的常數範圍（如 k01[1:2] * eta[i]、cut[1:3] / s[g[i]]）：
-#   向量化後兩邊都是 1D 但長度不同 → 外積成 (N, K)，較長的一邊當列（迴圈索引）
+# R 廣播規則（嚴格區分 jtp_rowvec 與一般 1D 向量，對不匹配的 1D 向量直接報錯而非靜默外積）
 t_bcast <- function(a, b) {
-  a <- as_jtp_t(a)
-  b <- as_jtp_t(b)
-  da <- a$ndim
-  db <- b$ndim
-  if (da == 2L && db == 1L) {
-    nb <- b$shape[1L]
-    if (nb > 1L && nb == a$shape[1L]) b <- b$unsqueeze(2L)
-  } else if (da == 1L && db == 2L) {
-    na <- a$shape[1L]
-    if (na > 1L && na == b$shape[1L]) a <- a$unsqueeze(2L)
-  } else if (da == 1L && db == 1L) {
-    na <- a$shape[1L]
-    nb <- b$shape[1L]
+  a_rv <- inherits(a, "jtp_rowvec")
+  b_rv <- inherits(b, "jtp_rowvec")
+  at <- as_jtp_t(a)
+  bt <- as_jtp_t(b)
+  if (a_rv && b_rv) {
+    na <- at$numel()
+    nb <- bt$numel()
     if (na > 1L && nb > 1L && na != nb) {
-      if (na > nb) {
-        a <- a$unsqueeze(2L)
-        b <- b$unsqueeze(1L)
-      } else {
-        a <- a$unsqueeze(1L)
-        b <- b$unsqueeze(2L)
+      stop(sprintf("jaba.torch: incompatible slice lengths (%d vs %d) in binary operation", na, nb), call. = FALSE)
+    }
+    return(list(at, bt, rowvec_n = a$n_loop))
+  }
+  if (a_rv && !b_rv) {
+    k <- at$numel()
+    if (bt$ndim <= 1L) {
+      nb <- bt$numel()
+      if (nb > 1L && nb != a$n_loop) {
+        stop(sprintf("jaba.torch: incompatible vector length (%d vs loop length %d)", nb, a$n_loop), call. = FALSE)
       }
+      if (nb == 1L) return(list(at, bt, rowvec_n = a$n_loop))
+      return(list(at$unsqueeze(1L), bt$reshape(c(nb, 1L))))
+    }
+    return(list(at$unsqueeze(1L), bt))
+  }
+  if (!a_rv && b_rv) {
+    k <- bt$numel()
+    if (at$ndim <= 1L) {
+      na <- at$numel()
+      if (na > 1L && na != b$n_loop) {
+        stop(sprintf("jaba.torch: incompatible vector length (%d vs loop length %d)", na, b$n_loop), call. = FALSE)
+      }
+      if (na == 1L) return(list(at, bt, rowvec_n = b$n_loop))
+      return(list(at$reshape(c(na, 1L)), bt$unsqueeze(1L)))
+    }
+    return(list(at, bt$unsqueeze(1L)))
+  }
+
+  da <- at$ndim
+  db <- bt$ndim
+  if (da == 2L && db == 1L) {
+    nb <- bt$shape[1L]
+    if (nb > 1L && nb == at$shape[1L] && nb != at$shape[2L]) {
+      bt <- bt$unsqueeze(2L)
+    } else if (nb > 1L && nb == at$shape[1L] && nb == at$shape[2L]) {
+      # (N, N) op (N)：R 沿欄循環，長度 N 對齊列
+      bt <- bt$unsqueeze(2L)
+    } else if (nb > 1L && nb != at$shape[2L]) {
+      stop(sprintf("jaba.torch: incompatible 2D/1D shapes (%dx%d vs %d)", at$shape[1L], at$shape[2L], nb), call. = FALSE)
+    }
+  } else if (da == 1L && db == 2L) {
+    na <- at$shape[1L]
+    if (na > 1L && na == bt$shape[1L]) {
+      at <- at$unsqueeze(2L)
+    } else if (na > 1L && na != bt$shape[2L]) {
+      stop(sprintf("jaba.torch: incompatible 1D/2D shapes (%d vs %dx%d)", na, bt$shape[1L], bt$shape[2L]), call. = FALSE)
+    }
+  } else if (da == 1L && db == 1L) {
+    na <- at$shape[1L]
+    nb <- bt$shape[1L]
+    if (na > 1L && nb > 1L && na != nb) {
+      stop(sprintf("jaba.torch: incompatible 1D tensor lengths (%d vs %d) in binary operation", na, nb), call. = FALSE)
     }
   }
-  list(a, b)
+  list(at, bt)
 }
 
 # 純 torch 數學環境（供 torch_program 與 torch_enum_obj 共用）
@@ -546,18 +1006,24 @@ torch_prog_math_env <- function() {
   bin_op <- function(f) {
     function(a, b) {
       ab <- t_bcast(a, b)
-      f(ab[[1L]], ab[[2L]])
+      out <- f(ab[[1L]], ab[[2L]])
+      if (!is.null(ab$rowvec_n)) return(jtp_rowvec(out, ab$rowvec_n))
+      out
     }
   }
+  add_op <- bin_op(function(x, y) x + y)
+  sub_op <- bin_op(function(x, y) x - y)
   env <- list2env(list(
+    jtp_slice = jtp_slice,
+    jtp_rowvec = jtp_rowvec,
     ilogit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
     expit = function(x) torch::torch_sigmoid(as_jtp_t(x)),
     logit = function(p) {
       pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
       torch::torch_log(pt) - torch::torch_log(1 - pt)
     },
-    phi = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
-    iprobit = function(x) torchkit::t_log_ndtr(as_jtp_t(x))$exp(),
+    phi = function(x) torchkit::t_ndtr(as_jtp_t(x)),
+    iprobit = function(x) torchkit::t_ndtr(as_jtp_t(x)),
     pnorm = function(q, mean = 0, sd = 1) {
       torchkit::t_log_ndtr((as_jtp_t(q) - as_jtp_t(mean)) / as_jtp_t(sd))$exp()
     },
@@ -593,8 +1059,24 @@ torch_prog_math_env <- function() {
       torch::torch_where(xt >= tt(0), s_pos, s_neg)
     },
     inprod = function(a, b) {
-      ab <- t_bcast(a, b)
-      torch::torch_sum(ab[[1L]] * ab[[2L]], dim = -1L)
+      at <- as_jtp_t(a)
+      bt <- as_jtp_t(b)
+      if (at$ndim == 2L && bt$ndim == 1L) {
+        if (bt$shape[1L] != at$shape[2L]) {
+          stop(sprintf("jaba.torch: inprod() length mismatch (%dx%d vs %d)", at$shape[1L], at$shape[2L], bt$shape[1L]), call. = FALSE)
+        }
+        return(torch::torch_sum(at * bt$unsqueeze(1L), dim = -1L))
+      }
+      if (at$ndim == 1L && bt$ndim == 2L) {
+        if (at$shape[1L] != bt$shape[2L]) {
+          stop(sprintf("jaba.torch: inprod() length mismatch (%d vs %dx%d)", at$shape[1L], bt$shape[1L], bt$shape[2L]), call. = FALSE)
+        }
+        return(torch::torch_sum(at$unsqueeze(1L) * bt, dim = -1L))
+      }
+      if (at$ndim == 1L && bt$ndim == 1L && at$shape[1L] != bt$shape[1L]) {
+        stop(sprintf("jaba.torch: inprod() length mismatch (%d vs %d)", at$shape[1L], bt$shape[1L]), call. = FALSE)
+      }
+      torch::torch_sum(at * bt, dim = -1L)
     },
     inverse = function(x) {
       if (inherits(x, "jtp_arr") && length(x$dims) == 2L && x$t$ndim == 1L) {
@@ -659,8 +1141,8 @@ torch_prog_math_env <- function() {
       torch::torch_minimum(ab[[1L]], ab[[2L]])
     },
     pow = bin_op(function(a, b) a^b),
-    `+` = function(a, b) if (missing(b)) as_jtp_t(a) else bin_op(function(x, y) x + y)(a, b),
-    `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else bin_op(function(x, y) x - y)(a, b),
+    `+` = function(a, b) if (missing(b)) as_jtp_t(a) else add_op(a, b),
+    `-` = function(a, b) if (missing(b)) -as_jtp_t(a) else sub_op(a, b),
     `*` = bin_op(function(a, b) a * b),
     `/` = bin_op(function(a, b) a / b),
     `^` = bin_op(function(a, b) a^b),
@@ -744,37 +1226,53 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
   }
   if (identical(sp$type, "censor")) {
     arg_vals <- lapply(sp$y_args, \(ae) as_jtp_t(eval(ae, var_env)))
-    t_log_cdf <- function(dist, a, x_t) {
-      switch(dist,
-        dnorm = torchkit::t_log_ndtr((x_t - a$mean) / a$sd),
-        dlnorm = torchkit::t_log_ndtr((torch::torch_log(torch::torch_clamp(x_t, min = 1e-300)) - a$meanlog) / a$sdlog),
-        dlogis = -torch::nnf_softplus(-(x_t - a$location) / a$scale),
-        dexp = torch::torch_log(torch::torch_clamp(-torch::torch_expm1(-a$rate * x_t), min = 1e-300)),
-        dweib = torch::torch_log(torch::torch_clamp(-torch::torch_expm1(-(x_t / a$scale)^a$shape), min = 1e-300)),
-        stop("torch_program: dinterval() censoring does not support distribution `", dist, "` yet", call. = FALSE)
-      )
-    }
-    t_log_sf <- function(dist, a, x_t) {
-      switch(dist,
-        dnorm = torchkit::t_log_ndtr(-(x_t - a$mean) / a$sd),
-        dlnorm = torchkit::t_log_ndtr(-(torch::torch_log(torch::torch_clamp(x_t, min = 1e-300)) - a$meanlog) / a$sdlog),
-        dlogis = -torch::nnf_softplus((x_t - a$location) / a$scale),
-        dexp = -a$rate * x_t,
-        dweib = -(x_t / a$scale)^a$shape,
-        stop("torch_program: dinterval() censoring does not support distribution `", dist, "` yet", call. = FALSE)
-      )
-    }
-    lp_c <- if (all(sp$is_left)) {
-      t_log_cdf(sp$y_dist, arg_vals, sp$hi_t)
-    } else if (all(sp$is_right)) {
-      t_log_sf(sp$y_dist, arg_vals, sp$lo_t)
+    lp_c <- if (identical(sp$y_dist, "dnorm")) {
+      torchkit::td_log_ndtr_diff_safe(sp$lo_t, sp$hi_t, arg_vals$mean, arg_vals$sd)
+    } else if (identical(sp$y_dist, "dlnorm")) {
+      torchkit::td_log_ndtr_diff_safe(sp$lo_log_t, sp$hi_log_t, arg_vals$meanlog, arg_vals$sdlog)
+    } else if (identical(sp$y_dist, "dlogis")) {
+      loc <- arg_vals$location
+      sc <- arg_vals$scale
+      lo_s <- torch::torch_where(sp$is_left_t, loc$detach(), sp$lo_t)
+      hi_s <- torch::torch_where(sp$is_right_t, loc$detach() + ts(1), sp$hi_t)
+      f_hi <- -torch::nnf_softplus(-(hi_s - loc) / sc)
+      f_lo <- -torch::nnf_softplus(-(lo_s - loc) / sc)
+      lp_r <- -torch::nnf_softplus((lo_s - loc) / sc)
+      both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
+      diff_l <- torch::torch_where(both_fin, f_lo - f_hi, ts(-1))
+      lp_int <- f_hi + torchkit::td_log1mexp(diff_l)
+      torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
+    } else if (identical(sp$y_dist, "dexp")) {
+      rt <- arg_vals$rate
+      lo_s <- torch::torch_where(sp$is_left_t, ts(0), torch::torch_maximum(sp$lo_t, ts(0)))
+      hi_s <- torch::torch_where(sp$is_right_t, lo_s + ts(1), torch::torch_maximum(sp$hi_t, ts(0)))
+      ok_hi <- hi_s > ts(0)
+      hi_pos <- torch::torch_where(ok_hi, hi_s, ts(1))
+      f_hi <- torch::torch_where(ok_hi, torchkit::td_log1mexp(-rt * hi_pos), ts(-Inf))
+      lp_r <- -rt * lo_s
+      both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
+      diff_e <- torch::torch_where(both_fin, -rt * (hi_s - lo_s), ts(-1))
+      lp_int <- -rt * lo_s + torchkit::td_log1mexp(diff_e)
+      torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
+    } else if (identical(sp$y_dist, "dweib")) {
+      sh <- arg_vals$shape
+      sc <- arg_vals$scale
+      lo_s <- torch::torch_where(sp$is_left_t, ts(0), torch::torch_maximum(sp$lo_t, ts(0)))
+      hi_s <- torch::torch_where(sp$is_right_t, lo_s + sc$detach(), torch::torch_maximum(sp$hi_t, ts(0)))
+      lo_pos <- lo_s > ts(0)
+      lo_p <- torch::torch_where(lo_pos, lo_s, sc$detach())
+      u_lo <- torch::torch_where(lo_pos, (lo_p / sc)^sh, ts(0))
+      hi_pos <- hi_s > ts(0)
+      hi_p <- torch::torch_where(hi_pos, hi_s, sc$detach())
+      u_hi <- torch::torch_where(hi_pos, (hi_p / sc)^sh, ts(0))
+      f_hi <- torch::torch_where(hi_pos, torchkit::td_log1mexp(-u_hi), ts(-Inf))
+      lp_r <- -u_lo
+      both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
+      diff_w <- torch::torch_where(both_fin, u_lo - u_hi, ts(-1))
+      lp_int <- -u_lo + torchkit::td_log1mexp(diff_w)
+      torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
     } else {
-      f_hi <- t_log_cdf(sp$y_dist, arg_vals, sp$hi_t)
-      f_lo <- t_log_cdf(sp$y_dist, arg_vals, sp$lo_t)
-      lp_int <- f_hi + torch::torch_log(torch::torch_clamp(-torch::torch_expm1(f_lo - f_hi), min = 1e-300))
-      lp_r <- t_log_sf(sp$y_dist, arg_vals, sp$lo_t)
-      out_c <- torch::torch_where(tt(sp$is_left)$to(dtype = torch::torch_bool()), f_hi, lp_int)
-      torch::torch_where(tt(sp$is_right)$to(dtype = torch::torch_bool()), lp_r, out_c)
+      stop("torch_program: dinterval() censoring does not support distribution `", sp$y_dist, "` yet", call. = FALSE)
     }
     if (length(sp$na_pos) == sp$n_active) return(lp_c)
     return(torch::torch_zeros(sp$n_active, dtype = dt64())$scatter(1L, sp$na_pos_t, lp_c))
@@ -785,7 +1283,25 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
   if (is.null(fn_dist)) {
     stop("torch_program: distribution `", sp$dist, "` is not supported yet", call. = FALSE)
   }
-  do.call(fn_dist, c(list(x_val), arg_vals))
+  lp <- if (!is.null(sp$trunc)) {
+    lo_val <- as_jtp_t(eval(sp$trunc$lo, var_env))
+    hi_val <- as_jtp_t(eval(sp$trunc$hi, var_env))
+    torch_eval_trunc_lp(sp$dist, x_val, arg_vals, lo_val, hi_val, dists)
+  } else {
+    do.call(fn_dist, c(list(x_val), arg_vals))
+  }
+  if (!is.null(sp$n_active)) {
+    mv_dists <- c("dmnorm", "dmnorm_rows", "ddirch", "dwish", "dinvwish",
+      "dcat", "dcat_sum_one", "dcatlogit", "dcatlogit_cols",
+      "dordlogit", "dordlogit_cols", "dordprobit", "dordprobit_cols",
+      "dpcm", "dpcm_cols", "dtppcm", "dtppcm_cols")
+    expected_n <- if (sp$dist %in% mv_dists) sp$n_active else max(sp$n_active, x_val$numel())
+    if (lp$numel() != expected_n) {
+      stop(sprintf("jaba.torch: log-density shape mismatch on `%s` (%s): got %d elements, expected %d",
+        sp$target %||% "<unknown>", sp$dist, lp$numel(), expected_n), call. = FALSE)
+    }
+  }
+  lp
 }
 
 #' Compile a jaba IR directly into a pure-torch program (no RTMB)
@@ -832,13 +1348,16 @@ torch_program <- function(ir, map = list()) {
 
   list(
     par = phi_spec$par,
+    lower = phi_spec$lower,
+    upper = phi_spec$upper,
     map = map,
     bayes = phi_spec$bayes,
     unpack = phi_spec$unpack,
     par_list = phi_spec$par_list,
     eval_total = eval_total,
     meta = list(ir = ir, steps = steps, static_env = static_env,
-      math_env = math_env, static_parent = static_parent, dists = dists)
+      math_env = math_env, static_parent = static_parent, dists = dists,
+      phi_entries = phi_spec$entries)
   )
 }
 
@@ -900,6 +1419,8 @@ torch_make_obj <- function(prog, eval_fn, report_fn = NULL, scores_fn = NULL,
 
   list(
     par = par0,
+    lower = prog$lower %||% stats::setNames(rep(-Inf, d), names(par0)),
+    upper = prog$upper %||% stats::setNames(rep(Inf, d), names(par0)),
     fn = fn,
     gr = gr,
     he = he,
@@ -933,7 +1454,62 @@ torch_outer_obj <- function(prog, he_mode = "auto") {
     }
     if (length(obs_lps) == 0L) return(tt(0)$unsqueeze(1L))
     if (length(obs_lps) == 1L) return(obs_lps[[1L]])
+    obs_lens <- vapply(obs_lps, \(t) as.integer(t$numel()), integer(1))
+    if (length(unique(obs_lens)) == 1L && obs_lens[1L] > 1L) {
+      return(Reduce(`+`, obs_lps))
+    }
     torch::torch_cat(obs_lps, dim = 1L)
+  }
+
+  # 單次反向傳播參數複製（TE46）快速通道：純純量參數之迴歸／GLM／存活模式直接以 [N, d] 張量一次反傳取得全體分數矩陣！
+  tr_plan <- ir$layer$transform %||% list()
+  obs_steps <- Filter(\(sp) sp$type %in% c("stoch", "censor") && isTRUE(ir$vars[[sp$target]]$data), steps)
+  det_steps <- Filter(\(sp) identical(sp$type, "determ"), steps)
+  all_scalar_par <- length(prog$par) > 0L &&
+    is.null(prog$meta$map_used) &&
+    length(prog$meta$map %||% list()) == 0L &&
+    all(vapply(names(tr_plan), \(v) {
+      (tr_plan[[v]]$kind %in% c("identity", "log", "logit")) &&
+        length(ir$values[[v]]) == 1L
+    }, logical(1)))
+  if (all_scalar_par && length(obs_steps) == 1L && length(det_steps) == 0L) {
+    sp1 <- obs_steps[[1L]]
+    n_obs1 <- as.integer(sp1$n_active %||% 0L)
+    if (n_obs1 > 1L) {
+      par_vars <- names(prog$par)
+      par_kinds <- vapply(par_vars, \(v) tr_plan[[v]]$kind %||% "identity", character(1))
+      fast_scores_try <- function(p = obj$par) {
+        p_num <- unname(as.numeric(p))
+        d_p <- length(p_num)
+        P_rep <- tt(matrix(rep(p_num, each = n_obs1), nrow = n_obs1, ncol = d_p))$requires_grad_(TRUE)
+        ve <- new.env(parent = static_parent)
+        for (j in seq_len(d_p)) {
+          col_j <- P_rep[, j]
+          val_j <- switch(par_kinds[j],
+            log = torch::torch_exp(col_j),
+            logit = torch::torch_sigmoid(col_j),
+            col_j
+          )
+          ve[[par_vars[j]]] <- jtp_arr(val_j, n_obs1)
+        }
+        lp_v <- torch_prog_eval_step(sp1, ve, dists, ir)
+        g_mat <- torch::autograd_grad(torch::torch_sum(lp_v), P_rep)[[1L]]
+        out_m <- as.matrix(g_mat$detach()$to(device = "cpu"))
+        colnames(out_m) <- make.unique(names(prog$par), sep = "_")
+        out_m
+      }
+      # 編譯期對照總概似梯度驗證一次，百分之百相符才掛載快速通道
+      ok_fast <- tryCatch({
+        sc0 <- fast_scores_try(prog$par)
+        p0_t <- tt(unname(as.numeric(prog$par)))$requires_grad_(TRUE)
+        ll0 <- torch::torch_sum(obj$env$unit_ll_t(p0_t))
+        g0_ref <- as.numeric(torch::autograd_grad(ll0, p0_t)[[1L]]$to(device = "cpu"))
+        is.matrix(sc0) && nrow(sc0) == n_obs1 && max(abs(colSums(sc0) - g0_ref)) < 1e-10
+      }, error = function(e) FALSE)
+      if (isTRUE(ok_fast)) {
+        obj$scores <- fast_scores_try
+      }
+    }
   }
   obj
 }
@@ -996,6 +1572,11 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   )
   jaba.ir::ir_validate(ir)
   prog <- torch_program(ir, map = tr$map %||% list())
+  prog$meta$map <- tr$map %||% list()
+  prog$meta$tr <- tr
+  prog$meta$data_used <- data_used
   prog$meta$sr_adaptive <- tr$sr_adaptive
+  prog$meta$sr_grid <- tr$sr_grid
+  prog$meta$vi <- tr$vi
   prog
 }

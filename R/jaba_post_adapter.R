@@ -52,12 +52,73 @@ jaba_post_from_smi <- function(fit, eta) {
   )
 }
 
+#' Convert an ELGM, deterministic Cut, or SMI fit into a `torchkit` posterior distribution object
+#'
+#' @param fit A `jaba_torch_fit` (`method = "elgm"`), `jaba_torch_cut` (`cut(mode = "deterministic")`),
+#'   `jaba_smi`, `jaba_bayes`, or `jaba_cut_bayes` object.
+#' @param include_latent Logical; include latent/random factors in the posterior object? Default `FALSE`.
+#' @param tmc Logical; apply 3rd-order TMC mean shift to latent factors when `include_latent = TRUE`? Default `FALSE`.
+#' @param eta Optional scalar SMI learning rate in `[0, 1]` when `fit` is a `jaba_smi` object.
+#' @return A `jaba_posterior` (`torchkit` distribution) supporting `$sample()`, `$log_prob()`, `$cdf()`, `$icdf()`, and `$marginal()`.
+#' @export
 jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
-  if (inherits(fit, "jaba_cut_bayes")) {
+  if (inherits(fit, "jaba_torch_cut") || inherits(fit, "jaba_cut_bayes")) {
     return(jaba_post_from_cut(fit))
   }
   if (inherits(fit, "jaba_smi")) {
     return(jaba_post_from_smi(fit, eta = eta %||% fit$eta[1L]))
+  }
+  if (inherits(fit, "jaba_torch_fit") && !inherits(fit, "jaba_bayes")) {
+    if (!identical(fit$method, "elgm") || is.null(fit$quad$nodesandweights)) {
+      stop("jaba_post: pure-torch `jaba_torch_fit` requires `method = \"elgm\"` (or deterministic `cut()` / `jaba_smi()`)",
+        call. = FALSE)
+    }
+    nw <- fit$quad$nodesandweights
+    d_phi <- length(fit$par)
+    raw_lnc <- fit$quad$lognormconst %||% fit$log_normconst
+    w_norm <- nw$weights * exp(nw$logpost - raw_lnc)
+    w_norm <- w_norm / sum(w_norm)
+    u_mat <- as.matrix(nw[, paste0("theta", seq_len(d_phi)), drop = FALSE])
+    id_lo <- fit$objective$lower %||% rep(-Inf, d_phi)
+    id_hi <- fit$objective$upper %||% rep(Inf, d_phi)
+    phi_mat <- if (any(is.finite(id_lo) | is.finite(id_hi))) {
+      tr_u <- outer_transform(id_lo, id_hi)
+      xm <- t(apply(u_mat, 1L, tr_u$to_x))
+      if (d_phi == 1L) matrix(xm, ncol = 1L) else xm
+    } else {
+      u_mat
+    }
+    phi_names <- make.unique(names(fit$par), sep = "_")
+    psi_names <- character(0)
+    psi_locs <- NULL
+    psi_scales <- NULL
+    if (isTRUE(include_latent) && !is.null(fit$objective) && is.function(fit$objective$report)) {
+      rep0 <- fit$objective$report(phi_mat[1L, ])
+      if (!is.null(rep0$mode) && is.list(rep0$mode)) {
+        psi_names <- names(rep0$mode)
+        n_g <- nrow(phi_mat)
+        psi_locs <- lapply(psi_names, \(nm) matrix(0, nrow = length(rep0$mode[[nm]]), ncol = n_g))
+        names(psi_locs) <- psi_names
+        psi_scales <- lapply(psi_names, \(nm) matrix(1e-3, nrow = length(rep0$mode[[nm]]), ncol = n_g))
+        names(psi_scales) <- psi_names
+        for (g in seq_len(n_g)) {
+          rg <- fit$objective$report(phi_mat[g, ])
+          src_m <- if (isTRUE(tmc) && !is.null(rg$tmc_mean)) rg$tmc_mean else rg$mode
+          for (nm in psi_names) {
+            psi_locs[[nm]][, g] <- as.numeric(src_m[[nm]])
+            if (!is.null(rg$sd[[nm]])) psi_scales[[nm]][, g] <- pmax(as.numeric(rg$sd[[nm]]), 1e-6)
+          }
+        }
+      }
+    }
+    return(jaba_posterior(
+      phi_nodes = phi_mat,
+      phi_weights = w_norm,
+      phi_names = phi_names,
+      psi_names = psi_names,
+      psi_locs = psi_locs,
+      psi_scales = psi_scales
+    ))
   }
   if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
     stop("jaba_post: requires a `jaba_bayes` (from `jaba_elgm()`), `jaba_cut_bayes`, or `jaba_smi` result",
@@ -159,6 +220,7 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
 
 jaba_posterior_from_elgm <- jaba_post
 
+#' @export
 as.matrix.jaba_posterior <- function(x, n = 1000L, par = NULL, ...) {
   if (!is.null(par)) {
     mat <- vapply(par, function(nm) {
