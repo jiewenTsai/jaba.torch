@@ -117,7 +117,7 @@ t_ordlogit_eval <- function(st, x, eta, cuts) {
       diff_ba <- b - a
       ok_ord <- diff_ba < ts(0)
       diff_safe <- torch::torch_where(ok_ord, diff_ba, neg_one)
-      log_diff <- torch::torch_where(ok_ord, torchkit::td_log1mexp(diff_safe), neg_inf)
+      log_diff <- torch::torch_where(ok_ord, lumos::td_log1mexp(diff_safe), neg_inf)
       lp[[k]] <- a + log_diff - sp(a) - sp(b)
     }
   }
@@ -140,13 +140,13 @@ t_ordprobit_eval <- function(st, x, eta, cuts) {
   neg_inf <- ts(-Inf)
   one_s <- ts(1)
   lp <- vector("list", k_max)
-  lp[[1L]] <- torchkit::t_log_ndtr(cuts[[1L]] - et)
-  lp[[k_max]] <- torchkit::t_log_ndtr(-(cuts[[k_max - 1L]] - et))
+  lp[[1L]] <- lumos::t_log_ndtr(cuts[[1L]] - et)
+  lp[[k_max]] <- lumos::t_log_ndtr(-(cuts[[k_max - 1L]] - et))
   if (k_max > 2L) {
     for (k in seq_len(k_max)[-c(1L, k_max)]) {
       ok_ord <- cuts[[k]] > cuts[[k - 1L]]
       hi_safe <- torch::torch_where(ok_ord, cuts[[k]], cuts[[k - 1L]] + one_s)
-      lp_k <- torchkit::td_log_ndtr_diff_safe(cuts[[k - 1L]], hi_safe, et, one_s)
+      lp_k <- lumos::td_log_ndtr_diff_safe(cuts[[k - 1L]], hi_safe, et, one_s)
       lp[[k]] <- torch::torch_where(ok_ord, lp_k, neg_inf)
     }
   }
@@ -311,31 +311,31 @@ make_t_dist <- function(st) {
     dpois_log = function(x, log_lambda) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       ll <- if (is_t(log_lambda)) log_lambda else tt(log_lambda)
-      torchkit::td_pois_log(xv, ll)
+      lumos::td_pois_log(xv, ll)
     },
     dbern_probit = function(x, size = 1, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       et <- if (is_t(eta)) eta else tt(eta)
-      torchkit::td_bern_probit(xv, et)
+      lumos::td_bern_probit(xv, et)
     },
     dbin_probit = function(x, size, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       nv <- if (is_t(size)) size else tt(size)
       et <- if (is_t(eta)) eta else tt(eta)
       lc <- torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
-      lc + xv * torchkit::t_log_ndtr(et) + (nv - xv) * torchkit::t_log_ndtr(-et)
+      lc + xv * lumos::t_log_ndtr(et) + (nv - xv) * lumos::t_log_ndtr(-et)
     },
     dbern_cloglog = function(x, size = 1, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       et <- if (is_t(eta)) eta else tt(eta)
-      torchkit::td_bern_cloglog(xv, et)
+      lumos::td_bern_cloglog(xv, et)
     },
     dbin_cloglog = function(x, size, eta) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
       nv <- if (is_t(size)) size else tt(size)
       et <- if (is_t(eta)) eta else tt(eta)
       lc <- torch::torch_lgamma(nv + ts(1)) - torch::torch_lgamma(xv + ts(1)) - torch::torch_lgamma(nv - xv + ts(1))
-      lp1 <- torchkit::td_bern_cloglog(ts(1), et)
+      lp1 <- lumos::td_bern_cloglog(ts(1), et)
       rem <- nv - xv
       ev_safe <- torch::torch_where(rem == ts(0), ts(0), et)
       term2 <- torch::torch_where(rem == ts(0), ts(0), rem * torch::torch_exp(ev_safe))
@@ -504,7 +504,7 @@ make_t_dist <- function(st) {
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
       L <- linalg_cholesky(cv)
-      torchkit::td_mnorm_rows(xv, mv, L)
+      lumos::td_mnorm_rows(xv, mv, L)
     },
     dmnorm_rows = function(x, mean, cov) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -513,7 +513,7 @@ make_t_dist <- function(st) {
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
       L <- linalg_cholesky(cv)
-      torchkit::td_mnorm_rows(xv, mv, L)
+      lumos::td_mnorm_rows(xv, mv, L)
     },
     dwish = function(x, df, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)

@@ -3,7 +3,7 @@ Title: jaba on an R torch Compute Backend
 Version: 0.1.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
 Description: Pure R torch hierarchical latent-variable modeling engine built on
-    jaba.ir and torchkit (jaba(), jaba_check(), jaba_fit(), jaba_gva(),
+    jaba.ir and lumos (jaba(), jaba_check(), jaba_fit(), jaba_gva(),
     as_objective()), supporting exact outer ELGM, adaptive quadrature, discrete
     enumeration, closed-form/bipartite-Schur/IFT Laplace (CCREM), Gaussian
     variational approximation (LRVB/sandwich SE), and deterministic Cut /
@@ -18,7 +18,7 @@ Imports:
     generics,
     jaba.ir,
     torch,
-    torchkit,
+    lumos,
     Matrix,
     methods,
     parallel,
@@ -55,7 +55,7 @@ Suggests:
     withr
 Remotes:
     jiewenTsai/jaba.ir,
-    jiewenTsai/torchkit
+    jiewenTsai/lumos
 Config/testthat/edition: 3
 Config/testthat/parallel: true
 Roxygen: list(markdown = TRUE)

@@ -1,7 +1,7 @@
 # PyMC 風格唯一介面與 6 道建構期靜態防呆：jaba_check()、as_objective()、jaba_fit()
 
 #' @rawNamespace import(jaba.ir, except = c(jaba))
-#' @import torchkit
+#' @import lumos
 NULL
 
 #' @importFrom jaba.ir jaba_model

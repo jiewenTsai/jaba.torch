@@ -1,4 +1,4 @@
-# 純 torch 張量雙射變換（無 jaba.ir / map 相依，穩定後可直接下沉至 torchkit）
+# 純 torch 張量雙射變換（無 jaba.ir / map 相依，穩定後可直接下沉至 lumos）
 # 所有張量皆維持 float64，且只用 out-of-place 操作以確保 autograd 正確。
 
 #' Additive log-ratio simplex bijector (unconstrained R^(K-1) -> simplex S^K)
