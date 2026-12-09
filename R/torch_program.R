@@ -529,7 +529,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
 # 逐列評估截斷分配對數密度 log p(x) - log(F(hi) - F(lo))，對所有不支援微分的情形立即 fail-fast
 torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dists) {
   if (identical(dist_name, "dnorm")) {
-    return(torchkit::td_norm_trunc(x_val, arg_vals$mean, arg_vals$sd, lo_val, hi_val))
+    return(lumos::td_norm_trunc(x_val, arg_vals$mean, arg_vals$sd, lo_val, hi_val))
   }
   lp_base <- do.call(dists[[dist_name]], c(list(x_val), arg_vals))
   in_bounds <- (x_val >= lo_val) & (x_val <= hi_val) & (hi_val > lo_val)
@@ -541,7 +541,7 @@ torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dist
     hi_fin <- torch::torch_isfinite(hi_val)
     hi_log <- torch::torch_where((!hi_fin) & hi_pos, ts(Inf),
       torch::torch_where(hi_pos, torch::torch_log(torch::torch_where(hi_pos & hi_fin, hi_val, ts(1))), ts(-Inf)))
-    log_mass <- torchkit::td_log_ndtr_diff_safe(lo_log, hi_log, arg_vals$meanlog, arg_vals$sdlog)
+    log_mass <- lumos::td_log_ndtr_diff_safe(lo_log, hi_log, arg_vals$meanlog, arg_vals$sdlog)
     return(torch::torch_where(in_bounds & (x_val > ts(0)), lp_base - log_mass, ts(-Inf)))
   }
 
@@ -552,7 +552,7 @@ torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dist
     b_fin <- torch::torch_isfinite(b)
     ok_ab <- b > a
     b_safe <- torch::torch_where(b_fin & ok_ab, b, a + ts(1))
-    log_mass_fin <- -rt * a + torchkit::td_log1mexp(-rt * (b_safe - a))
+    log_mass_fin <- -rt * a + lumos::td_log1mexp(-rt * (b_safe - a))
     log_mass <- torch::torch_where(torch::torch_isposinf(b), -rt * a, log_mass_fin)
     return(torch::torch_where(in_bounds & (x_val >= a) & ok_ab, lp_base - log_mass, ts(-Inf)))
   }
@@ -571,7 +571,7 @@ torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dist
     l_hi <- -torch::nnf_softplus(-(hi_s - loc) / sc)
     l_lo <- -torch::nnf_softplus(-(lo_s - loc) / sc)
     diff_l <- torch::torch_where(both_fin & (hi_s > lo_s), l_lo - l_hi, ts(-1))
-    lm_fin <- l_hi + torchkit::td_log1mexp(diff_l)
+    lm_fin <- l_hi + lumos::td_log1mexp(diff_l)
     lm_only_lo <- -torch::nnf_softplus((lo_s - loc) / sc)
     lm_only_hi <- l_hi
     log_mass <- torch::torch_where(both_inf, ts(0),
@@ -592,7 +592,7 @@ torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dist
     b_safe <- torch::torch_where(b_fin & ok_ab, b, a + sc$detach())
     ub <- (b_safe / sc)^sh
     diff_u <- torch::torch_where(b_fin & ok_ab, ua - ub, ts(-1))
-    log_mass <- torch::torch_where(torch::torch_isposinf(b), -ua, -ua + torchkit::td_log1mexp(diff_u))
+    log_mass <- torch::torch_where(torch::torch_isposinf(b), -ua, -ua + lumos::td_log1mexp(diff_u))
     return(torch::torch_where(in_bounds & (x_val >= a) & ok_ab, lp_base - log_mass, ts(-Inf)))
   }
 
@@ -1022,10 +1022,10 @@ torch_prog_math_env <- function() {
       pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
       torch::torch_log(pt) - torch::torch_log(1 - pt)
     },
-    phi = function(x) torchkit::t_ndtr(as_jtp_t(x)),
-    iprobit = function(x) torchkit::t_ndtr(as_jtp_t(x)),
+    phi = function(x) lumos::t_ndtr(as_jtp_t(x)),
+    iprobit = function(x) lumos::t_ndtr(as_jtp_t(x)),
     pnorm = function(q, mean = 0, sd = 1) {
-      torchkit::t_log_ndtr((as_jtp_t(q) - as_jtp_t(mean)) / as_jtp_t(sd))$exp()
+      lumos::t_log_ndtr((as_jtp_t(q) - as_jtp_t(mean)) / as_jtp_t(sd))$exp()
     },
     probit = function(p) {
       pt <- torch::torch_clamp(as_jtp_t(p), min = 1e-15, max = 1 - 1e-15)
@@ -1227,9 +1227,9 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
   if (identical(sp$type, "censor")) {
     arg_vals <- lapply(sp$y_args, \(ae) as_jtp_t(eval(ae, var_env)))
     lp_c <- if (identical(sp$y_dist, "dnorm")) {
-      torchkit::td_log_ndtr_diff_safe(sp$lo_t, sp$hi_t, arg_vals$mean, arg_vals$sd)
+      lumos::td_log_ndtr_diff_safe(sp$lo_t, sp$hi_t, arg_vals$mean, arg_vals$sd)
     } else if (identical(sp$y_dist, "dlnorm")) {
-      torchkit::td_log_ndtr_diff_safe(sp$lo_log_t, sp$hi_log_t, arg_vals$meanlog, arg_vals$sdlog)
+      lumos::td_log_ndtr_diff_safe(sp$lo_log_t, sp$hi_log_t, arg_vals$meanlog, arg_vals$sdlog)
     } else if (identical(sp$y_dist, "dlogis")) {
       loc <- arg_vals$location
       sc <- arg_vals$scale
@@ -1240,7 +1240,7 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
       lp_r <- -torch::nnf_softplus((lo_s - loc) / sc)
       both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
       diff_l <- torch::torch_where(both_fin, f_lo - f_hi, ts(-1))
-      lp_int <- f_hi + torchkit::td_log1mexp(diff_l)
+      lp_int <- f_hi + lumos::td_log1mexp(diff_l)
       torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
     } else if (identical(sp$y_dist, "dexp")) {
       rt <- arg_vals$rate
@@ -1248,11 +1248,11 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
       hi_s <- torch::torch_where(sp$is_right_t, lo_s + ts(1), torch::torch_maximum(sp$hi_t, ts(0)))
       ok_hi <- hi_s > ts(0)
       hi_pos <- torch::torch_where(ok_hi, hi_s, ts(1))
-      f_hi <- torch::torch_where(ok_hi, torchkit::td_log1mexp(-rt * hi_pos), ts(-Inf))
+      f_hi <- torch::torch_where(ok_hi, lumos::td_log1mexp(-rt * hi_pos), ts(-Inf))
       lp_r <- -rt * lo_s
       both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
       diff_e <- torch::torch_where(both_fin, -rt * (hi_s - lo_s), ts(-1))
-      lp_int <- -rt * lo_s + torchkit::td_log1mexp(diff_e)
+      lp_int <- -rt * lo_s + lumos::td_log1mexp(diff_e)
       torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
     } else if (identical(sp$y_dist, "dweib")) {
       sh <- arg_vals$shape
@@ -1265,11 +1265,11 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
       hi_pos <- hi_s > ts(0)
       hi_p <- torch::torch_where(hi_pos, hi_s, sc$detach())
       u_hi <- torch::torch_where(hi_pos, (hi_p / sc)^sh, ts(0))
-      f_hi <- torch::torch_where(hi_pos, torchkit::td_log1mexp(-u_hi), ts(-Inf))
+      f_hi <- torch::torch_where(hi_pos, lumos::td_log1mexp(-u_hi), ts(-Inf))
       lp_r <- -u_lo
       both_fin <- (!sp$is_left_t) & (!sp$is_right_t) & (hi_s > lo_s)
       diff_w <- torch::torch_where(both_fin, u_lo - u_hi, ts(-1))
-      lp_int <- -u_lo + torchkit::td_log1mexp(diff_w)
+      lp_int <- -u_lo + lumos::td_log1mexp(diff_w)
       torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
     } else {
       stop("torch_program: dinterval() censoring does not support distribution `", sp$y_dist, "` yet", call. = FALSE)

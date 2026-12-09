@@ -52,14 +52,14 @@ jaba_post_from_smi <- function(fit, eta) {
   )
 }
 
-#' Convert an ELGM, deterministic Cut, or SMI fit into a `torchkit` posterior distribution object
+#' Convert an ELGM, deterministic Cut, or SMI fit into a `lumos` posterior distribution object
 #'
 #' @param fit A `jaba_torch_fit` (`method = "elgm"`), `jaba_torch_cut` (`cut(mode = "deterministic")`),
 #'   `jaba_smi`, `jaba_bayes`, or `jaba_cut_bayes` object.
 #' @param include_latent Logical; include latent/random factors in the posterior object? Default `FALSE`.
 #' @param tmc Logical; apply 3rd-order TMC mean shift to latent factors when `include_latent = TRUE`? Default `FALSE`.
 #' @param eta Optional scalar SMI learning rate in `[0, 1]` when `fit` is a `jaba_smi` object.
-#' @return A `jaba_posterior` (`torchkit` distribution) supporting `$sample()`, `$log_prob()`, `$cdf()`, `$icdf()`, and `$marginal()`.
+#' @return A `jaba_posterior` (`lumos` distribution) supporting `$sample()`, `$log_prob()`, `$cdf()`, `$icdf()`, and `$marginal()`.
 #' @export
 jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
   if (inherits(fit, "jaba_torch_cut") || inherits(fit, "jaba_cut_bayes")) {

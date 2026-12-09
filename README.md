@@ -1,6 +1,6 @@
 # jaba.torch
 
-**A pure R `torch` hierarchical latent-variable modeling engine built on [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) and [`torchkit`](https://github.com/jiewenTsai/torchkit).**
+**A pure R `torch` hierarchical latent-variable modeling engine built on [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) and [`lumos`](https://github.com/jiewenTsai/lumos).**
 
 `jaba.torch` lets psychometricians, statisticians, and applied researchers write hierarchical, latent-variable, psychometric (IRT, MIRT, DCM/CDM, LCA, GMM, SEM, hierarchical RT), cross-classified random-effects (CCREM), and modular Bayesian models in a single declarative DSL, and estimate them with exact automatic differentiation in R `torch` — **with zero `RTMB`/`TMB` dependency required at runtime**.
 
@@ -8,7 +8,7 @@
 
 ```text
 Layer 1: jaba.ir     — Embedded DSL, Graph IR, Transforms, Static Sparse AST Lowering
-Layer 2: torchkit    — Strict float64 R torch Primitives, Guarded Densities & R6 Posteriors
+Layer 2: lumos    — Strict float64 R torch Primitives, Guarded Densities & R6 Posteriors
 Layer 3: jaba.torch  — Pure R torch Inference Engines, Modular Inference & Diagnostics
 ```
 
@@ -35,7 +35,7 @@ Layer 3: jaba.torch  — Pure R torch Inference Engines, Modular Inference & Dia
 
 ## Installation
 
-`jaba.ir` and `torchkit` are declared in `Remotes`, so installing `jaba.torch` pulls all three layers automatically:
+`jaba.ir` and `lumos` are declared in `Remotes`, so installing `jaba.torch` pulls all three layers automatically:
 
 ```r
 # install.packages("remotes")

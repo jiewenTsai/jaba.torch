@@ -264,7 +264,7 @@ test_that("Step 4C: Deterministic ELGM Cut + zero-refit jaba_smi() path + feedba
   expect_lt(abs(psi_eta0 - mean(z1)), 0.15)
   expect_gt(psi_eta1, psi_eta0 + 0.1)
 
-  # 3. jaba_post() bridges pure-torch ELGM, deterministic Cut, and SMI directly to torchkit posterior objects!
+  # 3. jaba_post() bridges pure-torch ELGM, deterministic Cut, and SMI directly to lumos posterior objects!
   p_cut <- jaba_post(fit_det)
   expect_s3_class(p_cut, "jaba_posterior")
   p_smi <- jaba_post(smi, eta = 0.5)
