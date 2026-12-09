@@ -131,7 +131,7 @@ test_that("2D & 3D MGRM with estimated lkj_corr() work cleanly in GVEM without w
     jaba_gvem(m_mgrm3, dat3, cov = "full", n_mc = 12L, max_iter = 35L),
     regexp = NA
   )
-  expect_equal(gv3$variational$rule, "mc")
+  expect_equal(gv3$variational$rule, "gvaq")
   expect_true(is.finite(gv3$elbo))
   expect_gt(tail(gv3$elbo_trace, 1L), gv3$elbo_trace[1L])
   expect_true(all((2 * gv3$report$R_cpc - 1) > 0.05))
