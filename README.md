@@ -1,38 +1,134 @@
-# jaba.torch 交接包（2026-12-07）
+# jaba.torch
 
-這個資料夾是 jaba.torch 的起點。jaba 的 torch 相關研究、程式、數據和筆記都從 jaba 搬到這裡，在另一個對話繼續做。
+**A pure R `torch` hierarchical latent-variable modeling engine built on [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) and [`torchkit`](https://github.com/jiewenTsai/torchkit).**
 
-## 決定（使用者，2026-12-07）
+`jaba.torch` lets psychometricians, statisticians, and applied researchers write hierarchical, latent-variable, psychometric (IRT, MIRT, DCM/CDM, LCA, GMM, SEM, hierarchical RT), cross-classified random-effects (CCREM), and modular Bayesian models in a single declarative DSL, and estimate them with exact automatic differentiation in R `torch` — **with zero `RTMB`/`TMB` dependency required at runtime**.
 
-- 兩個引擎分開：RTMB 對應 jaba，torch 對應 jaba.torch。
-- jaba 這邊以 RTMB 為主。和 torch 有關的都移到 jaba.torch。
-- jaba.torch 是另一個套件，依賴 jaba（前端、IR、程式產生、外層、ELGM、模組化都用 jaba 的），只換掉計算核心。
+## Three-Layer Architecture
 
-## 先讀哪些
+```text
+Layer 1: jaba.ir     — Embedded DSL, Graph IR, Transforms, Static Sparse AST Lowering
+Layer 2: torchkit    — Strict float64 R torch Primitives, Guarded Densities & R6 Posteriors
+Layer 3: jaba.torch  — Pure R torch Inference Engines, Modular Inference & Diagnostics
+```
 
-2026-12-08 起，入口改成 `HANDOFF.md`（狀態、跑法、下一步）和 `design/leads.md`（線索總表）。下面是第一天的清單。
+## Key Capabilities
 
-1. `design/design.md`：設計圖。套件架構、後端契約、jaba 要開放的東西、介面選項、分階段與 kill 門檻、目前進度。
-2. `design/torch-limits.md`：torch 算不了或還不能算的模式和估計法，以及 R torch 上實測的特殊函數。
-3. `knowledge/results.md`：到目前為止的數字（E42 到 E53，加上這次 T1 的初步結果）。
-4. `knowledge/gotchas.md`：R torch 的陷阱和寫法慣例。
-5. `knowledge/lablog_torch_excerpt.md`：jaba 實驗紀錄裡和 torch 有關的條目原文。
-6. `knowledge/links.md`：C2N 筆記、文獻、jaba 的相關 commit。
-7. `lab/INDEX.md`：每個實驗資料夾對應哪一條紀錄、怎麼重跑。
-8. `design/backend-torch_jaba-018fffd.md`：原本放在 jaba 的設計筆記（jaba commit 018fffd），這裡保留原文。新的設計以 `design/design.md` 為準。
+### 1. Unified Declarative DSL (`jaba()`)
+- Write models once using BUGS-like vectorized syntax (`~`, `<-`, `dim = ...`), finite mixtures (`mixture()`), standalone `loglik()`, improper priors (`flat()`, `half_flat()`), censoring/truncation, and inline pipeable inference modifiers:
+  - `|> integrate(points = ...)` — adaptive Gauss–Hermite quadrature (1D & multi-D tensor / Stroud-7 with frozen-center outer fixed-point updates)
+  - `|> enumerate()` — exact discrete marginalization (LCA, DCM/CDM, mixture models)
+  - `|> laplace()` — zero-RTMB Laplace approximation (block-diagonal, bipartite Schur-arrow for CCREM, and general implicit-function-theorem Laplace)
+  - `|> vi()` — Gaussian Variational Approximation (`jaba_gva()`) with $O(K^2)$ / single-Cholesky updates and Envelope-Theorem / LRVB sandwich SE
+  - `|> cut(mode = "deterministic")` — deterministic modular Cut and Semi-Modular Inference (`jaba_smi()`)
+  - `jaba_fit(..., method = "elgm")` — Extended Latent Gaussian Models (outer AGHQ / exact grid marginalization over hyperparameters with 3rd-order TMC latent shift)
 
-## 到新對話的第一段話
+### 2. Signature Inference Engines
+- **ELGM (`jaba_elgm()`, `torch_draws(source = "sir")`)**: Exact outer posterior integration with SIR importance sampling, ESS, Zhang–Stephens Pareto-$\hat{k}$ diagnostics, Bayes factors (`jaba_bf()`), and PIT calibration (`jaba_pit()`).
+- **Cross-Classified & Random-Factor Suite (`jaba_ranef()`, `jaba_icc()`, `jaba_boundary_lrt()`)**: Bipartite Schur-arrow Laplace solver for CCREM / crossed item-person designs with dual-side conditional SDs, empirical Bayes random-effect summaries, ICCs, and boundary likelihood-ratio tests for variance components.
+- **Modular Inference (`jaba_torch_cut()`, `jaba_smi()`)**: Deterministic ELGM Cut with single-compile Stage 2, Mancl–DeRouen (`"md"`) small-sample sandwich SE, and zero-refit Semi-Modular Inference across power weights $\eta \in [0, 1]$.
 
-把 `START_PROMPT.md` 的內容貼給新對話。
+### 3. Fail-Fast Diagnostics & Post-Estimation
+- **Pre-fit validation (`jaba_check()`)**: PyMC-style fail-fast checks for graph structure, missing data, initial log-probability finiteness, gradient health, and engine routing before optimization.
+- **Convergence & Inference Diagnostics**: 4-part convergence checks, score tests (`jaba_scores()`, `jaba_score_test()`), Wald tests (`jaba_wald()`), delta-method transforms (`jaba_delta()`), pointwise log-likelihoods (`jaba_log_lik()`), CPO (`jaba_cpo()`), PIT (`jaba_pit()`), and factor rotation (`jaba_rotate()`).
+- **Optional Cross-Backend Verification**: `RTMB`, `TMB`, `tmbstan`, and `aghq` are optional (`Suggests`) for cross-checking against C++/TapeAD or HMC baselines.
 
-## 環境
+## Installation
 
-- R torch 0.17.0，裝在 `/home/jw/R/x86_64-pc-linux-gnu-library/4.5`（一般使用者 library）。libtorch 已下載。
-- jaba 原始碼：原型用 `pkgload::load_all(Sys.getenv("JABA_SRC"))`。預設指向 jaba 的 worktree `jaba/.claude/worktrees/api-consolidate`（分支 louis-engine）。那個 worktree 可能被清掉，清掉後把 `JABA_SRC` 設成任何一份 louis-engine 分支（018fffd 之後）的 jaba checkout。
-- anvl 和 pjrt 原本裝在 jaba 對話的暫存 library，那裡會被清掉。`lab/research/anvl/` 的腳本要重裝 anvl 才能重跑（E43 的比較用，jaba.torch 本身不需要）。
-- 共用機器的規則：R 一律 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`，同時最多 6 個 R 工作者，`ulimit -v` 12 到 16 GB。不要改正在跑的 Rscript。
+`jaba.ir` and `torchkit` are declared in `Remotes`, so installing `jaba.torch` pulls all three layers automatically:
 
-## 這個資料夾不是什麼
+```r
+# install.packages("remotes")
+remotes::install_github("jiewenTsai/jaba.torch")
+```
 
-- 還不是 R 套件，沒有 DESCRIPTION，也還不是 git repo。要不要 `git init`、要不要放 GitHub，由使用者決定。
-- `lab/` 裡的路徑已經從 jaba 對話的暫存區改成這個資料夾。rds 檔裡存的舊路徑沒改，它們只是紀錄。
+Requires R (>= 4.4.0) and `torch` (with LibTorch installed via `torch::install_torch()`).
+
+## Quick Examples
+
+### 1. 2PL IRT with Adaptive Gauss–Hermite Quadrature
+
+```r
+library(jaba.torch)
+
+m_2pl <- jaba({
+  a ~ lognormal(0, 0.5, dim = I)
+  b ~ normal(0, 2, dim = I)
+  theta ~ normal(0, 1, dim = P) |> integrate(points = 11)
+  y ~ bernoulli(logit = a[item] * (theta[person] - b[item]))
+})
+
+jaba_check(m_2pl, dat)
+fit_2pl <- jaba_fit(m_2pl, dat)
+summary(fit_2pl)
+```
+
+### 2. Cross-Classified Random-Effects Model (CCREM) via Bipartite Schur Laplace
+
+```r
+m_ccrem <- jaba({
+  mu ~ normal(0, 5)
+  sigma_p ~ pc_sd(1, 0.01)
+  sigma_i ~ pc_sd(1, 0.01)
+  u_p ~ normal(0, sigma_p, dim = P) |> laplace()
+  u_i ~ normal(0, sigma_i, dim = I) |> laplace()
+  y ~ bernoulli(logit = mu + u_p[person] + u_i[item])
+})
+
+fit_ccrem <- jaba_fit(m_ccrem, dat)
+jaba_ranef(fit_ccrem)
+jaba_icc(fit_ccrem)
+```
+
+### 3. Joint Multi-Outcome Finite Mixture with `mixture()`
+
+```r
+m_mix <- jaba({
+  b ~ normal(0, 3, dim = J)
+  lam ~ normal(3, 2, dim = J)
+  sig ~ pc_sd(1, 0.01)
+  mu_d ~ normal(2, 2)
+  sig_d ~ pc_sd(1, 0.01)
+  pi_eng ~ beta(2, 2)
+  guess ~ beta(1, 1)
+  th ~ normal(0, 1, dim = N) |> integrate(points = 9)
+  mixture(
+    pi_eng,
+    {
+      y ~ bernoulli(logit = th[p] - b[i])
+      logrt ~ normal(lam[i], sig)
+    },
+    {
+      y ~ bernoulli(p = guess)
+      logrt ~ normal(mu_d, sig_d)
+    }
+  )
+})
+
+fit_mix <- jaba_fit(m_mix, dat)
+summary(fit_mix)
+```
+
+### 4. Modular Cut & Zero-Refit Semi-Modular Inference (`jaba_smi()`)
+
+```r
+m_mod <- jaba({
+  # Stage 1: measurement module with deterministic ELGM cut
+  b ~ normal(0, 3, dim = J) |> cut(mode = "deterministic")
+  ...
+  # Stage 2: structural module
+  ...
+})
+
+fit_cut <- jaba_fit(m_mod, dat, method = "elgm")
+smi_res <- jaba_smi(fit_cut, eta = c(0, 0.25, 0.5, 0.75, 1))
+```
+
+## Notes on Numerics & Hardware
+
+- All core computations run in strict `float64` on CPU (or CUDA where `float64` is supported). Note that Apple Silicon MPS does not support `float64`.
+- `as_objective()` exposes the raw pure-torch objective/gradient/Hessian interface for custom optimizers or external packages.
+
+## License
+
+GPL (>= 3)
