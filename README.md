@@ -35,9 +35,13 @@ Layer 3: jaba.torch  — Pure R torch Inference Engines, Modular Inference & Dia
 
 ## Installation
 
-`jaba.ir` and `lumos` are declared in `Remotes`, so installing `jaba.torch` pulls all three layers automatically:
+`jaba.ir` and `lumos` are declared in `Remotes` (and published on R-universe), so installing `jaba.torch` pulls all three layers automatically:
 
 ```r
+# From R-universe (recommended)
+install.packages("jaba.torch", repos = c("https://jiewentsai.r-universe.dev", "https://cloud.r-project.org"))
+
+# Or from GitHub
 # install.packages("remotes")
 remotes::install_github("jiewenTsai/jaba.torch")
 ```

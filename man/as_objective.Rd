@@ -2,7 +2,7 @@
 % Please edit documentation in R/torch_api.R
 \name{as_objective}
 \alias{as_objective}
-\title{Build a universal MakeADFun-compatible objective {par, fn, gr, he, report, scores, env}}
+\title{Build a universal MakeADFun-compatible objective (\code{par}, \code{fn}, \code{gr}, \code{he}, \code{report}, \code{scores}, \code{env})}
 \usage{
 as_objective(
   model,
@@ -33,5 +33,5 @@ as_objective(
 A \code{jaba_torch_obj} exposing \verb{\{par, fn, gr, he, report, scores, env\}}.
 }
 \description{
-Build a universal MakeADFun-compatible objective {par, fn, gr, he, report, scores, env}
+Build a universal MakeADFun-compatible objective (\code{par}, \code{fn}, \code{gr}, \code{he}, \code{report}, \code{scores}, \code{env})
 }

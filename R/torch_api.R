@@ -564,7 +564,7 @@ torch_fast_laplace_obj <- function(prog) {
   )
 }
 
-#' Build a universal MakeADFun-compatible objective {par, fn, gr, he, report, scores, env}
+#' Build a universal MakeADFun-compatible objective (`par`, `fn`, `gr`, `he`, `report`, `scores`, `env`)
 #'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.

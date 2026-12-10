@@ -186,8 +186,9 @@ gvaq_build_plan <- function(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, bloc
 #' @param inits Optional named list of starting values.
 #' @param bayes Logical; include priors and parameter transform Jacobians? Default `FALSE`.
 #' @param cov Variational covariance per unit: `"full"` (default) or `"diag"`.
-#' @param rule Integration rule for E[log p(y, u | psi)]: `"auto"` (prefers per-term `"gvaq"` when eligible, else `"gh"` for D <= 2, `"mc"` for D > 2), `"gvaq"` (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), `"gh"`, or `"mc"`.
+#' @param rule Integration rule for `E[log p(y, u | psi)]`: `"auto"` (prefers per-term `"gvaq"` when eligible, else `"gh"` for D <= 2, `"mc"` for D > 2), `"gvaq"` (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), `"gh"`, or `"mc"`.
 #' @param optimizer Optimization algorithm: `"newton"` (default, arrowhead joint Newton with Levenberg damping & Schur SE) or `"em"` (alternating Adam VE-step + `nlminb` VM-step).
+#' @param se Standard-error estimator: `"schur"` (default, LRVB profile information), `"sandwich"` (envelope-theorem clustered sandwich), or `"conditional"` (fixed variational parameters).
 #' @param n_mc Number of antithetic Monte Carlo samples when `rule = "mc"` (or for post-fit IS diagnostics under `"gvaq"`). Default `16L`.
 #' @param gh_points Quadrature points per dimension when `rule = "gh"` or `"gvaq"`. Defaults to `9L` (`"gvaq"`), `5L` (`"gh"` 1D), or `3L` (`"gh"` 2D).
 #' @param max_iter Maximum iterations. Default `80L`.
