@@ -4,4 +4,6 @@
 ^knowledge$
 ^checks$
 ^START_PROMPT\.md$
+^HANDOFF\.md$
+^reports$
 ^README\.md$

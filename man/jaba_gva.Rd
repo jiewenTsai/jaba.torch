@@ -58,9 +58,11 @@ jaba_gvem(
 
 \item{cov}{Variational covariance per unit: \code{"full"} (default) or \code{"diag"}.}
 
-\item{rule}{Integration rule for E\link{log p(y, u | psi)}: \code{"auto"} (prefers per-term \code{"gvaq"} when eligible, else \code{"gh"} for D <= 2, \code{"mc"} for D > 2), \code{"gvaq"} (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), \code{"gh"}, or \code{"mc"}.}
+\item{rule}{Integration rule for \verb{E[log p(y, u | psi)]}: \code{"auto"} (prefers per-term \code{"gvaq"} when eligible, else \code{"gh"} for D <= 2, \code{"mc"} for D > 2), \code{"gvaq"} (per-term 1D projected Gauss-Hermite + exact 2D sigma-point normal prior), \code{"gh"}, or \code{"mc"}.}
 
 \item{optimizer}{Optimization algorithm: \code{"newton"} (default, arrowhead joint Newton with Levenberg damping & Schur SE) or \code{"em"} (alternating Adam VE-step + \code{nlminb} VM-step).}
+
+\item{se}{Standard-error estimator: \code{"schur"} (default, LRVB profile information), \code{"sandwich"} (envelope-theorem clustered sandwich), or \code{"conditional"} (fixed variational parameters).}
 
 \item{n_mc}{Number of antithetic Monte Carlo samples when \code{rule = "mc"} (or for post-fit IS diagnostics under \code{"gvaq"}). Default \code{16L}.}
 

@@ -105,7 +105,7 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
   u_idx <- as.integer(mz$label[rows_y[active_y]])
   j_idx <- match(as.integer(iv_act), u_items)
   if (any(is.na(y_num) | !(y_num %in% c(0, 1)))) {
-    stop(sprintf("jaba.torch: bernoulli() observed variable `%s` must contain only 0 or 1", y_decl$target),
+    stop(sprintf("jaba.torch: bernoulli() observed variable `%s` must contain only 0 or 1", ir$decls[[y_decl_k]]$target),
       call. = FALSE)
   }
   s1 <- y_num == 1
