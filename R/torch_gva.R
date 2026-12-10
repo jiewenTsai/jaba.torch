@@ -384,6 +384,8 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   } else {
     NULL
   }
+  gh1d_nodes_t <- if (!is.null(gh1d_gvaq)) tt(gh1d_gvaq$nodes) else NULL
+  gh1d_weights_t <- if (!is.null(gh1d_gvaq)) tt(gh1d_gvaq$weights) else NULL
 
   if (rule_used == "gh") {
     if (d_u > 2L) {
@@ -648,6 +650,33 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   }
   if (!can_s_batch) s_batch_map <- NULL
 
+  # GVAQ 專用 S-batch（將 Q 個 1D GHQ 節點或 2*d_u 個 sigma points 展開成單次 libtorch 批次前向傳播）
+  gvaq_coord_batch <- if (identical(rule_used, "gvaq") && length(gvaq_plan$coord_steps) > 0L &&
+                          length(gh1d_gvaq$nodes) > 1L) {
+    sb_q <- build_gva_s_batch(length(gh1d_gvaq$nodes))
+    if (!is.null(sb_q)) {
+      coord_tgts <- vapply(gvaq_plan$coord_steps, `[[`, character(1), "target")
+      sb_q$steps <- Filter(\(st) identical(st$type, "determ") || (st$target %in% coord_tgts), sb_q$steps)
+      sb_q
+    } else {
+      NULL
+    }
+  } else {
+    NULL
+  }
+  gvaq_sigma_batch <- if (identical(rule_used, "gvaq") && length(gvaq_plan$sigma_steps) > 0L) {
+    sb_sig <- build_gva_s_batch(2L * d_u)
+    if (!is.null(sb_sig)) {
+      sig_tgts <- vapply(gvaq_plan$sigma_steps, `[[`, character(1), "target")
+      sb_sig$steps <- Filter(\(st) identical(st$type, "stoch") && (st$target %in% sig_tgts), sb_sig$steps)
+      sb_sig
+    } else {
+      NULL
+    }
+  } else {
+    NULL
+  }
+
   # 預先堆疊全部 S 個樣本張量 (S, n_unit, d_u) 與權重 (S)
   if (rule_used == "gh") {
     eps_all_t <- tt(as.numeric(t(Z)))$view(c(S, 1L, d_u))$expand(c(S, n_unit, d_u))$contiguous()
@@ -774,43 +803,76 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
 
     lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
 
+    # 輔助：將 (S_b, n_unit, d_u) 張量透過預編譯 s_batch 一次求值並回傳 (S_b, n_unit)
+    run_gvaq_batch <- function(sb, u_3d) {
+      Sb <- sb$S_chunk
+      u_2d <- u_3d$reshape(c(Sb * n_unit, d_u))
+      u_flat <- if (d_u == 1L) u_2d$reshape(c(-1L)) else u_2d$t()$contiguous()$reshape(c(-1L))
+      s_env <- new.env(parent = sb$s_static_parent)
+      for (nm in ls(base_env, all.names = TRUE)) s_env[[nm]] <- base_env[[nm]]
+      s_env[[sb$lat_v]] <- jtp_arr(u_flat, sb$lat_dims_s)
+      lp_su <- torch::torch_zeros(Sb * n_unit, dtype = dt64())
+      for (sp in sb$steps) {
+        lp_rows <- torch_prog_eval_step(sp, s_env, dists, ir)
+        if (!is.null(lp_rows)) lp_su <- lp_su$index_add(1L, sp$u_idx_s_t, lp_rows)
+      }
+      lp_su$view(c(Sb, n_unit))
+    }
+
     # 1. 常態 / 多變量常態先驗：精確 2 * d_u sigma points（權重 1 / (2 * d_u)）
     if (length(gvaq_plan$sigma_steps) > 0L) {
       sc_sig <- ts(sqrt(as.numeric(d_u)))
       w_sig <- ts(0.5 / as.numeric(d_u))
-      for (k in seq_len(d_u)) {
-        Lk_sc <- col_L(k) * sc_sig
-        for (sgn in c(1, -1)) {
-          u_env <- make_u_env(up_phi$m + Lk_sc * ts(sgn))
-          for (sp in gvaq_plan$sigma_steps) {
-            lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
-            if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * w_sig)
+      if (!is.null(gvaq_sigma_batch)) {
+        u_sig_list <- vector("list", 2L * d_u)
+        for (k in seq_len(d_u)) {
+          Lk_sc <- col_L(k) * sc_sig
+          u_sig_list[[2L * k - 1L]] <- up_phi$m + Lk_sc
+          u_sig_list[[2L * k]] <- up_phi$m - Lk_sc
+        }
+        lp_sig <- run_gvaq_batch(gvaq_sigma_batch, torch::torch_stack(u_sig_list, dim = 1L))
+        lp_u <- lp_u + torch::torch_sum(lp_sig, dim = 1L) * w_sig
+      } else {
+        for (k in seq_len(d_u)) {
+          Lk_sc <- col_L(k) * sc_sig
+          for (sgn in c(1, -1)) {
+            u_env <- make_u_env(up_phi$m + Lk_sc * ts(sgn))
+            for (sp in gvaq_plan$sigma_steps) {
+              lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
+              if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * w_sig)
+            }
           }
         }
       }
     }
 
-    # 2. 單座標概似（每列最多依賴 1 個潛在維度）：共享 Q 個 1D 邊際 GHQ 節點
+    # 2. 單座標概似（每列最多依賴 1 個潛在維度）：共享 Q 個 1D 邊際 GHQ 節點（批次張量化）
     if (length(gvaq_plan$coord_steps) > 0L) {
       sd_marg <- if (use_full) {
         torch::torch_sqrt(torch::torch_clamp(torch::torch_sum(up_phi$L * up_phi$L, dim = 3L), min = 1e-30))
       } else {
         up_phi$sd
       }
-      q_nodes <- gh1d_gvaq$nodes
-      q_weights <- gh1d_gvaq$weights
-      for (q in seq_along(q_nodes)) {
-        u_env <- make_u_env(up_phi$m + sd_marg * ts(q_nodes[q]))
-        for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, u_env, dists, ir)
-        wq_t <- ts(q_weights[q])
-        for (sp in gvaq_plan$coord_steps) {
-          lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
-          if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * wq_t)
+      if (!is.null(gvaq_coord_batch)) {
+        u_q_3d <- up_phi$m$unsqueeze(1L) + sd_marg$unsqueeze(1L) * gh1d_nodes_t$view(c(length(gh1d_gvaq$nodes), 1L, 1L))
+        lp_q_mat <- run_gvaq_batch(gvaq_coord_batch, u_q_3d)
+        lp_u <- lp_u + torch::torch_sum(gh1d_weights_t$unsqueeze(2L) * lp_q_mat, dim = 1L)
+      } else {
+        q_nodes <- gh1d_gvaq$nodes
+        q_weights <- gh1d_gvaq$weights
+        for (q in seq_along(q_nodes)) {
+          u_env <- make_u_env(up_phi$m + sd_marg * ts(q_nodes[q]))
+          for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, u_env, dists, ir)
+          wq_t <- ts(q_weights[q])
+          for (sp in gvaq_plan$coord_steps) {
+            lp_rows <- torch_prog_eval_step(sp, u_env, dists, ir)
+            if (!is.null(lp_rows)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_rows * wq_t)
+          }
         }
       }
     }
 
-    # 3. 多座標仿射線性預測子概似：m 與 m + L e_k 精確投影至 1D (mu_eta, sd_eta)，再套用 1D GHQ
+    # 3. 多座標仿射線性預測子概似：m 與 m + L e_k 精確投影至 1D (mu_eta, sd_eta)，單次 (Q * N) 批次求值
     if (length(gvaq_plan$affine_entries) > 0L) {
       env_m <- make_u_env(up_phi$m)
       for (dsp in gvaq_plan$determ_steps) torch_prog_eval_step(dsp, env_m, dists, ir)
@@ -822,6 +884,18 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       }
       q_nodes <- gh1d_gvaq$nodes
       q_weights <- gh1d_gvaq$weights
+      Q_gvaq <- length(q_nodes)
+      expand_q_tensor <- function(tens, Q, n_r) {
+        if (tens$ndim == 0L || tens$numel() == 1L) return(tens)
+        if (tens$ndim == 1L && as.integer(tens$numel()) == n_r) {
+          return(tens$unsqueeze(1L)$expand(c(Q, n_r))$reshape(c(Q * n_r)))
+        }
+        if (tens$ndim == 2L && as.integer(tens$shape[1L]) == n_r) {
+          nc <- as.integer(tens$shape[2L])
+          return(tens$unsqueeze(1L)$expand(c(Q, n_r, nc))$reshape(c(Q * n_r, nc)))
+        }
+        NULL
+      }
       for (ent_a in gvaq_plan$affine_entries) {
         sp <- ent_a$step
         arg_nm <- ent_a$arg_nm
@@ -840,11 +914,40 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
           torch::torch_sqrt(torch::torch_clamp(var_eta, min = 1e-28)),
           torch::torch_zeros_like(var_eta)
         )
-        for (q in seq_along(q_nodes)) {
-          args_q <- arg_vals_base
-          args_q[[arg_nm]] <- mu_eta + sd_eta * ts(q_nodes[q])
-          lp_q <- do.call(fn_dist, c(list(x_val), args_q))
-          lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_q * ts(q_weights[q]))
+        # 嘗試將全部 Q 個節點一次展成 (Q * n_r) 單次 libtorch 呼叫
+        n_r <- as.integer(mu_eta$numel())
+        can_batch_q <- (mu_eta$ndim == 1L && Q_gvaq > 1L)
+        x_all <- if (can_batch_q) expand_q_tensor(x_val, Q_gvaq, n_r) else NULL
+        if (is.null(x_all)) can_batch_q <- FALSE
+        args_all <- NULL
+        if (can_batch_q) {
+          args_all <- vector("list", length(arg_vals_base))
+          names(args_all) <- names(arg_vals_base)
+          for (anm in names(arg_vals_base)) {
+            if (identical(anm, arg_nm)) {
+              args_all[[anm]] <- (mu_eta$unsqueeze(1L) + sd_eta$unsqueeze(1L) * gh1d_nodes_t$unsqueeze(2L))$
+                reshape(c(Q_gvaq * n_r))
+            } else {
+              ex <- expand_q_tensor(arg_vals_base[[anm]], Q_gvaq, n_r)
+              if (is.null(ex)) {
+                can_batch_q <- FALSE
+                break
+              }
+              args_all[[anm]] <- ex
+            }
+          }
+        }
+        if (can_batch_q) {
+          lp_all <- do.call(fn_dist, c(list(x_all), args_all))$view(c(Q_gvaq, n_r))
+          e_lp_rows <- torch::torch_sum(gh1d_weights_t$unsqueeze(2L) * lp_all, dim = 1L)
+          lp_u <- lp_u$index_add(1L, sp$u_idx_t, e_lp_rows)
+        } else {
+          for (q in seq_along(q_nodes)) {
+            args_q <- arg_vals_base
+            args_q[[arg_nm]] <- mu_eta + sd_eta * ts(q_nodes[q])
+            lp_q <- do.call(fn_dist, c(list(x_val), args_q))
+            lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_q * ts(q_weights[q]))
+          }
         }
       }
     }
