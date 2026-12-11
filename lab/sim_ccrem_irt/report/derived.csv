@@ -1,0 +1,4 @@
+"quantity","value","formula"
+"n_sim_target_cov95_mcse1pct",475,"ceiling(0.95 * 0.05 / 0.01^2) = 475 -> rounded to 500"
+"max_cross_backend_nll_diff",1.11161716631614e-06,"max(|nll(torch_map) - nll(rtmb_map)|)"
+"max_cross_backend_par_diff",0.000272828734805497,"max(|theta_hat(torch_map) - theta_hat(rtmb_map)|)"
