@@ -463,13 +463,13 @@ torch_fast_laplace_obj <- function(prog) {
   if (anyNA(ul$elem_unit) || any(ul$elem_unit > ul$n_unit)) return(NULL)
   dims <- tabulate(ul$elem_unit, ul$n_unit)
   fast <- if (max(dims) <= 8L) {
-    tryCatch(torch_elgm_obj(f_mod, par = prog$par, quad_points = 1L, n_threads = 1L, check = FALSE),
+    tryCatch(torch_elgm_obj(f_mod, par = prog$par, quad_points = 1L, n_threads = NULL, check = FALSE),
       error = function(e) NULL)
   } else {
     NULL
   }
   if (is.null(fast)) {
-    fast <- tryCatch(torch_schur_obj(f_mod, par = prog$par, n_threads = 1L, max_p_dim = 8L),
+    fast <- tryCatch(torch_schur_obj(f_mod, par = prog$par, n_threads = NULL, max_p_dim = 8L),
       error = function(e) NULL)
   }
   if (is.null(fast)) return(NULL)
@@ -599,7 +599,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       he_mode = "none", allow_random = TRUE)
     return(torch_laplace_prog_obj(prog, he_mode = "none",
       eval_joint_fn = q_inner$eval_joint_fn,
-      refresh_inner_fn = q_inner$refresh_centers))
+      refresh_inner_fn = q_inner$refresh_centers,
+      eval_louis_fn = q_inner$eval_louis_fn))
   }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
@@ -633,7 +634,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
-                     control = list(iter.max = 1000L, eval.max = 2000L), ...) {
+                     control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE, ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
@@ -697,11 +698,18 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
   max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
 
-  H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat)
-  H_sym <- 0.5 * (H + t(H))
-  ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
-  pd_hess <- all(is.finite(ev_H)) && (d == 0L || min(ev_H) > 1e-10 * max(1, max(abs(ev_H))))
-  cond_number <- if (pd_hess && d > 0L) max(ev_H) / min(ev_H) else Inf
+  compute_se <- isTRUE(se) || identical(method, "elgm")
+  if (compute_se) {
+    H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat)
+    H_sym <- 0.5 * (H + t(H))
+    ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
+    pd_hess <- all(is.finite(ev_H)) && (d == 0L || min(ev_H) > 1e-10 * max(1, max(abs(ev_H))))
+    cond_number <- if (pd_hess && d > 0L) max(ev_H) / min(ev_H) else Inf
+  } else {
+    H_sym <- NULL
+    pd_hess <- NA
+    cond_number <- NA_real_
+  }
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
@@ -712,30 +720,38 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     warning(sprintf("jaba_fit: estimate hit box boundary on %s; Hessian-based SEs may be invalid",
       paste(hit_nms, collapse = ", ")), call. = FALSE)
   }
-  if (!pd_hess) {
-    reasons <- c(reasons, "non-PD Hessian")
-    warning("jaba_fit: Hessian at optimum is not positive definite; non-positive variance SEs are set to NA",
-      call. = FALSE)
-  } else if (is.finite(cond_number) && cond_number > 1e8) {
-    reasons <- c(reasons, sprintf("ill-conditioned Hessian (cond = %.2g)", cond_number))
+  if (compute_se) {
+    if (!pd_hess) {
+      reasons <- c(reasons, "non-PD Hessian")
+      warning("jaba_fit: Hessian at optimum is not positive definite; non-positive variance SEs are set to NA",
+        call. = FALSE)
+    } else if (is.finite(cond_number) && cond_number > 1e8) {
+      reasons <- c(reasons, sprintf("ill-conditioned Hessian (cond = %.2g)", cond_number))
+    }
   }
   boundary_flag <- length(reasons) > 0L
   boundary_reason <- if (boundary_flag) paste(reasons, collapse = "; ") else ""
 
-  vcov_mat <- if (pd_hess) {
-    tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
+  if (compute_se) {
+    vcov_mat <- if (pd_hess) {
+      tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
+    } else {
+      tryCatch({
+        V_raw <- solve(H_sym)
+        bad_d <- is.na(diag(V_raw)) | diag(V_raw) <= 0
+        V_raw[bad_d, ] <- NA_real_
+        V_raw[, bad_d] <- NA_real_
+        V_raw
+      }, error = function(e) matrix(NA_real_, d, d))
+    }
+    dimnames(vcov_mat) <- list(names(par_hat), names(par_hat))
+    dv <- diag(vcov_mat)
+    se_vec <- ifelse(!is.na(dv) & dv > 0, sqrt(dv), NA_real_)
   } else {
-    tryCatch({
-      V_raw <- solve(H_sym)
-      bad_d <- is.na(diag(V_raw)) | diag(V_raw) <= 0
-      V_raw[bad_d, ] <- NA_real_
-      V_raw[, bad_d] <- NA_real_
-      V_raw
-    }, error = function(e) matrix(NA_real_, d, d))
+    vcov_mat <- NULL
+    se_vec <- rep(NA_real_, d)
   }
-  dimnames(vcov_mat) <- list(names(par_hat), names(par_hat))
-  dv <- diag(vcov_mat)
-  se <- ifelse(!is.na(dv) & dv > 0, sqrt(dv), NA_real_)
+  se <- se_vec
 
   quad <- NULL
   log_normconst <- NA_real_
