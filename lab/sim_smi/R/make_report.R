@@ -18,7 +18,7 @@ for (i in seq_len(nrow(res))) {
       rmse_mcse = res[[paste0(m, "_rmse_mcse")]][i],
       coverage = res[[paste0(m, "_cov")]][i],
       coverage_mcse = res[[paste0(m, "_cov_mcse")]][i],
-      ess_ratio_mean = if (grepl("^smi_", m)) res$ess_ratio_mean[i] else NA_real_,
+      ess_ratio_mean = { col <- paste0(m, "_ess_ratio_mean"); if (col %in% names(res)) res[[col]][i] else NA_real_ },
       stringsAsFactors = FALSE
     )
   }

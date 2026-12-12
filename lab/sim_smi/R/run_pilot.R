@@ -44,4 +44,4 @@ res_pilot <- SimDesign::runSimulation(
 sec <- proc.time()[["elapsed"]] - t0
 saveRDS(res_pilot, "lab/sim_smi/results/pilot.rds")
 cat(sprintf("Pilot (4 reps x 3 conditions = 12) finished in %.1fs\n", sec))
-print(res_pilot[, c("delta", "cut_det_bias", "smi_050_bias", "smi_100_bias", "joint_elgm_bias", "ess_ratio_mean")])
+print(res_pilot[, c("delta", "cut_det_bias", "smi_050_bias", "smi_100_bias", "joint_elgm_bias", "smi_050_ess_ratio_mean", "smi_100_ess_ratio_mean")])

@@ -1864,3 +1864,21 @@
   - `jaba.torch` 全數 9 份 `testthat` 套件（接用已安裝之 `jaba.ir` 與 `torchkit`）：合計 **352 / 352 PASS**（0 FAIL、0 ERR、0 SKIP），與抽離前完全一致。
 - 判定：`TD50` 三層獨立架構（`jaba.ir` × `torchkit` × `jaba.torch`）全面完成並全部推上 GitHub。
 - 狀態：已驗證（Mac mini 實際跑過）。
+
+### TE71 2026-12-13 實驗 SMI 定義修正（照 Carmona & Nicholls 2020 式 5）
+- 問題：舊 jaba_smi 用 [∫p(Y|φ,θ)p(θ)dθ]^η 重新加權，和原文 p(Z|φ) p(Y|φ,θ̃)^η p(φ,θ̃) 只在 η = 0 與 1 相同
+- 設定：R/torch_smi.R 新增 torch_prior_objective、smi_tempered_log_ml、smi_log_ml_matrix。每個 ψ 節點、每個 η 對 η×負對數概似＋(1−η)×負對數先驗做一次 Laplace。先驗 improper 時停止。模組 2 有潛在變數時警告（η 目前只調溫積分後的概似）
+- 結果：新測試 test-torch-smi-tempering.R 用常態共軛模型對閉式 log Z(η)，6/6 通過，差小於 1e-5。舊公式在 η = 0.3 偏離超過 1e-3
+- 判定：成立。舊的「零重擬合 SMI」說法不再成立，每個節點每個 η 要做一次小 Laplace
+- 狀態：已驗證（Linux 實際跑過）
+
+### TE72 2026-12-13 實驗 Schur 對 dordlogit_cols（GRM）從未生效
+- 問題：交叉分類 GRM 為何走慢路徑
+- 設定：torch_schur.R 原本用 args[setdiff(names(args), c("x","eta"))] 取切點欄。切點欄是無名引數，結果是 args[""] = NULL，求值失敗後 jaba_fit 默默退回一般 Laplace
+- 結果：改為依位置選取後走 torch_schur。Huang & Cai (2023) 條件 1 一份資料（seed 2023）torch logLik -31199.5264965，TMB -31199.5264958
+- 判定：真錯誤，已修
+- 狀態：已驗證（Linux 實際跑過，torch 對 TMB）
+
+### TE73 2026-12-13 實驗 全套測試
+- 結果：38 個測試檔，884 個預期，1 失敗，0 錯誤，1 跳過。唯一失敗 test-torch-diagnostics.R:162（GVA 對 ML 的 log_lik 差 0.31，門檻 0.12）在 main 0492ff8 上同樣失敗，數字相同，不是這次造成
+- 狀態：已驗證（Linux 實際跑過）

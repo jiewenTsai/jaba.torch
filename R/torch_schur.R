@@ -290,7 +290,10 @@ schur_arg_evaluator <- function(prep, lay, shared, line_id, rows) {
     } else if (v$dim() > 1L) {
       v <- v$reshape(-1L)
     }
-    if (v$numel() != n_r) stop("jaba.torch schur: an argument is not row-aligned", call. = FALSE)
+    if (v$numel() != n_r) {
+      stop(sprintf("jaba.torch schur: an argument is not row-aligned (`%s` gives %d values for %d rows)",
+        paste(deparse(expr), collapse = " "), as.integer(v$numel()), n_r), call. = FALSE)
+    }
     v
   }
   list(eval_tensor = eval_tensor, st = st, n_r = n_r)
@@ -448,7 +451,8 @@ schur_prepare <- function(model, ul) {
 
 # ---- 主建構函數：回傳同契約 jaba_torch_laplace 物件（backend = "torch_schur"）----
 torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
-                            max_p_dim = 8L, max_i_dim = 500L, row_chunk = 8192L) {
+                            max_p_dim = 8L, max_i_dim = getOption("jaba.torch.schur_max_i_dim", 500L),
+                            row_chunk = 8192L) {
   t_build <- proc.time()[[3]]
   torch_local_threads(n_threads)
   fail <- function(why) stop("jaba.torch schur: ", why, call. = FALSE)
@@ -555,7 +559,10 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     if (is.null(eta_expr)) fail("missing linear predictor expression")
     sd_expr <- if (fam_name == "dnorm") args[["sd"]] else NULL
     size_expr <- if (fam_name == "dbin_logit") args[["size"]] else NULL
-    cuts_exprs <- if (fam_name == "dordlogit_cols") args[setdiff(names(args), c("x", "eta"))] else NULL
+    # 切點欄是沒有名字的引數（.d_dordlogit_cols(x =, eta =, cut[...,1], cut[...,2], ...)）。
+    # 2026-12-13 更正：舊版用 args[setdiff(names(args), c("x", "eta"))]，空名字只留下 args[""] = NULL，
+    # 使 k_cat 永遠是 2、求值失敗，GRM 交叉模型一律退回慢速一般 Laplace。改用位置選取。
+    cuts_exprs <- if (fam_name == "dordlogit_cols") args[!(names(args) %in% c("x", "eta"))] else NULL
 
     # 按 row_chunk 切分大行
     n_tot <- length(rows_all)
