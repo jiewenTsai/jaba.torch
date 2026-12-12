@@ -621,7 +621,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`).
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for 3D sparse grids (39 nodes) and `k = 3L` otherwise.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
@@ -631,14 +631,14 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @return An object of class `jaba_torch_fit`.
 #' @export
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
-                     k = 3L, grid = c("sparse", "product"), points = NULL,
+                     k = NULL, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
     return(jaba_torch_cut(model, data = data, method = method, inits = inits,
-      k = k, grid = grid, points = points, adaptive = adaptive,
+      k = k %||% 3L, grid = grid, points = points, adaptive = adaptive,
       lower = lower, upper = upper, control = control, ...))
   }
   # 若 DSL 內顯式寫了 |> vi(...) 且未另行覆蓋 method，自動導向 jaba_gva() 而非靜默改跑 laplace()
@@ -789,7 +789,14 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     if (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE)) {
       stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages", call. = FALSE)
     }
-    if (k < 2L) {
+    # 小維度 (d <= 2) 自動升為無負權重的乘積格點；d == 3 稀疏格點預設 k = 4 (39 節點，顯著改善尾端覆蓋率)
+    grid_eff <- if (d <= 2L) "product" else grid
+    k_eff <- if (is.null(k)) {
+      if (grid_eff == "sparse" && d == 3L) 4L else 3L
+    } else {
+      as.integer(k)
+    }
+    if (k_eff < 2L) {
       stop("jaba_fit(method = \"elgm\"): `k` must be >= 2 (use `method = \"map\"` for Gaussian Laplace at the mode)",
         call. = FALSE)
     }
@@ -823,16 +830,14 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       gr = function(u) -gr_u(u),
       he = function(u) -scaled_hessian(gr_u, u)
     )
-    # 小維度 (d <= 2) 自動升為無負權重的乘積格點；高維稀疏格點採巢狀 Genz–Keister "nHe"（大幅降低權重相消）
-    grid_eff <- if (d <= 2L) "product" else grid
     sparse_rule <- getOption("jaba.sparse_rule", "nHe")
     basegrid <- if (grid_eff == "sparse") {
-      mvQuad::createNIGrid(d, sparse_rule, k, "sparse")
+      mvQuad::createNIGrid(d, sparse_rule, k_eff, "sparse")
     } else {
-      mvQuad::createNIGrid(d, "GHe", k, level.trans = FALSE)
+      mvQuad::createNIGrid(d, "GHe", k_eff, level.trans = FALSE)
     }
     optres <- list(ff = ff, mode = unname(u_hat), hessian = H_u_sym, convergence = opt$convergence)
-    quad <- grid_normalize(optres, k = k, basegrid = basegrid, cores = 1L)
+    quad <- grid_normalize(optres, k = k_eff, basegrid = basegrid, cores = 1L)
     nw <- quad$nodesandweights
     raw_lnc <- quad$lognormconst
 
@@ -926,7 +931,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     elgm_diag <- list(
       grid = grid_eff,
       rule = if (grid_eff == "sparse") sparse_rule else "GHe",
-      k = as.integer(k),
+      k = as.integer(k_eff),
       n_nodes = nrow(nw),
       weight_cancel = weight_cancel,
       neg_weight_mass = sum(abs(w_post[w_post < 0])),
@@ -974,7 +979,7 @@ generics::fit
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`).
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for 3D sparse grids (39 nodes) and `k = 3L` otherwise.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.

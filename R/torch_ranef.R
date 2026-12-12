@@ -28,18 +28,107 @@ ranef_prior_sds <- function(ir, rep_list) {
   out
 }
 
-#' Extract random-factor modes, 3rd-order TMC posterior means, conditional SDs, and shrinkage
+# Kass–Steffey (1989) 外層參數不確定度變異數修正：
+#   Var(u | y) ~= Var(u | y, psi_hat) + J_u %*% Cov(psi_hat) %*% J_u^T
+# 透過熱啟動內層求解器 obj$report(psi_hat +/- h e_m) 以中央差分算出 J_u = du_hat / dpsi
+ranef_ks_outer_var <- function(fit, factor_names, tmc = TRUE, kind = c("mode", "eap"), max_outer_d = 50L) {
+  kind <- match.arg(kind)
+  obj <- fit$objective
+  p_hat <- fit$par
+  V_psi <- fit$vcov
+  if (is.null(obj) || is.null(obj$report) || is.null(p_hat) || is.null(V_psi)) return(NULL)
+  d <- length(p_hat)
+  if (d < 1L || d > as.integer(max_outer_d) || !is.matrix(V_psi) || nrow(V_psi) != d || ncol(V_psi) != d) return(NULL)
+  if (!all(is.finite(p_hat)) || !all(is.finite(V_psi))) return(NULL)
+
+  V_sym <- 0.5 * (V_psi + t(V_psi))
+  p_num <- unname(as.numeric(p_hat))
+
+  extract_center <- function(r_obj) {
+    if (kind == "mode") {
+      out <- lapply(factor_names, \(v) {
+        if (isTRUE(tmc) && !is.null(r_obj$tmc_mean[[v]])) as.numeric(r_obj$tmc_mean[[v]]) else as.numeric(r_obj$mode[[v]])
+      })
+      names(out) <- factor_names
+      out
+    } else {
+      eap_m <- if (is.matrix(r_obj$eap)) r_obj$eap else matrix(as.numeric(r_obj$eap), ncol = 1L)
+      out <- lapply(seq_len(ncol(eap_m)), \(j) as.numeric(eap_m[, j]))
+      names(out) <- factor_names
+      out
+    }
+  }
+
+  # 預配置每個隨機因子的 Jacobian 矩陣 (n_level x d)
+  base_c <- tryCatch(extract_center(fit$report), error = function(e) NULL)
+  if (is.null(base_c)) return(NULL)
+  J_list <- lapply(factor_names, \(v) matrix(0, nrow = length(base_c[[v]]), ncol = d))
+  names(J_list) <- factor_names
+
+  ok <- TRUE
+  for (m in seq_len(d)) {
+    h_m <- 1e-4 * max(1, abs(p_num[m]))
+    p_plus <- p_num
+    p_plus[m] <- p_plus[m] + h_m
+    p_minus <- p_num
+    p_minus[m] <- p_minus[m] - h_m
+    r_plus <- tryCatch(obj$report(p_plus), error = function(e) NULL)
+    r_minus <- tryCatch(obj$report(p_minus), error = function(e) NULL)
+    if (is.null(r_plus) || is.null(r_minus)) {
+      ok <- FALSE
+      break
+    }
+    c_plus <- tryCatch(extract_center(r_plus), error = function(e) NULL)
+    c_minus <- tryCatch(extract_center(r_minus), error = function(e) NULL)
+    if (is.null(c_plus) || is.null(c_minus)) {
+      ok <- FALSE
+      break
+    }
+    for (v in factor_names) {
+      dv <- (c_plus[[v]] - c_minus[[v]]) / (2 * h_m)
+      if (length(dv) != nrow(J_list[[v]]) || !all(is.finite(dv))) {
+        ok <- FALSE
+        break
+      }
+      J_list[[v]][, m] <- dv
+    }
+    if (!ok) break
+  }
+
+  # 還原 obj 內部快取至 p_hat
+  try(obj$report(p_num), silent = TRUE)
+  if (!ok) return(NULL)
+
+  out_var <- lapply(factor_names, \(v) {
+    Jv <- J_list[[v]]
+    pmax(0, rowSums((Jv %*% V_sym) * Jv))
+  })
+  names(out_var) <- factor_names
+  out_var
+}
+
+#' Extract random-factor modes, 3rd-order TMC posterior means, Kass-Steffey marginal SDs, and shrinkage
 #'
 #' Works seamlessly across nested GLMMs, crossed random-factor / CCREM models
 #' (`torch_schur` and `torch_laplace_prog`), quadrature (`|> integrate()`), and GVA (`|> vi()`).
+#' When `outer_uncertainty = TRUE` (default), applies the Kass-Steffey (1989)
+#' empirical-Bayes variance correction
+#' \eqn{\mathrm{Var}(u \mid y) \approx \mathrm{Var}(u \mid y, \hat\psi) + J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top}
+#' so that random-factor credible intervals account for outer-parameter uncertainty
+#' (such as the intercept \eqn{\hat\mu} and variance components in crossed designs).
 #'
 #' @param fit A `jaba_torch_fit` object with random or latent factors.
 #' @param tmc Logical; prefer 3rd-order Tierney-Kadane / TMC bias-corrected posterior means
 #'   when available (`|> laplace()`)? Default `TRUE`.
+#' @param outer_uncertainty Logical; add Kass-Steffey (1989) outer-parameter variance
+#'   correction to `sd`, `q025`, and `q975` when `fit$vcov` and `fit$objective$report`
+#'   are available? Default `TRUE`.
 #' @return A data.frame of class `c("jaba_ranef", "data.frame")` with columns `factor`, `level`,
-#'   `mode`, `mean`, `sd`, `q025`, `q975`, and `shrinkage` (reliability \eqn{1 - \mathrm{sd}^2 / \hat\sigma_g^2}).
+#'   `mode`, `mean`, `sd` (Kass-Steffey marginal SD when `outer_uncertainty = TRUE`, else conditional SD),
+#'   `sd_cond` (conditional SD at fixed \eqn{\hat\psi}), `q025`, `q975`, and `shrinkage`
+#'   (reliability \eqn{1 - \mathrm{sd}_{\mathrm{cond}}^2 / \hat\sigma_g^2}).
 #' @export
-jaba_ranef <- function(fit, tmc = TRUE) {
+jaba_ranef <- function(fit, tmc = TRUE, outer_uncertainty = TRUE) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_ranef: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
@@ -50,13 +139,24 @@ jaba_ranef <- function(fit, tmc = TRUE) {
 
   rows <- list()
   if (!is.null(rep$mode) && is.list(rep$mode)) {
-    for (v in names(rep$mode)) {
+    fac_nms <- names(rep$mode)
+    ks_vars <- if (isTRUE(outer_uncertainty)) {
+      ranef_ks_outer_var(fit, fac_nms, tmc = tmc, kind = "mode")
+    } else {
+      NULL
+    }
+    for (v in fac_nms) {
       md_v <- as.numeric(rep$mode[[v]])
       mn_v <- if (isTRUE(tmc) && !is.null(rep$tmc_mean[[v]])) as.numeric(rep$tmc_mean[[v]]) else md_v
-      sd_v <- if (!is.null(rep$sd[[v]])) as.numeric(rep$sd[[v]]) else rep(NA_real_, length(md_v))
+      sd_cond_v <- if (!is.null(rep$sd[[v]])) as.numeric(rep$sd[[v]]) else rep(NA_real_, length(md_v))
+      sd_v <- if (!is.null(ks_vars) && !is.null(ks_vars[[v]])) {
+        sqrt(sd_cond_v^2 + ks_vars[[v]])
+      } else {
+        sd_cond_v
+      }
       pr_sd <- prior_sds[[v]]
       rel_v <- if (!is.null(pr_sd) && all(is.finite(pr_sd))) {
-        pmax(0, pmin(1, 1 - (sd_v^2) / (rep_len(pr_sd, length(md_v))^2)))
+        pmax(0, pmin(1, 1 - (sd_cond_v^2) / (rep_len(pr_sd, length(md_v))^2)))
       } else {
         rep(NA_real_, length(md_v))
       }
@@ -67,6 +167,7 @@ jaba_ranef <- function(fit, tmc = TRUE) {
         mode = md_v,
         mean = mn_v,
         sd = sd_v,
+        sd_cond = sd_cond_v,
         q025 = est_center - stats::qnorm(0.975) * sd_v,
         q975 = est_center + stats::qnorm(0.975) * sd_v,
         shrinkage = rel_v,
@@ -82,13 +183,25 @@ jaba_ranef <- function(fit, tmc = TRUE) {
       matrix(NA_real_, nrow = nrow(eap_m), ncol = ncol(eap_m))
     }
     pr_sd <- prior_sds[[lat_nm]]
+    fac_nms <- if (ncol(eap_m) == 1L) lat_nm else paste0(lat_nm, "[", seq_len(ncol(eap_m)), "]")
+    ks_vars <- if (isTRUE(outer_uncertainty)) {
+      ranef_ks_outer_var(fit, fac_nms, tmc = tmc, kind = "eap")
+    } else {
+      NULL
+    }
     for (col_j in seq_len(ncol(eap_m))) {
-      fnm <- if (ncol(eap_m) == 1L) lat_nm else paste0(lat_nm, "[", col_j, "]")
+      fnm <- fac_nms[col_j]
       mn_v <- eap_m[, col_j]
-      sd_v <- psd_m[, col_j]
-      rel_v <- if (!is.null(pr_sd)) pmax(0, pmin(1, 1 - (sd_v^2) / (pr_sd[min(col_j, length(pr_sd))]^2))) else rep(NA_real_, length(mn_v))
+      sd_cond_v <- psd_m[, col_j]
+      sd_v <- if (!is.null(ks_vars) && !is.null(ks_vars[[fnm]])) {
+        sqrt(sd_cond_v^2 + ks_vars[[fnm]])
+      } else {
+        sd_cond_v
+      }
+      rel_v <- if (!is.null(pr_sd)) pmax(0, pmin(1, 1 - (sd_cond_v^2) / (pr_sd[min(col_j, length(pr_sd))]^2))) else rep(NA_real_, length(mn_v))
       rows[[length(rows) + 1L]] <- data.frame(
-        factor = fnm, level = seq_along(mn_v), mode = mn_v, mean = mn_v, sd = sd_v,
+        factor = fnm, level = seq_along(mn_v), mode = mn_v, mean = mn_v,
+        sd = sd_v, sd_cond = sd_cond_v,
         q025 = mn_v - stats::qnorm(0.975) * sd_v, q975 = mn_v + stats::qnorm(0.975) * sd_v,
         shrinkage = rel_v, stringsAsFactors = FALSE
       )
@@ -101,11 +214,12 @@ jaba_ranef <- function(fit, tmc = TRUE) {
     for (col_j in seq_len(ncol(eap_m))) {
       fnm <- if (ncol(eap_m) == 1L) lat_nm else paste0(lat_nm, "[", col_j, "]")
       mn_v <- eap_m[, col_j]
-      sd_v <- psd_m[, col_j]
-      rel_v <- if (!is.null(pr_sd)) pmax(0, pmin(1, 1 - (sd_v^2) / (pr_sd[min(col_j, length(pr_sd))]^2))) else rep(NA_real_, length(mn_v))
+      sd_cond_v <- psd_m[, col_j]
+      rel_v <- if (!is.null(pr_sd)) pmax(0, pmin(1, 1 - (sd_cond_v^2) / (pr_sd[min(col_j, length(pr_sd))]^2))) else rep(NA_real_, length(mn_v))
       rows[[length(rows) + 1L]] <- data.frame(
-        factor = fnm, level = seq_along(mn_v), mode = mn_v, mean = mn_v, sd = sd_v,
-        q025 = mn_v - stats::qnorm(0.975) * sd_v, q975 = mn_v + stats::qnorm(0.975) * sd_v,
+        factor = fnm, level = seq_along(mn_v), mode = mn_v, mean = mn_v,
+        sd = sd_cond_v, sd_cond = sd_cond_v,
+        q025 = mn_v - stats::qnorm(0.975) * sd_cond_v, q975 = mn_v + stats::qnorm(0.975) * sd_cond_v,
         shrinkage = rel_v, stringsAsFactors = FALSE
       )
     }

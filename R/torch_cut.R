@@ -129,7 +129,7 @@ cut_feedback_table <- function(sum_cut, sum_full) {
 #' @return An object of class `c("jaba_torch_cut", "jaba_torch_fit")`.
 #' @export
 jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"),
-                           inits = list(), k = 3L, grid = c("sparse", "product"),
+                           inits = list(), k = NULL, grid = c("sparse", "product"),
                            points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
                            control = list(iter.max = 1000L, eval.max = 2000L),
                            n_draws = 20L, seed = 1L,

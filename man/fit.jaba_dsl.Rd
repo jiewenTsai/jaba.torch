@@ -42,7 +42,7 @@
 
 \item{inits}{Optional named list of starting values.}
 
-\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}).}
+\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 4L} for 3D sparse grids (39 nodes) and \code{k = 3L} otherwise.}
 
 \item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
 
