@@ -1130,6 +1130,23 @@ cut_bayes <- function(mods, data, start_of, run) {
 
 # 確定性 cut 後驗（Phase 5）：對模組 1 的 ELGM 格點節點與帶號權重逐節點配適模組 2，
 # 以 jaba_latent_marginal / jaba_signed_mixture 嚴格解析合成（零 MC 雜訊），並記錄 log_ml_2 供 jaba_smi() 使用
+# jaba_smi() 需要的 Stage-2 節點建構器；第一次用到時才編譯
+smi_lazy_inputs <- function(m2, data, psi_list, inits2) {
+  cache <- NULL
+  build_node <- function(psi_vals_g) {
+    if (is.null(cache)) {
+      cache <<- attr(build_fast_stage2_solver(
+        m2_dsl = m2, data_base = data, psi_vals0 = psi_list[[1L]], inits2 = inits2,
+        bayes = TRUE, points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
+        control = list(iter.max = 1000L, eval.max = 2000L)
+      ), "build_node")
+    }
+    cache(psi_vals_g)
+  }
+  list(psi_list = psi_list, build_node = build_node, warm = NULL,
+    control = list(iter.max = 1000L, eval.max = 2000L))
+}
+
 cut_bayes_deterministic <- function(mods, data, start_of, run) {
   t0 <- proc.time()[["elapsed"]]
   psi <- mods$psi
@@ -1221,7 +1238,8 @@ cut_bayes_deterministic <- function(mods, data, start_of, run) {
       added = mods$added,
       feedback = feedback,
       module1 = mods$m1,
-      module2 = mods$m2
+      module2 = mods$m2,
+      smi_inputs = smi_lazy_inputs(mods$m2, data, psi_list[ok], start_of(mods$m2))
     )
   )
   if (!is.null(mods$from)) out$modular$from <- cut_from_info(mods$from)

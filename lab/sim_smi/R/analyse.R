@@ -20,7 +20,7 @@ sim_analyse <- function(condition, dat, fixed_objects = NULL) {
       out[[paste0(nm, "_lo")]] <- NA_real_
       out[[paste0(nm, "_hi")]] <- NA_real_
     }
-    out[["smi_100_ess_ratio"]] <- NA_real_
+    for (nm in m_names) out[[paste0(nm, "_ess_ratio")]] <- NA_real_
   } else {
     smi <- jaba_smi(fit_cut, eta = etas)
     for (k_i in seq_along(etas)) {
@@ -30,8 +30,9 @@ sim_analyse <- function(condition, dat, fixed_objects = NULL) {
       out[[paste0(nm, "_sd")]] <- row_k$sd
       out[[paste0(nm, "_lo")]] <- row_k$q025
       out[[paste0(nm, "_hi")]] <- row_k$q975
+      # 2026-12-13：逐 η 存 ESS（舊版只存 η = 1，lab-log 曾誤讀成沿 η 的下降）
+      out[[paste0(nm, "_ess_ratio")]] <- smi$ess_ratio[k_i]
     }
-    out[["smi_100_ess_ratio"]] <- smi$ess_ratio[length(etas)]
   }
 
   fit_joint <- tryCatch(

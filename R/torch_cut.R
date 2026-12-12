@@ -7,7 +7,7 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
   comp_base <- chk2$compiled
   psi_nms <- names(psi_vals0)
 
-  function(psi_vals_g, warm_par = NULL) {
+  build_node <- function(psi_vals_g) {
     comp_g <- comp_base
     comp_g$ir$inputs[psi_nms] <- psi_vals_g[psi_nms]
     for (vn in psi_nms) {
@@ -42,6 +42,16 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
     is_tr2 <- vapply(names(obj_g$par), \(nm) (tr_plan2[[nm]]$kind %||% "identity") != "identity", logical(1))
     lo2 <- if (is.null(lower)) ifelse(is_tr2, -15, obj_g$lower %||% rep(-Inf, d2)) else lower
     hi2 <- if (is.null(upper)) ifelse(is_tr2, 15, obj_g$upper %||% rep(Inf, d2)) else upper
+    list(prog = prog_g, obj = obj_g, lower = lo2, upper = hi2,
+      has_latent = length(lay_g$random) > 0L || length(lay_g$sr) > 0L || length(lay_g$marginalize) > 0L)
+  }
+
+  solve_node <- function(psi_vals_g, warm_par = NULL) {
+    nd <- build_node(psi_vals_g)
+    obj_g <- nd$obj
+    lo2 <- nd$lower
+    hi2 <- nd$upper
+    d2 <- length(obj_g$par)
     p_start <- if (!is.null(warm_par) && length(warm_par) == d2 && all(is.finite(warm_par))) {
       pmin(pmax(warm_par, lo2 + 1e-6), hi2 - 1e-6)
     } else {
@@ -84,6 +94,8 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
       convergence = opt_g$convergence
     )
   }
+  attr(solve_node, "build_node") <- build_node
+  solve_node
 }
 
 # Cut 與完整聯合推論之回饋診斷比較表（標準化偏移 |mean_cut - mean_full| / sd_full）
@@ -351,6 +363,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     par_names2 <- make.unique(names(fit2$par), sep = "_")
     d2 <- length(par_names2)
     psi_flat_list <- vector("list", n_g)
+    psi_vals_list <- vector("list", n_g)
     st2_list <- vector("list", n_g)
     ok_g <- logical(n_g)
     warm_p <- as.numeric(fit2$par)
@@ -359,6 +372,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       th1_g <- stats::setNames(as.numeric(x1_mat[g, ]), names(fit1$par))
       v1_g <- fit1$objective$env$program$par_list(th1_g)[psi]
       psi_flat_list[[g]] <- unlist(v1_g)
+      psi_vals_list[[g]] <- v1_g
       res_g <- tryCatch(solve_st2(v1_g, warm_par = warm_p), error = function(e) list(ok = FALSE))
       st2_list[[g]] <- res_g
       ok_g[g] <- isTRUE(res_g$ok) && is.finite(w1_raw[g]) && abs(w1_raw[g]) > 0
@@ -463,7 +477,13 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       cov_corrected = cov_cut,
       cross_hessian = NULL,
       bayes_cut = bayes_cut_info,
-      feedback = feedback_info
+      feedback = feedback_info,
+      smi_inputs = list(
+        psi_list = psi_vals_list[ok_g],
+        build_node = attr(solve_st2, "build_node"),
+        warm = warm_p,
+        control = control
+      )
     )
     fit2$elapsed <- proc.time()[["elapsed"]] - t0
     class(fit2) <- c("jaba_torch_cut", "jaba_torch_fit")

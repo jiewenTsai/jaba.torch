@@ -138,7 +138,8 @@ test_that("Phase 5: cut(mode = 'deterministic'), jaba_post(), and jaba_smi() wor
   expect_s3_class(post_cut, "jaba_posterior")
   expect_lte(max(abs(as.numeric(torch::as_array(post_cut$mean)) - fc1$summary$mean)), 1e-10)
 
-  smi <- jaba_smi(fc1, eta = c(0, 0.25, 0.5, 0.75, 1))
+  # 模組 2 含 laplace() 潛在變數 theta：η 只能調溫積分後的概似，jaba_smi() 會警告
+  expect_warning(smi <- jaba_smi(fc1, eta = c(0, 0.25, 0.5, 0.75, 1)), "latent")
   expect_s3_class(smi, "jaba_smi")
   expect_output(print(smi), "jaba SMI path")
   p0 <- smi$path[smi$path$eta == 0, ]
