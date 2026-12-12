@@ -599,7 +599,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       he_mode = "none", allow_random = TRUE)
     return(torch_laplace_prog_obj(prog, he_mode = "none",
       eval_joint_fn = q_inner$eval_joint_fn,
-      refresh_inner_fn = q_inner$refresh_centers))
+      refresh_inner_fn = q_inner$refresh_centers,
+      eval_louis_fn = q_inner$eval_louis_fn))
   }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
