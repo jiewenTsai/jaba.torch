@@ -1882,3 +1882,20 @@
 ### TE73 2026-12-13 實驗 全套測試
 - 結果：38 個測試檔，884 個預期，1 失敗，0 錯誤，1 跳過。唯一失敗 test-torch-diagnostics.R:162（GVA 對 ML 的 log_lik 差 0.31，門檻 0.12）在 main 0492ff8 上同樣失敗，數字相同，不是這次造成
 - 狀態：已驗證（Linux 實際跑過）
+
+### TE74 2026-12-13 實驗 外層最佳化與退回通知（藍圖項目 1）
+- 問題：GRM 交叉模型（44 個外層參數）nlminb 要 150 次以上迭代，每次 fn + gr 只要約 0.3 秒，梯度和中央差分一致。
+- 診斷：最佳解的 Hessian 條件數 1.54e3（尺度化後 814），不差。慢在 PORT 擬牛頓從單位矩陣學曲率。
+- 做法：R/outer_opt.R，BFGS 以前向差分 Hessian 起步、Armijo 回溯、步長截到界內 95%，貼界或失敗交回 nlminb。jaba_fit 預設 d 在 2 到 200 用它（control$optimizer 或 options(jaba.torch.optimizer) 可改）。control 改成和預設合併。快速路徑不適用時用 message 說原因，options(jaba.torch.fallback = "error") 可讓測試失敗。fit 新增 backend、optimizer、iterations、evaluations。
+- 結果：H&C 條件 1 jaba_fit 29.3 秒對 nlminb 75.4 秒（nll 差 3e-7），條件 3 36.2 秒對 95.5 秒。剩下的時間主要是 SE 的差分 Hessian。
+- 狀態：已驗證（Linux）。
+
+### TE75 2026-12-13 實驗 jaba_psis 與 IS-Laplace 移植（藍圖 P0-1、P0-2）
+- 做法：jaba_psis()（優先 loo::psis()，S × B 矩陣每欄一個 k̂）。torch_draws SIR 改用它，刪掉 pareto_k_tail。torch_elgm_obj 新增 is_check（每單位獨立抽樣），jaba_laplace_check()，jaba_fit(method = "elgm", control = list(laplace_is = S)) 在每個格點加 Δ(θ)。只支援塊對角後端。
+- 中途錯誤：第一版各單位共用同一組 ε，Σ Δ 的 SE 被低估（偏 8 個 SE），改成獨立抽。
+- 結果：二元隨機截距 150 × 4，真 Δ 1.8077，IS 1.8009（SE 0.0295）。ELGM 的 s 後驗平均 Laplace 1.0350、IS 1.1406、AGHQ25 1.1355。10 份資料平均絕對誤差 Laplace 0.1159、IS 0.0034、INLA 0.1176（jaba-sim/xcheck_inla）。
+- 狀態：已驗證（Linux）。
+
+### TE76 2026-12-13 實驗 全套測試
+- 結果：41 個測試檔，920 個預期，1 失敗（test-torch-diagnostics.R:162，main 上同樣失敗，0.31 對 0.12），1 跳過，1 警告。警告出在 test-torch-bc-int.R，單獨重跑這個檔時沒有出現，原因未查。
+- 狀態：已驗證（Linux），警告未解。

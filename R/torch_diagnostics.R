@@ -37,44 +37,6 @@ vcov.jaba_torch_fit <- function(object, ...) {
   object$vcov
 }
 
-# Zhang & Stephens (2009) 經驗貝氏 Generalized Pareto 尾端指數 k_hat 估計（供防禦性重要性抽樣 PSIS / SIR 診斷）
-pareto_k_tail <- function(log_ratios) {
-  lw <- as.numeric(log_ratios[is.finite(log_ratios)])
-  n <- length(lw)
-  if (n < 25L) return(NA_real_)
-  m_tail <- min(as.integer(floor(0.2 * n)), as.integer(ceiling(3 * sqrt(n))))
-  m_tail <- max(m_tail, 5L)
-  ord <- sort(lw)
-  cutoff <- ord[n - m_tail]
-  x <- exp(ord[(n - m_tail + 1L):n] - cutoff) - 1
-  x <- x[x > 0]
-  m <- length(x)
-  if (m < 5L || max(x) <= 0) return(0.0)
-  x <- sort(x)
-  n_grid <- 20L + as.integer(floor(sqrt(m)))
-  j_seq <- seq_len(n_grid)
-  x_star <- x[as.integer(floor(m / 4 + 0.5))]
-  if (!is.finite(x_star) || x_star <= 0) x_star <- stats::median(x)
-  b_grid <- 1 / x[m] + (1 - sqrt(n_grid / (j_seq - 0.5))) / (3 * x_star)
-  b_grid <- b_grid[is.finite(b_grid) & (1 - b_grid * x[m] > 1e-12)]
-  if (length(b_grid) == 0L) return(0.0)
-  k_grid <- vapply(b_grid, \(b) -mean(log1p(-b * x)), numeric(1))
-  ratio_bk <- b_grid / k_grid
-  ok_bk <- is.finite(k_grid) & is.finite(ratio_bk) & (ratio_bk > 1e-300)
-  if (!any(ok_bk)) return(0.0)
-  b_grid <- b_grid[ok_bk]
-  k_grid <- k_grid[ok_bk]
-  ratio_bk <- ratio_bk[ok_bk]
-  l_prof <- m * (log(ratio_bk) + k_grid - 1)
-  l_max <- max(l_prof)
-  w_b <- exp(l_prof - l_max)
-  w_b <- w_b / sum(w_b)
-  b_hat <- sum(w_b * b_grid)
-  k_hat <- -mean(log1p(-pmin(b_hat * x, 1 - 1e-12)))
-  # 小樣本無偏收縮（Vehtari et al. 2024 PSIS 先驗收縮）
-  (m * k_hat + 5 * 0.5) / (m + 5)
-}
-
 #' Draw outer parameter samples from a `jaba_torch_fit` for coda / posterior / bayesplot
 #'
 #' Samples from the posterior Gaussian approximation (centered at ELGM mean or
@@ -202,15 +164,17 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
         stop("torch_draws(source = \"sir\"): all defensive proposal draws evaluated to non-finite target density",
           call. = FALSE)
       }
-      sir_k <- pareto_k_tail(log_w)
-      if (is.finite(sir_k) && sir_k > 0.7) {
-        warning(sprintf("torch_draws(source = \"sir\"): Pareto k-hat = %.2f (> 0.7); posterior tails may be heavier than the defensive t_6 mixture",
-          sir_k), call. = FALSE)
+      # PSIS（jaba_psis()，優先 loo::psis()）：k̂ 診斷，並用平滑後的權重重抽
+      ps_sir <- jaba_psis(log_w)
+      sir_k <- ps_sir$pareto_k
+      if (is.finite(sir_k) && sir_k > ps_sir$k_threshold) {
+        warning(sprintf("torch_draws(source = \"sir\"): Pareto k-hat = %.2f (> %.2f); posterior tails may be heavier than the defensive t_6 mixture",
+          sir_k, ps_sir$k_threshold), call. = FALSE)
       }
-      lw_max <- max(log_w[is.finite(log_w)])
-      w_sir <- ifelse(is.finite(log_w), exp(log_w - lw_max), 0)
+      w_sir <- exp(ps_sir$log_weights[, 1L])
+      w_sir[!is.finite(w_sir)] <- 0
       w_sir <- w_sir / sum(w_sir)
-      sir_ess <- 1 / sum(w_sir * w_sir)
+      sir_ess <- ps_sir$n_eff
       idx_sir <- sample.int(M, size = S, replace = TRUE, prob = w_sir)
       mat <- prop_mat[idx_sir, , drop = FALSE]
     } else {
@@ -801,5 +765,49 @@ jaba_pit <- function(fit, S = 400L, seed = NULL, randomized = TRUE, log_lik = NU
 print.jaba_pit <- function(x, ...) {
   cat(sprintf("jaba_pit (%s): N = %d, mean = %.3f (target 0.500), SD = %.3f (target 0.289), KS = %.4f (p = %.4g)\n",
     x$kind, length(x$pit), x$mean, x$sd, x$ks_stat, x$ks_p_value))
+  invisible(x)
+}
+
+#' Importance-sampling check of the inner Laplace approximation
+#'
+#' At the fitted outer parameters, draws the latent variables of each unit from its Laplace
+#' approximation (or a defensive Gaussian / \eqn{t_6} mixture), computes log importance ratios
+#' \eqn{\log p(y_u, z_s \mid \hat\theta) - \log q_u(z_s)}, and passes the draws-by-units matrix to
+#' [jaba_psis()]. Reports one Pareto \eqn{\hat{k}} per unit and the importance-sampling correction
+#' \eqn{\Delta} to the Laplace log marginal likelihood with its Monte Carlo SE.
+#'
+#' Available for the block-diagonal torch Laplace backend (independent units). Crossed designs
+#' (Schur backend) are not supported yet.
+#'
+#' @param fit A `jaba_torch_fit` from [jaba_fit()] with a `laplace()` layer.
+#' @param S Number of draws per unit.
+#' @param proposal `"defensive_t6"` (default) or `"gaussian"`.
+#' @param seed Random seed for the draws.
+#' @return A list of class `jaba_laplace_check` with `delta`, `delta_se`, `delta_unit`, `pareto_k`,
+#'   `n_eff`, `k_threshold`, `n_high_k`, and `advise` (`TRUE` when any \eqn{\hat{k}} is above the
+#'   threshold or \eqn{|\Delta| > 2} SE).
+#' @export
+jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
+  proposal <- match.arg(proposal)
+  ob <- fit$objective
+  inner_obj <- ob$env$fast_laplace %||% ob
+  if (!is.function(inner_obj$is_check)) {
+    stop(sprintf("jaba_laplace_check: not available for the %s backend (only the block-diagonal torch Laplace, backend \"torch_elgm\")",
+      fit$backend %||% "current"), call. = FALSE)
+  }
+  r <- inner_obj$is_check(as.numeric(fit$par), S = S, proposal = proposal, seed = seed)
+  r$n_high_k <- sum(r$pareto_k > r$k_threshold, na.rm = TRUE)
+  r$advise <- r$n_high_k > 0L || abs(r$delta) > 2 * r$delta_se
+  class(r) <- "jaba_laplace_check"
+  r
+}
+
+#' @export
+print.jaba_laplace_check <- function(x, ...) {
+  cat(sprintf("Laplace IS check (%d draws per unit, %s proposal, PSIS via %s)\n", x$S, x$proposal, x$engine))
+  cat(sprintf("  correction to log p(y | theta): %.4f (MC SE %.4f)\n", x$delta, x$delta_se))
+  cat(sprintf("  Pareto k: max %.2f, %d of %d units above %.2f\n", max(x$pareto_k, na.rm = TRUE), x$n_high_k,
+    length(x$pareto_k), x$k_threshold))
+  if (isTRUE(x$advise)) cat("  -> the Laplace layer may be inaccurate here; consider quadrature() or an IS correction\n")
   invisible(x)
 }
