@@ -2,8 +2,17 @@
 # 產出通用的 {par, fn, gr, he, report, scores, env} 目標物件契約。
 
 # 將 IR 變數張量（column-major 扁平或原始形狀）包裝成支援 R 多維與切片索引的輕量容器
-jtp_arr <- function(t, dims, t_long = NULL) {
-  structure(list(t = t, dims = as.integer(dims), t_long = t_long), class = "jtp_arr")
+jtp_arr <- function(t, dims, t_long = NULL, rec = NULL, vname = NULL) {
+  structure(list(t = t, dims = as.integer(dims), t_long = t_long, rec = rec, vname = vname), class = "jtp_arr")
+}
+
+jtp_record <- function(x, out, flat_t) {
+  rec <- x$rec
+  if (!is.null(rec)) {
+    rec$n <- rec$n + 1L
+    rec$entries[[rec$n]] <- list(val = out, flat = flat_t$reshape(out$shape), vname = x$vname, step = rec$cur_step)
+  }
+  out
 }
 
 # 標記多列迴圈（n_loop > 1）內的「每列長度 K 切片」（如 k01[1:2]、cut[1:3]），避免與一般 1D 向量混淆
@@ -16,7 +25,10 @@ jtp_rowvec <- function(x, n_loop) {
 }
 
 as_jtp_t <- function(x) {
-  if (inherits(x, "jtp_arr")) return(x$t)
+  if (inherits(x, "jtp_arr")) {
+    if (!is.null(x$rec)) x$rec$bare <- TRUE
+    return(x$t)
+  }
   if (inherits(x, "jtp_rowvec")) return(x$t)
   if (is_t(x)) return(x)
   tt(as.numeric(x))
@@ -44,7 +56,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
   m_ax <- length(idx_list)
   if (m_ax == 1L) {
     idx_t <- jtp_to_long_t(idx_list[[1L]])$reshape(c(-1L))
-    return(x$t$reshape(c(-1L))$index_select(1L, idx_t))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, idx_t), idx_t))
   }
   stride <- as.integer(c(1L, cumprod(dims[-length(dims)])))
   col_ts <- lapply(seq_len(m_ax), \(ax) {
@@ -60,7 +72,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
     for (ax in seq.int(2L, m_ax)) {
       flat_t <- flat_t + (col_ts[[ax]] - 1L) * stride[ax]
     }
-    return(x$t$reshape(c(-1L))$index_select(1L, flat_t))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t), flat_t))
   }
 
   if (m_ax == 3L && is_slice_ax[1L] && is_slice_ax[2L] && !is_slice_ax[3L]) {
@@ -70,7 +82,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
     flat_t <- (col_ts[[1L]]$view(c(1L, k1, 1L)) +
       (col_ts[[2L]]$view(c(1L, 1L, k2)) - 1L) * stride[2L] +
       (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$reshape(c(-1L))
-    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)), flat_t))
   }
 
   if (is_slice_ax[m_ax] && !any(is_slice_ax[-m_ax])) {
@@ -83,7 +95,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
     }
     if (base_flat$numel() == 1L && n_row > 1L) base_flat <- base_flat$expand(n_row)
     flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$reshape(c(-1L))
-    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(max(1L, base_flat$numel()), lens[m_ax])))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(max(1L, base_flat$numel()), lens[m_ax])), flat_t))
   }
 
   n_row <- max(c(1L, lens[!is_slice_ax]))
@@ -100,16 +112,22 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
     cur <- (cur$unsqueeze(2L) + (col_ts[[ax]]$unsqueeze(1L) - 1L) * stride[ax])$reshape(c(-1L))
     out_dims <- c(out_dims, m_k)
   }
-  x$t$reshape(c(-1L))$index_select(1L, cur)$view(out_dims)
+  jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, cur)$view(out_dims), cur)
 }
 
 #' @export
 `[.jtp_arr` <- function(x, i, j, ...) {
   dims <- x$dims
   n_call <- nargs() - 1L
-  if (n_call == 0L) return(x$t)
+  if (n_call == 0L) {
+    if (!is.null(x$rec)) x$rec$bare <- TRUE
+    return(x$t)
+  }
   if (n_call == 1L) {
-    if (missing(i)) return(x$t)
+    if (missing(i)) {
+      if (!is.null(x$rec)) x$rec$bare <- TRUE
+      return(x$t)
+    }
     if (inherits(i, "jtp_cbind") || is.matrix(i)) {
       cols <- if (inherits(i, "jtp_cbind")) {
         unclass(i)
@@ -127,7 +145,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
         flat_t <- (col_ts[[1L]]$view(c(1L, k1, 1L)) +
           (col_ts[[2L]]$view(c(1L, 1L, k2)) - 1L) * stride[2L] +
           (col_ts[[3L]]$view(c(n_b, 1L, 1L)) - 1L) * stride[3L])$reshape(c(-1L))
-        return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)))
+        return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_b, k1, k2)), flat_t))
       }
       if (m_ax >= 2L && lens[m_ax] > 1L) {
         head_lens <- lens[-m_ax]
@@ -140,7 +158,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
             }
           }
           flat_t <- (base_flat$unsqueeze(2L) + (col_ts[[m_ax]]$unsqueeze(1L) - 1L) * stride[m_ax])$reshape(c(-1L))
-          return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_row, lens[m_ax])))
+          return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t)$view(c(n_row, lens[m_ax])), flat_t))
         }
       }
       flat_t <- col_ts[[1L]]
@@ -149,14 +167,14 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
           flat_t <- flat_t + (col_ts[[ax]] - 1L) * stride[ax]
         }
       }
-      return(x$t$reshape(c(-1L))$index_select(1L, flat_t))
+      return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t), flat_t))
     }
     idx_t <- jtp_to_long_t(i)
     if (idx_t$ndim == 0L) idx_t <- idx_t$unsqueeze(1L)
     if (length(dims) == 1L) {
-      return(x$t$index_select(1L, idx_t))
+      return(jtp_record(x, x$t$index_select(1L, idx_t), idx_t))
     }
-    return(x$t$reshape(c(-1L))$index_select(1L, idx_t))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, idx_t), idx_t))
   }
 
   mc <- match.call(expand.dots = FALSE)
@@ -186,7 +204,7 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
     for (ax in seq.int(2L, m_tot)) {
       flat_t <- flat_t + (idx_ts[[ax]] - 1L) * stride[ax]
     }
-    return(x$t$reshape(c(-1L))$index_select(1L, flat_t)$squeeze(1L))
+    return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t)$squeeze(1L), flat_t))
   }
   rev_shape <- rev(lens)
   flat_grid <- tl(1L)$view(rep(1L, m_tot))
@@ -199,8 +217,13 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
   out <- x$t$reshape(c(-1L))$index_select(1L, flat_grid$reshape(c(-1L)))$view(rev_shape)
   out <- out$permute(rev(seq_len(m_tot)))$contiguous()
   keep_dims <- lens[lens > 1L]
-  if (length(keep_dims) == 1L) return(out$reshape(c(keep_dims)))
-  out$view(keep_dims)
+  res <- if (length(keep_dims) == 1L) out$reshape(c(keep_dims)) else out$view(keep_dims)
+  if (!is.null(x$rec)) {
+    flat_perm <- flat_grid$permute(rev(seq_len(m_tot)))$contiguous()
+    jtp_record(x, res, flat_perm)
+  } else {
+    res
+  }
 }
 
 # 根據 ir$layer$transform、ir$values 與 map 建立初始無限制向量 par 與解包器
