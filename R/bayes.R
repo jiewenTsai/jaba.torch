@@ -416,7 +416,7 @@ is_sample <- function(optres, n_draw, cores = 1L, seed = NULL, df = 6, inflate =
   w <- exp(lw - top)
   w_pair <- (w[seq_len(n_half)] + w[n_half + seq_len(n_half)]) / 2
   list(u = u, lw = lw, n_draw = n_draw, log_ml = top + log(mean(w)),
-    se = stats::sd(w_pair) / sqrt(n_half) / mean(w_pair), pareto_k = pareto_k(lw[is.finite(lw)]),
+    se = stats::sd(w_pair) / sqrt(n_half) / mean(w_pair), pareto_k = jaba_psis(lw)$pareto_k,
     k_max = min(1 - 1 / log10(n_draw), 0.7), ess = sum(w)^2 / sum(w^2))
 }
 
@@ -427,6 +427,7 @@ weighted_quantile <- function(x, w, probs) {
   vapply(probs, \(p) x[o][min(which(cw >= p * cw[length(cw)]))], numeric(1))
 }
 
+# jaba_psis() 在沒有 loo 與 posterior 時的備援（平時不用）。
 # PSIS 的 Pareto k：最大的 M = min(0.2 S, 3 sqrt(S)) 個權重，超過門檻的部分配廣義 Pareto 分配
 # （Zhang & Stephens, 2009 的估計，加上 Vehtari et al., 2024 的弱資訊修正 (M k + 5) / (M + 10)）
 pareto_k <- function(lw) {
