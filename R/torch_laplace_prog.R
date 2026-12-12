@@ -7,7 +7,8 @@
 #' Build a pure-torch Laplace objective {par, fn, gr, he, report, scores, env}
 #' @noRd
 torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol = 1e-10,
-                                   eval_joint_fn = NULL, refresh_inner_fn = NULL) {
+                                   eval_joint_fn = NULL, refresh_inner_fn = NULL,
+                                   eval_louis_fn = NULL) {
   ir <- prog$meta$ir
   rnd_vars <- ir$layer$vars$random
   if (length(rnd_vars) == 0L) {
@@ -130,8 +131,51 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
   }
 
-  # ---- 計算 (f, g_u, H_uu) 與對數行列式 / 線性求解 ----
+  # 供 eval_louis_fn 先驗區塊著色用（利用 ul 的區塊對角結構，最多 max(counts) 次反傳）
+  ul_info <- NULL
+  if (!is_block && !is.null(eval_louis_fn) && ul$n_unit > 1L && !anyNA(ul$elem_unit) &&
+      all(counts >= 1L) && max(counts) <= 16L) {
+    max_blk <- as.integer(max(counts))
+    if (max_blk == 1L) {
+      ul_info <- list(max_blk = 1L)
+    } else {
+      blk_members <- split(seq_len(K), ul$elem_unit)
+      colors <- vector("list", max_blk)
+      for (cid in seq_len(max_blk)) {
+        col_k <- integer(0)
+        row_k <- integer(0)
+        flat_k <- integer(0)
+        for (mem in blk_members) {
+          if (cid <= length(mem)) {
+            kc <- mem[cid]
+            col_k <- c(col_k, kc)
+            row_k <- c(row_k, mem)
+            flat_k <- c(flat_k, (kc - 1L) * K + mem)
+          }
+        }
+        colors[[cid]] <- list(idx_t = tl(col_k), row_idx_t = tl(row_k), flat_idx_t = tl(flat_k))
+      }
+      ul_info <- list(max_blk = max_blk, colors = colors)
+    }
+  }
+  louis_ok <- !is_block && !is.null(eval_louis_fn)
+
+  # ---- 計算 (f, g_u) 與 (f, g_u, H_uu) 與對數行列式 / 線性求解 ----
+  compute_fg <- function(p_t, u_t) {
+    f_val <- eval_joint(p_t, u_t)
+    g_u <- torch::autograd_grad(f_val, u_t, create_graph = FALSE)[[1L]]
+    list(f = f_val, g = g_u)
+  }
+
   compute_fgh <- function(p_t, u_t, create_graph = FALSE) {
+    if (louis_ok) {
+      res_l <- eval_louis_fn(p_t, split_u(u_t), u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
+      if (!is.null(res_l)) {
+        g_u <- torch::autograd_grad(res_l$f, u_t, create_graph = create_graph, retain_graph = create_graph)[[1L]]
+        return(list(f = res_l$f, g = g_u, H = res_l$H))
+      }
+      louis_ok <<- FALSE
+    }
     f_val <- eval_joint(p_t, u_t)
     g_u <- torch::autograd_grad(f_val, u_t, create_graph = TRUE)[[1L]]
     if (is_block && d_u == 1L) {
@@ -228,11 +272,14 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     solve_hessian(factor_hessian(H_det), rhs)
   }
 
-  # ---- 內層阻尼牛頓 + 回溯線搜尋（熱啟動快取 + fn/gr 同點 memo 快取） ----
+  # ---- 內層阻尼牛頓 + 回溯線搜尋（熱啟動快取 + 弦牛頓沿用 H + fn/gr 同點 memo 快取） ----
   cache <- new.env(parent = emptyenv())
   cache$u <- torch::torch_zeros(u_shape, dtype = dt64())
   cache$last_p <- NULL
   cache$last_max_g <- 0
+  cache$f_hat <- NULL
+  cache$H_hat <- NULL
+  cache$last_fac <- NULL
 
   refresh_inner <- function(p_det, u_det) {
     if (!is.null(refresh_inner_fn)) {
@@ -245,32 +292,71 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   find_mode <- function(p_t) {
     p_det <- p_t$detach()
     p_key <- as.numeric(p_det$to(device = "cpu"))
-    if (!is.null(cache$last_p) && identical(p_key, cache$last_p) && cache$last_max_g < sqrt(tol)) {
+    if (!is.null(cache$last_p) && identical(p_key, cache$last_p) && !is.null(cache$H_hat) &&
+        cache$last_max_g < sqrt(tol)) {
       return(cache$u)
     }
     u_cur <- cache$u$detach()
+    used_warm <- TRUE
     u_zero <- torch::torch_zeros(u_shape, dtype = dt64())
     f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, u_zero)$item()))
     fc <- tryCatch(as.numeric(torch::with_no_grad(eval_joint(p_det, u_cur)$item())), error = function(e) Inf)
     if (!is.finite(fc) || (is.finite(f0) && f0 < fc)) {
       u_cur <- u_zero
+      used_warm <- FALSE
     }
 
+    fac <- if (used_warm) cache$last_fac else NULL
+    H_cur <- NULL
+    H_fresh <- FALSE
+    f_cur_t <- NULL
     max_g <- Inf
+    prev_max_g <- Inf
+
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
-      fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
-      f_val <- as.numeric(fgh$f$detach()$item())
-      g_det <- fgh$g$detach()
+      # 若已有先前分解且尚未需重算 Hessian，先只算 (f, g)（1 次反傳而非 K 次）
+      need_h <- is.null(fac) || (!H_fresh && it > 1L && max_g > 0.2 * prev_max_g)
+      if (need_h) {
+        fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
+        f_cur_t <- fgh$f$detach()
+        f_val <- as.numeric(f_cur_t$item())
+        g_det <- fgh$g$detach()
+        H_cur <- fgh$H$detach()
+        fac <- factor_hessian(H_cur)
+        H_fresh <- TRUE
+      } else {
+        fg <- torch::with_enable_grad(compute_fg(p_det, u_req))
+        f_cur_t <- fg$f$detach()
+        f_val <- as.numeric(f_cur_t$item())
+        g_det <- fg$g$detach()
+      }
       max_g <- as.numeric(torch::torch_max(torch::torch_abs(g_det))$item())
       if (is.finite(max_g) && max_g < tol) break
 
-      fac <- factor_hessian(fgh$H$detach())
+      # 沿用舊 H 時若梯度未收斂足夠快，立即重算精確 H
+      if (!H_fresh && it > 1L && max_g > 0.2 * prev_max_g) {
+        fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
+        H_cur <- fgh$H$detach()
+        fac <- factor_hessian(H_cur)
+        H_fresh <- TRUE
+      }
+
       step <- solve_hessian(fac, -g_det)
       slope <- as.numeric(torch::torch_sum(g_det * step)$item())
       if (!is.finite(slope) || slope >= 0) {
-        step <- -g_det
-        slope <- -as.numeric(torch::torch_sum(g_det * g_det)$item())
+        if (!H_fresh) {
+          fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
+          H_cur <- fgh$H$detach()
+          fac <- factor_hessian(H_cur)
+          H_fresh <- TRUE
+          step <- solve_hessian(fac, -g_det)
+          slope <- as.numeric(torch::torch_sum(g_det * step)$item())
+        }
+        if (!is.finite(slope) || slope >= 0) {
+          step <- -g_det
+          slope <- -as.numeric(torch::torch_sum(g_det * g_det)$item())
+        }
       }
 
       alpha <- 1.0
@@ -288,13 +374,38 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         }
         alpha <- alpha * 0.5
       }
-      if (!accepted) break
+      if (!accepted) {
+        if (!H_fresh) {
+          fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
+          H_cur <- fgh$H$detach()
+          fac <- factor_hessian(H_cur)
+          H_fresh <- TRUE
+          next
+        }
+        break
+      }
+      prev_max_g <- max_g
+      H_fresh <- FALSE
       max_step <- as.numeric(torch::torch_max(torch::torch_abs(step * ts(alpha)))$item())
       if (is.finite(max_step) && max_step < tol && max_g < sqrt(tol)) break
     }
+
+    # 確保最終收斂點 u_cur 上有精確的 f_hat 與 H_hat 供 eval_fn() 與 gr() 共用
+    if (!H_fresh || is.null(H_cur) || is.null(f_cur_t)) {
+      u_req <- u_cur$detach()$requires_grad_(TRUE)
+      fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
+      f_cur_t <- fgh$f$detach()
+      H_cur <- fgh$H$detach()
+      fac <- tryCatch(factor_hessian(H_cur), error = function(e) fac)
+      max_g <- as.numeric(torch::torch_max(torch::torch_abs(fgh$g$detach()))$item())
+    }
+
     cache$u <- u_cur$detach()
     cache$last_p <- p_key
     cache$last_max_g <- max_g
+    cache$f_hat <- f_cur_t
+    cache$H_hat <- H_cur
+    if (is.finite(max_g) && max_g < sqrt(tol)) cache$last_fac <- fac
     cache$u
   }
 
@@ -302,12 +413,10 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   const_log2pi <- tt(0.5 * K * log(2 * pi))
 
   eval_fn <- function(p_t) {
-    u_hat <- find_mode(p_t)
-    u_req <- u_hat$detach()$requires_grad_(TRUE)
-    fgh <- torch::with_enable_grad(compute_fgh(p_t, u_req, create_graph = FALSE))
-    hld <- half_logdet(fgh$H)
+    find_mode(p_t)
+    hld <- half_logdet(cache$H_hat)
     if (!isTRUE(as.logical(torch::torch_isfinite(hld)$all()$item()))) return(ts(Inf))
-    fgh$f + hld - const_log2pi
+    cache$f_hat + hld - const_log2pi
   }
 
   obj <- torch_make_obj(prog, eval_fn = eval_fn, he_mode = "none")
@@ -318,6 +427,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
       u_flat <- unpack_block_u(u_hat)
       sh <- refresh_inner_fn(p_det, split_u(u_flat))
       cache$last_p <- NULL
+      cache$f_hat <- NULL
+      cache$H_hat <- NULL
+      cache$last_fac <- NULL
       find_mode(p_det)
       sh
     }
@@ -335,6 +447,53 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         cache$last_max_g), call. = FALSE)
     }
     u_t <- u_hat$detach()$requires_grad_(TRUE)
+
+    # 優先使用 Louis 結構化 Hessian（僅需 1 + max_slot 次反傳，遠少於稠密 K 次且峰值記憶體極低）
+    if (louis_ok) {
+      res_l <- eval_louis_fn(p_t, split_u(u_t), u_t, rnd_specs, K, ul_info = ul_info, create_graph = TRUE)
+      if (!is.null(res_l)) {
+        H_det <- cache$H_hat %||% res_l$H$detach()
+        ch <- torch::linalg_cholesky_ex(H_det)
+        if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
+          W_det <- torch::torch_cholesky_inverse(ch$L)$detach()
+          s_lap <- res_l$f + ts(0.5) * torch::torch_sum(W_det * res_l$H)
+          grads <- torch::autograd_grad(s_lap, list(p_t, u_t), retain_graph = TRUE, allow_unused = TRUE)
+          grad_p <- undef0(grads[[1L]], p_t)$detach()
+          grad_u <- undef0(grads[[2L]], u_t)$detach()
+          v <- torch::torch_cholesky_solve(grad_u$unsqueeze(2L), ch$L)$squeeze(2L)$detach()
+          g_u <- torch::autograd_grad(res_l$f, u_t, create_graph = TRUE)[[1L]]
+          vjp_p <- torch::autograd_grad(torch::torch_sum(v * g_u), p_t, allow_unused = TRUE)[[1L]]
+          return(as.numeric((grad_p - undef0(vjp_p, p_t))$to(device = "cpu")))
+        }
+      } else {
+        louis_ok <<- FALSE
+      }
+    }
+
+    # 稠密 K > 8 時改以 W = H^{-1} 逐欄收縮 0.5 * tr(W dH)，峰值記憶體由 O(K * graph) 降至 O(1 * graph)
+    if (!is_block && K > 8L && !is.null(cache$H_hat)) {
+      H_det <- cache$H_hat
+      ch <- torch::linalg_cholesky_ex(H_det)
+      if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
+        W_det <- torch::torch_cholesky_inverse(ch$L)$detach()
+        f_val <- eval_joint(p_t, u_t)
+        g_u <- torch::autograd_grad(f_val, u_t, create_graph = TRUE)[[1L]]
+        gf <- torch::autograd_grad(f_val, list(p_t, u_t), retain_graph = TRUE, allow_unused = TRUE)
+        grad_p <- undef0(gf[[1L]], p_t)$detach()
+        grad_u <- undef0(gf[[2L]], u_t)$detach()
+        half_s <- ts(0.5)
+        for (j in seq_len(K)) {
+          h_j <- torch::autograd_grad(g_u[j], u_t, create_graph = TRUE, retain_graph = TRUE)[[1L]]
+          s_j <- half_s * torch::torch_sum(W_det[, j] * h_j)
+          gj <- torch::autograd_grad(s_j, list(p_t, u_t), retain_graph = TRUE, allow_unused = TRUE)
+          if (!is_undefined_tensor(gj[[1L]])) grad_p <- grad_p + gj[[1L]]$detach()
+          if (!is_undefined_tensor(gj[[2L]])) grad_u <- grad_u + gj[[2L]]$detach()
+        }
+        v <- torch::torch_cholesky_solve(grad_u$unsqueeze(2L), ch$L)$squeeze(2L)$detach()
+        vjp_p <- torch::autograd_grad(torch::torch_sum(v * g_u), p_t, allow_unused = TRUE)[[1L]]
+        return(as.numeric((grad_p - undef0(vjp_p, p_t))$to(device = "cpu")))
+      }
+    }
 
     fgh <- compute_fgh(p_t, u_t, create_graph = TRUE)
     lap_val <- fgh$f + half_logdet(fgh$H)

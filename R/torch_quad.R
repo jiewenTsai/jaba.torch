@@ -601,13 +601,14 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     res_md
   }
 
-  # u_all shape: (Q, n_unit, d_u) -> 回傳 (n_unit, Q)
-  eval_q_chunks <- function(u_all, class_env) {
+  # u_all shape: (Q, n_unit, d_u) -> 回傳 (n_unit, Q)（選擇性記錄 rec 供 Louis Hessian）
+  eval_q_chunks <- function(u_all, class_env, rec = NULL) {
     part_list <- vector("list", length(q_chunks))
     for (ci in seq_along(q_chunks)) {
       q_idx <- q_chunks[[ci]]
       Qc <- length(q_idx)
       qb <- q_batch_map[[as.character(Qc)]]
+      q_off <- (q_idx[1L] - 1L) * n_unit
       u_sub <- u_all[q_idx, , , drop = FALSE]$reshape(c(Qc * n_unit, d_u))
       u_flat <- if (d_u == 1L) u_sub$reshape(c(-1L)) else u_sub$t()$contiguous()$reshape(c(-1L))
       q_env <- new.env(parent = qb$q_static_parent)
@@ -615,8 +616,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       q_env[[sr_v]] <- jtp_arr(u_flat, qb$lat_dims_q)
       lp_all <- torch::torch_zeros(Qc * n_unit, dtype = dt64())
       for (sp in qb$steps) {
+        if (!is.null(rec)) {
+          rec$cur_step <- rec$cur_step + 1L
+          rec$step_qu[[rec$cur_step]] <- sp$u_idx_q_t + tl(q_off)
+        }
         lp_rows <- torch_prog_eval_step(sp, q_env, dists, ir)
         if (!is.null(lp_rows)) {
+          if (!is.null(rec)) rec$step_lp[[rec$cur_step]] <- lp_rows
           lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
         }
       }
@@ -625,7 +631,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     if (length(part_list) == 1L) part_list[[1L]] else torch::torch_cat(part_list, dim = 2L)
   }
 
-  integrate_class <- function(class_env, dists, cls_idx = NULL) {
+  integrate_class <- function(class_env, dists, cls_idx = NULL, rec = NULL) {
     use_adapt <- isTRUE(adaptive)
     if (use_adapt) {
       md <- find_mode_nd(class_env, dists, cls_idx = cls_idx)
@@ -642,7 +648,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         sd_hat <- NULL
       }
       lj_mat <- if (!is.null(q_batch_map)) {
-        eval_q_chunks(u_all, class_env)
+        eval_q_chunks(u_all, class_env, rec = rec)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
           u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
@@ -655,7 +661,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     } else {
       u_all <- Z_t$unsqueeze(2L)$expand(c(Q, n_unit, d_u))$contiguous()
       lj_mat <- if (!is.null(q_batch_map)) {
-        eval_q_chunks(u_all, class_env)
+        eval_q_chunks(u_all, class_env, rec = rec)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
           u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
@@ -789,6 +795,191 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+    if (is.null(mz) && !is.null(q_batch_map)) {
+      louis_kmap_cache <- new.env(parent = emptyenv())
+      obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
+        # 建立每個 random 變數的 flat -> global k (1..K) 查詢表（只建一次）
+        if (is.null(louis_kmap_cache$kmap)) {
+          km <- list()
+          for (v in names(rnd_specs)) {
+            sp_v <- rnd_specs[[v]]
+            arr_k <- integer(sp_v$n_tot)
+            arr_k[sp_v$idx_v] <- as.integer(sp_v$sl_pos_t$to(device = "cpu"))
+            km[[v]] <- tl(arr_k)
+          }
+          louis_kmap_cache$kmap <- km
+        }
+        kmap <- louis_kmap_cache$kmap
+
+        up <- prog$unpack(p_t)
+        base_env <- new.env(parent = static_parent)
+        for (v in names(up$ph)) {
+          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+          base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+        }
+        for (v in names(u_list)) {
+          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+          base_env[[v]] <- jtp_arr(u_list[[v]], dims)
+        }
+
+        outer_ll <- tt(0)
+        for (sp in outer_steps) {
+          lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+          if (!is.null(lp)) {
+            outer_ll <- outer_ll + torch::torch_sum(lp)
+            if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
+          }
+        }
+
+        # 為單位求積步驟掛上錄製器（不影響 find_mode_nd，因其 det_env_clone 建立無 rec 的複本）
+        rec <- new.env(parent = emptyenv())
+        rec$n <- 0L
+        rec$entries <- list()
+        rec$cur_step <- 0L
+        rec$step_qu <- list()
+        rec$step_lp <- list()
+        rec$bare <- FALSE
+        for (v in names(u_list)) {
+          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+          base_env[[v]] <- jtp_arr(u_list[[v]], dims, rec = rec, vname = v)
+        }
+
+        res_q <- integrate_class(base_env, dists, rec = rec)
+        ll <- outer_ll + torch::torch_sum(res_q$ll_unit)
+        if (!is.null(up$jac_t)) ll <- ll + up$jac_t
+        f_val <- -ll
+
+        if (isTRUE(rec$bare) || rec$n == 0L) return(NULL)
+        entries <- rec$entries
+        n_ent <- length(entries)
+
+        # 驗證每個紀錄項目皆為逐列對齊且無 data 元素
+        step_ids <- vapply(entries, \(e) e$step, integer(1))
+        used_steps <- unique(step_ids)
+        val_list <- vector("list", n_ent)
+        k_pos_list <- vector("list", n_ent)
+        n_rows_vec <- integer(n_ent)
+        n_cols_vec <- integer(n_ent)
+        for (ei in seq_len(n_ent)) {
+          e <- entries[[ei]]
+          shp <- e$val$shape
+          qu_s <- rec$step_qu[[e$step]]
+          if (is.null(qu_s) || is.null(rec$step_lp[[e$step]])) return(NULL)
+          n_r <- qu_s$numel()
+          if (!(length(shp) %in% c(1L, 2L)) || shp[1L] != n_r) return(NULL)
+          m_c <- if (length(shp) == 1L) 1L else shp[2L]
+          kp <- kmap[[e$vname]]$index_select(1L, e$flat$reshape(c(-1L)))
+          if (isTRUE(as.logical((kp == 0L)$any()$item()))) return(NULL)
+          val_list[[ei]] <- e$val
+          k_pos_list[[ei]] <- kp$view(c(n_r, m_c))
+          n_rows_vec[ei] <- n_r
+          n_cols_vec[ei] <- m_c
+        }
+
+        # 建立每步的 (entry, col) slot 列表；若最大 slot 數 >= K 則無加速效益，退回稠密
+        step_slots <- list()
+        max_slot <- 0L
+        for (sid in used_steps) {
+          e_in <- which(step_ids == sid)
+          sl_list <- list()
+          for (ei in e_in) {
+            for (ci in seq_len(n_cols_vec[ei])) {
+              sl_list[[length(sl_list) + 1L]] <- list(e = ei, c = ci)
+            }
+          }
+          step_slots[[as.character(sid)]] <- sl_list
+          if (length(sl_list) > max_slot) max_slot <- length(sl_list)
+        }
+        if (max_slot == 0L || max_slot >= K) return(NULL)
+
+        # 1 次反傳取得全部逐列一階導數 g_vals
+        lp_data_sum <- Reduce(`+`, lapply(used_steps, \(sid) torch::torch_sum(rec$step_lp[[sid]])))
+        g_vals <- torch::autograd_grad(lp_data_sum, val_list, create_graph = TRUE, retain_graph = TRUE)
+        g_2d <- lapply(seq_len(n_ent), \(ei) g_vals[[ei]]$reshape(c(n_rows_vec[ei], n_cols_vec[ei])))
+
+        # Louis C 項：後驗加權的逐單位梯度共變異（0 次額外反傳）
+        pi_qn <- torch::nnf_softmax(res_q$log_post_q, dim = 2L)$t()$contiguous()
+        d_flat <- torch::torch_zeros(Q * n_unit * K, dtype = dt64())
+        for (ei in seq_len(n_ent)) {
+          n_r <- n_rows_vec[ei]
+          m_c <- n_cols_vec[ei]
+          qu_e <- rec$step_qu[[step_ids[ei]]]$unsqueeze(2L)$expand(c(n_r, m_c))
+          d_idx <- ((qu_e - 1L) * K + k_pos_list[[ei]])$reshape(c(-1L))
+          d_flat <- d_flat$index_add(1L, d_idx, g_2d[[ei]]$reshape(c(-1L)))
+        }
+        d_qnk <- d_flat$view(c(Q, n_unit, K))
+        g_bar <- torch::torch_einsum("qn,qnk->nk", list(pi_qn, d_qnk))
+        d_c <- d_qnk - g_bar$unsqueeze(1L)
+        d_mat <- d_c$reshape(c(Q * n_unit, K))
+        w_vec <- pi_qn$reshape(c(Q * n_unit, 1L))
+        C_mat <- torch::torch_matmul((d_mat * w_vec)$t(), d_mat)
+
+        # Louis B 項：僅需 max_slot 次反傳（Rasch = 1 次、TPPCM = 6 次，而非 K = 90 次）
+        pi_qn_flat <- pi_qn$reshape(c(-1L))
+        B_flat <- torch::torch_zeros(K * K, dtype = dt64())
+        for (sl in seq_len(max_slot)) {
+          sl_terms <- list()
+          sl_meta <- list()
+          for (sid in used_steps) {
+            sl_list <- step_slots[[as.character(sid)]]
+            if (sl <= length(sl_list)) {
+              it <- sl_list[[sl]]
+              sl_terms[[length(sl_terms) + 1L]] <- torch::torch_sum(g_2d[[it$e]][, it$c])
+              sl_meta[[length(sl_meta) + 1L]] <- list(sid = sid, e = it$e, c = it$c)
+            }
+          }
+          tot_sl <- Reduce(`+`, sl_terms)
+          h_sl <- torch::autograd_grad(tot_sl, val_list,
+            create_graph = create_graph, retain_graph = TRUE,
+            allow_unused = TRUE)
+          for (mt in sl_meta) {
+            sid <- mt$sid
+            sl_list <- step_slots[[as.character(sid)]]
+            pi_row <- pi_qn_flat$index_select(1L, rec$step_qu[[sid]])
+            k1 <- k_pos_list[[mt$e]][, mt$c]
+            for (it2 in sl_list) {
+              h_e2 <- h_sl[[it2$e]]
+              if (!is_undefined_tensor(h_e2)) {
+                s_row <- h_e2$reshape(c(n_rows_vec[it2$e], n_cols_vec[it2$e]))[, it2$c]
+                k2 <- k_pos_list[[it2$e]][, it2$c]
+                b_idx <- (k1 - 1L) * K + k2
+                B_flat <- B_flat$index_add(1L, b_idx, pi_row * s_row)
+              }
+            }
+          }
+        }
+        B_mat <- B_flat$view(c(K, K))
+
+        # 先驗 Hessian H_prior（利用 ul_info 區塊著色，最多 d_b 次反傳；對角先驗僅 1 次）
+        g_pr <- torch::autograd_grad(-outer_ll, u_t, create_graph = TRUE, retain_graph = TRUE, allow_unused = TRUE)[[1L]]
+        if (is_undefined_tensor(g_pr)) {
+          H_prior <- torch::torch_zeros(c(K, K), dtype = dt64())
+        } else if (!is.null(ul_info) && ul_info$max_blk == 1L) {
+          h_d <- torch::autograd_grad(torch::torch_sum(g_pr), u_t,
+            create_graph = create_graph, retain_graph = TRUE)[[1L]]
+          H_prior <- torch::torch_diag(h_d)
+        } else if (!is.null(ul_info) && ul_info$max_blk <= 16L) {
+          H_pr_flat <- torch::torch_zeros(K * K, dtype = dt64())
+          for (cid in seq_len(ul_info$max_blk)) {
+            c_info <- ul_info$colors[[cid]]
+            h_c <- torch::autograd_grad(torch::torch_sum(g_pr$index_select(1L, c_info$idx_t)), u_t,
+              create_graph = create_graph, retain_graph = TRUE)[[1L]]
+            H_pr_flat <- H_pr_flat$index_add(1L, c_info$flat_idx_t, h_c$index_select(1L, c_info$row_idx_t))
+          }
+          H_prior <- H_pr_flat$view(c(K, K))
+        } else {
+          pr_cols <- lapply(seq_len(K), \(j) {
+            torch::autograd_grad(g_pr[j], u_t,
+              create_graph = create_graph, retain_graph = TRUE)[[1L]]
+          })
+          H_prior <- torch::torch_stack(pr_cols, dim = 2L)
+        }
+
+        H <- H_prior - B_mat - C_mat
+        H <- tt(0.5) * (H + H$t())
+        list(f = f_val, H = H)
+      }
+    }
   }
   obj
 }
