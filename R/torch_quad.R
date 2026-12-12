@@ -602,7 +602,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   # u_all shape: (Q, n_unit, d_u) -> 回傳 (n_unit, Q)（選擇性記錄 rec 供 Louis Hessian）
-  eval_q_chunks <- function(u_all, class_env, rec = NULL) {
+  eval_q_chunks <- function(u_all, class_env, rec = NULL, eval_dists = dists) {
     part_list <- vector("list", length(q_chunks))
     for (ci in seq_along(q_chunks)) {
       q_idx <- q_chunks[[ci]]
@@ -618,9 +618,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       for (sp in qb$steps) {
         if (!is.null(rec)) {
           rec$cur_step <- rec$cur_step + 1L
+          rec$cur_sp <- sp
           rec$step_qu[[rec$cur_step]] <- sp$u_idx_q_t + tl(q_off)
         }
-        lp_rows <- torch_prog_eval_step(sp, q_env, dists, ir)
+        lp_rows <- torch_prog_eval_step(sp, q_env, eval_dists, ir)
         if (!is.null(lp_rows)) {
           if (!is.null(rec)) rec$step_lp[[rec$cur_step]] <- lp_rows
           lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
@@ -631,7 +632,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     if (length(part_list) == 1L) part_list[[1L]] else torch::torch_cat(part_list, dim = 2L)
   }
 
-  integrate_class <- function(class_env, dists, cls_idx = NULL, rec = NULL) {
+  integrate_class <- function(class_env, dists, cls_idx = NULL, rec = NULL, eval_dists = dists) {
     use_adapt <- isTRUE(adaptive)
     if (use_adapt) {
       md <- find_mode_nd(class_env, dists, cls_idx = cls_idx)
@@ -648,7 +649,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         sd_hat <- NULL
       }
       lj_mat <- if (!is.null(q_batch_map)) {
-        eval_q_chunks(u_all, class_env, rec = rec)
+        eval_q_chunks(u_all, class_env, rec = rec, eval_dists = eval_dists)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
           u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
@@ -661,7 +662,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     } else {
       u_all <- Z_t$unsqueeze(2L)$expand(c(Q, n_unit, d_u))$contiguous()
       lj_mat <- if (!is.null(q_batch_map)) {
-        eval_q_chunks(u_all, class_env, rec = rec)
+        eval_q_chunks(u_all, class_env, rec = rec, eval_dists = eval_dists)
       } else {
         lj_cols <- lapply(seq_len(Q), \(q) {
           u_q <- if (d_u == 1L) u_all[q, , 1L] else u_all[q, , ]
@@ -796,10 +797,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
     if (is.null(mz) && !is.null(q_batch_map)) {
-      louis_kmap_cache <- new.env(parent = emptyenv())
+      louis_cache <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
         # 建立每個 random 變數的 flat -> global k (1..K) 查詢表（只建一次）
-        if (is.null(louis_kmap_cache$kmap)) {
+        if (is.null(louis_cache$kmap)) {
           km <- list()
           for (v in names(rnd_specs)) {
             sp_v <- rnd_specs[[v]]
@@ -807,9 +808,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             arr_k[sp_v$idx_v] <- as.integer(sp_v$sl_pos_t$to(device = "cpu"))
             km[[v]] <- tl(arr_k)
           }
-          louis_kmap_cache$kmap <- km
+          louis_cache$kmap <- km
         }
-        kmap <- louis_kmap_cache$kmap
+        kmap <- louis_cache$kmap
 
         up <- prog$unpack(p_t)
         base_env <- new.env(parent = static_parent)
@@ -831,20 +832,97 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           }
         }
 
-        # 為單位求積步驟掛上錄製器（不影響 find_mode_nd，因其 det_env_clone 建立無 rec 的複本）
+        # 為單位求積步驟掛上錄製器與閉式局部導數攔截器（dtppcm / dbern_logit 零 autograd_grad）
         rec <- new.env(parent = emptyenv())
         rec$n <- 0L
         rec$entries <- list()
         rec$cur_step <- 0L
+        rec$cur_sp <- NULL
         rec$step_qu <- list()
         rec$step_lp <- list()
+        rec$step_analytic <- list()
         rec$bare <- FALSE
         for (v in names(u_list)) {
           dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
           base_env[[v]] <- jtp_arr(u_list[[v]], dims, rec = rec, vname = v)
         }
 
-        res_q <- integrate_class(base_env, dists, rec = rec)
+        louis_dists <- dists
+        # 閉式局部導數：dtppcm(..., disc = exp(la[i, ]))
+        louis_dists$dtppcm <- function(x, eta, cut, disc) {
+          sp <- rec$cur_sp
+          sid <- rec$cur_step
+          n_before <- rec$n
+          et <- if (is_t(eta)) eta else tt(eta)
+          b_t <- if (is_t(cut)) cut else tt(cut)
+          a_t <- if (is_t(disc)) disc else tt(disc)
+          n_after <- rec$n
+          is_exp_disc <- !is.null(sp) && is.call(sp$args$disc) && identical(sp$args$disc[[1L]], as.name("exp"))
+          if (is_exp_disc && (n_after - n_before) == 2L && b_t$ndim == 2L && a_t$ndim == 2L &&
+              identical(as.integer(b_t$shape), as.integer(a_t$shape))) {
+            n_r <- b_t$shape[1L]
+            H <- b_t$shape[2L]
+            xi <- if (is_t(x)) x$to(dtype = torch::torch_long()) else tl(as.integer(x))
+            ckey <- paste0("tp_", sid)
+            if (is.null(louis_cache[[ckey]])) {
+              max_mat <- outer(seq_len(H), seq_len(H), pmax)
+              louis_cache[[ckey]] <- list(
+                Y = (xi$unsqueeze(2L) > tl(seq_len(H))$unsqueeze(1L))$to(dtype = dt64()),
+                max_idx = tl(as.integer(t(max_mat))),
+                eye_H = torch::torch_eye(H, dtype = dt64())$unsqueeze(1L),
+                z0 = torch::torch_zeros(c(n_r, 1L), dtype = dt64())
+              )
+            }
+            cc <- louis_cache[[ckey]]
+            u_mat <- a_t * (et$unsqueeze(2L) - b_t)
+            z_pos <- torch::torch_cumsum(u_mat, dim = 2L)
+            z_all <- torch::torch_cat(list(cc$z0, z_pos), dim = 2L)
+            lse <- torch::torch_logsumexp(z_all, dim = 2L)
+            lp <- torch::torch_sum(cc$Y * u_mat, dim = 2L) - lse
+            P_tail <- torch::nnf_softmax(z_all, dim = 2L)[, 2L:(H + 1L)]
+            T_mat <- torch::torch_flip(torch::torch_cumsum(torch::torch_flip(P_tail, dims = 2L), dim = 2L), dims = 2L)
+            g_u <- cc$Y - T_mat
+            T_max <- T_mat$index_select(2L, cc$max_idx)$view(c(n_r, H, H))
+            H_u <- -(T_max - T_mat$unsqueeze(3L) * T_mat$unsqueeze(2L))
+            g_b <- -a_t * g_u
+            g_la <- u_mat * g_u
+            S_bb <- (a_t$unsqueeze(3L) * a_t$unsqueeze(2L)) * H_u
+            S_lala <- (u_mat$unsqueeze(3L) * u_mat$unsqueeze(2L)) * H_u + cc$eye_H * g_la$unsqueeze(3L)
+            S_bla <- -(a_t$unsqueeze(3L) * u_mat$unsqueeze(2L)) * H_u + cc$eye_H * g_b$unsqueeze(3L)
+            S_lab <- S_bla$transpose(2L, 3L)
+            rec$step_analytic[[as.character(sid)]] <- list(
+              g_list = list(g_b, g_la),
+              S_blocks = list(list(S_bb, S_bla), list(S_lab, S_lala))
+            )
+            return(lp)
+          }
+          dists$dtppcm(x, et, b_t, a_t)
+        }
+        # 閉式局部導數：dbern_logit(x, eta = theta[p] +/- b[i])
+        louis_dists$dbern_logit <- function(x, size = 1, eta) {
+          sp <- rec$cur_sp
+          sid <- rec$cur_step
+          n_before <- rec$n
+          et <- if (is_t(eta)) eta else tt(eta)
+          n_after <- rec$n
+          if ((n_after - n_before) == 1L && !is.null(sp) && is.call(sp$args$eta) &&
+              length(sp$args$eta) == 3L && identical(as.character(sp$args$eta[[1L]]), "-") &&
+              !(sr_v %in% all.vars(sp$args$eta[[3L]]))) {
+            xv <- if (is_t(x)) x$to(dtype = dt64()) else tt(as.numeric(x))
+            p_hat <- torch::torch_sigmoid(et)
+            lp <- xv * et - torch::nnf_softplus(et)
+            g_b <- (p_hat - xv)$unsqueeze(2L)
+            S_bb <- (-p_hat * (ts(1) - p_hat))$view(c(et$numel(), 1L, 1L))
+            rec$step_analytic[[as.character(sid)]] <- list(
+              g_list = list(g_b),
+              S_blocks = list(list(S_bb))
+            )
+            return(lp)
+          }
+          dists$dbern_logit(x, size = size, eta = et)
+        }
+
+        res_q <- integrate_class(base_env, dists, rec = rec, eval_dists = louis_dists)
         ll <- outer_ll + torch::torch_sum(res_q$ll_unit)
         if (!is.null(up$jac_t)) ll <- ll + up$jac_t
         f_val <- -ll
@@ -853,102 +931,164 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         entries <- rec$entries
         n_ent <- length(entries)
 
-        # 驗證每個紀錄項目皆為逐列對齊且無 data 元素
-        step_ids <- vapply(entries, \(e) e$step, integer(1))
-        used_steps <- unique(step_ids)
-        val_list <- vector("list", n_ent)
-        k_pos_list <- vector("list", n_ent)
-        n_rows_vec <- integer(n_ent)
-        n_cols_vec <- integer(n_ent)
-        for (ei in seq_len(n_ent)) {
-          e <- entries[[ei]]
-          shp <- e$val$shape
-          qu_s <- rec$step_qu[[e$step]]
-          if (is.null(qu_s) || is.null(rec$step_lp[[e$step]])) return(NULL)
-          n_r <- qu_s$numel()
-          if (!(length(shp) %in% c(1L, 2L)) || shp[1L] != n_r) return(NULL)
-          m_c <- if (length(shp) == 1L) 1L else shp[2L]
-          kp <- kmap[[e$vname]]$index_select(1L, e$flat$reshape(c(-1L)))
-          if (isTRUE(as.logical((kp == 0L)$any()$item()))) return(NULL)
-          val_list[[ei]] <- e$val
-          k_pos_list[[ei]] <- kp$view(c(n_r, m_c))
-          n_rows_vec[ei] <- n_r
-          n_cols_vec[ei] <- m_c
-        }
+        # 第一次呼叫時驗證結構並快取靜態散射索引（d_idx_all, b_idx_all），後續零 CPU sync
+        if (is.null(louis_cache$plan)) {
+          step_ids <- vapply(entries, \(e) e$step, integer(1))
+          used_steps <- unique(step_ids)
+          k_pos_list <- vector("list", n_ent)
+          n_rows_vec <- integer(n_ent)
+          n_cols_vec <- integer(n_ent)
+          for (ei in seq_len(n_ent)) {
+            e <- entries[[ei]]
+            shp <- e$val$shape
+            qu_s <- rec$step_qu[[e$step]]
+            if (is.null(qu_s) || is.null(rec$step_lp[[e$step]])) return(NULL)
+            n_r <- qu_s$numel()
+            if (!(length(shp) %in% c(1L, 2L)) || shp[1L] != n_r) return(NULL)
+            m_c <- if (length(shp) == 1L) 1L else shp[2L]
+            kp <- kmap[[e$vname]]$index_select(1L, e$flat$reshape(c(-1L)))
+            if (isTRUE(as.logical((kp == 0L)$any()$item()))) return(NULL)
+            k_pos_list[[ei]] <- kp$view(c(n_r, m_c))
+            n_rows_vec[ei] <- n_r
+            n_cols_vec[ei] <- m_c
+          }
+          step_slots <- list()
+          step_ents <- list()
+          max_slot <- 0L
+          for (sid in used_steps) {
+            e_in <- which(step_ids == sid)
+            step_ents[[as.character(sid)]] <- e_in
+            sl_list <- list()
+            for (ei in e_in) {
+              for (ci in seq_len(n_cols_vec[ei])) {
+                sl_list[[length(sl_list) + 1L]] <- list(e = ei, c = ci)
+              }
+            }
+            step_slots[[as.character(sid)]] <- sl_list
+            if (length(sl_list) > max_slot) max_slot <- length(sl_list)
+          }
+          if (max_slot == 0L || max_slot >= K) return(NULL)
 
-        # 建立每步的 (entry, col) slot 列表；若最大 slot 數 >= K 則無加速效益，退回稠密
-        step_slots <- list()
-        max_slot <- 0L
-        for (sid in used_steps) {
-          e_in <- which(step_ids == sid)
-          sl_list <- list()
-          for (ei in e_in) {
-            for (ci in seq_len(n_cols_vec[ei])) {
-              sl_list[[length(sl_list) + 1L]] <- list(e = ei, c = ci)
+          # 預計算單次融合散射索引 d_idx_all
+          d_idx_parts <- lapply(seq_len(n_ent), \(ei) {
+            qu_e <- rec$step_qu[[step_ids[ei]]]$unsqueeze(2L)$expand(c(n_rows_vec[ei], n_cols_vec[ei]))
+            ((qu_e - 1L) * K + k_pos_list[[ei]])$reshape(c(-1L))
+          })
+          d_idx_all <- torch::torch_cat(d_idx_parts, dim = 1L)
+
+          # 預計算閉式路徑的單次融合索引 b_idx_ana
+          b_idx_ana_parts <- list()
+          for (sid in used_steps) {
+            e_in <- step_ents[[as.character(sid)]]
+            for (a in seq_along(e_in)) {
+              k1 <- k_pos_list[[e_in[a]]]$unsqueeze(3L)
+              for (b in seq_along(e_in)) {
+                k2 <- k_pos_list[[e_in[b]]]$unsqueeze(2L)
+                b_idx_ana_parts[[length(b_idx_ana_parts) + 1L]] <- ((k1 - 1L) * K + k2)$reshape(c(-1L))
+              }
             }
           }
-          step_slots[[as.character(sid)]] <- sl_list
-          if (length(sl_list) > max_slot) max_slot <- length(sl_list)
+          b_idx_ana <- torch::torch_cat(b_idx_ana_parts, dim = 1L)
+
+          # 預計算通用 AD 路徑的單次融合索引 b_idx_ad
+          b_idx_ad_parts <- list()
+          for (sl in seq_len(max_slot)) {
+            for (sid in used_steps) {
+              sl_list <- step_slots[[as.character(sid)]]
+              if (sl <= length(sl_list)) {
+                it <- sl_list[[sl]]
+                k1 <- k_pos_list[[it$e]][, it$c]
+                for (it2 in sl_list) {
+                  k2 <- k_pos_list[[it2$e]][, it2$c]
+                  b_idx_ad_parts[[length(b_idx_ad_parts) + 1L]] <- (k1 - 1L) * K + k2
+                }
+              }
+            }
+          }
+          b_idx_ad <- torch::torch_cat(b_idx_ad_parts, dim = 1L)
+
+          louis_cache$plan <- list(
+            step_ids = step_ids, used_steps = used_steps,
+            step_ents = step_ents, step_slots = step_slots, max_slot = max_slot,
+            n_rows_vec = n_rows_vec, n_cols_vec = n_cols_vec,
+            k_pos_list = k_pos_list, d_idx_all = d_idx_all,
+            b_idx_ana = b_idx_ana, b_idx_ad = b_idx_ad
+          )
         }
-        if (max_slot == 0L || max_slot >= K) return(NULL)
-
-        # 1 次反傳取得全部逐列一階導數 g_vals
-        lp_data_sum <- Reduce(`+`, lapply(used_steps, \(sid) torch::torch_sum(rec$step_lp[[sid]])))
-        g_vals <- torch::autograd_grad(lp_data_sum, val_list, create_graph = TRUE, retain_graph = TRUE)
-        g_2d <- lapply(seq_len(n_ent), \(ei) g_vals[[ei]]$reshape(c(n_rows_vec[ei], n_cols_vec[ei])))
-
-        # Louis C 項：後驗加權的逐單位梯度共變異（0 次額外反傳）
+        pl <- louis_cache$plan
         pi_qn <- torch::nnf_softmax(res_q$log_post_q, dim = 2L)$t()$contiguous()
-        d_flat <- torch::torch_zeros(Q * n_unit * K, dtype = dt64())
-        for (ei in seq_len(n_ent)) {
-          n_r <- n_rows_vec[ei]
-          m_c <- n_cols_vec[ei]
-          qu_e <- rec$step_qu[[step_ids[ei]]]$unsqueeze(2L)$expand(c(n_r, m_c))
-          d_idx <- ((qu_e - 1L) * K + k_pos_list[[ei]])$reshape(c(-1L))
-          d_flat <- d_flat$index_add(1L, d_idx, g_2d[[ei]]$reshape(c(-1L)))
+        pi_qn_flat <- pi_qn$reshape(c(-1L))
+
+        all_analytic <- all(vapply(pl$used_steps, \(sid) !is.null(rec$step_analytic[[as.character(sid)]]), logical(1)))
+        if (all_analytic) {
+          # 零 autograd_grad 閉式快速路徑（dtppcm / dbern_logit）
+          g_flat_parts <- list()
+          b_val_parts <- list()
+          for (sid in pl$used_steps) {
+            ana <- rec$step_analytic[[as.character(sid)]]
+            pi_row <- pi_qn_flat$index_select(1L, rec$step_qu[[sid]])
+            pi_row3 <- pi_row$view(c(pi_row$numel(), 1L, 1L))
+            for (g_e in ana$g_list) g_flat_parts[[length(g_flat_parts) + 1L]] <- g_e$reshape(c(-1L))
+            for (a in seq_along(ana$S_blocks)) {
+              for (b in seq_along(ana$S_blocks[[a]])) {
+                b_val_parts[[length(b_val_parts) + 1L]] <- (ana$S_blocks[[a]][[b]] * pi_row3)$reshape(c(-1L))
+              }
+            }
+          }
+          g_cat <- if (length(g_flat_parts) == 1L) g_flat_parts[[1L]] else torch::torch_cat(g_flat_parts, dim = 1L)
+          d_flat <- torch::torch_zeros(Q * n_unit * K, dtype = dt64())$index_add(1L, pl$d_idx_all, g_cat)
+          b_cat <- if (length(b_val_parts) == 1L) b_val_parts[[1L]] else torch::torch_cat(b_val_parts, dim = 1L)
+          B_mat <- torch::torch_zeros(K * K, dtype = dt64())$index_add(1L, pl$b_idx_ana, b_cat)$view(c(K, K))
+        } else {
+          # 通用 Louis AD 路徑（單次融合散射）
+          val_list <- lapply(entries, \(e) e$val)
+          lp_data_sum <- Reduce(`+`, lapply(pl$used_steps, \(sid) torch::torch_sum(rec$step_lp[[sid]])))
+          g_vals <- torch::autograd_grad(lp_data_sum, val_list, create_graph = TRUE, retain_graph = TRUE)
+          g_2d <- lapply(seq_len(n_ent), \(ei) g_vals[[ei]]$reshape(c(pl$n_rows_vec[ei], pl$n_cols_vec[ei])))
+          g_cat <- torch::torch_cat(lapply(g_2d, \(t) t$reshape(c(-1L))), dim = 1L)
+          d_flat <- torch::torch_zeros(Q * n_unit * K, dtype = dt64())$index_add(1L, pl$d_idx_all, g_cat)
+
+          b_val_parts <- list()
+          for (sl in seq_len(pl$max_slot)) {
+            sl_terms <- list()
+            sl_meta <- list()
+            for (sid in pl$used_steps) {
+              sl_list <- pl$step_slots[[as.character(sid)]]
+              if (sl <= length(sl_list)) {
+                it <- sl_list[[sl]]
+                sl_terms[[length(sl_terms) + 1L]] <- torch::torch_sum(g_2d[[it$e]][, it$c])
+                sl_meta[[length(sl_meta) + 1L]] <- list(sid = sid, e = it$e, c = it$c)
+              }
+            }
+            tot_sl <- Reduce(`+`, sl_terms)
+            h_sl <- torch::autograd_grad(tot_sl, val_list,
+              create_graph = create_graph, retain_graph = TRUE, allow_unused = TRUE)
+            for (mt in sl_meta) {
+              sid <- mt$sid
+              sl_list <- pl$step_slots[[as.character(sid)]]
+              pi_row <- pi_qn_flat$index_select(1L, rec$step_qu[[sid]])
+              for (it2 in sl_list) {
+                h_e2 <- h_sl[[it2$e]]
+                s_row <- if (is_undefined_tensor(h_e2)) {
+                  torch::torch_zeros_like(pi_row)
+                } else {
+                  h_e2$reshape(c(pl$n_rows_vec[it2$e], pl$n_cols_vec[it2$e]))[, it2$c]
+                }
+                b_val_parts[[length(b_val_parts) + 1L]] <- pi_row * s_row
+              }
+            }
+          }
+          B_mat <- torch::torch_zeros(K * K, dtype = dt64())$index_add(1L, pl$b_idx_ad,
+            torch::torch_cat(b_val_parts, dim = 1L))$view(c(K, K))
         }
+
+        # Louis C 項：後驗加權的逐單位梯度共變異
         d_qnk <- d_flat$view(c(Q, n_unit, K))
         g_bar <- torch::torch_einsum("qn,qnk->nk", list(pi_qn, d_qnk))
         d_c <- d_qnk - g_bar$unsqueeze(1L)
         d_mat <- d_c$reshape(c(Q * n_unit, K))
         w_vec <- pi_qn$reshape(c(Q * n_unit, 1L))
         C_mat <- torch::torch_matmul((d_mat * w_vec)$t(), d_mat)
-
-        # Louis B 項：僅需 max_slot 次反傳（Rasch = 1 次、TPPCM = 6 次，而非 K = 90 次）
-        pi_qn_flat <- pi_qn$reshape(c(-1L))
-        B_flat <- torch::torch_zeros(K * K, dtype = dt64())
-        for (sl in seq_len(max_slot)) {
-          sl_terms <- list()
-          sl_meta <- list()
-          for (sid in used_steps) {
-            sl_list <- step_slots[[as.character(sid)]]
-            if (sl <= length(sl_list)) {
-              it <- sl_list[[sl]]
-              sl_terms[[length(sl_terms) + 1L]] <- torch::torch_sum(g_2d[[it$e]][, it$c])
-              sl_meta[[length(sl_meta) + 1L]] <- list(sid = sid, e = it$e, c = it$c)
-            }
-          }
-          tot_sl <- Reduce(`+`, sl_terms)
-          h_sl <- torch::autograd_grad(tot_sl, val_list,
-            create_graph = create_graph, retain_graph = TRUE,
-            allow_unused = TRUE)
-          for (mt in sl_meta) {
-            sid <- mt$sid
-            sl_list <- step_slots[[as.character(sid)]]
-            pi_row <- pi_qn_flat$index_select(1L, rec$step_qu[[sid]])
-            k1 <- k_pos_list[[mt$e]][, mt$c]
-            for (it2 in sl_list) {
-              h_e2 <- h_sl[[it2$e]]
-              if (!is_undefined_tensor(h_e2)) {
-                s_row <- h_e2$reshape(c(n_rows_vec[it2$e], n_cols_vec[it2$e]))[, it2$c]
-                k2 <- k_pos_list[[it2$e]][, it2$c]
-                b_idx <- (k1 - 1L) * K + k2
-                B_flat <- B_flat$index_add(1L, b_idx, pi_row * s_row)
-              }
-            }
-          }
-        }
-        B_mat <- B_flat$view(c(K, K))
 
         # 先驗 Hessian H_prior（利用 ul_info 區塊著色，最多 d_b 次反傳；對角先驗僅 1 次）
         g_pr <- torch::autograd_grad(-outer_ll, u_t, create_graph = TRUE, retain_graph = TRUE, allow_unused = TRUE)[[1L]]
