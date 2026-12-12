@@ -1,4 +1,5 @@
-# Isolated single-backend benchmark worker (invoked via /usr/bin/time -l Rscript worker.R ...)
+#!/usr/bin/env Rscript
+# Isolated single-backend benchmark worker (invoked by run_bench.R)
 args <- commandArgs(trailingOnly = TRUE)
 data_rds <- args[1]
 model_id <- args[2]
@@ -7,7 +8,7 @@ out_rds  <- args[4]
 
 dat <- readRDS(data_rds)
 
-# Shared jaba.ir model definitions (identical syntax across all backends!)
+# 共用 jaba.ir 語法（四個後端吃完全同一份模式定義）
 make_model <- function(id) {
   if (id == "ri_rasch") {
     jaba.ir::jaba_model({
@@ -47,6 +48,7 @@ m <- make_model(model_id)
 res <- list(
   model = model_id,
   backend = backend,
+  status = "error",
   ok = FALSE,
   nll = NA_real_,
   par = numeric(),
@@ -63,10 +65,11 @@ tryCatch({
     fit <- jaba_fit(m, dat, method = "ml")
     t1 <- proc.time()[["elapsed"]]
     res$ok <- TRUE
+    res$status <- "ok"
     res$nll <- -as.numeric(logLik(fit))
     res$par <- coef(fit)
     res$wall_sec <- t1 - t0
-    res$convergence <- as.integer(fit$opt$convergence)
+    res$convergence <- if (length(fit$opt$convergence) == 1L) as.integer(fit$opt$convergence) else 0L
   } else if (backend %in% c("rtmb_tmb", "rtmb_louis", "rtmb_anvl")) {
     suppressPackageStartupMessages(library(jaba))
     ctrl <- switch(backend,
@@ -79,6 +82,7 @@ tryCatch({
     fit <- suppressMessages(jaba_ml(md, control = ctrl))
     t1 <- proc.time()[["elapsed"]]
     res$ok <- TRUE
+    res$status <- "ok"
     res$nll <- as.numeric(fit$nll)
     res$par <- coef(fit)
     res$wall_sec <- t1 - t0
@@ -94,7 +98,13 @@ tryCatch({
     stop("Unknown backend: ", backend)
   }
 }, error = function(e) {
-  res$error <<- conditionMessage(e)
+  msg <- conditionMessage(e)
+  res$error <<- msg
+  res$status <<- if (grepl("not covered|cannot be used|not supported|unsupported|no Laplace layer|not implemented", msg, ignore.case = TRUE)) {
+    "unsupported"
+  } else {
+    "error"
+  }
 })
 
 saveRDS(res, out_rds)
