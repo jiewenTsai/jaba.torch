@@ -43,7 +43,14 @@ jaba_post_from_smi <- function(fit, eta) {
     stop("jaba_post: `eta` must be a single number in [0, 1]", call. = FALSE)
   }
   md <- fit$fit$modular
-  w_eta <- smi_reweight(md$w1, md$log_ml_2, eta)
+  hit <- which(abs(fit$eta - eta) < 1e-12)
+  w_eta <- if (length(hit) > 0L) {
+    fit$weights[hit[1L], ]
+  } else if (eta == 0) {
+    md$w1 / sum(md$w1)
+  } else {
+    smi_reweight_logz(md$w1, smi_log_ml_matrix(md, eta)[1L, ])
+  }
   jaba_posterior(
     phi_nodes = md$cond_mean,
     phi_weights = w_eta,

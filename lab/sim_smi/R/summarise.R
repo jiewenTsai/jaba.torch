@@ -37,6 +37,9 @@ sim_summarise <- function(condition, results, fixed_objects = NULL) {
     out[[paste0(m, "_cov_mcse")]] <- sqrt(cov * (1 - cov) / n_ok)
     out[[paste0(m, "_n_ok")]] <- n_ok
   }
-  out[["ess_ratio_mean"]] <- mean(results[["smi_100_ess_ratio"]], na.rm = TRUE)
+  for (m in c("cut_det", "smi_025", "smi_050", "smi_075", "smi_100")) {
+    col <- paste0(m, "_ess_ratio")
+    if (col %in% names(results)) out[[paste0(col, "_mean")]] <- mean(results[[col]], na.rm = TRUE)
+  }
   unlist(out)
 }
