@@ -931,7 +931,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         entries <- rec$entries
         n_ent <- length(entries)
 
-        # 第一次呼叫時驗證結構並快取靜態散射索引（d_idx_all, b_idx_all），後續零 CPU sync
+        # 第一次呼叫時驗證結構並快取靜態散射索引（d_idx_all，以及 b_idx_ana / b_idx_ad），後續零 CPU sync
         if (is.null(louis_cache$plan)) {
           step_ids <- vapply(entries, \(e) e$step, integer(1))
           used_steps <- unique(step_ids)
