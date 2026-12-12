@@ -2,21 +2,32 @@
 % Please edit documentation in R/torch_ranef.R
 \name{jaba_ranef}
 \alias{jaba_ranef}
-\title{Extract random-factor modes, 3rd-order TMC posterior means, conditional SDs, and shrinkage}
+\title{Extract random-factor modes, 3rd-order TMC posterior means, Kass-Steffey marginal SDs, and shrinkage}
 \usage{
-jaba_ranef(fit, tmc = TRUE)
+jaba_ranef(fit, tmc = TRUE, outer_uncertainty = TRUE)
 }
 \arguments{
 \item{fit}{A \code{jaba_torch_fit} object with random or latent factors.}
 
 \item{tmc}{Logical; prefer 3rd-order Tierney-Kadane / TMC bias-corrected posterior means
 when available (\verb{|> laplace()})? Default \code{TRUE}.}
+
+\item{outer_uncertainty}{Logical; add Kass-Steffey (1989) outer-parameter variance
+correction to \code{sd}, \code{q025}, and \code{q975} when \code{fit$vcov} and \code{fit$objective$report}
+are available? Default \code{TRUE}.}
 }
 \value{
 A data.frame of class \code{c("jaba_ranef", "data.frame")} with columns \code{factor}, \code{level},
-\code{mode}, \code{mean}, \code{sd}, \code{q025}, \code{q975}, and \code{shrinkage} (reliability \eqn{1 - \mathrm{sd}^2 / \hat\sigma_g^2}).
+\code{mode}, \code{mean}, \code{sd} (Kass-Steffey marginal SD when \code{outer_uncertainty = TRUE}, else conditional SD),
+\code{sd_cond} (conditional SD at fixed \eqn{\hat\psi}), \code{q025}, \code{q975}, and \code{shrinkage}
+(reliability \eqn{1 - \mathrm{sd}_{\mathrm{cond}}^2 / \hat\sigma_g^2}).
 }
 \description{
 Works seamlessly across nested GLMMs, crossed random-factor / CCREM models
 (\code{torch_schur} and \code{torch_laplace_prog}), quadrature (\verb{|> integrate()}), and GVA (\verb{|> vi()}).
+When \code{outer_uncertainty = TRUE} (default), applies the Kass-Steffey (1989)
+empirical-Bayes variance correction
+\eqn{\mathrm{Var}(u \mid y) \approx \mathrm{Var}(u \mid y, \hat\psi) + J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top}
+so that random-factor credible intervals account for outer-parameter uncertainty
+(such as the intercept \eqn{\hat\mu} and variance components in crossed designs).
 }
