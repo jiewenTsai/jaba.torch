@@ -159,11 +159,11 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   expect_true(all(is.finite(ll_gva)))
   # 驗證 GVA 變分重要性抽樣逐人邊際概似與精確求積 ML 邊際概似高度一致（非僅 is.finite 煙霧測試）
   expect_gt(cor(colMeans(ll_gva), colMeans(ll_ml)), 0.995)
-  expect_lt(max(abs(colMeans(ll_gva) - colMeans(ll_ml))), 0.12)
-  # 同一組抽樣時兩者都是 log p(y_i | ψ_s) 的 AGHQ，中心都在各自的估計值，只差點數（7 對 11）。實測差 3.86e-04。
-  # 以前 GVA 用固定在 ψ̂ 的變分 q 做重要性抽樣，這裡差 0.243，上面那一行差 0.31（第九輪）
+  # 以前這裡還比兩邊各自抽樣的平均差（< 0.12）。它只因為兩邊都用 seed 42 才通過，換種子約一半會超過，拿掉（review_r9 §1.3）。
+  # 同一組抽樣時兩者都是 log p(y_i | ψ_s) 的 11 點 AGHQ（GVA 預設用模型宣告的點數），中心都在各自的估計值。
+  # 實測差 1.32e-06（第十輪；第九輪 GVA 用 7 點時 3.86e-04）。以前 GVA 用固定在 ψ̂ 的變分 q 做重要性抽樣，這裡差 0.243
   ll_gva_same <- jaba_log_lik(fit_gva, draws = torch_draws(fit_ml, S = 60L, seed = 42L))
-  expect_lt(max(abs(colMeans(ll_gva_same) - colMeans(ll_ml))), 2e-3)
+  expect_lt(max(abs(colMeans(ll_gva_same) - colMeans(ll_ml))), 1e-4)
 
   # 驗證 GVA 包絡定理逐單位剖面分數在最佳點總和為 0（book_va 第 12 章）
   sc_gva <- jaba_scores(fit_gva)
@@ -234,4 +234,25 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   expect_equal(st_both$info_type, "hessian")
   expect_equal(st_b2$info_type, "hessian")
   expect_lt(abs(st_both$mi[["b2"]] - st_b2$statistic), 1e-6)
+})
+
+test_that("jaba_log_lik on a GVA fit with laplace() says it uses importance sampling", {
+  skip_if_no_torch()
+  # review_r9 §1.3：GVA 有 laplace() 或 enumerate() 時仍用固定在 ψ̂ 的變分 q、n_mc 個抽樣，要說清楚
+  set.seed(2401)
+  G <- 25L
+  grp <- rep(seq_len(G), each = 10L)
+  x <- rnorm(length(grp))
+  y <- rbinom(length(grp), 1L, plogis(-0.3 + 0.7 * x + rnorm(G, 0, 0.8)[grp]))
+  m <- jaba({
+    b0 ~ normal(0, 3)
+    b1 ~ normal(0, 3)
+    sd_u ~ pc_sd(2, 0.01)
+    u ~ normal(0, sd_u, dim = G) |> laplace()
+    y ~ bernoulli(logit = b0 + b1 * x + u[grp])
+  })
+  f <- suppressWarnings(jaba_fit(m, list(y = y, x = x, grp = grp, G = G), method = "gva"))
+  expect_message(ll <- jaba_log_lik(f, S = 10L, seed = 1L), "importance sampling from the variational distribution")
+  expect_equal(dim(ll), c(10L, G))
+  expect_true(all(is.finite(ll)))
 })

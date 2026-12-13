@@ -4,7 +4,7 @@
 \alias{jaba_cpo}
 \title{INLA-style Conditional Predictive Ordinate (CPO) and LPML for \code{jaba_torch_fit}}
 \usage{
-jaba_cpo(fit, S = 500L, seed = NULL, log_lik = NULL, points = 7L)
+jaba_cpo(fit, S = 500L, seed = NULL, log_lik = NULL, points = NULL)
 }
 \arguments{
 \item{fit}{A \code{jaba_torch_fit} object.}
@@ -15,7 +15,7 @@ jaba_cpo(fit, S = 500L, seed = NULL, log_lik = NULL, points = 7L)
 
 \item{log_lik}{Optional \verb{S x N_unit} matrix from \code{\link[=jaba_log_lik]{jaba_log_lik()}}.}
 
-\item{points}{Quadrature points per dimension when evaluating a GVA fit. Default \code{7L}.}
+\item{points}{Passed to \code{\link[=jaba_log_lik]{jaba_log_lik()}}. Default \code{NULL} (the model's \code{integrate()} points).}
 }
 \value{
 A list of class \code{jaba_cpo} with elements \code{cpo}, \code{log_cpo}, \code{lpml}, and \code{failure}.
