@@ -108,3 +108,67 @@ test_that("the old 27-point Stroud default for d = 3 now stops at the discrimina
   expect_true(all(is.na(diag(f$vcov)[at_b])))
   expect_false(isTRUE(f$quad_check$ok))
 })
+
+test_that("continuous outcomes get no discrimination bound (normal factor model with loadings 20 to 35)", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  # 科學組 review_r4 §4.1 的 bound_normal.R：be3e1dd 把 lam 全部截在 −10
+  set.seed(1)
+  N <- 300
+  J <- 4
+  th <- rnorm(N)
+  lam0 <- c(30, 25, 20, 35)
+  mu0 <- c(500, 480, 510, 490)
+  g <- expand.grid(person = 1:N, item = 1:J)
+  y <- mu0[g$item] + lam0[g$item] * th[g$person] + rnorm(nrow(g), 0, 15)
+  dat <- list(N = N, J = J, person = g$person, item = g$item, y = y)
+  m <- jaba_model({
+    lam ~ normal(0, 100, dim = J)
+    mu ~ normal(0, 1000, dim = J)
+    s ~ exponential(0.01)
+    th ~ normal(0, 1, dim = N) |> integrate()
+    y ~ normal(mu[item] + lam[item] * th[person], s)
+  })
+  f <- jaba_fit(m, dat, method = "ml")
+  expect_null(f$discrimination_bound)
+  expect_false(isTRUE(f$boundary_flag))
+  lam <- f$par[names(f$par) == "lam"]
+  # 符號可以整組翻轉；和 lam0 的差在 4 個 SE 以內
+  lam <- lam * sign(sum(lam))
+  se <- sqrt(diag(f$vcov))[names(f$par) == "lam"]
+  expect_true(all(abs(lam - lam0) < 4 * se))
+  expect_true(all(abs(lam) > 10))
+})
+
+test_that("non-centred sigma * z is bounded only when it enters a discrete outcome", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(2)
+  G <- 20
+  gi <- rep(1:G, each = 15)
+  z0 <- rnorm(G)
+  scope <- function(m, dat) {
+    ob <- suppressMessages(as_objective(m, dat, bayes = FALSE))
+    ir <- ob$env$program$meta$ir
+    discrimination_bounds(m, ir, names(ob$par), ir$layer$transform %||% list())
+  }
+  m_n <- jaba_model({
+    b ~ normal(0, 1000)
+    sig ~ exponential(0.01)
+    s ~ exponential(0.1)
+    z ~ normal(0, 1, dim = G) |> integrate()
+    u <- sig * z
+    y ~ normal(b + u[g], s)
+  })
+  expect_null(scope(m_n, list(G = G, g = gi, y = 100 + 25 * z0[gi] + rnorm(length(gi), 0, 5))))
+  m_b <- jaba_model({
+    b ~ normal(0, 3)
+    sig ~ exponential(1)
+    z ~ normal(0, 1, dim = G) |> integrate()
+    u <- sig * z
+    y ~ bernoulli(logit = b + u[g])
+  })
+  di <- scope(m_b, list(G = G, g = gi, y = rbinom(length(gi), 1, plogis(z0[gi]))))
+  expect_identical(di$vars, "sig")
+  expect_equal(di$upper, log(10))
+})
