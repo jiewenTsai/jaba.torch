@@ -2,7 +2,7 @@
 # 僅實作資料轉出介面與外部套件沒有的 INLA CPO，不重複造輪子
 
 # 內部工具：取得 jaba_torch_fit 對應的逐單位邊際對數概似張量函數 unit_ll_t(p_t)
-torch_fit_unit_ll_fn <- function(fit, points = 7L, for_score = FALSE) {
+torch_fit_unit_ll_fn <- function(fit, points = NULL, for_score = FALSE) {
   if (isTRUE(for_score) && !is.null(fit$unit_score_fn)) {
     return(fit$unit_score_fn)
   }
@@ -352,10 +352,11 @@ print.jaba_cpo <- function(x, ...) {
 #'
 #' @param fit A `jaba_torch_fit` object.
 #' @param par Optional parameter vector at which to evaluate scores. Defaults to `fit$par`.
-#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `7L`.
+#' @param points Quadrature points per dimension when the scores need a fresh quadrature object. Default `NULL`:
+#'   the model's `integrate()` points, as in [jaba_log_lik()].
 #' @return Numeric matrix of dimension `N_unit x P`, ready for `strucchange::gefp()`.
 #' @export
-jaba_scores <- function(fit, par = fit$par, points = 7L) {
+jaba_scores <- function(fit, par = fit$par, points = NULL) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_scores: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
