@@ -232,18 +232,31 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 #' @param S Number of parameter draws (ignored if `draws` is supplied). Default `500L`.
 #' @param seed Optional integer random seed.
 #' @param draws Optional `S x P` parameter matrix from [torch_draws()].
-#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `7L`. For a model
-#'   whose only latent layer is `|> integrate()`, a GVA fit is evaluated by adaptive Gauss-Hermite
-#'   quadrature with `points` points, centred at the modes at the estimate (as ML fits use their own objective).
+#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `NULL`: the points
+#'   declared in `integrate(points = )`, or the default rule an ML fit of the same model uses, so ML and GVA
+#'   fits of one model can be compared directly. For a model whose only latent layer is `|> integrate()`, a
+#'   GVA fit is evaluated by adaptive Gauss-Hermite quadrature with these points, centred at the modes at the
+#'   estimate (as ML fits use their own objective). A GVA fit with `|> laplace()` or `|> enumerate()` layers
+#'   still uses importance sampling from the variational distribution fixed at the estimate (16 antithetic
+#'   draws by default, `n_mc`); this is less accurate at draws away from the estimate, and a message says so.
 #' @return Numeric matrix of dimension `S x N_unit`, ready for `loo::loo()` and `loo::waic()`.
 #' @export
-jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) {
+jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = NULL) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_log_lik: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
   ll_draw <- if (!is.null(fit$objective)) fit$objective$env$unit_ll_draw else NULL
   if (is.null(ll_draw) && identical(fit$backend, "torch_schur")) ll_draw <- lq_schur_unit_ll(fit)
-  unit_ll_t <- if (is.function(ll_draw)) NULL else log_lik_quad_fn(fit, points) %||% torch_fit_unit_ll_fn(fit, points = points)
+  unit_ll_t <- if (is.function(ll_draw)) NULL else log_lik_quad_fn(fit, points)
+  if (is.null(unit_ll_t) && is.null(ll_draw)) {
+    # GVA 有 laplace() 或 enumerate()：仍用固定在 ψ̂ 的變分 q 做重要性抽樣（review_r9 §1.3），說清楚
+    if (identical(fit$method, "gva")) {
+      message(paste0("jaba_log_lik: this GVA fit has laplace() or enumerate() layers, so per-unit log-likelihoods use ",
+        "importance sampling from the variational distribution fixed at the estimate (n_mc draws), not quadrature ",
+        "at each draw; values at draws far from the estimate are less accurate"))
+    }
+    unit_ll_t <- torch_fit_unit_ll_fn(fit, points = points)
+  }
   n_out <- if (!is.null(fit$objective)) fit$objective$env$n_outer_obs %||% 0L else 0L
   if (is.null(ll_draw) && n_out > 0L) {
     stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any integrate() unit, so a per-unit ",
@@ -306,10 +319,10 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) 
 #' @param S Number of parameter draws (ignored if `log_lik` is supplied). Default `500L`.
 #' @param seed Optional integer random seed.
 #' @param log_lik Optional `S x N_unit` matrix from [jaba_log_lik()].
-#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `7L`.
+#' @param points Passed to [jaba_log_lik()]. Default `NULL` (the model's `integrate()` points).
 #' @return A list of class `jaba_cpo` with elements `cpo`, `log_cpo`, `lpml`, and `failure`.
 #' @export
-jaba_cpo <- function(fit, S = 500L, seed = NULL, log_lik = NULL, points = 7L) {
+jaba_cpo <- function(fit, S = 500L, seed = NULL, log_lik = NULL, points = NULL) {
   if (is.null(log_lik)) {
     log_lik <- jaba_log_lik(fit, S = S, seed = seed, points = points)
   }
