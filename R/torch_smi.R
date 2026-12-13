@@ -192,14 +192,21 @@ smi_tempered_log_ml <- function(obj, prior, eta, start, lower, upper, control) {
   fn_e <- function(p) eta * obj$fn(p) + (1 - eta) * prior$fn(p)
   gr_e <- function(p) eta * as.numeric(obj$gr(p)) + (1 - eta) * prior$gr(p)
   opt <- stats::nlminb(start, fn_e, gr_e, lower = lower, upper = upper, control = control)
+  # 第二步有 integrate() 時，求積中心要跟著 θ 換，規則和 jaba_fit、cut 第二步一樣（最多 50 輪）。以前完全不換（第七輪）
+  settled <- TRUE
+  if (is.function(obj$refresh_centers)) {
+    opt <- recentre_reoptimize(opt, obj$refresh_centers,
+      function(p, prev) stats::nlminb(p, fn_e, gr_e, lower = lower, upper = upper, control = control), rounds = 50L)
+    settled <- isTRUE(opt$recentre$settled)
+  }
   H <- scaled_hessian(gr_e, opt$par)
   H <- 0.5 * (H + t(H))
   ev <- tryCatch(eigen(H, symmetric = TRUE, only.values = TRUE)$values, error = function(e) NULL)
   d <- length(start)
   if (is.null(ev) || !hess_pd(ev) || !is.finite(opt$objective)) {
-    return(list(ok = FALSE, log_ml = NA_real_, par = opt$par))
+    return(list(ok = FALSE, log_ml = NA_real_, par = opt$par, settled = settled))
   }
-  list(ok = TRUE, log_ml = -opt$objective + 0.5 * d * log(2 * pi) - 0.5 * sum(log(ev)), par = opt$par)
+  list(ok = TRUE, log_ml = -opt$objective + 0.5 * d * log(2 * pi) - 0.5 * sum(log(ev)), par = opt$par, settled = settled)
 }
 
 # 依 md$smi_inputs 對每個節點、每個 η 計算 log Z_g(η)，回傳 n_eta × n_g 矩陣。
@@ -213,7 +220,15 @@ smi_log_ml_matrix <- function(md, eta) {
   out <- matrix(NA_real_, nrow = length(eta), ncol = n_g)
   ctrl <- si$control %||% list(iter.max = 1000L, eval.max = 2000L)
   warned <- FALSE
+  n_unsettled <- 0L
+  memo <- list()
   for (g in seq_len(n_g)) {
+    # psi 一樣的節點 log Z 也一樣，只算一次
+    key_g <- cut_psi_key(si$psi_list[[g]])
+    if (!is.null(memo[[key_g]])) {
+      out[, g] <- memo[[key_g]]
+      next
+    }
     st <- si$build_node(si$psi_list[[g]])
     if (!warned && isTRUE(st$has_latent)) {
       warning("jaba_smi: module 2 has latent variables; eta tempers their integrated likelihood, not the conditional likelihood inside the latent integral as in Carmona & Nicholls (2020)",
@@ -226,8 +241,14 @@ smi_log_ml_matrix <- function(md, eta) {
     for (i in order(eta, decreasing = TRUE)) {
       r <- smi_tempered_log_ml(st$obj, prior, eta[i], start, st$lower, st$upper, ctrl)
       out[i, g] <- r$log_ml
+      if (isFALSE(r$settled)) n_unsettled <- n_unsettled + 1L
       if (isTRUE(r$ok)) start <- pmin(pmax(r$par, st$lower + 1e-6), st$upper - 1e-6)
     }
+    memo[[key_g]] <- out[, g]
+  }
+  if (n_unsettled > 0L) {
+    warning(sprintf(paste0("jaba_smi: the adaptive integrate() centres of Stage 2 did not settle after 50 rounds ",
+      "in %d of %d (node, eta) fits; those log Z values may be off"), n_unsettled, n_g * length(eta)), call. = FALSE)
   }
   out
 }
@@ -235,6 +256,11 @@ smi_log_ml_matrix <- function(md, eta) {
 smi_reweight_logz <- function(w1, log_z) {
   ok <- is.finite(w1) & (abs(w1) > 0) & is.finite(log_z)
   if (sum(ok) < 1L) stop("jaba_smi: no finite nodes available for reweighting", call. = FALSE)
+  n_bad <- sum(is.finite(w1) & (abs(w1) > 0) & !is.finite(log_z))
+  if (n_bad > 0L) {
+    warning(sprintf(paste0("jaba_smi: the tempered Stage-2 fit failed at %d of %d nodes with positive weight; ",
+      "they are left out and the remaining weights are renormalised"), n_bad, sum(is.finite(w1) & abs(w1) > 0)), call. = FALSE)
+  }
   lw <- log(abs(w1[ok])) + log_z[ok]
   top <- max(lw)
   w_raw <- numeric(length(w1))
