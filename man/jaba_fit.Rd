@@ -29,7 +29,7 @@ jaba_fit(
 
 \item{inits}{Optional named list of starting values.}
 
-\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 4L} for 3D sparse grids (39 nodes) and \code{k = 3L} otherwise.}
+\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 4L} for at most 6 outer parameters and \code{k = 3L} otherwise.}
 
 \item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
 
@@ -52,7 +52,8 @@ entries are given. \code{optimizer}: \code{"auto"} (default; BFGS started from a
 parameters, falling back to \code{\link[stats:nlminb]{stats::nlminb()}}), \code{"qn"} or \code{"nlminb"}; also settable with
 \code{options(jaba.torch.optimizer = )}. \code{laplace_is}: number of draws per unit for an importance-sampling correction of the
 inner Laplace at every ELGM grid point (\code{method = "elgm"}, block-diagonal Laplace backend only); see
-\code{\link[=jaba_laplace_check]{jaba_laplace_check()}}.}
+\code{\link[=jaba_laplace_check]{jaba_laplace_check()}}. \code{elgm_check}: also compute the ELGM log marginal likelihood with level \code{k + 1} and store
+the difference in \code{fit$elgm_diag$log_ml_check} (default \code{FALSE}).}
 
 \item{se}{Logical; compute the outer Hessian for standard errors? Default \code{TRUE}. With \code{FALSE} the Hessian is
 skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code{method = "elgm"} always computes it, since the grid needs it.}

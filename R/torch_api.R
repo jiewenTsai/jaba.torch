@@ -681,7 +681,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for 3D sparse grids (39 nodes) and `k = 3L` otherwise.
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for at most 6 outer parameters and `k = 3L` otherwise.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`. Default: 10 for 1 and 2
 #'   dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
@@ -699,7 +699,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   parameters, falling back to [stats::nlminb()]), `"qn"` or `"nlminb"`; also settable with
 #'   `options(jaba.torch.optimizer = )`. `laplace_is`: number of draws per unit for an importance-sampling correction of the
 #'   inner Laplace at every ELGM grid point (`method = "elgm"`, block-diagonal Laplace backend only); see
-#'   [jaba_laplace_check()].
+#'   [jaba_laplace_check()]. `elgm_check`: also compute the ELGM log marginal likelihood with level `k + 1` and store
+#'   the difference in `fit$elgm_diag$log_ml_check` (default `FALSE`).
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
@@ -742,6 +743,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   # control$laplace_is = S：ELGM 每個格點加上內層 Laplace 的 IS 修正 Δ(θ)（jaba_laplace_check 的同一套抽樣）
   lis_S <- control$laplace_is
   control$laplace_is <- NULL
+  elgm_check <- control$elgm_check
+  control$elgm_check <- NULL
 
   t0 <- proc.time()[["elapsed"]]
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
@@ -961,10 +964,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     if (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE)) {
       stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages", call. = FALSE)
     }
-    # 小維度 (d <= 2) 自動升為無負權重的乘積格點；d == 3 稀疏格點預設 k = 4 (39 節點，顯著改善尾端覆蓋率)
+    # 小維度 (d <= 2) 自動升為無負權重的乘積格點。外層 6 維以下預設 k = 4：k = 1 到 3 的誤差和 Laplace 同階
+    # (1/n)，k = 4、5 是 1/n^2（Bilodeau, Stringer & Tang, JASA, Theorem 1）；6 維時稀疏格點 257 點（第九輪，spec_B）
     grid_eff <- if (d <= 2L) "product" else grid
     k_eff <- if (is.null(k)) {
-      if (grid_eff == "sparse" && d == 3L) 4L else 3L
+      if (d <= 6L) 4L else 3L
     } else {
       as.integer(k)
     }
@@ -1034,6 +1038,20 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     quad <- grid_normalize(optres, k = k_eff, basegrid = basegrid, cores = 1L)
     nw <- quad$nodesandweights
     raw_lnc <- quad$lognormconst
+    # log_ml 的誤差估計：control$elgm_check = TRUE 時用 k + 1 再算一次（只有外層格點，內層照舊）。
+    # 只當量級看：B 格 k = 4 到 5 時正負號會翻轉。預設不做：6 維時預設 k = 4 加上 k = 5 的檢查，
+    # 時間是原來（k = 3）的 4.1 倍（第九輪，spec_B）
+    do_check <- isTRUE(elgm_check)
+    log_ml_check <- NA_real_
+    if (do_check) {
+      basegrid_chk <- if (grid_eff == "sparse") {
+        mvQuad::createNIGrid(d, sparse_rule, k_eff + 1L, "sparse")
+      } else {
+        mvQuad::createNIGrid(d, "GHe", k_eff + 1L, level.trans = FALSE)
+      }
+      quad_chk2 <- grid_normalize(optres, k = k_eff + 1L, basegrid = basegrid_chk, cores = 1L)
+      log_ml_check <- raw_lnc - quad_chk2$lognormconst
+    }
 
     # 若有任何平坦/不當先驗（dflat / dhalfflat），邊際概似 log p(y) 無意義，設為 NA（對齊 GLOSSARY.md）
     has_improper <- any(vapply(ir$decls, \(dd) dd$type == "stoch" && dd$dist %in% c("dflat", "dhalfflat"), logical(1)))
@@ -1127,6 +1145,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       rule = if (grid_eff == "sparse") sparse_rule else "GHe",
       k = as.integer(k_eff),
       n_nodes = nrow(nw),
+      log_ml_check = log_ml_check,
       weight_cancel = weight_cancel,
       neg_weight_mass = sum(abs(w_post[w_post < 0])),
       improper_prior = has_improper,
@@ -1182,7 +1201,7 @@ generics::fit
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for 3D sparse grids (39 nodes) and `k = 3L` otherwise.
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for at most 6 outer parameters and `k = 3L` otherwise.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
@@ -1220,6 +1239,19 @@ print.jaba_torch_fit <- function(x, ...) {
   } else if (identical(x$method, "elgm") && is.finite(x$log_normconst %||% NA_real_)) {
     cat(sprintf("jaba_torch_fit (elgm): log_ml = %.4f, -logMode = %.4f, convergence = %d, %.2f s\n",
       x$log_normconst, x$nll, x$convergence, x$elapsed))
+    ed <- x$elgm_diag
+    if (!is.null(ed)) {
+      chk <- ed$log_ml_check %||% NA_real_
+      cat(sprintf(paste0("  Outer integration: %s grid, level %d (%d nodes). Levels 1 to 3 have the same order of error as ",
+        "the Laplace approximation (about 1/n), levels 4 and 5 about 1/n^2.\n"), ed$grid, ed$k, ed$n_nodes))
+      if (is.finite(chk)) {
+        cat(sprintf("  Estimated error of log_ml (level %d minus level %d): %.2g. Read it as a size, not an exact value.\n",
+          ed$k, ed$k + 1L, chk))
+      } else {
+        cat("  No error estimate for log_ml; set control = list(elgm_check = TRUE) to compare with the next level.\n")
+      }
+      if (ed$k <= 3L) cat("  Posterior SDs may be too small; use k = 4 or torch_draws(source = \"sir\") for accurate SDs.\n")
+    }
   } else {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",
       x$method, x$nll, x$convergence, x$elapsed))

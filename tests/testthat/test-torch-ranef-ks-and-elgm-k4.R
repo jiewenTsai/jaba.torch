@@ -86,7 +86,8 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 4 (39 nodes) for d = 3 spar
   expect_identical(f_k3$elgm_diag$k, 3L)
   expect_identical(f_k3$elgm_diag$n_nodes, 19L)
 
-  # d = 2 simple random-intercept GLMM -> product grid with default k = 3 (9 nodes)
+  # d = 2 simple random-intercept GLMM -> product grid with default k = 4 (16 nodes).
+  # 第九輪 spec_B：外層 6 維以下預設 k = 4（以前 d = 2 是 k = 3、9 點）
   dat2 <- list(P = P, person = g$person, y = y)
   m2 <- jaba({
     mu ~ normal(0, 5)
@@ -96,6 +97,6 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 4 (39 nodes) for d = 3 spar
   })
   f2 <- suppressWarnings(jaba_fit(m2, dat2, method = "elgm"))
   expect_identical(f2$elgm_diag$grid, "product")
-  expect_identical(f2$elgm_diag$k, 3L)
-  expect_identical(f2$elgm_diag$n_nodes, 9L)
+  expect_identical(f2$elgm_diag$k, 4L)
+  expect_identical(f2$elgm_diag$n_nodes, 16L)
 })
