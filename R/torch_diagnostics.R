@@ -6,6 +6,12 @@ torch_fit_unit_ll_fn <- function(fit, points = 7L, for_score = FALSE) {
   if (isTRUE(for_score) && !is.null(fit$unit_score_fn)) {
     return(fit$unit_score_fn)
   }
+  if (!is.null(fit$objective) && is.function(fit$objective$env$unit_ll_draw)) {
+    # torch_laplace_quad：逐單位對數概似以共用的 Laplace 變數為條件，只給 jaba_log_lik() 用（見 lq_attach_unit_ll()）
+    stop(paste0("torch_fit_unit_ll_fn: with laplace() on top of integrate() (backend torch_laplace_quad) the units ",
+      "share the laplace() variables, so per-unit scores are not independent; jaba_log_lik() and jaba_cpo() work, ",
+      "unit scores do not"), call. = FALSE)
+  }
   if (!is.null(fit$objective) && !is.null(fit$objective$env$unit_ll_t)) {
     return(fit$objective$env$unit_ll_t)
   }
@@ -205,6 +211,15 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 
 #' Compute `S x N_unit` pointwise marginal log-likelihood matrix for `loo::loo()` / `loo::waic()`
 #'
+#' A unit is an `|> integrate()` unit (for example a person) or a block of the Laplace layer. With
+#' `|> laplace()` on top of `|> integrate()` (backend `"torch_laplace_quad"`) the Laplace variables
+#' \eqn{b} are shared by the units, so row \eqn{s} conditions on them: \eqn{\psi_s} comes from
+#' [torch_draws()], \eqn{b_s \mid \psi_s \sim N(\hat b(\psi_s), H(\psi_s)^{-1})} from the inner Laplace
+#' approximation, and entry \eqn{(s, u)} is \eqn{\log p(y_u \mid \psi_s, b_s)} with the unit's
+#' `integrate()` variables integrated out. Leave-one-out then predicts a new unit with the same
+#' shared effects (for example a new person answering the same items). Laplace elements that belong
+#' to a single unit, and observations outside every `integrate()` unit, give an error.
+#'
 #' @param fit A `jaba_torch_fit` object.
 #' @param S Number of parameter draws (ignored if `draws` is supplied). Default `500L`.
 #' @param seed Optional integer random seed.
@@ -216,12 +231,24 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) 
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_log_lik: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
-  unit_ll_t <- torch_fit_unit_ll_fn(fit, points = points)
+  ll_draw <- if (!is.null(fit$objective)) fit$objective$env$unit_ll_draw else NULL
+  unit_ll_t <- if (is.function(ll_draw)) NULL else torch_fit_unit_ll_fn(fit, points = points)
+  n_out <- if (!is.null(fit$objective)) fit$objective$env$n_outer_obs %||% 0L else 0L
+  if (is.null(ll_draw) && n_out > 0L) {
+    stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any integrate() unit, so a per-unit ",
+      "log-likelihood would leave them out"), n_out), call. = FALSE)
+  }
   if (is.null(draws)) {
     draws <- torch_draws(fit, S = S, seed = seed, format = "matrix")
   }
   draws <- as.matrix(draws)
   S_eff <- nrow(draws)
+  if (is.function(ll_draw)) {
+    # torch_laplace_quad：每一列再抽一組 b | ψ ~ N(b̂(ψ), H(ψ)⁻¹)，以 (ψ, b) 為條件算各單位的 log p(y_u | ψ, b)
+    if (!is.null(seed)) local_seed(seed + 1L)
+    rows <- lapply(seq_len(S_eff), \(s) ll_draw(as.numeric(draws[s, ]), draw = TRUE))
+    return(do.call(rbind, rows))
+  }
   ll1 <- torch::with_no_grad({
     as.numeric(unit_ll_t(tt(as.numeric(draws[1L, ])))$to(device = "cpu"))
   })
@@ -776,7 +803,9 @@ print.jaba_pit <- function(x, ...) {
 #' [jaba_psis()]. Reports one Pareto \eqn{\hat{k}} per unit and the importance-sampling correction
 #' \eqn{\Delta} to the Laplace log marginal likelihood with its Monte Carlo SE.
 #'
-#' Available for the block-diagonal torch Laplace backend (independent units). Crossed designs
+#' Available for the block-diagonal torch Laplace backend (independent units) and for `|> laplace()`
+#' on top of `|> integrate()` (backend `"torch_laplace_quad"`), where the whole Laplace layer is one
+#' importance-sampling problem (one Pareto \eqn{\hat{k}}). Crossed designs without `integrate()`
 #' (Schur backend) are not supported yet.
 #'
 #' @param fit A `jaba_torch_fit` from [jaba_fit()] with a `laplace()` layer.
@@ -790,6 +819,13 @@ print.jaba_pit <- function(x, ...) {
 jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
   proposal <- match.arg(proposal)
   ob <- fit$objective
+  if (is.function(ob$env$laplace_is_check)) {
+    r <- ob$env$laplace_is_check(as.numeric(fit$par), S = S, proposal = proposal, seed = seed)
+    r$n_high_k <- sum(r$pareto_k > r$k_threshold, na.rm = TRUE)
+    r$advise <- r$n_high_k > 0L || abs(r$delta) > 2 * r$delta_se
+    class(r) <- "jaba_laplace_check"
+    return(r)
+  }
   inner_obj <- ob$env$fast_laplace %||% ob
   if (!is.function(inner_obj$is_check)) {
     stop(sprintf("jaba_laplace_check: not available for the %s backend (only the block-diagonal torch Laplace, backend \"torch_elgm\")",

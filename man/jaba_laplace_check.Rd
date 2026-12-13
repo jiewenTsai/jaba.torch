@@ -33,6 +33,8 @@ approximation (or a defensive Gaussian / \eqn{t_6} mixture), computes log import
 \eqn{\Delta} to the Laplace log marginal likelihood with its Monte Carlo SE.
 }
 \details{
-Available for the block-diagonal torch Laplace backend (independent units). Crossed designs
+Available for the block-diagonal torch Laplace backend (independent units) and for \verb{|> laplace()}
+on top of \verb{|> integrate()} (backend \code{"torch_laplace_quad"}), where the whole Laplace layer is one
+importance-sampling problem (one Pareto \eqn{\hat{k}}). Crossed designs without \code{integrate()}
 (Schur backend) are not supported yet.
 }

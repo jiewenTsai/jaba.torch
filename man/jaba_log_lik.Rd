@@ -21,5 +21,12 @@ jaba_log_lik(fit, S = 500L, seed = NULL, draws = NULL, points = 7L)
 Numeric matrix of dimension \verb{S x N_unit}, ready for \code{loo::loo()} and \code{loo::waic()}.
 }
 \description{
-Compute \verb{S x N_unit} pointwise marginal log-likelihood matrix for \code{loo::loo()} / \code{loo::waic()}
+A unit is an \verb{|> integrate()} unit (for example a person) or a block of the Laplace layer. With
+\verb{|> laplace()} on top of \verb{|> integrate()} (backend \code{"torch_laplace_quad"}) the Laplace variables
+\eqn{b} are shared by the units, so row \eqn{s} conditions on them: \eqn{\psi_s} comes from
+\code{\link[=torch_draws]{torch_draws()}}, \eqn{b_s \mid \psi_s \sim N(\hat b(\psi_s), H(\psi_s)^{-1})} from the inner Laplace
+approximation, and entry \eqn{(s, u)} is \eqn{\log p(y_u \mid \psi_s, b_s)} with the unit's
+\code{integrate()} variables integrated out. Leave-one-out then predicts a new unit with the same
+shared effects (for example a new person answering the same items). Laplace elements that belong
+to a single unit, and observations outside every \code{integrate()} unit, give an error.
 }
