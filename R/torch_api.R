@@ -650,11 +650,18 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
     return(lq_attach_unit_ll(o_mix, q_inner))
   }
+  # backend 標籤：只用 integrate() 是 torch_quad，integrate() 加 enumerate()（混合模型）是 torch_quad_enum，
+  # 只用 enumerate() 是 torch_enum，沒有潛在變項是 torch_outer
+  set_backend <- function(o, lab) {
+    if (is.environment(o$env) && is.null(o$env$backend)) o$env$backend <- lab
+    o
+  }
   if (length(lay$sr) > 0L) {
-    return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
+    o_q <- torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode)
+    return(set_backend(o_q, if (length(lay$marginalize) > 0L) "torch_quad_enum" else "torch_quad"))
   }
   if (length(lay$marginalize) > 0L) {
-    return(torch_enum_obj(prog, he_mode = he_mode))
+    return(set_backend(torch_enum_obj(prog, he_mode = he_mode), "torch_enum"))
   }
   if (length(lay$random) > 0L) {
     fast_lap <- torch_fast_laplace_obj(prog)
@@ -664,7 +671,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     if (is.environment(o_gen$env) && is.null(o_gen$env$backend)) o_gen$env$backend <- "torch_laplace_generic"
     return(o_gen)
   }
-  torch_outer_obj(prog, he_mode = he_mode)
+  set_backend(torch_outer_obj(prog, he_mode = he_mode), "torch_outer")
 }
 
 #' Fit a jaba_model() using pure torch (ELGM by default, or MAP / ML)
