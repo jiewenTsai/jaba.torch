@@ -157,7 +157,7 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   ll_gva <- jaba_log_lik(fit_gva, S = 40L, seed = 42L)
   expect_equal(dim(ll_gva), c(40L, N))
   expect_true(all(is.finite(ll_gva)))
-  # 驗證 GVA 變分重要性抽樣逐人邊際概似與精確求積 ML 邊際概似高度一致（非僅 is.finite 煙霧測試）
+  # 驗證 GVA 的逐人邊際概似（AGHQ，中心在 ψ̂_GVA 的眾數，第九輪起）與 ML 的高度一致（非僅 is.finite 煙霧測試）
   expect_gt(cor(colMeans(ll_gva), colMeans(ll_ml)), 0.995)
   # 以前這裡還比兩邊各自抽樣的平均差（< 0.12）。它只因為兩邊都用 seed 42 才通過，換種子約一半會超過，拿掉（review_r9 §1.3）。
   # 同一組抽樣時兩者都是 log p(y_i | ψ_s) 的 11 點 AGHQ（GVA 預設用模型宣告的點數），中心都在各自的估計值。

@@ -1250,8 +1250,8 @@ print.jaba_torch_fit <- function(x, ...) {
         cat(sprintf("  k vs k+1 difference (indicative; may understate the error): %.2g (level %d minus level %d).\n",
           chk, ed$k, ed$k + 1L))
       } else if (ed$k <= 4L) {
-        cat(paste0("  ELGM log_ml at k <= 4 can be too low by about 0.01 to 0.03. For an accurate value set ",
-          "control = list(elgm_check = TRUE), or use SIR/IS.\n"))
+        cat(paste0("  ELGM log_ml at k <= 4 can be too low by about 0.01 to 0.03. ",
+          "control = list(elgm_check = TRUE) reports the difference to level k + 1 (indicative only).\n"))
       }
       if (ed$k <= 4L) cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
     }
