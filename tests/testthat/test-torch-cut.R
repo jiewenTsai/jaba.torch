@@ -126,3 +126,51 @@ test_that("a non-PD stage-1 Hessian gives NA two-step SEs with a warning, not na
     expect_true(is.finite(f$modular$cov_naive["b", "b"]))
   }
 })
+
+test_that("Bayesian cut stage 2 recentres to convergence at every stage-1 node (normal random intercept near 100)", {
+  skip_if_no_torch()
+  # 第二步的截距跟著 mu 移動 40 * (mu 節點差)，約 35。換中心只跑 2 輪時，位置參數 cut_loc_u 和 sig 吸收了一部分，
+  # b 只移動約 17（第七輪重現）。現在每個節點都跑到收斂：平衡設計下 b + cut_loc_u = mean(y) - 40 mu（手算）
+  set.seed(11); G <- 10; gi <- rep(1:G, each = 10); z0 <- rnorm(G)
+  dat <- list(G = G, g = gi, y1 = rnorm(4, 2, 1), y = 180 + 25 * z0[gi] + rnorm(length(gi), 0, 5))
+  m <- jaba({
+    mu ~ normal(0, 100) |> cut()
+    y1 ~ normal(mu, 1)
+    b ~ normal(0, 1000)
+    sig ~ exponential(0.01)
+    s ~ exponential(0.1)
+    u ~ normal(0, sig, dim = G) |> integrate()
+    y ~ normal(b + 40 * mu + u[g], s)
+  })
+  w <- character()
+  f <- withCallingHandlers(m |> fit(dat, method = "elgm"),
+    warning = function(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") })
+  bc <- f$modular$bayes_cut
+  expect_identical(bc$mode, "deterministic")
+  expect_false(any(grepl("Stage 2 failed|did not settle", w)))
+  mu_nodes <- as.numeric(f$modular$psi_draws[, 1])
+  expect_gt(diff(range(mu_nodes)), 1)
+  cm <- bc$cond_mean
+  expect_lt(max(abs(cm[, "b"] + cm[, "cut_loc_u"] - (mean(dat$y) - 40 * mu_nodes))), 0.05)
+  # 平衡設計下 sig、s 的條件眾數和 mu 無關
+  expect_lt(diff(range(cm[, "sig"])), 1e-4)
+  expect_lt(diff(range(cm[, "s"])), 1e-4)
+  # SMI 的 tempered 第二步也要換中心。eta = 1 時 log Z 就是 log_ml_2；節點之間只差 b 的先驗 normal(0, 1000)。
+  # 以前不換中心，偏離中心的節點 log Z 少了約 5.4
+  lz <- suppressWarnings(smi_log_ml_matrix(f$modular, 1))[1L, ]
+  expect_lt(max(abs(lz - bc$log_ml_2)), 1e-4)
+  b_tot <- cm[, "b"]
+  expect_lt(max(abs((lz - lz[1]) - (stats::dnorm(b_tot, 0, 1000, log = TRUE) - stats::dnorm(b_tot[1], 0, 1000, log = TRUE)))), 2e-3)
+})
+
+test_that("cut_stage2_node_check warns about dropped and unsettled stage-2 nodes", {
+  st <- list(list(ok = TRUE, settled = TRUE), list(ok = TRUE, settled = FALSE), list(ok = FALSE, settled = TRUE))
+  w <- character()
+  r <- withCallingHandlers(cut_stage2_node_check(st, c(TRUE, TRUE, FALSE), "nodes"),
+    warning = function(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") })
+  expect_length(w, 2L)
+  expect_match(w[1], "Stage 2 failed at 1 of 3 nodes")
+  expect_match(w[2], "did not settle after 50 rounds at 1 of 3 nodes")
+  expect_identical(r, c("stage 2 failed at 1 of 3 nodes", "stage-2 integrate() centres did not settle"))
+  expect_length(withCallingHandlers(cut_stage2_node_check(st[1], TRUE, "nodes"), warning = function(e) stop("unexpected")), 0L)
+})
