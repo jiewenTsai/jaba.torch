@@ -23,10 +23,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   d_u <- as.integer(sr_elem_counts[1L])
   if (d_u > 6L) {
-    stop("torch_quad_obj: quadrature supports d_u <= 6; for higher dimensions use jaba_gva() or |> laplace()", call. = FALSE)
+    stop(sprintf(paste0("torch_quad_obj: an integrate() unit has %d latent elements, but quadrature supports at most 6. ",
+      "A whole-vector read such as sum(u) or mean(u) joins all elements into one unit; for higher dimensions use ",
+      "jaba_gva() or |> laplace()"), d_u), call. = FALSE)
   }
   sr_v <- sr_vars[1L]
   sr_dims <- ir$vars[[sr_v]]$dims %||% length(ir$values[[sr_v]])
+  # 快速路徑把唯一的 sr 變數當成 (n_unit, d_u) 的矩陣（單位是第一個索引）。z[k, g] 這種單位在第二個索引的
+  # 寫法不符合，要走一般路徑（照 unit_labels 的元素順序重排），不然會悄悄算錯（第八輪）
+  sr_unit_first <- d_u == 1L || (length(sr_dims) == 2L && sr_dims[1L] == n_unit &&
+    identical(as.integer(ul$elem_unit), rep(seq_len(n_unit), d_u)))
 
   # 整理所有 sr 變數的扁平化配置與散射資訊（支援多 sr 變數與高維矩陣）
   sr_specs <- list()
@@ -112,14 +118,12 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
     Q <- nrow(Z)
     log_w_raw <- log(w_prod)
-  } else if (is.null(points) && is.null(prog$meta$sr_adaptive) && d_u %in% 3:6) {
-    # 3–6 維且未強制指定乘積點數時，預設採 Stroud 7 次完全對稱正權重求積（27/49/83/137 點）
-    st7 <- stroud7_rule(d_u)
-    Z <- st7$x
-    w_prod <- st7$w
-    Q <- nrow(Z)
-    log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
+    quad_rule <- "grid"
   } else {
+    # 沒給點數時一律用乘積 Gauss-Hermite，每維 default_quad_points(d_u) 點（3 維 7 點，和 frontend 與文件一致）。
+    # 以前 3 到 6 維預設走 Stroud 7 次規則（3 維只有 27 點），最佳化器會利用它的求積誤差：
+    # 探測 D 格 d = 3 的 a 跑到 3.3e4，nll 比真值低 561，收斂碼 0（2026-12-13）
+    points_arg <- points
     if (is.null(points)) {
       points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
     }
@@ -134,6 +138,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
     Q <- nrow(Z)
     log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
+    quad_rule <- "product"
+    # 只給測試用：重現 2026-12-13 以前 3 到 6 維的預設（Stroud 7 次規則，3 維 27 點），檢查鑑別度的盒限制擋得住壞解
+    if (isTRUE(getOption("jaba.torch.test_stroud7")) && d_u %in% 3:6 && is.null(points_arg) && is.null(prog$meta$sr_adaptive)) {
+      st7 <- stroud7_rule(d_u)
+      Z <- st7$x
+      Q <- nrow(Z)
+      log_w_raw <- log(st7$w) - rowSums(stats::dnorm(Z, log = TRUE))
+      quad_rule <- "stroud7"
+    }
   }
   log_w_t <- tt(log_w_raw)
   Z_t <- tt(as.numeric(t(Z)))$view(c(Q, d_u))
@@ -214,7 +227,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   # 編譯期偵測：單一分組 sr 變數（支援 1D 與多維 d_u >= 2，並自動做 Q-chunking 控制記憶體）
   build_quad_q_batch <- function(Q_chunk) {
-    if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !is.null(mz) ||
+    if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !sr_unit_first || !is.null(mz) ||
         Q_chunk <= 1L || length(block_steps) == 0L) return(NULL)
     if (any(vapply(block_steps, \(sp) identical(sp$type, "censor"), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
@@ -266,10 +279,37 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }), use.names = FALSE))
     ext_syms <- setdiff(all_syms, c(grid_cols, sr_v, determ_targets))
 
+    # 由求積變數算出來的決定性變數（非中心化 u[g] <- sig * z[g]）：它在每個格點的值排成 Q_chunk 個長度 n_rows 的區塊，
+    # 別的式子用外部索引（y ~ normal(b + u[g[i]], s) 的 g）去讀它時，索引也要依格點平移。以前沒有平移，
+    # 每個格點都讀到第一個格點的 u，-logLik 錯（常態隨機截距 G = 20：1161.55，正確 956.16；2026-12-13 第六輪）
+    sr_derived <- sr_v
+    repeat {
+      add <- unique(unlist(lapply(block_k, \(k) {
+        d <- ir$decls[[k]]
+        if (identical(d$type, "determ") && any(all.vars(d$rhs) %in% sr_derived)) d$target else NULL
+      })))
+      add <- setdiff(add, sr_derived)
+      if (length(add) == 0L) break
+      sr_derived <- c(sr_derived, add)
+    }
+    sr_derived_det <- setdiff(sr_derived, sr_v)
+    lat_targets <- sr_v
+    for (tg in sr_derived_det) {
+      k_tg <- block_k[vapply(block_k, \(k) identical(ir$decls[[k]]$target, tg), logical(1))]
+      ext_idx <- setdiff(unique(unlist(lapply(block_k, \(k) {
+        d <- ir$decls[[k]]
+        exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
+        unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, tg)), use.names = FALSE)
+      }), use.names = FALSE)), grid_cols)
+      if (length(ext_idx) == 0L) next
+      # 只有一個式子定義、每個單位一列（區塊長度 n_unit）時才能照單位平移；其他情形走一般路徑
+      if (length(k_tg) != 1L || ir$decls[[k_tg]]$n_rows != n_unit) return(NULL)
+      lat_targets <- c(lat_targets, tg)
+    }
     sr_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
       d <- ir$decls[[k]]
       exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
-      unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, sr_v)), use.names = FALSE)
+      unlist(lapply(exprs, \(ex) unlist(lapply(lat_targets, \(tg) find_lat_row_idx_syms(ex, tg)), use.names = FALSE)), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
 
     any_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
@@ -277,6 +317,21 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
       unlist(lapply(exprs, find_any_idx_syms), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
+
+    find_nonsr_idx_syms <- function(e) {
+      if (!is.call(e)) return(character(0))
+      out <- character(0)
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && !(as.character(e[[2L]]) %in% lat_targets)) {
+        for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
+      }
+      for (a in as.list(e)[-1L]) out <- c(out, find_nonsr_idx_syms(a))
+      out
+    }
+    nonsr_idx_syms <- unique(unlist(lapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
+      unlist(lapply(exprs, find_nonsr_idx_syms), use.names = FALSE)
+    }), use.names = FALSE))
 
     q_overrides <- list()
     for (nm in ext_syms) {
@@ -294,9 +349,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       }
       len_v <- length(val)
       if (!len_v %in% c(n_unit, n_obs)) next
-      if (nm %in% sr_idx_syms && len_v == n_obs) {
-        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = n_obs)
-        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * n_obs, t_long = tl(shifted))
+      # 求積變數的單位索引要依格點平移，不論長度是 n_obs 或 n_unit。以前只平移長度 n_obs 的索引，
+      # 每人一列的結果（z ~ normal(b0 + b1 * theta[pid], s)）全部讀到第一個格點，-logLik 錯而且沒有警告（2026-12-13 探測 F 格）。
+      # 同一個索引也拿去索引別的變數時無法同時平移，改走一般路徑
+      if (nm %in% sr_idx_syms) {
+        if (nm %in% nonsr_idx_syms) return(NULL)
+        # 平移的前提：索引值就是單位在 u_all 裡的位置（元素 i 屬於單位 i）。只平移 sr 變數第一個索引位置的符號
+        stopifnot(all(val >= 1 & val <= n_unit), all(ul$elem_unit[as.integer(val)] == as.integer(val)))
+        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
+        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * len_v, t_long = tl(shifted))
       } else if (nm %in% any_idx_syms) {
         rep_i <- rep(as.integer(val), times = Q_chunk)
         q_overrides[[nm]] <- jtp_arr(tt(as.numeric(rep_i)), Q_chunk * len_v, t_long = tl(rep_i))
@@ -414,7 +475,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   n_rows_max <- if (length(block_k) > 0L) max(vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))) else 1L
-  q_chunk_sz <- max(1L, min(Q, as.integer(floor(500000L / max(1L, n_rows_max)))))
+  q_chunk_sz <- max(1L, min(Q, as.integer(floor(4e6 / max(1L, n_rows_max)))))
   q_chunks <- split(seq_len(Q), ceiling(seq_len(Q) / q_chunk_sz))
   q_batch_map <- list()
   can_q_batch <- TRUE
@@ -432,7 +493,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     child_env <- new.env(parent = class_env)
     if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
       child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
-    } else if (length(sr_vars) == 1L && d_u > 1L && sr_specs[[1L]]$full) {
+    } else if (length(sr_vars) == 1L && d_u > 1L && sr_specs[[1L]]$full && sr_unit_first) {
       # u_t 是 (n_unit, d_u)；jtp_arr 以 column-major 存放 (n_unit, d_u)，故先轉置再攤平
       child_env[[sr_v]] <- jtp_arr(u_t$t()$contiguous()$reshape(c(-1L)), sr_dims)
     } else {
@@ -506,7 +567,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           g <- torch::autograd_grad(lp_sum, u_req, create_graph = TRUE)[[1L]]
           h <- torch::autograd_grad(torch::torch_sum(g), u_req)[[1L]]
           h_neg <- torch::torch_clamp(h$detach(), max = -1e-6)
-          step <- torch::torch_clamp(g$detach() / (-h_neg), min = -3, max = 3)
+          # 每步最多走 cap。cap 從 3 開始，第 5 次起每次加倍：眾數離 0 很遠時（常態隨機截距 SD 25，眾數約 −60）
+          # 固定 3 的話 16 次最多走 48，找不到眾數（第六輪）。線搜尋保證每步不讓 log 密度變小
+          # 只有曲率真的為負的單位才加倍；曲率被截斷（h >= -1e-6）的單位維持 3（第八輪，review_r6 第 2 項）
+          cap <- torch::torch_where(h$detach() < ts(-1e-6), ts(3 * 2^max(0, it - 4L)), ts(3))
+          step <- torch::torch_maximum(torch::torch_minimum(g$detach() / (-h_neg), cap), -cap)
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
           alpha <- 1.0
@@ -542,9 +607,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           H_neg <- -torch::torch_stack(cols, dim = 3L)
           H_neg <- (H_neg + H_neg$transpose(2L, 3L)) * ts(0.5)
           L_try <- NULL
+          neg_curv <- NULL
           for (lam in c(0, 1e-5, 1e-3, 1e-1, 1, 10)) {
             H_d <- if (lam == 0) H_neg else H_neg + eye_du_t * ts(lam)
             ch <- torch::linalg_cholesky_ex(H_d)
+            if (lam == 0) neg_curv <- (ch$info == 0L)$unsqueeze(2L)
             if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
               L_try <- ch$L
               break
@@ -555,7 +622,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           g_det <- g$detach()
           step <- torch::torch_cholesky_solve(g_det$unsqueeze(3L), L_cur)$squeeze(3L)
           step_norm <- torch::torch_sqrt(torch::torch_sum(step * step, dim = 2L, keepdim = TRUE))
-          scale_st <- torch::torch_clamp(ts(3) / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
+          # 只有 Hessian 不加阻尼就正定（曲率為負）的單位才加倍步長上限，其餘維持 3（第八輪）
+          cap_md <- torch::torch_where(neg_curv, ts(3 * 2^max(0, it - 4L)), ts(3))
+          scale_st <- torch::torch_clamp(cap_md / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
           step <- step * scale_st
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
@@ -769,6 +838,14 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
+  # 不屬於任何求積單位、卻進目標函數的觀測列數。> 0 時逐單位對數概似加起來少了這些列，jaba_log_lik() 要拒絕
+  obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_sr)
+  # 每個單位的觀測列數（jaba_log_lik() 拿掉沒有觀測的單位）
+  obs_r <- ir$row_obs & ir$layer$row_in_obj & in_sr
+  obj$env$unit_n_obs <- tabulate(row_unit[obs_r], nbins = ul$n_unit)
+  # 實際用的求積規則（jaba_fit 的 q 對 2q 檢查用）
+  obj$env$quad_info <- list(rule = quad_rule, points = if (identical(quad_rule, "product")) points else NA_integer_,
+    Q = Q, d_u = d_u, n_unit = n_unit, adaptive = isTRUE(adaptive))
   if (isTRUE(adaptive)) {
     obj$refresh_centers <- function(p_num = obj$par, u_list = NULL) {
       old_u <- if (!is.null(mode_cache$frozen)) mode_cache$frozen$u_hat else NULL
@@ -796,6 +873,22 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+    # 給定外層參數與 Laplace 變數的值，逐求積單位的對數概似（torch_laplace_quad 的 jaba_log_lik() 用）
+    # fresh = TRUE：這次評估重新找每單位的眾數當求積中心，用完放回原本凍結的中心（不改動擬合的狀態）
+    obj$eval_unit_fn <- function(p_t, u_list, fresh = FALSE) {
+      if (!isTRUE(fresh)) return(eval_core(p_t, u_list = u_list)$ll_unit)
+      old_frozen <- mode_cache$frozen
+      old_u <- mode_cache$u
+      old_cls <- mode_cache$frozen_cls
+      on.exit({
+        mode_cache$frozen <- old_frozen
+        mode_cache$u <- old_u
+        mode_cache$frozen_cls <- old_cls
+      }, add = TRUE)
+      mode_cache$frozen <- NULL
+      if (!is.null(mz)) mode_cache$frozen_cls <- vector("list", n_class)
+      eval_core(p_t, u_list = u_list)$ll_unit
+    }
     if (is.null(mz) && !is.null(q_batch_map)) {
       louis_cache <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {

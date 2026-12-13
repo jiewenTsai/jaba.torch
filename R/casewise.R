@@ -610,14 +610,9 @@ jaba_ipcr <- function(fit, covariates, parameters = NULL, casewise = NULL, ...) 
 
 # Gauss–Hermite 法則（機率論版，對標準常態）：Golub–Welsch
 gh_rule <- function(q) {
-  if (q == 1) return(list(nodes = 0, weights = 1))
-  off <- sqrt(seq_len(q - 1))
-  jm <- matrix(0, q, q)
-  jm[cbind(seq_len(q - 1), 2:q)] <- off
-  jm[cbind(2:q, seq_len(q - 1))] <- off
-  e <- base::eigen(jm, symmetric = TRUE)
-  ord <- order(e$values)
-  list(nodes = e$values[ord], weights = e$vectors[1, ord]^2)
+  # 用 lumos 的那一份（lumos 搬移第 0 步）；lumos 另外把權重正規化到和為 1，差在 1e-16 的量級
+  r <- lumos::lumos_ghq_1d(q)
+  list(nodes = r$nodes, weights = r$weights)
 }
 
 # 7 次完全對稱求積規則，權重函數 N(0, I_d)，d = 3–6（doc2 E61、E62；doc1 §3.6）。
@@ -631,39 +626,10 @@ gh_rule <- function(q) {
 # d = 7 中心權重為負，d ≥ 8 沒有解（W1 R³ = 16 − 2d ≤ 0），所以只用到 d = 6。
 # 回傳 x（點 × d）與 w（和為 1）；單項式精確度見 tests/testthat/test-l3-quadrature-rules.R
 stroud7_rule <- function(d) {
+  # 用 lumos 的那一份（lumos 搬移第 0 步），回傳格式照舊：x（點 × d）與 w
   if (!d %in% 3:6) stop("stroud7_rule: d must be 3 to 6", call. = FALSE)
-  parts <- function(tt) {
-    c(1 - (d - 1) * (tt - 1)^2 / (2 * tt^2) - 1 / tt^2, 3 - (d - 1) * (tt - 1) / tt - 1 / tt, 16 - 2 * d)
-  }
-  f <- function(tt) {
-    p <- parts(tt)
-    p[2]^2 - p[1] * p[3]
-  }
-  grid <- seq(1.0001, 50, length.out = 5000)
-  fv <- vapply(grid, f, numeric(1))
-  i <- which(diff(sign(fv)) != 0)[1]
-  tt <- stats::uniroot(f, grid[c(i, i + 1)], tol = 1e-15)$root
-  p <- parts(tt)
-  rr <- p[3] / p[2]
-  ss <- 2 * tt / (tt - 1)
-  w1 <- p[1] / rr / 2
-  w2 <- 1 / (2 * ss^3)
-  w3 <- 1 / tt^3 / 2^d
-  w0 <- 1 - 2 * d * w1 - 2 * d * (d - 1) * w2 - 2^d * w3
-  ax <- do.call(rbind, lapply(seq_len(d), \(i) {
-    e <- matrix(0, 2, d)
-    e[, i] <- c(-1, 1) * sqrt(rr)
-    e
-  }))
-  pr <- do.call(rbind, lapply(utils::combn(d, 2, simplify = FALSE), \(ij) {
-    e <- matrix(0, 4, d)
-    e[, ij] <- as.matrix(expand.grid(c(-1, 1), c(-1, 1))) * sqrt(ss)
-    e
-  }))
-  cube <- as.matrix(expand.grid(rep(list(c(-1, 1)), d))) * sqrt(tt)
-  x <- rbind(numeric(d), ax, pr, unname(cube))
-  w <- c(w0, rep(w1, nrow(ax)), rep(w2, nrow(pr)), rep(w3, nrow(cube)))
-  list(x = unname(x), w = w)
+  r <- lumos::lumos_stroud7(d)
+  list(x = unname(r$nodes), w = r$weights)
 }
 
 # sr 變數連成的單位中最大的維度（ad_hessian() 用）；算不出來時 NA

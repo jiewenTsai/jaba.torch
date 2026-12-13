@@ -224,7 +224,7 @@ jaba_ranef <- function(fit, tmc = TRUE, outer_uncertainty = TRUE) {
       )
     }
   } else {
-    stop("jaba_ranef: `fit` has no random or latent factors", call. = FALSE)
+    stop(ranef_missing_msg(ir, rep), call. = FALSE)
   }
 
   tab <- do.call(rbind, rows)
@@ -448,4 +448,23 @@ print.jaba_boundary_lrt <- function(x, ...) {
   cat(sprintf("jaba_boundary_lrt (%s): LRT = %.4f, p = %.4g (naive chisq p = %.4g)\n",
     mix_str, x$statistic, x$p_value, x$p_naive))
   invisible(x)
+}
+
+# jaba_ranef() 找不到分數時的錯誤訊息：說清楚是哪一種模型、為什麼沒有，以及類別機率在哪裡
+ranef_missing_msg <- function(ir, rep) {
+  vars <- if (!is.null(ir)) ir$layer$vars else list()
+  mz <- vars$marginalize
+  sr <- vars$sr
+  has_pc <- !is.null(rep$post_class)
+  where_pc <- if (has_pc) " Class membership probabilities are in `fit$report$post_class`; jaba_lca_classify(fit) gives modal classes." else ""
+  if (length(mz) > 0L && length(sr) > 0L) {
+    return(sprintf(paste0("jaba_ranef: scores for `%s` are not available when |> integrate() is combined with |> enumerate() ",
+      "(`%s`, a mixture model): the scores would have to be averaged over the classes, which is not implemented.%s"),
+      paste(sr, collapse = "`, `"), paste(mz, collapse = "`, `"), where_pc))
+  }
+  if (length(mz) > 0L) {
+    return(sprintf(paste0("jaba_ranef: `%s` is a discrete latent variable (|> enumerate()), so it has no continuous ",
+      "factor scores.%s"), paste(mz, collapse = "`, `"), where_pc))
+  }
+  "jaba_ranef: `fit` has no random or latent factors (no |> laplace(), |> integrate() or variational latent variables)"
 }

@@ -176,6 +176,9 @@ auto_layers <- function(ir, data_names, latent, bayes, sr_points = 10, assigned 
 # 7 維以上仍是 4（每單位 16,384 點起），記憶體由 adaptive_ml() 的檢查把關
 default_quad_points <- function(d) {
   if (!is.finite(d) || d <= 2) return(10)
+  # 3 維每維 7 點（343 點）：探測 D 格 d = 3 擬合後 nll 和 mirt（21 點）差 9.989e-03，q 對 2q 差 −0.0099，
+  # 時間從 10 點的 162 秒降到 42 秒（2026-12-13，第四輪 eng/notes.md）。6 點差 −0.0123，超過 0.01
+  if (d == 3) return(7)
   ok <- c(10, 7, 4)[c(10, 7, 4)^d <= 5000]
   if (length(ok) > 0) ok[1] else 4
 }

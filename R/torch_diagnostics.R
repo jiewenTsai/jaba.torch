@@ -6,6 +6,12 @@ torch_fit_unit_ll_fn <- function(fit, points = 7L, for_score = FALSE) {
   if (isTRUE(for_score) && !is.null(fit$unit_score_fn)) {
     return(fit$unit_score_fn)
   }
+  if (!is.null(fit$objective) && is.function(fit$objective$env$unit_ll_draw)) {
+    # torch_laplace_quad：逐單位對數概似以共用的 Laplace 變數為條件，只給 jaba_log_lik() 用（見 lq_attach_unit_ll()）
+    stop(paste0("torch_fit_unit_ll_fn: with laplace() on top of integrate() (backend torch_laplace_quad) the units ",
+      "share the laplace() variables, so per-unit scores are not independent; jaba_log_lik() and jaba_cpo() work, ",
+      "unit scores do not"), call. = FALSE)
+  }
   if (!is.null(fit$objective) && !is.null(fit$objective$env$unit_ll_t)) {
     return(fit$objective$env$unit_ll_t)
   }
@@ -205,6 +211,23 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 
 #' Compute `S x N_unit` pointwise marginal log-likelihood matrix for `loo::loo()` / `loo::waic()`
 #'
+#' A unit is an `|> integrate()` unit (for example a person) or a block of the Laplace layer. With
+#' `|> laplace()` on top of `|> integrate()` (backend `"torch_laplace_quad"`) the Laplace variables
+#' \eqn{b} are shared by the units, so row \eqn{s} conditions on them: \eqn{\psi_s} comes from
+#' [torch_draws()], \eqn{b_s \mid \psi_s \sim N(\hat b(\psi_s), H(\psi_s)^{-1})} from the inner Laplace
+#' approximation, and entry \eqn{(s, u)} is \eqn{\log p(y_u \mid \psi_s, b_s)} with the unit's
+#' `integrate()` variables integrated out. Leave-one-out then predicts a new unit with the same
+#' shared effects (for example a new person answering the same items). Laplace elements that belong
+#' to a single unit, and observations outside every `integrate()` unit, give an error.
+#'
+#' Crossed `|> laplace()` designs (backend `"torch_schur"`, for example students crossed with
+#' teachers) follow the same definition. The unit is the small-block side of the Schur partition
+#' (`fit$objective$env$fast_laplace$jaba_torch_laplace$p_vars`, usually the students). The other
+#' side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}
+#' the Schur complement of the joint Laplace Hessian, and each unit's own effects are integrated by
+#' adaptive Gauss-Hermite quadrature with the same number of points as `integrate()` uses by
+#' default (`attr(result, "unit_integration")` says which).
+#'
 #' @param fit A `jaba_torch_fit` object.
 #' @param S Number of parameter draws (ignored if `draws` is supplied). Default `500L`.
 #' @param seed Optional integer random seed.
@@ -216,12 +239,44 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) 
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_log_lik: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
-  unit_ll_t <- torch_fit_unit_ll_fn(fit, points = points)
+  ll_draw <- if (!is.null(fit$objective)) fit$objective$env$unit_ll_draw else NULL
+  if (is.null(ll_draw) && identical(fit$backend, "torch_schur")) ll_draw <- lq_schur_unit_ll(fit)
+  unit_ll_t <- if (is.function(ll_draw)) NULL else torch_fit_unit_ll_fn(fit, points = points)
+  n_out <- if (!is.null(fit$objective)) fit$objective$env$n_outer_obs %||% 0L else 0L
+  if (is.null(ll_draw) && n_out > 0L) {
+    stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any integrate() unit, so a per-unit ",
+      "log-likelihood would leave them out"), n_out), call. = FALSE)
+  }
   if (is.null(draws)) {
     draws <- torch_draws(fit, S = S, seed = seed, format = "matrix")
   }
   draws <- as.matrix(draws)
   S_eff <- nrow(draws)
+  if (is.function(ll_draw)) {
+    # torch_laplace_quad：每一列再抽一組 b | ψ ~ N(b̂(ψ), H(ψ)⁻¹)，以 (ψ, b) 為條件算各單位的 log p(y_u | ψ, b)
+    if (!is.null(seed)) local_seed(seed + 1L)
+    rows <- lapply(seq_len(S_eff), \(s) ll_draw(as.numeric(draws[s, ]), draw = TRUE))
+    out <- do.call(rbind, rows)
+    # 沒有觀測的單位（例如交叉設計裡沒有修任何課的學生）：ll 恆為 0（差在捨入誤差），對 loo 沒有資訊（Pareto k 會是 Inf），拿掉
+    n_obs <- attr(ll_draw, "unit_n_obs") %||% fit$objective$env$unit_n_obs
+    empty <- if (length(n_obs) == ncol(out)) which(n_obs == 0L) else integer()
+    if (length(empty) > 0L) {
+      message(sprintf("jaba_log_lik: dropped %d unit(s) with no observations (their log-likelihood is 0)", length(empty)))
+      out <- out[, -empty, drop = FALSE]
+    }
+    attr(out, "empty_units") <- empty
+    attr(out, "unit_integration") <- attr(ll_draw, "unit_integration")
+    cs <- attr(ll_draw, "centre_shift")
+    if (!is.null(cs)) {
+      attr(out, "centre_shift") <- cs
+      if (is.finite(cs) && cs > 0.25) {
+        warning(sprintf(paste0("jaba_log_lik: the shared effects are drawn around the joint Laplace mode, which is %.2f ",
+          "SD away from their mode after the units are integrated exactly (> 0.25); the log-likelihood draws may be ",
+          "off-centre. Consider |> integrate() for the unit-side effects"), cs), call. = FALSE)
+      }
+    }
+    return(out)
+  }
   ll1 <- torch::with_no_grad({
     as.numeric(unit_ll_t(tt(as.numeric(draws[1L, ])))$to(device = "cpu"))
   })
@@ -776,8 +831,12 @@ print.jaba_pit <- function(x, ...) {
 #' [jaba_psis()]. Reports one Pareto \eqn{\hat{k}} per unit and the importance-sampling correction
 #' \eqn{\Delta} to the Laplace log marginal likelihood with its Monte Carlo SE.
 #'
-#' Available for the block-diagonal torch Laplace backend (independent units). Crossed designs
-#' (Schur backend) are not supported yet.
+#' Available for the block-diagonal torch Laplace backend (independent units) and for `|> laplace()`
+#' on top of `|> integrate()` (backend `"torch_laplace_quad"`), where the whole Laplace layer is one
+#' importance-sampling problem (one Pareto \eqn{\hat{k}}). For crossed designs (backend
+#' `"torch_schur"`) the small-block side is integrated by Gauss-Hermite quadrature and the shared
+#' side by importance sampling, and \eqn{\Delta} is taken against the fitted joint Laplace value;
+#' `delta_inner_layer` is the part that comes from the small-block side.
 #'
 #' @param fit A `jaba_torch_fit` from [jaba_fit()] with a `laplace()` layer.
 #' @param S Number of draws per unit.
@@ -790,6 +849,24 @@ print.jaba_pit <- function(x, ...) {
 jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
   proposal <- match.arg(proposal)
   ob <- fit$objective
+  if (is.function(ob$env$laplace_is_check)) {
+    r <- ob$env$laplace_is_check(as.numeric(fit$par), S = S, proposal = proposal, seed = seed)
+    r$n_high_k <- sum(r$pareto_k > r$k_threshold, na.rm = TRUE)
+    r$advise <- r$n_high_k > 0L || abs(r$delta) > 2 * r$delta_se
+    class(r) <- "jaba_laplace_check"
+    return(r)
+  }
+  if (identical(fit$backend, "torch_schur")) {
+    r <- lq_schur_is_check(fit, S = S, proposal = proposal, seed = seed)
+    r$n_high_k <- sum(r$pareto_k > r$k_threshold, na.rm = TRUE)
+    r$advise <- r$n_high_k > 0L || abs(r$delta) > 2 * r$delta_se
+    tot <- abs(r$delta_inner_layer) + abs(r$delta_shared_layer)
+    r$dominant_layer <- if (abs(r$delta_inner_layer) >= abs(r$delta_shared_layer)) "unit" else "shared"
+    r$dominant_share <- if (tot > 0) max(abs(r$delta_inner_layer), abs(r$delta_shared_layer)) / tot else NA_real_
+    r$suggest_integrate <- if (isTRUE(r$advise) && r$dominant_layer == "unit") r$layer_vars$unit else character()
+    class(r) <- "jaba_laplace_check"
+    return(r)
+  }
   inner_obj <- ob$env$fast_laplace %||% ob
   if (!is.function(inner_obj$is_check)) {
     stop(sprintf("jaba_laplace_check: not available for the %s backend (only the block-diagonal torch Laplace, backend \"torch_elgm\")",
@@ -808,6 +885,23 @@ print.jaba_laplace_check <- function(x, ...) {
   cat(sprintf("  correction to log p(y | theta): %.4f (MC SE %.4f)\n", x$delta, x$delta_se))
   cat(sprintf("  Pareto k: max %.2f, %d of %d units above %.2f\n", max(x$pareto_k, na.rm = TRUE), x$n_high_k,
     length(x$pareto_k), x$k_threshold))
-  if (isTRUE(x$advise)) cat("  -> the Laplace layer may be inaccurate here; consider quadrature() or an IS correction\n")
+  if (!is.null(x$delta_inner_layer)) {
+    cat(sprintf("  from the unit side (%s): %.4f; from the shared side (%s): %.4f\n",
+      paste(x$layer_vars$unit, collapse = ", "), x$delta_inner_layer,
+      paste(x$layer_vars$shared, collapse = ", "), x$delta_shared_layer))
+  }
+  if (isTRUE(x$advise)) {
+    if (!is.null(x$delta_inner_layer) && abs(x$delta_inner_layer) >= abs(x$delta_shared_layer)) {
+      cat(sprintf("  -> %.0f%% of the correction comes from the unit side; consider `%s |> integrate()` instead of |> laplace()\n",
+        100 * abs(x$delta_inner_layer) / (abs(x$delta_inner_layer) + abs(x$delta_shared_layer)),
+        paste(x$layer_vars$unit, collapse = "`, `")))
+    } else if (!is.null(x$delta_inner_layer)) {
+      cat(sprintf("  -> %.0f%% of the correction comes from the shared side (%s); an IS correction or MCMC is needed there\n",
+        100 * abs(x$delta_shared_layer) / (abs(x$delta_inner_layer) + abs(x$delta_shared_layer)),
+        paste(x$layer_vars$shared, collapse = ", ")))
+    } else {
+      cat("  -> the Laplace layer may be inaccurate here; consider quadrature() or an IS correction\n")
+    }
+  }
   invisible(x)
 }
