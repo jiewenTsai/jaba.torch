@@ -76,6 +76,8 @@ test_that("jaba_fit warns when the integrate() objective changes between q and 2
   expect_warning(f2 <- jaba_fit(m2, dat, method = "ml"), "not stable at the estimate")
   expect_false(f2$quad_check$ok)
   expect_identical(f2$quad_check$q2, 4L)
+  expect_equal(f2$quad_check$diff_q_fit, f2$quad_check$nll_q - f2$quad_check$nll_fit)
+  expect_equal(f2$quad_check$diff_2q_q, f2$quad_check$nll_2q - f2$quad_check$nll_q)
   m10 <- jaba_model({
     a ~ normal(1, 2, dim = J)
     d ~ normal(0, 3, dim = J)

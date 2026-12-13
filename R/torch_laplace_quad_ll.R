@@ -29,11 +29,25 @@ lq_active_mask <- function(li, shape) {
 }
 
 # 掛上 env$unit_ll_draw、env$laplace_is_check。o_mix 是 torch_laplace_prog_obj()，q_inner 是 torch_quad_obj(allow_random = TRUE)
-lq_attach_unit_ll <- function(o_mix, q_inner) {
+# n_refresh > 0：每次取內層狀態前先換求積中心幾輪（中心放到這組 ψ 的 Laplace 眾數上）。只給私有物件用
+# （Schur 的巢狀物件，1 點求積對中心很敏感）；擬合自己的物件不換，以免改動擬合的狀態
+lq_attach_unit_ll <- function(o_mix, q_inner, n_refresh = 0L) {
   li <- o_mix$laplace_inner
   env <- o_mix$env
   if (is.null(li) || !is.function(q_inner$eval_unit_fn)) return(o_mix)
+  env$unit_n_obs <- q_inner$env$unit_n_obs
   own <- new.env(parent = emptyenv())
+  if (n_refresh > 0L && is.function(o_mix$refresh_centers)) {
+    state0 <- li$state
+    li$state <- function(p_num) {
+      for (r in seq_len(n_refresh)) {
+        sh <- o_mix$refresh_centers(p_num)
+        if (is.finite(sh) && sh < 1e-8) break
+      }
+      state0(p_num)
+    }
+    o_mix$laplace_inner <- li
+  }
 
   # 每個 Laplace 元素碰到幾個求積單位：逐一擾動，看哪些單位的 ll 變了（只做一次）
   check_shared <- function(p_num) {
@@ -143,3 +157,106 @@ lq_attach_unit_ll <- function(o_mix, q_inner) {
   o_mix
 }
 
+
+# torch_schur（交叉的純 Laplace，例如學生 u_p 與老師 v_k 都 laplace()）的逐單位對數概似與 IS 檢查。
+# 單位是 Schur 分割的 p 側（塊小、塊數多的那一側，例如學生）。i 側（例如老師）是共用效果，當條件。
+# 和 torch_laplace_quad 同一個定義：ll_p(ψ, v) = log ∫ p(y_p | u_p, v, ψ) p(u_p | ψ) du_p。
+# 做法：把 p 側變數改成自適應求積、i 側照舊 Laplace，接到 lq_attach_unit_ll()。
+#   log_lik：p 側用 1 點自適應求積，也就是每單位的 Laplace，和使用者選的 laplace() 一致
+#   laplace_check：p 側用每維 default_quad_points(d) 點（接近精確），i 側用重要性抽樣，
+#   和擬合的聯合 Laplace 比，所以兩層的 Laplace 誤差一起檢查
+lq_schur_nested <- function(fit, points) {
+  env <- fit$objective$env
+  key <- paste0("schur_nested_", points)
+  if (!is.null(env[[key]])) return(env[[key]])
+  info <- env$fast_laplace$jaba_torch_laplace
+  prog <- env$program
+  if (is.null(prog) || is.null(info$p_vars)) {
+    stop("jaba_log_lik: this torch_schur fit does not carry its program; refit with jaba_fit()", call. = FALSE)
+  }
+  ir <- prog$meta$ir
+  lay <- ir$layer$vars
+  p_vars <- info$p_vars
+  i_vars <- setdiff(lay$random, p_vars)
+  if (length(i_vars) == 0L) {
+    stop("jaba_log_lik: the torch_schur fit has no shared (i-side) laplace() variables", call. = FALSE)
+  }
+  if (isTRUE(info$d_p > 6L)) {
+    stop(sprintf("jaba_log_lik: the units of this torch_schur fit have %d laplace() elements each; at most 6 are supported",
+      info$d_p), call. = FALSE)
+  }
+  ir2 <- jaba.ir::ir_layer(ir, prog$meta$data_used, fixed = lay$fixed, random = i_vars, sr = p_vars,
+    marginalize = lay$marginalize, log_par = lay$log_par, pd_par = lay$pd_par, bayes = isTRUE(ir$layer$bayes))
+  prog2 <- torch_program(ir2, map = prog$meta$map %||% list())
+  prog2$meta$map <- prog$meta$map
+  prog2$meta$tr <- prog$meta$tr
+  prog2$meta$data_used <- prog$meta$data_used
+  if (!identical(names(prog2$par), names(prog$par))) {
+    stop("jaba_log_lik: could not rebuild the torch_schur model with the same outer parameters", call. = FALSE)
+  }
+  q_inner <- torch_quad_obj(prog2, points = as.integer(points), adaptive = TRUE, he_mode = "none", allow_random = TRUE)
+  o2 <- torch_laplace_prog_obj(prog2, he_mode = "none", eval_joint_fn = q_inner$eval_joint_fn,
+    refresh_inner_fn = q_inner$refresh_centers)
+  o2 <- lq_attach_unit_ll(o2, q_inner, n_refresh = 10L)
+  o2$q_inner <- q_inner
+  o2$p_vars <- p_vars
+  o2$i_vars <- i_vars
+  env[[key]] <- o2
+  o2
+}
+
+# log_lik：(ψ, v) 用擬合本身的聯合 Laplace（v ~ N(v̂, S⁻¹)），每個單位的 u_p 用自適應 GH 積掉，
+# 點數和 C 格（laplace_quad）的預設相同：每維 default_quad_points(d_p)，每次重新找中心。
+# points = 1L 就是每單位 Laplace，只給測試用（恆等式：單位加回去等於聯合 Laplace）
+lq_schur_unit_ll <- function(fit, points = NULL) {
+  env <- fit$objective$env
+  d_p <- env$fast_laplace$jaba_torch_laplace$d_p %||% 1L
+  if (is.null(points)) points <- default_quad_points(d_p)
+  key <- paste0("schur_unit_ll_draw_", points)
+  if (is.function(env[[key]])) return(env[[key]])
+  fast_env <- env$fast_laplace$env
+  if (!is.function(fast_env$draw_random)) {
+    stop("jaba_log_lik: this torch_schur fit cannot draw its shared effects; refit with jaba_fit()", call. = FALSE)
+  }
+  o1 <- lq_schur_nested(fit, points)
+  q1 <- o1$q_inner
+  checked <- FALSE
+  fn <- function(p_num, draw = TRUE) {
+    dr <- fast_env$draw_random(as.numeric(p_num), draw = draw)
+    p_t <- tt(unname(as.numeric(p_num)))
+    u_list <- lapply(dr$values[o1$i_vars], tt)
+    ll <- torch::with_no_grad(as.numeric(q1$eval_unit_fn(p_t, u_list, fresh = TRUE)$to(device = "cpu")))
+    if (!checked) {
+      if ((q1$env$n_outer_obs %||% 0L) > 0L) {
+        stop(sprintf("jaba_log_lik: %d observed values are not inside any unit of the torch_schur fit", q1$env$n_outer_obs),
+          call. = FALSE)
+      }
+      checked <<- TRUE
+    }
+    ll
+  }
+  attr(fn, "unit_n_obs") <- q1$env$unit_n_obs
+  attr(fn, "unit_integration") <- sprintf("adaptive Gauss-Hermite, %d points per dimension over %s; conditional on %s",
+    as.integer(points), paste(o1$p_vars, collapse = ", "), paste(o1$i_vars, collapse = ", "))
+  env[[key]] <- fn
+  fn
+}
+
+lq_schur_is_check <- function(fit, S, proposal, seed) {
+  d_p <- fit$objective$env$fast_laplace$jaba_torch_laplace$d_p %||% 1L
+  pts <- default_quad_points(d_p)
+  o2 <- lq_schur_nested(fit, pts)
+  p <- as.numeric(fit$par)
+  r <- o2$env$laplace_is_check(p, S = S, proposal = proposal, seed = seed)
+  # r$delta 是相對巢狀物件自己的 Laplace（log_lap = -o2$fn）；換成相對擬合的聯合 Laplace（-fit$objective$fn）
+  st <- o2$laplace_inner$state(p)
+  fn_nested <- as.numeric(o2$fn(p))
+  fn_joint <- as.numeric(fit$objective$fn(p))
+  r$delta_inner_layer <- fn_joint - fn_nested
+  r$delta <- r$delta - fn_nested + fn_joint
+  r$delta_unit <- NULL
+  r$unit_points <- pts
+  r$delta_shared_layer <- r$delta - r$delta_inner_layer
+  r$layer_vars <- list(unit = o2$p_vars, shared = o2$i_vars)
+  r
+}

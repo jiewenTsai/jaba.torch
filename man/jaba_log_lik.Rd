@@ -30,3 +30,12 @@ approximation, and entry \eqn{(s, u)} is \eqn{\log p(y_u \mid \psi_s, b_s)} with
 shared effects (for example a new person answering the same items). Laplace elements that belong
 to a single unit, and observations outside every \code{integrate()} unit, give an error.
 }
+\details{
+Crossed \verb{|> laplace()} designs (backend \code{"torch_schur"}, for example students crossed with
+teachers) follow the same definition. The unit is the small-block side of the Schur partition
+(\code{fit$objective$env$fast_laplace$jaba_torch_laplace$p_vars}, usually the students). The other
+side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}
+the Schur complement of the joint Laplace Hessian, and each unit's own effects are integrated by
+adaptive Gauss-Hermite quadrature with the same number of points as \code{integrate()} uses by
+default (\code{attr(result, "unit_integration")} says which).
+}

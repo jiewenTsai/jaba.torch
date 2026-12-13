@@ -1657,6 +1657,34 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     sd_i <- torch::torch_sqrt(torch::torch_clamp(var_i, min = 1e-12)) * i_act_t
     list(shift = -pack_b(adj_info$v_p, adj_info$v_i), sd = pack_b(sd_p, sd_i))
   }
+  # jaba_log_lik() 用：在 p 解聯合眾數，i 側（共用效果）可選擇抽 b_i ~ N(b̂_i, S⁻¹)，S 是 Schur 補數
+  # （= 聯合 Laplace 高斯 N(b̂, H⁻¹) 的 i 側邊際）。p 側留在眾數（逐單位對數概似會在每個單位重新找眾數）。
+  # 回傳每個 laplace() 變數的完整值（同 parList 的形狀）、i 側的 log|S| 的一半與 i 側元素數
+  env$draw_random <- function(p = par, draw = TRUE) {
+    torch_local_threads(n_threads)
+    st <- inner(p)
+    if (!isTRUE(st$ok)) stop("jaba.torch schur: the inner problem failed at a parameter draw", call. = FALSE)
+    bi <- st$bi
+    if (isTRUE(draw)) {
+      with_no_grad({
+        vi <- torch::linalg_solve_triangular(st$fac$ls, eye_m$unsqueeze(1L)$expand(c(n_comp, m_max, m_max)), upper = FALSE)
+        z <- tt(stats::rnorm(n_comp * m_max))$reshape(c(n_comp, m_max)) * i_act_t
+        bi <- bi + torch_matmul(vi$transpose(2L, 3L), z$unsqueeze(3L))$squeeze(3L) * i_act_t
+      })
+    }
+    b <- pack_b(st$bp, bi)
+    pl <- list()
+    off <- 0L
+    for (v in rnd) {
+      n_v <- length(model$idx[[v]])
+      val <- as.numeric(base[[v]])
+      val[model$idx[[v]]] <- b[off + seq_len(n_v)]
+      pl[[v]] <- val
+      off <- off + n_v
+    }
+    half_ld_s <- as.numeric(torch_sum(torch_log(torch_diagonal(st$fac$ls, dim1 = 2L, dim2 = 3L))))
+    list(values = pl, half_ld_s = half_ld_s, n_i = sum(as.numeric(i_act_t$sum()$item())))
+  }
   env$eval_cg <- function(p = par, grad = FALSE) {
     torch_local_threads(n_threads)
     ph <- phi_t(p, grad = grad)$ph
