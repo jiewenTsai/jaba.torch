@@ -1569,7 +1569,8 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
 
   # 使用既有 auto_layers() 依 IR 自動分層與設定 log_par / pd_par，並補齊起始值
   latent_vars <- unlist(tr$latent, use.names = FALSE) %||% character()
-  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes)
+  # assigned：使用者用管線指定了方法的變數，不發「改用 Laplace」的提醒（探測 D：明寫 integrate() 卻印出 integrated by Laplace）
+  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = latent_vars)
   fixed <- auto$fixed
   log_par <- auto$log_par
   pd_par <- auto$pd_par
