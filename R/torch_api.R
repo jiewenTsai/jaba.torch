@@ -784,7 +784,15 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
         # （D 格 d = 3：69.0 → 47.9 秒，nll 不變，2026-12-13）
         ctl$inv_hessian <- prev$inv_hessian
         outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl)
-      }, rounds = 4L)
+      }, rounds = 50L)
+    # 換中心的不動點迴圈。以前最多 4 輪，沒收斂也不說：常態隨機截距（G = 20，SD 25，每組 15 筆）每輪 b 只移動約 4，
+    # 4 輪後停在 b = 32（lme4 105），q 對 2q 檢查還通過（在那一點上求積是準的，只是那一點不是最大值）。
+    # 現在最多 50 輪（這個例子 24 輪，D 格 d = 3 仍是 4 輪），沒收斂就警告（第六輪）
+    if (!isTRUE(opt$recentre$settled)) {
+      warning(sprintf(paste0("jaba_fit: the adaptive integrate() centres did not settle after %d rounds of recentring and ",
+        "re-optimising; the estimate may not be the maximum. Try other starting values (inits =)"), opt$recentre$rounds),
+        call. = FALSE)
+    }
   }
   if (opt$convergence != 0L) {
     warning(sprintf("jaba_fit: %s did not converge (code %d: %s)", opt$optimizer %||% "nlminb", opt$convergence, opt$message),
@@ -805,7 +813,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     }
     H_sym <- 0.5 * (H + t(H))
     ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
-    pd_hess <- all(is.finite(ev_H)) && (d == 0L || min(ev_H) > 1e-10 * max(1, max(abs(ev_H))))
+    pd_hess <- d == 0L || hess_pd(ev_H)
     cond_number <- if (pd_hess && d > 0L) max(ev_H) / min(ev_H) else Inf
   } else {
     H_sym <- NULL
@@ -859,6 +867,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       reasons <- c(reasons, sprintf("ill-conditioned Hessian (cond = %.2g)", cond_number))
     }
   }
+  if (!is.null(opt$recentre) && !isTRUE(opt$recentre$settled)) reasons <- c(reasons, "integrate() centres did not settle")
   if (!is.null(quad_chk) && !isTRUE(quad_chk$ok)) {
     reasons <- c(reasons, "unstable integrate() quadrature")
     warning(sprintf(paste0("jaba_fit: the integrate() objective is not stable at the estimate: %.4f as fitted, ",
@@ -1267,12 +1276,17 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
 # 換中心再最佳化的迴圈（jaba_fit 4 輪、torch_cut 的格點 2 輪共用）：換中心後從上一個解重新最佳化，
 # 中心移動與參數移動都小於 tol 就停
 recentre_reoptimize <- function(opt, refresh, reoptimize, rounds, tol = 1e-5) {
+  settled <- FALSE
   for (rc_it in seq_len(rounds)) {
     p_prev <- opt$par
     shift <- refresh(p_prev)
     opt <- reoptimize(p_prev, opt)
-    if ((!is.finite(shift) || shift < tol) && max(abs(opt$par - p_prev)) < tol) break
+    if ((!is.finite(shift) || shift < tol) && max(abs(opt$par - p_prev)) < tol) {
+      settled <- TRUE
+      break
+    }
   }
+  opt$recentre <- list(rounds = rc_it, settled = settled)
   opt
 }
 
@@ -1351,7 +1365,7 @@ discrimination_bounds <- function(model, ir, par_nms, tr_plan, bound = 10) {
 # integrate() 目標函數的精確 Hessian（第五輪）。求積中心固定時，目標函數是光滑的有限和，對梯度再反傳一次就是精確的
 # Hessian（D 格 d = 3：3.0 秒，中央差分 12.9 秒，SE 最大相對差 1.5e-6）。只用在求積的後端（Laplace 的內層眾數
 # 不能直接反傳）。先用一個隨機方向的中央差分 H v 驗證（2 次梯度），差太多就改用差分並說明原因，不靜靜地換
-quad_exact_hessian <- function(obj, par, tol = 1e-3) {
+quad_exact_hessian <- function(obj, par, tol = 1e-4) {
   if (!(obj$env$backend %||% "") %in% c("torch_quad", "torch_quad_enum")) return(NULL)
   ef <- obj$env$eval_fn
   if (!is.function(ef)) return(NULL)
@@ -1371,13 +1385,20 @@ quad_exact_hessian <- function(obj, par, tol = 1e-3) {
   } else if (!all(is.finite(H))) {
     why <- "non-finite entries"
   } else {
-    v <- sin(seq_len(d) * 2.399963) + 0.1  # 固定的方向，不動使用者的亂數種子
-    v <- v / sqrt(sum(v^2))
+    # 只給測試用：故意弄壞 H，確認抽查會擋下來並改用差分
+    if (isTRUE(getOption("jaba.torch.test_break_hessian"))) H[, 1] <- H[, 1] * 1.01
+    # 兩個固定方向的中央差分 H v，逐分量比：|Hv − Hv_fd|_k ÷ (|H| |v|)_k 的最大值。逐分量比，曲率小的欄不會被
+    # 其他大的分量稀釋（科學組 review_r5 §3）
     h <- 1e-4 * max(1, sqrt(sum(par^2)) / sqrt(d))
-    hv_fd <- (as.numeric(obj$gr(par + h * v)) - as.numeric(obj$gr(par - h * v))) / (2 * h)
-    hv <- as.numeric(H %*% v)
-    rel <- sqrt(sum((hv - hv_fd)^2)) / max(sqrt(sum(hv^2)), 1e-8)
-    if (!is.finite(rel) || rel > tol) why <- sprintf("H v differs from a finite difference by %.2g (relative)", rel)
+    rel <- 0
+    for (v in list(sin(seq_len(d) * 2.399963) + 0.1, cos(seq_len(d) * 1.618034) - 0.1)) {
+      v <- v / sqrt(sum(v^2))
+      hv_fd <- (as.numeric(obj$gr(par + h * v)) - as.numeric(obj$gr(par - h * v))) / (2 * h)
+      hv <- as.numeric(H %*% v)
+      den <- pmax(as.numeric(abs(H) %*% abs(v)), 1e-8)
+      rel <- max(rel, abs(hv - hv_fd) / den)
+    }
+    if (!is.finite(rel) || rel > tol) why <- sprintf("H v differs from a finite difference by %.2g (relative, per component)", rel)
   }
   if (!is.null(why)) {
     message(sprintf("jaba_fit: exact Hessian not usable (%s); standard errors use central differences of the gradient", why))
@@ -1413,8 +1434,14 @@ lkj_inits <- function(model, inits) {
       cc <- rc[2]
       L[rr, cc] / sqrt(1 - sum(L[rr, seq_len(cc - 1L)]^2))
     })
-    inits[[paste0(v, "_cpc")]] <- (pmin(pmax(z, -1 + 1e-8), 1 - 1e-8) + 1) / 2
+    inits[[paste0(v, "_cpc")]] <- (pmin(pmax(z, -1 + 1e-6), 1 - 1e-6) + 1) / 2
     inits[[v]] <- NULL
   }
   inits
+}
+
+# 外層 Hessian 是否正定：最小特徵值要大於最大特徵值絕對值的 tol 倍（相對容忍值，和參數的單位無關；
+# 科學組 review_r4 §5.4）。以前 jaba_fit 用 max(1, 最大特徵值) 當比較基準，cut 第一步用絕對的 1e-10
+hess_pd <- function(ev, tol = 1e-10) {
+  length(ev) > 0L && all(is.finite(ev)) && min(ev) > tol * max(abs(ev))
 }

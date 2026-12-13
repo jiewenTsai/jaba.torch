@@ -196,7 +196,7 @@ smi_tempered_log_ml <- function(obj, prior, eta, start, lower, upper, control) {
   H <- 0.5 * (H + t(H))
   ev <- tryCatch(eigen(H, symmetric = TRUE, only.values = TRUE)$values, error = function(e) NULL)
   d <- length(start)
-  if (is.null(ev) || !all(is.finite(ev)) || min(ev) <= 1e-10 || !is.finite(opt$objective)) {
+  if (is.null(ev) || !hess_pd(ev) || !is.finite(opt$objective)) {
     return(list(ok = FALSE, log_ml = NA_real_, par = opt$par))
   }
   list(ok = TRUE, log_ml = -opt$objective + 0.5 * d * log(2 * pi) - 0.5 * sum(log(ev)), par = opt$par)

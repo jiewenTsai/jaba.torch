@@ -99,3 +99,30 @@ test_that("Bayesian cut posterior (method = 'elgm') propagates stage-1 uncertain
   # 解析檢查：b * mu ≈ mean(y2) => b_hat ≈ mean(y2) / mean(y1)
   expect_lt(abs(fit_bc$summary$mean[fit_bc$summary$par == "b"] - (mean(y2) / mean(y1))), 0.15)
 })
+
+test_that("a non-PD stage-1 Hessian gives NA two-step SEs with a warning, not naive SEs", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  # 第一步只認得 mu + nu，不認得 mu（review_r4 §6）
+  set.seed(901)
+  dat <- list(y1 = rnorm(40, 1.2, 0.6), y2 = rnorm(40, 1.8 * 1.2, 0.4))
+  for (se in c("corrected", "sandwich")) {
+    m <- eval(bquote(jaba({
+      mu ~ normal(0, 5) |> cut(se = .(se))
+      nu ~ normal(0, 5)
+      s ~ pc_sd(2, 0.01) |> cut(se = .(se))
+      y1 ~ normal(mu + nu, s)
+      b ~ normal(0, 5)
+      s2 ~ pc_sd(2, 0.01)
+      y2 ~ normal(b * mu, s2)
+    })))
+    w <- character()
+    f <- withCallingHandlers(m |> fit(dat, method = "ml"), warning = function(e) {
+      w <<- c(w, conditionMessage(e))
+      invokeRestart("muffleWarning")
+    })
+    expect_true(any(grepl("are NA because the stage-1 covariance is not available", w, fixed = TRUE)))
+    expect_true(is.na(f$vcov["b", "b"]))
+    expect_true(is.finite(f$modular$cov_naive["b", "b"]))
+  }
+})
