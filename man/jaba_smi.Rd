@@ -12,12 +12,20 @@ jaba_smi(fit, eta = c(0, 0.25, 0.5, 0.75, 1))
 \item{eta}{Numeric vector of SMI learning rates in \verb{[0, 1]}. Default \code{c(0, 0.25, 0.5, 0.75, 1)}.}
 }
 \value{
-An object of class \code{jaba_smi} with \verb{$path}, \verb{$psi_path}, \verb{$weights}, \verb{$ess}, and \verb{$ess_ratio}.
+An object of class \code{jaba_smi} with \verb{$path}, \verb{$psi_path}, \verb{$weights}, \verb{$log_z}
+(\eqn{\log Z_g(\eta)}, one row per \eqn{\eta}), \verb{$ess}, and \verb{$ess_ratio}.
 }
 \description{
 Reweights the Stage-1 deterministic quadrature weights \eqn{w_{1,g}} of a
 deterministic cut posterior (\code{cut(mode = "deterministic")} in \code{\link[=jaba_fit]{jaba_fit()}} / \code{\link[=jaba_torch_cut]{jaba_torch_cut()}})
-by the Stage-2 marginal log-likelihood \eqn{\log p_2(Y_2 \mid \psi_g)} raised to \eqn{\eta},
-interpolating continuously between the pure Cut posterior (\eqn{\eta = 0}) and
-the joint Bayesian posterior (\eqn{\eta = 1}) in zero refits.
+by \eqn{Z_g(\eta) = \int p_2(Y_2 \mid \psi_g, \theta)^{\eta} p(\theta)\, d\theta}, the
+tempered Stage-2 evidence of Carmona & Nicholls (2020, eq. 5), computed by one Laplace
+approximation per node and \eqn{\eta} (warm-started). This interpolates between the Cut
+posterior (\eqn{\eta = 0}) and the joint posterior (\eqn{\eta = 1}). Module-2 parameters
+need proper priors. When module 2 has latent variables, \eqn{\eta} tempers their
+integrated likelihood (a warning is issued).
+}
+\details{
+Before 2026-12-13 this function used \eqn{[\int p_2(Y_2 \mid \psi_g, \theta) p(\theta) d\theta]^{\eta}},
+which agrees with SMI only at \eqn{\eta \in \{0, 1\}}.
 }

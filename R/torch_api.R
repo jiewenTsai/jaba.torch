@@ -416,18 +416,42 @@ jaba_check <- function(model, data, inits = list()) {
   ), class = "jaba_check_result"))
 }
 
+# 快速路徑（批次塊對角或二部圖 Schur）不適用時，記下原因再回傳 NULL；呼叫端退回一般 Laplace 前用
+# fast_fallback_notice() 說出來（2026-12-13：GRM 切點欄無名，Schur 一直默默失敗，退回慢路徑沒人發現）。
+# options(jaba.torch.fallback = )："message"（預設）、"error"（測試與基準實驗用）、"silent"
+.jt_fast <- new.env(parent = emptyenv())
+fast_none <- function(why) {
+  .jt_fast$why <- why
+  NULL
+}
+fast_fallback_notice <- function() {
+  why <- .jt_fast$why %||% "unknown reason"
+  .jt_fast$why <- NULL
+  mode <- getOption("jaba.torch.fallback", "message")
+  msg <- paste0("jaba.torch: the fast Laplace path does not apply (", why,
+    "); using the generic Laplace, which is slower")
+  if (identical(mode, "error")) stop(msg, call. = FALSE)
+  if (!identical(mode, "silent")) message(msg)
+  invisible(why)
+}
+
 # 純 R（tape = FALSE，零 RTMB 呼叫）橋接：把 jaba_torch_program 的純 Laplace 模式優先送入閉式批次 torch_elgm_obj 或二部圖 Schur 補數 torch_schur_obj！
 torch_fast_laplace_obj <- function(prog) {
   ir <- prog$meta$ir
   tr <- prog$meta$tr
   data_used <- prog$meta$data_used
-  if (is.null(tr) || is.null(data_used)) return(NULL)
+  if (is.null(tr) || is.null(data_used)) return(fast_none("the program has no translated code or data"))
   lay <- ir$layer
   rnd_vars <- lay$vars$random
-  if (length(rnd_vars) == 0L || length(lay$vars$sr) > 0L || length(lay$vars$marginalize) > 0L) return(NULL)
+  if (length(rnd_vars) == 0L || length(lay$vars$sr) > 0L || length(lay$vars$marginalize) > 0L) {
+    return(fast_none("the model mixes laplace() with quadrature() or marginalized variables"))
+  }
   tr_plan <- lay$transform %||% list()
   kinds <- vapply(tr_plan, \(x) x$kind, character(1))
-  if (any(!kinds %in% c("identity", "log"))) return(NULL)
+  if (any(!kinds %in% c("identity", "log"))) {
+    return(fast_none(sprintf("parameter transforms other than identity/log (%s)",
+      paste(unique(kinds[!kinds %in% c("identity", "log")]), collapse = ", "))))
+  }
   fixed <- names(tr_plan)
   log_par <- fixed[kinds == "log"]
   br <- tryCatch(
@@ -445,11 +469,12 @@ torch_fast_laplace_obj <- function(prog) {
       parsed = list(ir = ir, sec = 0),
       tape = FALSE
     ),
-    error = function(e) NULL
+    error = function(e) e
   )
+  if (inherits(br, "error")) return(fast_none(paste("building the tape-free model failed:", conditionMessage(br))))
   if (is.null(br) || !identical(names(br$obj$par), names(prog$par)) ||
       length(br$obj$par) != length(prog$par)) {
-    return(NULL)
+    return(fast_none("the tape-free model has different outer parameters"))
   }
   f_mod <- list(
     obj = br$obj,
@@ -460,19 +485,23 @@ torch_fast_laplace_obj <- function(prog) {
     bayes = isTRUE(lay$bayes)
   )
   ul <- unit_labels(br$ir, rnd_vars, character(), br$idx)
-  if (anyNA(ul$elem_unit) || any(ul$elem_unit > ul$n_unit)) return(NULL)
+  if (anyNA(ul$elem_unit) || any(ul$elem_unit > ul$n_unit)) return(fast_none("some Laplace elements belong to no unit"))
   dims <- tabulate(ul$elem_unit, ul$n_unit)
   fast <- if (max(dims) <= 8L) {
     tryCatch(torch_elgm_obj(f_mod, par = prog$par, quad_points = 1L, n_threads = NULL, check = FALSE),
-      error = function(e) NULL)
+      error = function(e) e)
   } else {
     NULL
   }
-  if (is.null(fast)) {
+  why_blk <- if (inherits(fast, "error")) conditionMessage(fast) else sprintf("largest unit has %d elements", max(dims))
+  if (!is.list(fast) || inherits(fast, "error")) {
     fast <- tryCatch(torch_schur_obj(f_mod, par = prog$par, n_threads = NULL, max_p_dim = 8L),
-      error = function(e) NULL)
+      error = function(e) e)
   }
-  if (is.null(fast)) return(NULL)
+  if (inherits(fast, "error")) {
+    return(fast_none(sprintf("block-diagonal path: %s; Schur path: %s", why_blk, conditionMessage(fast))))
+  }
+  if (is.null(fast)) return(fast_none("no fast path applies"))
 
   # 包裝成標準 jaba_torch_obj 契約（注意 fast$scores / fast$unit_values 為負對數概似 L_u = -ll_u，轉正號對齊 jaba_scores / unit_ll_t）
   par0 <- prog$par
@@ -481,6 +510,7 @@ torch_fast_laplace_obj <- function(prog) {
   env$program <- prog
   env$last.par <- par0
   env$fast_laplace <- fast
+  env$f_mod <- f_mod # 給 jaba_laplace_check 的參考解與之後的 IS 修正重建用
   env$backend <- fast$jaba_torch_laplace$backend %||% "torch_fast_laplace"
 
   fn_wrap <- function(p = par0) {
@@ -597,10 +627,12 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   if (length(lay$random) > 0L && length(lay$sr) > 0L) {
     q_inner <- torch_quad_obj(prog, points = points, adaptive = adaptive,
       he_mode = "none", allow_random = TRUE)
-    return(torch_laplace_prog_obj(prog, he_mode = "none",
+    o_mix <- torch_laplace_prog_obj(prog, he_mode = "none",
       eval_joint_fn = q_inner$eval_joint_fn,
       refresh_inner_fn = q_inner$refresh_centers,
-      eval_louis_fn = q_inner$eval_louis_fn))
+      eval_louis_fn = q_inner$eval_louis_fn)
+    if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
+    return(o_mix)
   }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))
@@ -611,7 +643,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   if (length(lay$random) > 0L) {
     fast_lap <- torch_fast_laplace_obj(prog)
     if (!is.null(fast_lap)) return(fast_lap)
-    return(torch_laplace_prog_obj(prog, he_mode = "none"))
+    fast_fallback_notice()
+    o_gen <- torch_laplace_prog_obj(prog, he_mode = "none")
+    if (is.environment(o_gen$env) && is.null(o_gen$env$backend)) o_gen$env$backend <- "torch_laplace_generic"
+    return(o_gen)
   }
   torch_outer_obj(prog, he_mode = he_mode)
 }
@@ -627,7 +662,12 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds passed to [stats::nlminb()]. Defaults to `[-Inf, Inf]` for `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters.
-#' @param control Control list passed to [stats::nlminb()].
+#' @param control Control list. `iter.max` and `eval.max` go to the outer optimizer; the defaults are kept when only some
+#'   entries are given. `optimizer`: `"auto"` (default; BFGS started from a finite-difference Hessian for 2 to 200 outer
+#'   parameters, falling back to [stats::nlminb()]), `"qn"` or `"nlminb"`; also settable with
+#'   `options(jaba.torch.optimizer = )`. `laplace_is`: number of draws per unit for an importance-sampling correction of the
+#'   inner Laplace at every ELGM grid point (`method = "elgm"`, block-diagonal Laplace backend only); see
+#'   [jaba_laplace_check()].
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
@@ -663,6 +703,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   }
   grid <- match.arg(grid)
   bayes <- method != "ml"
+  # 使用者只給部分 control（例如 optimizer）時，保留 iter.max / eval.max 的預設，不整個換掉
+  control <- utils::modifyList(list(iter.max = 1000L, eval.max = 2000L), control %||% list())
+  # control$laplace_is = S：ELGM 每個格點加上內層 Laplace 的 IS 修正 Δ(θ)（jaba_laplace_check 的同一套抽樣）
+  lis_S <- control$laplace_is
+  control$laplace_is <- NULL
 
   t0 <- proc.time()[["elapsed"]]
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
@@ -681,17 +726,18 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   if (is.null(lower)) lower <- ifelse(is_tr, -15, id_lower)
   if (is.null(upper)) upper <- ifelse(is_tr, 15, id_upper)
 
-  opt <- stats::nlminb(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+  # 外層最佳化：預設 BFGS + 差分 Hessian 起點（outer_opt.R），control$optimizer = "nlminb" 可改回
+  opt <- outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
     for (rc_it in seq_len(4L)) {
       p_prev <- opt$par
       shift <- obj$refresh_centers(p_prev)
-      opt <- stats::nlminb(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+      opt <- outer_optimize(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
       if ((!is.finite(shift) || shift < 1e-5) && max(abs(opt$par - p_prev)) < 1e-5) break
     }
   }
   if (opt$convergence != 0L) {
-    warning(sprintf("jaba_fit: nlminb did not converge (code %d: %s)", opt$convergence, opt$message),
+    warning(sprintf("jaba_fit: %s did not converge (code %d: %s)", opt$optimizer %||% "nlminb", opt$convergence, opt$message),
       call. = FALSE)
   }
   par_hat <- stats::setNames(opt$par, names(obj$par))
@@ -824,7 +870,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       gr_u <- function(u) as.vector(obj$gr(tr_u$to_x(u))) * tr_u$dx_du(u) - tr_u$dlog_jac(u)
       u_start <- tr_u$to_u(par_hat)
       opt_u <- stats::nlminb(u_start, fn_u, gr_u,
-        lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control)
+        lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control[names(control) != "optimizer"])
       u_hat <- opt_u$par
       H_u <- scaled_hessian(gr_u, u_hat)
       H_u_sym <- 0.5 * (H_u + t(H_u))
@@ -841,8 +887,30 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
         call. = FALSE)
       H_u_sym <- ev_u$vectors %*% diag(pmax(ev_u$values, 1e-4), d) %*% t(ev_u$vectors)
     }
+    lis <- NULL
+    if (!is.null(lis_S)) {
+      inner_obj <- obj$env$fast_laplace %||% obj
+      if (!is.function(inner_obj$is_check)) {
+        stop(sprintf("jaba_fit(method = \"elgm\"): control$laplace_is needs the block-diagonal torch Laplace backend (this fit uses %s)",
+          obj$env$backend %||% "another backend"), call. = FALSE)
+      }
+      lis <- new.env(parent = emptyenv())
+      lis$k_max <- -Inf
+      lis$n_high <- 0L
+      lis$delta <- numeric()
+      # 每個格點用同一個種子（共同亂數）：格點之間的 Δ 差比較穩
+      delta_at <- function(u) {
+        x <- if (has_id_bounds) tr_u$to_x(u) else u
+        r <- inner_obj$is_check(as.numeric(x), S = lis_S)
+        lis$k_max <- max(lis$k_max, r$pareto_k, na.rm = TRUE)
+        lis$n_high <- max(lis$n_high, sum(r$pareto_k > r$k_threshold, na.rm = TRUE))
+        lis$delta <- c(lis$delta, r$delta)
+        r$delta
+      }
+      lis$delta_mode <- delta_at(u_hat)
+    }
     ff <- list(
-      fn = function(u) -fn_u(u),
+      fn = if (is.null(lis)) function(u) -fn_u(u) else function(u) -fn_u(u) + delta_at(u),
       gr = function(u) -gr_u(u),
       he = function(u) -scaled_hessian(gr_u, u)
     )
@@ -952,7 +1020,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       weight_cancel = weight_cancel,
       neg_weight_mass = sum(abs(w_post[w_post < 0])),
       improper_prior = has_improper,
-      skewness = u_skew
+      skewness = u_skew,
+      laplace_is = if (!is.null(lis)) list(S = lis_S, delta_mode = lis$delta_mode, delta_range = range(lis$delta),
+        pareto_k_max = lis$k_max, n_high_k_max = lis$n_high)
     )
   } else {
     summary_orig <- build_summary_orig(summary_tab)
@@ -981,6 +1051,10 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     log_ml = log_normconst,
     report = rep,
     objective = obj,
+    backend = obj$env$backend %||% attr(obj, "backend") %||% NA_character_,
+    optimizer = opt$optimizer %||% "nlminb",
+    iterations = opt$iterations,
+    evaluations = opt$evaluations,
     elapsed = elapsed
   ), class = "jaba_torch_fit")
 }
