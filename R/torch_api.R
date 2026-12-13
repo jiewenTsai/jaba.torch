@@ -632,7 +632,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       refresh_inner_fn = q_inner$refresh_centers,
       eval_louis_fn = q_inner$eval_louis_fn)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
-    return(o_mix)
+    return(lq_attach_unit_ll(o_mix, q_inner))
   }
   if (length(lay$sr) > 0L) {
     return(torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode))

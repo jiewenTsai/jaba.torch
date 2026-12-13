@@ -548,6 +548,19 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     c(prog$par_list(p), list(mode = mode_list, sd = sd_list, tmc_mean = tmc_list))
   }
 
+  # 內層狀態（torch_laplace_quad 的逐單位對數概似與 Laplace IS 檢查用）：
+  # 給定外層參數的眾數 û 與 Hessian H（打包形狀：稠密 K、區塊 [n_unit] 或 [n_unit, d_u, d_u]）
+  obj$laplace_inner <- list(
+    state = function(p_num) {
+      p_det <- tt(unname(as.numeric(p_num)))
+      find_mode(p_det)
+      list(u = cache$u, H = cache$H_hat, f = cache$f_hat, max_g = cache$last_max_g)
+    },
+    unpack = unpack_block_u, split = split_u, is_block = is_block, d_u = d_u, n_unit = n_unit, K = K,
+    has_pad = has_pad, pad_pos_t = pad_pos_t, eval_joint = eval_joint, half_logdet = half_logdet,
+    const_log2pi = 0.5 * K * log(2 * pi)
+  )
+
   # 區塊對角 Laplace（且無額外 sr 內層時）：提供逐單位邊際對數概似 unit_ll_t（含 1 步可微 Newton 以支援精確 IFT scores）
   if (is_block && length(ir$layer$vars$sr) == 0L) {
     ru_lap <- ir_lat_row_units(ir, rnd_vars, ul)
