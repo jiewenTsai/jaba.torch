@@ -16,6 +16,7 @@ jaba_fit(
   lower = NULL,
   upper = NULL,
   control = list(iter.max = 1000L, eval.max = 2000L),
+  se = TRUE,
   ...
 )
 }
@@ -38,7 +39,12 @@ jaba_fit(
 
 \item{lower, upper}{Optional box bounds passed to \code{\link[stats:nlminb]{stats::nlminb()}}. Defaults to \verb{[-Inf, Inf]} for \code{identity} parameters and \verb{[-15, 15]} for transformed (\code{log}, \code{logit}, \code{simplex}, \code{pd}) parameters.}
 
-\item{control}{Control list passed to \code{\link[stats:nlminb]{stats::nlminb()}}.}
+\item{control}{Control list. \code{iter.max} and \code{eval.max} go to the outer optimizer; the defaults are kept when only some
+entries are given. \code{optimizer}: \code{"auto"} (default; BFGS started from a finite-difference Hessian for 2 to 200 outer
+parameters, falling back to \code{\link[stats:nlminb]{stats::nlminb()}}), \code{"qn"} or \code{"nlminb"}; also settable with
+\code{options(jaba.torch.optimizer = )}. \code{laplace_is}: number of draws per unit for an importance-sampling correction of the
+inner Laplace at every ELGM grid point (\code{method = "elgm"}, block-diagonal Laplace backend only); see
+\code{\link[=jaba_laplace_check]{jaba_laplace_check()}}.}
 
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_gva]{jaba_gva()}} when \code{method = "gva"}.}
 }

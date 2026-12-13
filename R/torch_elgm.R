@@ -968,10 +968,74 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       list(shift = shift, sd = sd_z)
     })
   }
+  # 內層 Laplace 的逐單位重要性抽樣檢查（P0-2，2026-12-13）。在外層值 p、每個單位：
+  #   z_s = ẑ_u + L_u⁻ᵀ ε_s，ε_s 來自提案（"defensive_t6"：N(0, I) 與 t_6 各半；"gaussian"：N(0, I)），
+  #   log w_{s,u} = log p(y_u, z_s | θ) − log q_u(z_s)，各單位共用同一組 ε（共同亂數）。
+  # 每單位的 Δ_u = log mean_s w_{s,u} − (−L_u) 是 IS 對 Laplace 邊際的修正；Σ Δ_u 是對 log p(y | θ) 的修正。
+  # 權重矩陣 S × U 交給 jaba_psis()，每個單位一個 k̂。補空的維度不抽（ε 在那些維度設 0）。
+  is_check <- function(p = par, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
+    proposal <- match.arg(proposal)
+    torch_local_threads(n_threads)
+    st <- inner(p)
+    if (!st$ok) stop("jaba.torch elgm: the inner problem failed")
+    S <- as.integer(S)
+    local_seed(seed)
+    # 每個單位各自獨立抽（不共用 ε）：共同亂數會讓各單位的誤差正相關，Σ Δ_u 的 SE 被低估（驗證時看到 8 個 SE 的落差）
+    eps <- array(stats::rnorm(n_unit * d * S), c(n_unit, d, S))
+    nu <- 6
+    if (proposal == "defensive_t6") {
+      is_t <- seq_len(S) > S %/% 2L
+      sc <- matrix(1, n_unit, S)
+      sc[, is_t] <- 1 / sqrt(stats::rchisq(n_unit * sum(is_t), nu) / nu)
+      for (j in seq_len(d)) eps[, j, ] <- eps[, j, ] * sc
+    }
+    act <- 1 - pad # [U, d]：1 為真的潛在維度
+    eps <- eps * array(act, c(n_unit, d, S))
+    with_no_grad({
+      lt <- st$lt
+      off <- torch::linalg_solve_triangular(lt$transpose(2L, 3L), tt(eps), upper = TRUE) # [U, d, S]
+      zn <- st$z$unsqueeze(2L) + off$transpose(2L, 3L) # [U, S, d]
+      f_un <- torch_zeros(c(n_unit, S), dtype = dt64())
+      for (b in seq_along(tbs)) {
+        tb <- tbs[[b]]
+        f_un <- f_un$index_add(1L, tb$unit, -elgm_block_ll(tb, st$pbs[[b]], elgm_block_s(tb, st$pbs[[b]], zn), 0L)$ll)
+      }
+      half_ld <- as.numeric(torch_sum(torch_log(torch_diagonal(lt, dim1 = 2L, dim2 = 3L)), dim = 2L))
+      l_u <- as.numeric(unit_l(st$pbs, st$z, st$ev)$l_u)
+      f_m <- t(as.matrix(f_un)) # [S, U]
+    })
+    # log q_u(z_s)：z = ẑ + L⁻ᵀ ε，Jacobian 為 det(L)（= exp(half_ld)）；只算真的維度
+    q2 <- t(apply(eps^2, c(1L, 3L), sum)) # [S, U]
+    if (n_unit == 1L) q2 <- matrix(q2, S, 1L)
+    dims_u <- rowSums(act)
+    lg <- -0.5 * q2 - outer(rep(1, S), dims_u) * (0.5 * log(2 * pi))
+    if (proposal == "defensive_t6") {
+      lt6 <- outer(rep(1, S), lgamma(0.5 * (nu + dims_u)) - lgamma(0.5 * nu) - 0.5 * dims_u * log(nu * pi)) -
+        0.5 * outer(rep(1, S), nu + dims_u) * log1p(q2 / nu)
+      top <- pmax(lg, lt6)
+      lq_std <- top + log(0.5 * exp(lg - top) + 0.5 * exp(lt6 - top))
+    } else {
+      lq_std <- lg
+    }
+    log_q <- sweep(lq_std, 2L, half_ld, `+`)
+    lr <- -f_m - log_q
+    ps <- jaba_psis(lr)
+    lme <- apply(lr, 2L, \(l) {
+      top <- max(l)
+      top + log(mean(exp(l - top)))
+    })
+    delta_u <- lme - (-l_u)
+    w <- exp(sweep(lr, 2L, apply(lr, 2L, max), `-`))
+    mw <- colMeans(w)
+    var_c <- apply(w, 2L, stats::var) / S / mw^2 # delta 法：var(log mean w) ≈ var(w) / (S mean²)
+    list(delta = sum(delta_u), delta_se = sqrt(sum(var_c)), delta_unit = delta_u, pareto_k = ps$pareto_k,
+      n_eff = ps$n_eff, k_threshold = ps$k_threshold, S = S, proposal = proposal, engine = ps$engine)
+  }
   stats$sec_build <- proc.time()[[3]] - t_build
   torch_state$used <- TRUE
   obj <- list(par = par, fn = fn, gr = gr, scores = scores, unit_values = unit_values, env = env, jaba_laplace = TRUE, with_tol = with_tol,
-    torch_stats = stats, caps = list(laplace_is = FALSE, shared = FALSE, casewise = FALSE), elgm = bd,
+    is_check = if (quad_points == 1) is_check,
+    torch_stats = stats, caps = list(laplace_is = FALSE, is_check = quad_points == 1, shared = FALSE, casewise = FALSE), elgm = bd,
     jaba_torch_laplace = list(k = k, n_unit = n_unit, max_dim = d, n_chunk = 1L, backend = "torch_elgm",
       quad_points = quad_points, n_blocks = length(tbs)))
   class(obj) <- c("jaba_torch_elgm", "jaba_torch_laplace")

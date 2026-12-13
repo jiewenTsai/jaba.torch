@@ -3,3 +3,5 @@ checks/golden/capture/raw/
 .Rhistory
 .RData
 .Rproj.user/
+tests/testthat/_problems/
+tests/testthat/testthat-problems.rds
