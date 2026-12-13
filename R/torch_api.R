@@ -1184,5 +1184,6 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   nll_q <- nll_at(q)
   nll_q2 <- nll_at(q2)
   ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol && abs(nll_q - nll_q2) <= tol
-  list(ok = ok, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2, tol = tol)
+  list(ok = ok, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
+    diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, tol = tol)
 }

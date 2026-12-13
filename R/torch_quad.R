@@ -790,6 +790,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
   # 不屬於任何求積單位、卻進目標函數的觀測列數。> 0 時逐單位對數概似加起來少了這些列，jaba_log_lik() 要拒絕
   obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_sr)
+  # 每個單位的觀測列數（jaba_log_lik() 拿掉沒有觀測的單位）
+  obs_r <- ir$row_obs & ir$layer$row_in_obj & in_sr
+  obj$env$unit_n_obs <- tabulate(row_unit[obs_r], nbins = ul$n_unit)
   # 實際用的求積規則（jaba_fit 的 q 對 2q 檢查用）
   obj$env$quad_info <- list(rule = quad_rule, points = if (identical(quad_rule, "product")) points else NA_integer_,
     Q = Q, d_u = d_u, n_unit = n_unit, adaptive = isTRUE(adaptive))
