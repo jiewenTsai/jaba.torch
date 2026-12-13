@@ -32,6 +32,12 @@ test_that("the exact Hessian of an integrate() objective matches central differe
   se_m <- unname(sapply(mirt::coef(mm, printSE = TRUE)[1:J], \(x) x["SE", c("a1", "d")]))
   ord <- c(rbind(which(names(f$par) == "a"), which(names(f$par) == "d")))
   expect_lt(max(abs(se_e[ord] - c(se_m)) / c(se_m)), 1e-2)
+  # 故意弄壞 H 的第一欄（乘 1.01）：抽查要擋下來，發 message，改用中央差分
+  expect_message(Hb <- withr::with_options(list(jaba.torch.test_break_hessian = TRUE), quad_exact_hessian(o, f$par)),
+    "exact Hessian not usable")
+  expect_null(Hb)
+  fb <- withr::with_options(list(jaba.torch.test_break_hessian = TRUE), suppressMessages(jaba_fit(m, dat, method = "ml")))
+  expect_equal(unname(sqrt(diag(fb$vcov))), unname(se_c), tolerance = 1e-8)
 })
 
 test_that("lkj_corr() starting values are given as a correlation matrix", {

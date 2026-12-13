@@ -72,7 +72,7 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
     H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else scaled_hessian(obj_g$gr, p_hat)
     H_g <- 0.5 * (H_g + t(H_g))
     ev_g <- tryCatch(eigen(H_g, symmetric = TRUE), error = function(e) NULL)
-    ok_pd <- !is.null(ev_g) && all(is.finite(ev_g$values)) && min(ev_g$values) > 1e-10
+    ok_pd <- !is.null(ev_g) && hess_pd(ev_g$values)
     if (ok_pd) {
       V_g <- solve(H_g)
       log_det_H <- sum(log(ev_g$values))

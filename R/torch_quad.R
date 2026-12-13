@@ -273,10 +273,37 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }), use.names = FALSE))
     ext_syms <- setdiff(all_syms, c(grid_cols, sr_v, determ_targets))
 
+    # 由求積變數算出來的決定性變數（非中心化 u[g] <- sig * z[g]）：它在每個格點的值排成 Q_chunk 個長度 n_rows 的區塊，
+    # 別的式子用外部索引（y ~ normal(b + u[g[i]], s) 的 g）去讀它時，索引也要依格點平移。以前沒有平移，
+    # 每個格點都讀到第一個格點的 u，-logLik 錯（常態隨機截距 G = 20：1161.55，正確 956.16；2026-12-13 第六輪）
+    sr_derived <- sr_v
+    repeat {
+      add <- unique(unlist(lapply(block_k, \(k) {
+        d <- ir$decls[[k]]
+        if (identical(d$type, "determ") && any(all.vars(d$rhs) %in% sr_derived)) d$target else NULL
+      })))
+      add <- setdiff(add, sr_derived)
+      if (length(add) == 0L) break
+      sr_derived <- c(sr_derived, add)
+    }
+    sr_derived_det <- setdiff(sr_derived, sr_v)
+    lat_targets <- sr_v
+    for (tg in sr_derived_det) {
+      k_tg <- block_k[vapply(block_k, \(k) identical(ir$decls[[k]]$target, tg), logical(1))]
+      ext_idx <- setdiff(unique(unlist(lapply(block_k, \(k) {
+        d <- ir$decls[[k]]
+        exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
+        unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, tg)), use.names = FALSE)
+      }), use.names = FALSE)), grid_cols)
+      if (length(ext_idx) == 0L) next
+      # 只有一個式子定義、每個單位一列（區塊長度 n_unit）時才能照單位平移；其他情形走一般路徑
+      if (length(k_tg) != 1L || ir$decls[[k_tg]]$n_rows != n_unit) return(NULL)
+      lat_targets <- c(lat_targets, tg)
+    }
     sr_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
       d <- ir$decls[[k]]
       exprs <- if (d$type == "determ") list(d$rhs) else ir_dist_args(d)
-      unlist(lapply(exprs, \(ex) find_lat_row_idx_syms(ex, sr_v)), use.names = FALSE)
+      unlist(lapply(exprs, \(ex) unlist(lapply(lat_targets, \(tg) find_lat_row_idx_syms(ex, tg)), use.names = FALSE)), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
 
     any_idx_syms <- setdiff(unique(unlist(lapply(block_k, \(k) {
@@ -288,7 +315,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     find_nonsr_idx_syms <- function(e) {
       if (!is.call(e)) return(character(0))
       out <- character(0)
-      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && !identical(e[[2L]], as.name(sr_v))) {
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && !(as.character(e[[2L]]) %in% lat_targets)) {
         for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
       }
       for (a in as.list(e)[-1L]) out <- c(out, find_nonsr_idx_syms(a))
@@ -534,7 +561,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           g <- torch::autograd_grad(lp_sum, u_req, create_graph = TRUE)[[1L]]
           h <- torch::autograd_grad(torch::torch_sum(g), u_req)[[1L]]
           h_neg <- torch::torch_clamp(h$detach(), max = -1e-6)
-          step <- torch::torch_clamp(g$detach() / (-h_neg), min = -3, max = 3)
+          # 每步最多走 cap。cap 從 3 開始，第 5 次起每次加倍：眾數離 0 很遠時（常態隨機截距 SD 25，眾數約 −60）
+          # 固定 3 的話 16 次最多走 48，找不到眾數（第六輪）。線搜尋保證每步不讓 log 密度變小
+          cap <- 3 * 2^max(0, it - 4L)
+          step <- torch::torch_clamp(g$detach() / (-h_neg), min = -cap, max = cap)
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
           alpha <- 1.0
@@ -583,7 +613,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           g_det <- g$detach()
           step <- torch::torch_cholesky_solve(g_det$unsqueeze(3L), L_cur)$squeeze(3L)
           step_norm <- torch::torch_sqrt(torch::torch_sum(step * step, dim = 2L, keepdim = TRUE))
-          scale_st <- torch::torch_clamp(ts(3) / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
+          scale_st <- torch::torch_clamp(ts(3 * 2^max(0, it - 4L)) / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
           step <- step * scale_st
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
