@@ -112,14 +112,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
     Q <- nrow(Z)
     log_w_raw <- log(w_prod)
-  } else if (is.null(points) && is.null(prog$meta$sr_adaptive) && d_u %in% 3:6) {
-    # 3–6 維且未強制指定乘積點數時，預設採 Stroud 7 次完全對稱正權重求積（27/49/83/137 點）
-    st7 <- stroud7_rule(d_u)
-    Z <- st7$x
-    w_prod <- st7$w
-    Q <- nrow(Z)
-    log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
+    quad_rule <- "grid"
   } else {
+    # 沒給點數時一律用乘積 Gauss-Hermite，每維 default_quad_points(d_u) 點（3 維 10 點，和 frontend 與文件一致）。
+    # 以前 3 到 6 維預設走 Stroud 7 次規則（3 維只有 27 點），最佳化器會利用它的求積誤差：
+    # 探測 D 格 d = 3 的 a 跑到 3.3e4，nll 比真值低 561，收斂碼 0（2026-12-13）
     if (is.null(points)) {
       points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
     }
@@ -134,6 +131,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
     Q <- nrow(Z)
     log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
+    quad_rule <- "product"
   }
   log_w_t <- tt(log_w_raw)
   Z_t <- tt(as.numeric(t(Z)))$view(c(Q, d_u))
@@ -314,6 +312,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       # 同一個索引也拿去索引別的變數時無法同時平移，改走一般路徑
       if (nm %in% sr_idx_syms) {
         if (nm %in% nonsr_idx_syms) return(NULL)
+        # 平移的前提：索引值就是單位在 u_all 裡的位置（元素 i 屬於單位 i）。只平移 sr 變數第一個索引位置的符號
+        stopifnot(all(val >= 1 & val <= n_unit), all(ul$elem_unit[as.integer(val)] == as.integer(val)))
         shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
         q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * len_v, t_long = tl(shifted))
       } else if (nm %in% any_idx_syms) {
@@ -790,6 +790,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
   # 不屬於任何求積單位、卻進目標函數的觀測列數。> 0 時逐單位對數概似加起來少了這些列，jaba_log_lik() 要拒絕
   obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_sr)
+  # 實際用的求積規則（jaba_fit 的 q 對 2q 檢查用）
+  obj$env$quad_info <- list(rule = quad_rule, points = if (identical(quad_rule, "product")) points else NA_integer_,
+    Q = Q, d_u = d_u, n_unit = n_unit, adaptive = isTRUE(adaptive))
   if (isTRUE(adaptive)) {
     obj$refresh_centers <- function(p_num = obj$par, u_list = NULL) {
       old_u <- if (!is.null(mode_cache$frozen)) mode_cache$frozen$u_hat else NULL

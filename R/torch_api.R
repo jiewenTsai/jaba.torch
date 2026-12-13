@@ -38,7 +38,9 @@ jaba_check <- function(model, data, inits = list()) {
       msg <- conditionMessage(e)
       # 嘗試對缺漏變數提供拼字建議
       m <- regmatches(msg, regexec("`([^`]+)`", msg))[[1L]]
-      if (length(m) >= 2L && length(names(data)) > 0L) {
+      # 只在反引號裡是變數名稱、而且不在資料裡時才猜拼字（以前對 `~` 也猜，給出誤導的「did you mean `y`?」，探測 G8）
+      if (length(m) >= 2L && length(names(data)) > 0L && identical(make.names(m[2L]), m[2L]) &&
+          !m[2L] %in% names(data)) {
         cand <- agrep(m[2L], names(data), max.distance = 0.3, value = TRUE)
         if (length(cand) > 0L) {
           msg <- paste0(msg, sprintf(" (did you mean `%s`?)", cand[1L]))
@@ -387,6 +389,19 @@ jaba_check <- function(model, data, inits = list()) {
     stop("jaba_check: combining discrete `|> enumerate()` with `|> laplace()` is not supported; use `|> integrate()` for continuous latents alongside `|> enumerate()`",
       call. = FALSE)
   }
+  # laplace() 變數的分配依賴 integrate() 變數：Laplace 層要在求積層外面（例如學校效果在學生 θ 外面），
+  # 反過來時沒有處理，以前會卡住不動（2026-12-13 探測 G4）
+  sr_decl <- unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid) %||% character())
+  for (rv in rnd_vars) {
+    rv_rows <- jaba.ir::ir_var_rows(ir, rv)
+    for (sv in sr_decl) {
+      if (any(rv_rows %in% jaba.ir::ir_var_dependents(ir, sv, self = FALSE))) {
+        stop(sprintf(paste0("jaba_check: the distribution of `%s` (|> laplace()) depends on `%s` (|> integrate()). ",
+          "A laplace() variable must sit above the integrate() variables it touches, not below them. ",
+          "Integrate both (|> integrate() on `%s` too) or use |> laplace() for both"), rv, sv, rv), call. = FALSE)
+      }
+    }
+  }
   if (length(rnd_vars) > 0L && is.null(tr$vi)) {
     bin_ord_dists <- c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog",
       "dordlogit", "dordprobit", "dpcm", "dtppcm")
@@ -632,6 +647,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       refresh_inner_fn = q_inner$refresh_centers,
       eval_louis_fn = q_inner$eval_louis_fn)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
+    if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
     return(lq_attach_unit_ll(o_mix, q_inner))
   }
   if (length(lay$sr) > 0L) {
@@ -743,6 +759,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       call. = FALSE)
   }
   par_hat <- stats::setNames(opt$par, names(obj$par))
+  # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數（門檻與理由見 quad_stability_check()）
+  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info)
   g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
   max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
 
@@ -776,6 +794,14 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     } else if (is.finite(cond_number) && cond_number > 1e8) {
       reasons <- c(reasons, sprintf("ill-conditioned Hessian (cond = %.2g)", cond_number))
     }
+  }
+  if (!is.null(quad_chk) && !isTRUE(quad_chk$ok)) {
+    reasons <- c(reasons, "unstable integrate() quadrature")
+    warning(sprintf(paste0("jaba_fit: the integrate() objective is not stable at the estimate: %.4f as fitted, ",
+      "%.4f with fresh centres and %d points per dimension, %.4f with %d points (tolerance %.2g). ",
+      "The estimates may exploit quadrature error; raise the points, e.g. |> integrate(points = %d)"),
+      quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, quad_chk$q2),
+      call. = FALSE)
   }
   boundary_flag <- length(reasons) > 0L
   boundary_reason <- if (boundary_flag) paste(reasons, collapse = "; ") else ""
@@ -1054,6 +1080,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     report = rep,
     objective = obj,
     backend = obj$env$backend %||% attr(obj, "backend") %||% NA_character_,
+    quad_check = quad_chk,
     optimizer = opt$optimizer %||% "nlminb",
     iterations = opt$iterations,
     evaluations = opt$evaluations,
@@ -1133,4 +1160,29 @@ coef.jaba_torch_fit <- function(object, ...) {
 #' @export
 logLik.jaba_torch_fit <- function(object, ...) {
   structure(-object$nll, df = length(object$par), class = "logLik")
+}
+
+# q 點對 2q 點的求積檢查（2026-12-13，探測 D 格）。只對乘積 Gauss-Hermite（沒給固定格點時）做。
+# 在估計值上重建目標函數（新的自適應中心），各用 q 與 q2 點算一次：
+#   |nll_fit - nll_q| 大：擬合時凍結的中心過時，回報的 nll 不是真的
+#   |nll_q - nll_q2| 大：q 點的求積誤差大，估計值可能在利用求積誤差
+# 門檻 tol = 0.1（對數概似單位）。理由：概似比檢定 1 個自由度的臨界值是對數概似差 1.92，0.1 遠小於它，
+# 不會改變推論；探測裡正常的格子 q 對 2q 的差最大 1.4e-2（D d = 2，10 點），不會誤報。
+# q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
+quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, tol = 0.1) {
+  if (is.null(qi) || !identical(qi$rule, "product") || !is.finite(nll_fit)) return(NULL)
+  d <- qi$d_u
+  q <- as.integer(qi$points)
+  q2 <- 2L * q
+  while (q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
+  if (q2 <= q) return(NULL)
+  nll_at <- function(pts) {
+    ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
+      adaptive = adaptive, he_mode = "none"))
+    tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
+  }
+  nll_q <- nll_at(q)
+  nll_q2 <- nll_at(q2)
+  ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol && abs(nll_q - nll_q2) <= tol
+  list(ok = ok, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2, tol = tol)
 }
