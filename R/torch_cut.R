@@ -65,12 +65,8 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
 
     opt_g <- stats::nlminb(p_start, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
     if (isTRUE(adaptive) && !is.null(obj_g$refresh_centers)) {
-      for (rc_i in seq_len(2L)) {
-        pp <- opt_g$par
-        sh <- obj_g$refresh_centers(pp)
-        opt_g <- stats::nlminb(pp, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
-        if ((!is.finite(sh) || sh < 1e-5) && max(abs(opt_g$par - pp)) < 1e-5) break
-      }
+      opt_g <- recentre_reoptimize(opt_g, obj_g$refresh_centers,
+        function(p) stats::nlminb(p, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control), rounds = 2L)
     }
     p_hat <- stats::setNames(opt_g$par, names(obj_g$par))
     H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else scaled_hessian(obj_g$gr, p_hat)

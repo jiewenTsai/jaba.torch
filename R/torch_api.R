@@ -747,12 +747,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   # 外層最佳化：預設 BFGS + 差分 Hessian 起點（outer_opt.R），control$optimizer = "nlminb" 可改回
   opt <- outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
-    for (rc_it in seq_len(4L)) {
-      p_prev <- opt$par
-      shift <- obj$refresh_centers(p_prev)
-      opt <- outer_optimize(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
-      if ((!is.finite(shift) || shift < 1e-5) && max(abs(opt$par - p_prev)) < 1e-5) break
-    }
+    opt <- recentre_reoptimize(opt, obj$refresh_centers,
+      function(p) outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = control), rounds = 4L)
   }
   if (opt$convergence != 0L) {
     warning(sprintf("jaba_fit: %s did not converge (code %d: %s)", opt$optimizer %||% "nlminb", opt$convergence, opt$message),
@@ -1186,4 +1182,16 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol && abs(nll_q - nll_q2) <= tol
   list(ok = ok, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
     diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, tol = tol)
+}
+
+# 換中心再最佳化的迴圈（jaba_fit 4 輪、torch_cut 的格點 2 輪共用）：換中心後從上一個解重新最佳化，
+# 中心移動與參數移動都小於 tol 就停
+recentre_reoptimize <- function(opt, refresh, reoptimize, rounds, tol = 1e-5) {
+  for (rc_it in seq_len(rounds)) {
+    p_prev <- opt$par
+    shift <- refresh(p_prev)
+    opt <- reoptimize(p_prev)
+    if ((!is.finite(shift) || shift < tol) && max(abs(opt$par - p_prev)) < tol) break
+  }
+  opt
 }
