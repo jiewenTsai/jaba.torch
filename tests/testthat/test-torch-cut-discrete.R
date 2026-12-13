@@ -92,6 +92,14 @@ test_that("cut() with a latent class covariate model matches the hand two-step e
   L2 <- lca_lc(g$Y, h$a_hat) + lp - lca_lse(lp)
   tab <- table(factor(max.col(post1), 1:3), factor(max.col(L2), 1:3))
   expect_true(all(apply(tab, 1, which.max) == 1:3))
+  # 第二步隱含的類別比例和第一步的 π̂ 相差在 2 個 SE 以內（SE 用第一步 vcov 的 delta 法；review_r3b §3）
+  f1 <- f$modular$stage1
+  pi1 <- as.numeric(f1$report$cut_pi_cls)
+  Jpi <- numDeriv::jacobian(function(p) as.numeric(f1$objective$env$program$par_list(p)$cut_pi_cls), as.numeric(f1$par))
+  se_pi <- sqrt(diag(Jpi %*% f1$vcov %*% t(Jpi)))
+  pi2 <- colMeans(exp(lp - lca_lse(lp)))
+  expect_true(all(abs(pi2 - pi1) < 2 * se_pi))
+  expect_gt(f$modular$entropy_r2, 0.6)
 })
 
 test_that("cut() with free class proportions and a distal outcome matches the hand two-step estimator", {

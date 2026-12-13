@@ -66,7 +66,7 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
     opt_g <- stats::nlminb(p_start, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
     if (isTRUE(adaptive) && !is.null(obj_g$refresh_centers)) {
       opt_g <- recentre_reoptimize(opt_g, obj_g$refresh_centers,
-        function(p) stats::nlminb(p, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control), rounds = 2L)
+        function(p, prev) stats::nlminb(p, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control), rounds = 2L)
     }
     p_hat <- stats::setNames(opt_g$par, names(obj_g$par))
     H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else scaled_hessian(obj_g$gr, p_hat)
@@ -130,6 +130,10 @@ cut_feedback_table <- function(sum_cut, sum_full) {
 #' quadrature synthesis (`cut(mode = "deterministic")`, ready for zero-refit
 #' [jaba_smi()] paths) or Stage-1 Monte Carlo posterior propagation (`cut(mode = "draws")`).
 #'
+#' @details The two-step sandwich SE uses per-unit scores of both steps. With `method = "map"` the priors
+#'   enter the Hessians but not the per-unit scores, a small approximation that vanishes as the number of
+#'   units grows. With a discrete (latent class) measurement module, `fit$modular$entropy_r2` reports the
+#'   stage-1 classification quality and a warning is given below 0.6.
 #' @param model A `jaba_dsl` blueprint with `|> cut()`.
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (Bayesian cut posterior), `"map"`, `"ml"`, or `"gva"` (`"gvem"`).
@@ -323,6 +327,11 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
         cov_corrected <- V2 + A %*% S11 %*% t(A)
       }
       dimnames(cov_corrected) <- dimnames(V2)
+      if (any(!is.finite(diag(cov_corrected)))) {
+        warning(sprintf(paste0("jaba_torch_cut: some two-step SEs (`se = \"%s\"`) are NA because the stage-1 ",
+          "covariance is not available (stage-1 Hessian not positive definite?); they are not replaced by naive SEs"),
+          se_used), call. = FALSE)
+      }
       fit2$vcov <- cov_corrected
       dv_c <- diag(cov_corrected)
       se_c <- ifelse(!is.na(dv_c) & dv_c > 0, sqrt(dv_c), NA_real_)
@@ -576,8 +585,21 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     }
   }
 
+  # 離散潛在變項（LCA）：第一步的分類品質。entropy R² 低時，第二步的結論對第一步很敏感（低分離時類別截距的
+  # SE 可以是 naive 的 2 到 4 倍，科學組 review_r3b §2）
+  entropy_r2 <- NULL
+  pc1 <- fit1$report$post_class
+  if (is.matrix(pc1) && ncol(pc1) >= 2L && nrow(pc1) >= 1L) {
+    entropy_r2 <- 1 - sum(-pc1 * log(pmax(pc1, 1e-300))) / (nrow(pc1) * log(ncol(pc1)))
+    if (is.finite(entropy_r2) && entropy_r2 < 0.6) {
+      warning(sprintf(paste0("jaba_torch_cut: the measurement module separates the classes poorly (entropy R2 = %.2f < 0.6); ",
+        "the second-step results depend strongly on the first step. Report the sandwich SEs (cut(se = \"sandwich\"))"),
+        entropy_r2), call. = FALSE)
+    }
+  }
   fit2$modular <- list(
     method = if (method == "elgm") "bayes_cut" else "two_step",
+    entropy_r2 = entropy_r2,
     se = se_used,
     max_leverage = max_leverage,
     psi = psi,

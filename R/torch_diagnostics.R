@@ -266,6 +266,15 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) 
     }
     attr(out, "empty_units") <- empty
     attr(out, "unit_integration") <- attr(ll_draw, "unit_integration")
+    cs <- attr(ll_draw, "centre_shift")
+    if (!is.null(cs)) {
+      attr(out, "centre_shift") <- cs
+      if (is.finite(cs) && cs > 0.25) {
+        warning(sprintf(paste0("jaba_log_lik: the shared effects are drawn around the joint Laplace mode, which is %.2f ",
+          "SD away from their mode after the units are integrated exactly (> 0.25); the log-likelihood draws may be ",
+          "off-centre. Consider |> integrate() for the unit-side effects"), cs), call. = FALSE)
+      }
+    }
     return(out)
   }
   ll1 <- torch::with_no_grad({

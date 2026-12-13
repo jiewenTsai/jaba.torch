@@ -236,6 +236,7 @@ lq_schur_unit_ll <- function(fit, points = NULL) {
     ll
   }
   attr(fn, "unit_n_obs") <- q1$env$unit_n_obs
+  attr(fn, "centre_shift") <- tryCatch(lq_schur_centre_shift(fit, o1, fast_env), error = function(e) NA_real_)
   attr(fn, "unit_integration") <- sprintf("adaptive Gauss-Hermite, %d points per dimension over %s; conditional on %s",
     as.integer(points), paste(o1$p_vars, collapse = ", "), paste(o1$i_vars, collapse = ", "))
   env[[key]] <- fn
@@ -259,4 +260,19 @@ lq_schur_is_check <- function(fit, S, proposal, seed) {
   r$delta_shared_layer <- r$delta - r$delta_inner_layer
   r$layer_vars <- list(unit = o2$p_vars, shared = o2$i_vars)
   r
+}
+
+# 共用效果的中心差：log_lik 抽 v 用聯合 Laplace 的眾數 v̂_joint，但每個單位的 u_p 是用求積精確積掉的，
+# 精確積掉 u 之後 v 的眾數 v̂_nested 會稍有不同。回傳 max |v̂_nested − v̂_joint| ÷ sd(v)，sd 取 S⁻¹ 對角線開根號
+lq_schur_centre_shift <- function(fit, o_nested, fast_env) {
+  p <- as.numeric(fit$par)
+  li <- o_nested$laplace_inner
+  st <- li$state(p)
+  v_nested <- as.numeric(li$unpack(st$u)$to(device = "cpu"))
+  dr <- fast_env$draw_random(p, draw = FALSE)
+  v_joint <- unlist(dr$values[o_nested$i_vars], use.names = FALSE)
+  sd_v <- unlist(dr$sd[o_nested$i_vars], use.names = FALSE)
+  if (length(v_nested) != length(v_joint)) return(NA_real_)
+  ok <- is.finite(sd_v) & sd_v > 0
+  max(abs(v_nested[ok] - v_joint[ok]) / sd_v[ok])
 }
