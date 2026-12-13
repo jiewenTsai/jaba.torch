@@ -277,7 +277,10 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       if (se_used %in% c("sandwich", "md", "auto") &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit1, for_score = TRUE), error = function(e) NULL)) &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit2, for_score = TRUE), error = function(e) NULL))) {
-        S1_u <- tryCatch(jaba_scores(fit1)[, idx_1, drop = FALSE], error = function(e) NULL)
+        # ψ̂ 的影響函數要用第一步全部參數的分數乘完整的 H1⁻¹ 再取 ψ 的欄（模組 1 有 ψ 以外的參數時，例如
+        # cut_pi_、cut_sd_，只用 ψ 的分數乘 ψ 的子矩陣是錯的）：IF_ψ,i = (H1⁻¹ S1_i)_ψ
+        S1_all <- tryCatch(jaba_scores(fit1), error = function(e) NULL)
+        S1_u <- if (is.null(S1_all) || ncol(S1_all) != nrow(fit1$vcov)) NULL else S1_all %*% fit1$vcov[, idx_1, drop = FALSE]
         S2_u <- tryCatch(jaba_scores(fit2), error = function(e) NULL)
         if (!is.null(S1_u) && !is.null(S2_u) && nrow(S1_u) == nrow(S2_u) && nrow(S2_u) >= 3L) {
           n_cl <- nrow(S2_u)
@@ -294,7 +297,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
           }
           eff_mode <- if (identical(se_used, "auto")) auto_pick else se_used
           if (eff_mode %in% c("sandwich", "md")) {
-            psi1_i <- S1_u %*% S11
+            psi1_i <- S1_u
             psi2_i <- (S2_u - psi1_i %*% t(H21)) %*% V2
             if (identical(eff_mode, "md")) {
               # Mancl & DeRouen (2001) (1 - h_i)^{-1} 槓桿放大修正（上限 h_i <= 0.75 防爆）
