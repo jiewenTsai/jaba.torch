@@ -1397,6 +1397,7 @@ torch_make_obj <- function(prog, eval_fn, report_fn = NULL, scores_fn = NULL,
   env$last.par <- par0
   env$parList <- function(x = env$last.par) prog$par_list(x)
   env$program <- prog
+  env$eval_fn <- eval_fn
 
   fn <- function(p = par0) {
     p_num <- unname(as.numeric(p))

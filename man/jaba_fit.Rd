@@ -40,8 +40,10 @@ dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
 
 \item{lower, upper}{Optional box bounds on the optimizer scale (full-length vectors). Defaults to \verb{[-Inf, Inf]} for
 \code{identity} parameters and \verb{[-15, 15]} for transformed (\code{log}, \code{logit}, \code{simplex}, \code{pd}) parameters. With
-\code{method = "ml"} or \code{"map"}, coefficients that multiply an \verb{|> integrate()} variable (discriminations, loadings,
-e.g. \code{a} in \code{a[item] * theta[person]}) also get \verb{|value| <= 10} (upper \code{log(10)} when log-transformed); an estimate
+\code{method = "ml"} or \code{"map"}, coefficients that multiply an \verb{|> integrate()} variable in the linear predictor of a
+discrete outcome (Bernoulli, binomial, categorical, ordinal, Poisson, ...; discriminations and loadings such as
+\code{a} in \code{a[item] * theta[person]}, on the scale of the integrate() variable) also get \verb{|value| <= 10}; continuous
+outcomes such as \code{normal()} get no such bound (upper \code{log(10)} when log-transformed); an estimate
 at that bound gives a warning naming it, a boundary flag, and \code{NA} for its SE. Giving \code{lower} or \code{upper} replaces
 the defaults on that side.}
 
