@@ -65,16 +65,16 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
 
     opt_g <- stats::nlminb(p_start, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
     if (isTRUE(adaptive) && !is.null(obj_g$refresh_centers)) {
-      opt_g <- recentre_reoptimize(opt_g, obj_g$refresh_centers,
+      opt_g <- lumos_recentre_loop(opt_g, obj_g$refresh_centers,
         function(p, prev) stats::nlminb(p, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control), rounds = 50L)
     }
     # 換中心的迴圈和 jaba_fit 一樣最多 50 輪、同一個收斂判準。以前最多 2 輪、不檢查（第七輪）
     settled <- is.null(opt_g$recentre) || isTRUE(opt_g$recentre$settled)
     p_hat <- stats::setNames(opt_g$par, names(obj_g$par))
-    H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else scaled_hessian(obj_g$gr, p_hat)
+    H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else lumos_fd_hessian_central(obj_g$gr, p_hat)
     H_g <- 0.5 * (H_g + t(H_g))
     ev_g <- tryCatch(eigen(H_g, symmetric = TRUE), error = function(e) NULL)
-    ok_pd <- !is.null(ev_g) && hess_pd(ev_g$values)
+    ok_pd <- !is.null(ev_g) && lumos_hess_pd(ev_g$values)
     if (ok_pd) {
       V_g <- solve(H_g)
       log_det_H <- sum(log(ev_g$values))
@@ -269,7 +269,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       }
       par_joint[jn == v] <- src
     }
-    H <- scaled_hessian(obj_joint$gr, par_joint)
+    H <- lumos_fd_hessian_central(obj_joint$gr, par_joint)
     H_sym <- 0.5 * (H + t(H))
 
     k_joint <- make_var_keys(jn)
