@@ -232,7 +232,9 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 #' @param S Number of parameter draws (ignored if `draws` is supplied). Default `500L`.
 #' @param seed Optional integer random seed.
 #' @param draws Optional `S x P` parameter matrix from [torch_draws()].
-#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `7L`.
+#' @param points Quadrature points per dimension when evaluating a GVA fit. Default `7L`. For a model
+#'   whose only latent layer is `|> integrate()`, a GVA fit is evaluated by adaptive Gauss-Hermite
+#'   quadrature with `points` points, centred at the modes at the estimate (as ML fits use their own objective).
 #' @return Numeric matrix of dimension `S x N_unit`, ready for `loo::loo()` and `loo::waic()`.
 #' @export
 jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) {
@@ -241,7 +243,7 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = 7L) 
   }
   ll_draw <- if (!is.null(fit$objective)) fit$objective$env$unit_ll_draw else NULL
   if (is.null(ll_draw) && identical(fit$backend, "torch_schur")) ll_draw <- lq_schur_unit_ll(fit)
-  unit_ll_t <- if (is.function(ll_draw)) NULL else torch_fit_unit_ll_fn(fit, points = points)
+  unit_ll_t <- if (is.function(ll_draw)) NULL else log_lik_quad_fn(fit, points) %||% torch_fit_unit_ll_fn(fit, points = points)
   n_out <- if (!is.null(fit$objective)) fit$objective$env$n_outer_obs %||% 0L else 0L
   if (is.null(ll_draw) && n_out > 0L) {
     stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any integrate() unit, so a per-unit ",
@@ -904,4 +906,16 @@ print.jaba_laplace_check <- function(x, ...) {
     }
   }
   invisible(x)
+}
+
+# GVA 擬合、潛在層只有 integrate()：log p(y_u | ψ_s) 用 `points` 點的 AGHQ，中心固定在 ψ̂ 的眾數，
+# 和 ML 擬合用自己的目標函數（中心凍結在 ψ̂）同一個規則（第九輪）。以前 GVA 用固定在 ψ̂ 的變分 q 做重要性抽樣，
+# 抽樣離 ψ̂ 遠時每人差到 1.7，`points` 也被忽略
+log_lik_quad_fn <- function(fit, points) {
+  if (!identical(fit$method, "gva") || is.null(fit$program$meta$ir$layer)) return(NULL)
+  lay <- fit$program$meta$ir$layer$vars
+  if (length(lay$sr) == 0L || length(lay$random) > 0L || length(lay$marginalize) > 0L) return(NULL)
+  q_obj <- torch_quad_obj(fit$program, points = points, adaptive = TRUE, he_mode = "none")
+  q_obj$refresh_centers(as.numeric(fit$par))
+  q_obj$env$unit_ll_t
 }
