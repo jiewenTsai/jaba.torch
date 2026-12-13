@@ -700,7 +700,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   `options(jaba.torch.optimizer = )`. `laplace_is`: number of draws per unit for an importance-sampling correction of the
 #'   inner Laplace at every ELGM grid point (`method = "elgm"`, block-diagonal Laplace backend only); see
 #'   [jaba_laplace_check()]. `elgm_check`: also compute the ELGM log marginal likelihood with level `k + 1` and store
-#'   the difference in `fit$elgm_diag$log_ml_check` (default `FALSE`).
+#'   the difference in `fit$elgm_diag$log_ml_check` (default `FALSE`). Read it as indicative only: it can understate
+#'   the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low).
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
@@ -1038,9 +1039,10 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     quad <- grid_normalize(optres, k = k_eff, basegrid = basegrid, cores = 1L)
     nw <- quad$nodesandweights
     raw_lnc <- quad$lognormconst
-    # log_ml 的誤差估計：control$elgm_check = TRUE 時用 k + 1 再算一次（只有外層格點，內層照舊）。
-    # 只當量級看：B 格 k = 4 到 5 時正負號會翻轉。預設不做：6 維時預設 k = 4 加上 k = 5 的檢查，
-    # 時間是原來（k = 3）的 4.1 倍（第九輪，spec_B）
+    # log_ml 的誤差提示：control$elgm_check = TRUE 時用 k + 1 再算一次（只有外層格點，內層照舊）。
+    # 只當量級看，可能低估：6 維模型（LSAT7 前 3 題）稀疏 k = 3、4 只差 1.5e-4，但對乘積格點的參考都低 0.028 以上；
+    # k = 4 對 k = 5 差 0.015，量級較接近（review_r9 §3.1）。負權重從 k = 2 就有，不能拿來排除 k = 5。
+    # 預設不做：6 維時預設 k = 4 加上 k = 5 的檢查，時間是原來（k = 3）的 4.1 倍（第九輪，spec_B）
     do_check <- isTRUE(elgm_check)
     log_ml_check <- NA_real_
     if (do_check) {
@@ -1245,12 +1247,13 @@ print.jaba_torch_fit <- function(x, ...) {
       cat(sprintf(paste0("  Outer integration: %s grid, level %d (%d nodes). Levels 1 to 3 have the same order of error as ",
         "the Laplace approximation (about 1/n), levels 4 and 5 about 1/n^2.\n"), ed$grid, ed$k, ed$n_nodes))
       if (is.finite(chk)) {
-        cat(sprintf("  Estimated error of log_ml (level %d minus level %d): %.2g. Read it as a size, not an exact value.\n",
-          ed$k, ed$k + 1L, chk))
-      } else {
-        cat("  No error estimate for log_ml; set control = list(elgm_check = TRUE) to compare with the next level.\n")
+        cat(sprintf("  k vs k+1 difference (indicative; may understate the error): %.2g (level %d minus level %d).\n",
+          chk, ed$k, ed$k + 1L))
+      } else if (ed$k <= 4L) {
+        cat(paste0("  ELGM log_ml at k <= 4 can be too low by about 0.01 to 0.03. For an accurate value set ",
+          "control = list(elgm_check = TRUE), or use SIR/IS.\n"))
       }
-      if (ed$k <= 3L) cat("  Posterior SDs may be too small; use k = 4 or torch_draws(source = \"sir\") for accurate SDs.\n")
+      if (ed$k <= 4L) cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
     }
   } else {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",

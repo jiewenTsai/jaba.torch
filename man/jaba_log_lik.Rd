@@ -4,7 +4,7 @@
 \alias{jaba_log_lik}
 \title{Compute \verb{S x N_unit} pointwise marginal log-likelihood matrix for \code{loo::loo()} / \code{loo::waic()}}
 \usage{
-jaba_log_lik(fit, S = 500L, seed = NULL, draws = NULL, points = 7L)
+jaba_log_lik(fit, S = 500L, seed = NULL, draws = NULL, points = NULL)
 }
 \arguments{
 \item{fit}{A \code{jaba_torch_fit} object.}
@@ -15,9 +15,13 @@ jaba_log_lik(fit, S = 500L, seed = NULL, draws = NULL, points = 7L)
 
 \item{draws}{Optional \verb{S x P} parameter matrix from \code{\link[=torch_draws]{torch_draws()}}.}
 
-\item{points}{Quadrature points per dimension when evaluating a GVA fit. Default \code{7L}. For a model
-whose only latent layer is \code{|> integrate()}, a GVA fit is evaluated by adaptive Gauss-Hermite
-quadrature with \code{points} points, centred at the modes at the estimate (as ML fits use their own objective).}
+\item{points}{Quadrature points per dimension when evaluating a GVA fit. Default \code{NULL}: the points
+declared in \code{integrate(points = )}, or the default rule an ML fit of the same model uses, so ML and GVA
+fits of one model can be compared directly. For a model whose only latent layer is \verb{|> integrate()}, a
+GVA fit is evaluated by adaptive Gauss-Hermite quadrature with these points, centred at the modes at the
+estimate (as ML fits use their own objective). A GVA fit with \verb{|> laplace()} or \verb{|> enumerate()} layers
+still uses importance sampling from the variational distribution fixed at the estimate (16 antithetic
+draws by default, \code{n_mc}); this is less accurate at draws away from the estimate, and a message says so.}
 }
 \value{
 Numeric matrix of dimension \verb{S x N_unit}, ready for \code{loo::loo()} and \code{loo::waic()}.
