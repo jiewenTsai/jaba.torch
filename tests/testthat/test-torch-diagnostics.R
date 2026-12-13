@@ -160,6 +160,10 @@ test_that("torch_draws, jaba_log_lik, jaba_cpo, jaba_scores, and jaba_score_test
   # 驗證 GVA 變分重要性抽樣逐人邊際概似與精確求積 ML 邊際概似高度一致（非僅 is.finite 煙霧測試）
   expect_gt(cor(colMeans(ll_gva), colMeans(ll_ml)), 0.995)
   expect_lt(max(abs(colMeans(ll_gva) - colMeans(ll_ml))), 0.12)
+  # 同一組抽樣時兩者都是 log p(y_i | ψ_s) 的 AGHQ，中心都在各自的估計值，只差點數（7 對 11）。實測差 3.86e-04。
+  # 以前 GVA 用固定在 ψ̂ 的變分 q 做重要性抽樣，這裡差 0.243，上面那一行差 0.31（第九輪）
+  ll_gva_same <- jaba_log_lik(fit_gva, draws = torch_draws(fit_ml, S = 60L, seed = 42L))
+  expect_lt(max(abs(colMeans(ll_gva_same) - colMeans(ll_ml))), 2e-3)
 
   # 驗證 GVA 包絡定理逐單位剖面分數在最佳點總和為 0（book_va 第 12 章）
   sc_gva <- jaba_scores(fit_gva)
