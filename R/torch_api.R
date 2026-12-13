@@ -682,9 +682,15 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for 3D sparse grids (39 nodes) and `k = 3L` otherwise.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
-#' @param points Optional inner quadrature points per dimension for `|> integrate()`.
+#' @param points Optional inner quadrature points per dimension for `|> integrate()`. Default: 10 for 1 and 2
+#'   dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
-#' @param lower,upper Optional box bounds passed to [stats::nlminb()]. Defaults to `[-Inf, Inf]` for `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters.
+#' @param lower,upper Optional box bounds on the optimizer scale (full-length vectors). Defaults to `[-Inf, Inf]` for
+#'   `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters. With
+#'   `method = "ml"` or `"map"`, coefficients that multiply an `|> integrate()` variable (discriminations, loadings,
+#'   e.g. `a` in `a[item] * theta[person]`) also get `|value| <= 10` (upper `log(10)` when log-transformed); an estimate
+#'   at that bound gives a warning naming it, a boundary flag, and `NA` for its SE. Giving `lower` or `upper` replaces
+#'   the defaults on that side.
 #' @param control Control list. `iter.max` and `eval.max` go to the outer optimizer; the defaults are kept when only some
 #'   entries are given. `optimizer`: `"auto"` (default; BFGS started from a finite-difference Hessian for 2 to 200 outer
 #'   parameters, falling back to [stats::nlminb()]), `"qn"` or `"nlminb"`; also settable with
@@ -748,14 +754,34 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   id_lower <- obj$lower %||% rep(-Inf, d)
   id_upper <- obj$upper %||% rep(Inf, d)
 
+  user_lower <- !is.null(lower)
+  user_upper <- !is.null(upper)
   if (is.null(lower)) lower <- ifelse(is_tr, -15, id_lower)
   if (is.null(upper)) upper <- ifelse(is_tr, 15, id_upper)
+  # 鑑別度（乘在 integrate() 變數前面的係數）的預設盒限制，只在 ML 和 MAP。ELGM 有先驗，不加。
+  # 理由：求積誤差大時（例如以前 3 維的 Stroud 27 點），最佳化器會把鑑別度推到很大去利用誤差（探測 D 格 a 到 3.3e4）。
+  # 使用者給了 lower 或 upper 就完全照使用者的（同 jaba_fit 原本的寫法，只有這一種覆寫方式）
+  disc_info <- NULL
+  if (method %in% c("ml", "map")) {
+    disc_info <- discrimination_bounds(model, ir, par_nms, tr_plan, bound = getOption("jaba.torch.discrimination_bound", 10))
+    if (!is.null(disc_info)) {
+      if (!user_lower) lower[disc_info$idx] <- pmax(lower[disc_info$idx], disc_info$lower)
+      if (!user_upper) upper[disc_info$idx] <- pmin(upper[disc_info$idx], disc_info$upper)
+      if (user_lower && user_upper) disc_info <- NULL
+    }
+  }
 
   # 外層最佳化：預設 BFGS + 差分 Hessian 起點（outer_opt.R），control$optimizer = "nlminb" 可改回
   opt <- outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
     opt <- recentre_reoptimize(opt, obj$refresh_centers,
-      function(p) outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = control), rounds = 4L)
+      function(p, prev) {
+        ctl <- control
+        # 換中心只讓目標函數小幅移動，沿用上一次 BFGS 的逆 Hessian，不再花 d 次梯度重算差分 Hessian
+        # （D 格 d = 3：69.0 → 47.9 秒，nll 不變，2026-12-13）
+        ctl$inv_hessian <- prev$inv_hessian
+        outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl)
+      }, rounds = 4L)
   }
   if (opt$convergence != 0L) {
     warning(sprintf("jaba_fit: %s did not converge (code %d: %s)", opt$optimizer %||% "nlminb", opt$convergence, opt$message),
@@ -783,10 +809,37 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
   reasons <- character()
-  if (any(hit_lo | hit_hi)) {
-    hit_nms <- unique(par_nms[hit_lo | hit_hi])
+  # 只算停在預設鑑別度界限本身的（使用者只給了一邊時，另一邊仍是預設界限）
+  hit_disc <- integer()
+  if (!is.null(disc_info)) {
+    at_d <- (!user_lower & abs(par_hat[disc_info$idx] - disc_info$lower) <= 1e-4) |
+      (!user_upper & abs(par_hat[disc_info$idx] - disc_info$upper) <= 1e-4)
+    hit_disc <- disc_info$idx[at_d]
+  }
+  if (length(hit_disc) > 0L) {
+    lab <- disc_info$label[match(hit_disc, disc_info$idx)]
+    reasons <- c(reasons, sprintf("at discrimination bound (|value| <= %g): %s", disc_info$bound, paste(lab, collapse = ", ")))
+    warning(sprintf(paste0("jaba_fit: %s reached the default discrimination bound |value| <= %g (an artificial box, not a ",
+      "parameter-space boundary; its SE is NA). The likelihood keeps rising ",
+      "toward a degenerate solution: quadrature error (raise |> integrate(points =)) or an item that almost ",
+      "separates the persons. Change the bound with jaba_fit(lower =, upper =)"), paste(lab, collapse = ", "), disc_info$bound),
+      call. = FALSE)
+    hit_lo[hit_disc] <- FALSE
+    hit_hi[hit_disc] <- FALSE
+  }
+  # 兩種邊界分開報：轉換過的參數（SD、變異數、相關、機率）走到轉換尺度的盡頭 ±15，是參數空間的邊界
+  # （例如變異數 → 0、相關 → ±1，檢定要用 Self & Liang 1987 的混合卡方）；沒轉換的參數碰到 lower、upper 是人為的盒子
+  hit_any <- hit_lo | hit_hi
+  if (any(hit_any & is_tr)) {
+    hit_nms <- unique(par_nms[hit_any & is_tr])
+    reasons <- c(reasons, sprintf("at parameter-space boundary: %s", paste(hit_nms, collapse = ", ")))
+    warning(sprintf(paste0("jaba_fit: %s is at the boundary of its parameter space (for example a variance near 0 or ",
+      "a correlation near +-1); Hessian-based SEs are not valid there"), paste(hit_nms, collapse = ", ")), call. = FALSE)
+  }
+  if (any(hit_any & !is_tr)) {
+    hit_nms <- unique(par_nms[hit_any & !is_tr])
     reasons <- c(reasons, sprintf("at box bound: %s", paste(hit_nms, collapse = ", ")))
-    warning(sprintf("jaba_fit: estimate hit box boundary on %s; Hessian-based SEs may be invalid",
+    warning(sprintf("jaba_fit: estimate hit the box bound (lower/upper) on %s; Hessian-based SEs may be invalid",
       paste(hit_nms, collapse = ", ")), call. = FALSE)
   }
   if (compute_se) {
@@ -820,6 +873,15 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
         V_raw[, bad_d] <- NA_real_
         V_raw
       }, error = function(e) matrix(NA_real_, d, d))
+    }
+    # 碰到鑑別度盒限制的參數：當成固定，它的 SE 是 NA；其他參數的共變異用拿掉那幾維的 Hessian
+    if (length(hit_disc) > 0L && !is.null(H_sym)) {
+      keep_k <- setdiff(seq_len(d), hit_disc)
+      vcov_mat <- matrix(NA_real_, d, d)
+      if (length(keep_k) > 0L) {
+        vcov_mat[keep_k, keep_k] <- tryCatch(solve(H_sym[keep_k, keep_k, drop = FALSE]),
+          error = function(e) matrix(NA_real_, length(keep_k), length(keep_k)))
+      }
     }
     dimnames(vcov_mat) <- list(names(par_hat), names(par_hat))
     dv <- diag(vcov_mat)
@@ -1071,6 +1133,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     pd_hess = pd_hess,
     cond_number = cond_number,
     boundary_flag = boundary_flag,
+    discrimination_bound = if (!is.null(disc_info)) list(vars = disc_info$vars, bound = disc_info$bound,
+      lower = lower[disc_info$idx], upper = upper[disc_info$idx]) else NULL,
     boundary_reason = boundary_reason,
     weight_cancel = weight_cancel,
     elgm_diag = elgm_diag,
@@ -1173,9 +1237,10 @@ logLik.jaba_torch_fit <- function(object, ...) {
 # 不會改變推論；探測裡正常的格子 q 對 2q 的差最大 1.4e-2（D d = 2，10 點），不會誤報。
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
 quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, tol = 0.1) {
-  if (is.null(qi) || !identical(qi$rule, "product") || !is.finite(nll_fit)) return(NULL)
+  if (is.null(qi) || !qi$rule %in% c("product", "stroud7") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
-  q <- as.integer(qi$points)
+  # 非乘積的規則（只有測試用的 Stroud）拿預設點數的乘積規則來比
+  q <- if (identical(qi$rule, "product")) as.integer(qi$points) else as.integer(default_quad_points(d))
   q2 <- 2L * q
   while (q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
@@ -1197,8 +1262,54 @@ recentre_reoptimize <- function(opt, refresh, reoptimize, rounds, tol = 1e-5) {
   for (rc_it in seq_len(rounds)) {
     p_prev <- opt$par
     shift <- refresh(p_prev)
-    opt <- reoptimize(p_prev)
+    opt <- reoptimize(p_prev, opt)
     if ((!is.finite(shift) || shift < tol) && max(abs(opt$par - p_prev)) < tol) break
   }
   opt
+}
+
+# 鑑別度：在觀測式（或決定性式子）裡和 integrate() 變數相乘的外層參數，例如 a[item] * theta[person]、
+# 多維時的負荷量。回傳它們在外層參數向量裡的位置與尺度上的上下界（identity：±bound；log 轉換：上界 log(bound)）
+discrimination_bounds <- function(model, ir, par_nms, tr_plan, bound = 10) {
+  if (!is.finite(bound) || bound <= 0) return(NULL)
+  if (!inherits(model, "jaba_dsl") || is.null(ir)) return(NULL)
+  sr <- ir$layer$vars$sr
+  if (length(sr) == 0L) return(NULL)
+  stmts <- as.list(model$expr)
+  if (length(stmts) > 0L && identical(stmts[[1]], as.name("{"))) stmts <- stmts[-1]
+  rhs <- lapply(stmts, function(s) if (is.call(s) && length(s) >= 3) cut_peel(s[[3]])$dist else NULL)
+  # 決定性式子把 integrate() 變數傳下去的名稱也算
+  det_names <- vapply(stmts, function(s) if (is.call(s) && identical(s[[1]], as.name("<-"))) as.character(s[[2]]) else "", character(1))
+  carry <- sr
+  repeat {
+    hit <- det_names[nzchar(det_names) & vapply(rhs, function(r) !is.null(r) && any(all.vars(r) %in% carry), logical(1))]
+    new <- setdiff(hit, carry)
+    if (length(new) == 0L) break
+    carry <- c(carry, new)
+  }
+  cand <- unique(par_nms)
+  mult <- unique(unlist(lapply(rhs, function(r) if (is.null(r)) character() else paired_names(r, "*", carry, cand))))
+  mult <- setdiff(mult, sr)
+  if (length(mult) == 0L) return(NULL)
+  idx <- integer()
+  lo <- numeric()
+  up <- numeric()
+  lab <- character()
+  for (nm in mult) {
+    kind <- tr_plan[[nm]]$kind %||% "identity"
+    pos <- which(par_nms == nm)
+    if (kind == "identity") {
+      lo <- c(lo, rep(-bound, length(pos)))
+      up <- c(up, rep(bound, length(pos)))
+    } else if (kind == "log") {
+      lo <- c(lo, rep(-Inf, length(pos)))
+      up <- c(up, rep(log(bound), length(pos)))
+    } else {
+      next
+    }
+    idx <- c(idx, pos)
+    lab <- c(lab, if (length(pos) == 1L) nm else sprintf("%s[%d]", nm, seq_along(pos)))
+  }
+  if (length(idx) == 0L) return(NULL)
+  list(idx = idx, lower = lo, upper = up, label = lab, bound = bound, vars = mult)
 }

@@ -30,7 +30,7 @@ outer_make_pd <- function(H) {
 }
 
 #' @noRd
-outer_qn <- function(par, fn, gr, lower = -Inf, upper = Inf, maxit = 200L, rel_tol = 1e-12, gtol = 1e-8) {
+outer_qn <- function(par, fn, gr, lower = -Inf, upper = Inf, maxit = 200L, rel_tol = 1e-12, gtol = 1e-8, B0 = NULL) {
   d <- length(par)
   lower <- rep_len(lower, d)
   upper <- rep_len(upper, d)
@@ -47,14 +47,15 @@ outer_qn <- function(par, fn, gr, lower = -Inf, upper = Inf, maxit = 200L, rel_t
   }
   out <- function(p, f, it, conv, msg) {
     list(par = p, objective = f, convergence = conv, iterations = it,
-      evaluations = c("function" = n_f, gradient = n_g), message = msg, optimizer = "qn")
+      evaluations = c("function" = n_f, gradient = n_g), message = msg, optimizer = "qn", inv_hessian = B)
   }
+  B <- NULL
   p <- pmin(pmax(as.numeric(par), lower), upper)
   f <- f_(p)
   if (!is.finite(f)) return(out(p, f, 0L, 1L, "non-finite objective at start"))
   g <- g_(p)
   if (any(!is.finite(g))) return(out(p, f, 0L, 1L, "non-finite gradient at start"))
-  B <- outer_make_pd(outer_fd_hessian(g_, p, g, lower, upper))
+  B <- if (!is.null(B0) && all(dim(B0) == d) && all(is.finite(B0))) B0 else outer_make_pd(outer_fd_hessian(g_, p, g, lower, upper))
   small_df <- 0L
   restarted <- FALSE
   for (it in seq_len(maxit)) {
@@ -130,9 +131,11 @@ outer_optimize <- function(par, fn, gr, lower, upper, control = list()) {
     o$optimizer <- tag
     o
   }
+  B0 <- control$inv_hessian
+  control$inv_hessian <- NULL
   if (!use_qn) return(run_nlminb(par))
   o <- outer_qn(par, fn, gr, lower = lower, upper = upper,
-    maxit = control$iter.max %||% 200L)
+    maxit = control$iter.max %||% 200L, B0 = B0)
   if (o$convergence == 0L) return(o)
   o2 <- run_nlminb(o$par, tag = paste0("qn+nlminb (", o$message, ")"))
   o2$evaluations <- o2$evaluations + o$evaluations
