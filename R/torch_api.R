@@ -668,6 +668,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   `options(jaba.torch.optimizer = )`. `laplace_is`: number of draws per unit for an importance-sampling correction of the
 #'   inner Laplace at every ELGM grid point (`method = "elgm"`, block-diagonal Laplace backend only); see
 #'   [jaba_laplace_check()].
+#' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
+#'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
