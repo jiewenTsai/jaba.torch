@@ -229,6 +229,12 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
   fit2 <- jaba_fit(mods$m2, data2, method = m2_method,
     inits = start_of(mods$m2), k = k, grid = grid, points = points,
     adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+  # 第一步的邊界旗標（不正定、條件數大於 1e8、中心沒收斂等）也要出現在回傳的 fit 上（第八輪）
+  if (isTRUE(fit1$boundary_flag) && nzchar(fit1$boundary_reason %||% "")) {
+    fit2$boundary_flag <- TRUE
+    fit2$boundary_reason <- paste(c(if (nzchar(fit2$boundary_reason %||% "")) fit2$boundary_reason,
+      paste0("stage 1: ", fit1$boundary_reason)), collapse = "; ")
+  }
   cov_naive <- fit2$vcov
   dn2 <- list(names(fit2$par), names(fit2$par))
   if (is.null(dimnames(cov_naive))) dimnames(cov_naive) <- dn2
