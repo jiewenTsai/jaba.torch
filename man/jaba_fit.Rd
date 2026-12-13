@@ -46,6 +46,9 @@ parameters, falling back to \code{\link[stats:nlminb]{stats::nlminb()}}), \code{
 inner Laplace at every ELGM grid point (\code{method = "elgm"}, block-diagonal Laplace backend only); see
 \code{\link[=jaba_laplace_check]{jaba_laplace_check()}}.}
 
+\item{se}{Logical; compute the outer Hessian for standard errors? Default \code{TRUE}. With \code{FALSE} the Hessian is
+skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code{method = "elgm"} always computes it, since the grid needs it.}
+
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_gva]{jaba_gva()}} when \code{method = "gva"}.}
 }
 \value{
