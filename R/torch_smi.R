@@ -102,8 +102,10 @@ jaba_smi <- function(fit, eta = c(0, 0.25, 0.5, 0.75, 1)) {
     log_z = log_z,
     ess = ess,
     ess_ratio = ess_ratio,
-    fit = fit
+    fit = fit,
+    boundary_reason = paste(attr(log_z, "reasons"), collapse = "; ")
   )
+  attr(out$log_z, "reasons") <- NULL
   rownames(out$path) <- NULL
   rownames(out$psi_path) <- NULL
   class(out) <- "jaba_smi"
@@ -206,7 +208,9 @@ smi_tempered_log_ml <- function(obj, prior, eta, start, lower, upper, control) {
   if (is.null(ev) || !hess_pd(ev) || !is.finite(opt$objective)) {
     return(list(ok = FALSE, log_ml = NA_real_, par = opt$par, settled = settled))
   }
-  list(ok = TRUE, log_ml = -opt$objective + 0.5 * d * log(2 * pi) - 0.5 * sum(log(ev)), par = opt$par, settled = settled)
+  # 和 jaba_fit 一樣：條件數大於 1e8 要標出來（第八輪）
+  list(ok = TRUE, log_ml = -opt$objective + 0.5 * d * log(2 * pi) - 0.5 * sum(log(ev)), par = opt$par, settled = settled,
+    ill = max(ev) / min(ev) > 1e8)
 }
 
 # 依 md$smi_inputs 對每個節點、每個 η 計算 log Z_g(η)，回傳 n_eta × n_g 矩陣。
@@ -221,6 +225,7 @@ smi_log_ml_matrix <- function(md, eta) {
   ctrl <- si$control %||% list(iter.max = 1000L, eval.max = 2000L)
   warned <- FALSE
   n_unsettled <- 0L
+  n_ill <- 0L
   memo <- list()
   for (g in seq_len(n_g)) {
     # psi 一樣的節點 log Z 也一樣，只算一次
@@ -242,6 +247,7 @@ smi_log_ml_matrix <- function(md, eta) {
       r <- smi_tempered_log_ml(st$obj, prior, eta[i], start, st$lower, st$upper, ctrl)
       out[i, g] <- r$log_ml
       if (isFALSE(r$settled)) n_unsettled <- n_unsettled + 1L
+      if (isTRUE(r$ill)) n_ill <- n_ill + 1L
       if (isTRUE(r$ok)) start <- pmin(pmax(r$par, st$lower + 1e-6), st$upper - 1e-6)
     }
     memo[[key_g]] <- out[, g]
@@ -250,6 +256,12 @@ smi_log_ml_matrix <- function(md, eta) {
     warning(sprintf(paste0("jaba_smi: the adaptive integrate() centres of Stage 2 did not settle after 50 rounds ",
       "in %d of %d (node, eta) fits; those log Z values may be off"), n_unsettled, n_g * length(eta)), call. = FALSE)
   }
+  if (n_ill > 0L) {
+    warning(sprintf(paste0("jaba_smi: the tempered Stage-2 Hessian is ill-conditioned (condition number > 1e8) ",
+      "in %d (node, eta) fits; their Laplace log Z values are unreliable"), n_ill), call. = FALSE)
+  }
+  attr(out, "reasons") <- c(if (n_unsettled > 0L) "stage-2 integrate() centres did not settle",
+    if (n_ill > 0L) "ill-conditioned tempered stage-2 Hessian")
   out
 }
 

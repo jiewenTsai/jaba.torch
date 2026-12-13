@@ -124,7 +124,22 @@ test_that("a non-PD stage-1 Hessian gives NA two-step SEs with a warning, not na
     expect_true(any(grepl("are NA because the stage-1 covariance is not available", w, fixed = TRUE)))
     expect_true(is.na(f$vcov["b", "b"]))
     expect_true(is.finite(f$modular$cov_naive["b", "b"]))
+    # 第一步的旗標要帶到回傳的 fit 上（第八輪）
+    expect_true(isTRUE(f$boundary_flag))
+    expect_match(f$boundary_reason, "stage 1: .*(non-PD|ill-conditioned)")
   }
+})
+
+test_that("SMI flags an ill-conditioned tempered stage-2 Hessian (condition number > 1e8)", {
+  D <- c(1, 1e-9)
+  obj <- list(fn = function(p) 0.5 * sum(D * p^2), gr = function(p) D * p)
+  prior <- list(fn = function(p) 0, gr = function(p) c(0, 0))
+  r <- smi_tempered_log_ml(obj, prior, 1, c(0.1, 0.1), c(-Inf, -Inf), c(Inf, Inf), list())
+  expect_true(r$ok)
+  expect_true(r$ill)
+  r2 <- smi_tempered_log_ml(list(fn = function(p) 0.5 * sum(p^2), gr = function(p) p), prior, 1, c(0.1, 0.1),
+    c(-Inf, -Inf), c(Inf, Inf), list())
+  expect_false(r2$ill)
 })
 
 test_that("Bayesian cut stage 2 recentres to convergence at every stage-1 node (normal random intercept near 100)", {

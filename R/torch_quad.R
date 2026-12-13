@@ -23,10 +23,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   d_u <- as.integer(sr_elem_counts[1L])
   if (d_u > 6L) {
-    stop("torch_quad_obj: quadrature supports d_u <= 6; for higher dimensions use jaba_gva() or |> laplace()", call. = FALSE)
+    stop(sprintf(paste0("torch_quad_obj: an integrate() unit has %d latent elements, but quadrature supports at most 6. ",
+      "A whole-vector read such as sum(u) or mean(u) joins all elements into one unit; for higher dimensions use ",
+      "jaba_gva() or |> laplace()"), d_u), call. = FALSE)
   }
   sr_v <- sr_vars[1L]
   sr_dims <- ir$vars[[sr_v]]$dims %||% length(ir$values[[sr_v]])
+  # 快速路徑把唯一的 sr 變數當成 (n_unit, d_u) 的矩陣（單位是第一個索引）。z[k, g] 這種單位在第二個索引的
+  # 寫法不符合，要走一般路徑（照 unit_labels 的元素順序重排），不然會悄悄算錯（第八輪）
+  sr_unit_first <- d_u == 1L || (length(sr_dims) == 2L && sr_dims[1L] == n_unit &&
+    identical(as.integer(ul$elem_unit), rep(seq_len(n_unit), d_u)))
 
   # 整理所有 sr 變數的扁平化配置與散射資訊（支援多 sr 變數與高維矩陣）
   sr_specs <- list()
@@ -221,7 +227,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   # 編譯期偵測：單一分組 sr 變數（支援 1D 與多維 d_u >= 2，並自動做 Q-chunking 控制記憶體）
   build_quad_q_batch <- function(Q_chunk) {
-    if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !is.null(mz) ||
+    if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !sr_unit_first || !is.null(mz) ||
         Q_chunk <= 1L || length(block_steps) == 0L) return(NULL)
     if (any(vapply(block_steps, \(sp) identical(sp$type, "censor"), logical(1)))) return(NULL)
     grids <- lapply(block_k, \(k) ir$decls[[k]]$grid)
@@ -487,7 +493,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     child_env <- new.env(parent = class_env)
     if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
       child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
-    } else if (length(sr_vars) == 1L && d_u > 1L && sr_specs[[1L]]$full) {
+    } else if (length(sr_vars) == 1L && d_u > 1L && sr_specs[[1L]]$full && sr_unit_first) {
       # u_t 是 (n_unit, d_u)；jtp_arr 以 column-major 存放 (n_unit, d_u)，故先轉置再攤平
       child_env[[sr_v]] <- jtp_arr(u_t$t()$contiguous()$reshape(c(-1L)), sr_dims)
     } else {
@@ -563,8 +569,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           h_neg <- torch::torch_clamp(h$detach(), max = -1e-6)
           # 每步最多走 cap。cap 從 3 開始，第 5 次起每次加倍：眾數離 0 很遠時（常態隨機截距 SD 25，眾數約 −60）
           # 固定 3 的話 16 次最多走 48，找不到眾數（第六輪）。線搜尋保證每步不讓 log 密度變小
-          cap <- 3 * 2^max(0, it - 4L)
-          step <- torch::torch_clamp(g$detach() / (-h_neg), min = -cap, max = cap)
+          # 只有曲率真的為負的單位才加倍；曲率被截斷（h >= -1e-6）的單位維持 3（第八輪，review_r6 第 2 項）
+          cap <- torch::torch_where(h$detach() < ts(-1e-6), ts(3 * 2^max(0, it - 4L)), ts(3))
+          step <- torch::torch_maximum(torch::torch_minimum(g$detach() / (-h_neg), cap), -cap)
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
           alpha <- 1.0
@@ -600,9 +607,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           H_neg <- -torch::torch_stack(cols, dim = 3L)
           H_neg <- (H_neg + H_neg$transpose(2L, 3L)) * ts(0.5)
           L_try <- NULL
+          neg_curv <- NULL
           for (lam in c(0, 1e-5, 1e-3, 1e-1, 1, 10)) {
             H_d <- if (lam == 0) H_neg else H_neg + eye_du_t * ts(lam)
             ch <- torch::linalg_cholesky_ex(H_d)
+            if (lam == 0) neg_curv <- (ch$info == 0L)$unsqueeze(2L)
             if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
               L_try <- ch$L
               break
@@ -613,7 +622,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           g_det <- g$detach()
           step <- torch::torch_cholesky_solve(g_det$unsqueeze(3L), L_cur)$squeeze(3L)
           step_norm <- torch::torch_sqrt(torch::torch_sum(step * step, dim = 2L, keepdim = TRUE))
-          scale_st <- torch::torch_clamp(ts(3 * 2^max(0, it - 4L)) / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
+          # 只有 Hessian 不加阻尼就正定（曲率為負）的單位才加倍步長上限，其餘維持 3（第八輪）
+          cap_md <- torch::torch_where(neg_curv, ts(3 * 2^max(0, it - 4L)), ts(3))
+          scale_st <- torch::torch_clamp(cap_md / torch::torch_clamp(step_norm, min = 1e-12), max = 1.0)
           step <- step * scale_st
           lp_old <- lp_vec$detach()
           u_next <- u_req$detach()
