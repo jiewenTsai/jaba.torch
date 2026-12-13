@@ -49,3 +49,8 @@
   6-parameter model above, level 4 minus level 5 is -0.015 while the level-4 error is about -0.03).
 * `print()` of an ELGM fit states the grid, its level and node count and the error order. At `k <= 4` without the
   check it reminds that log_ml can be too low by about 0.01 to 0.03 and that posterior SDs may be too small.
+* The outer optimiser and Hessian helpers moved to lumos 0.5.0 (`lumos_outer_optimize()`,
+  `lumos_fd_hessian_central()`, `lumos_exact_hessian()` and others), and posterior objects are built with
+  `lumos_posterior()` and friends instead of the deprecated `jaba_*` aliases. jaba.torch now needs
+  lumos (>= 0.5.0). Results are unchanged (probe A to F, D, ri_rasch, normal random intercept and grm_cross give
+  identical nll, par and SE).
