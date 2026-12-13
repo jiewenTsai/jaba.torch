@@ -114,9 +114,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     log_w_raw <- log(w_prod)
     quad_rule <- "grid"
   } else {
-    # 沒給點數時一律用乘積 Gauss-Hermite，每維 default_quad_points(d_u) 點（3 維 10 點，和 frontend 與文件一致）。
+    # 沒給點數時一律用乘積 Gauss-Hermite，每維 default_quad_points(d_u) 點（3 維 7 點，和 frontend 與文件一致）。
     # 以前 3 到 6 維預設走 Stroud 7 次規則（3 維只有 27 點），最佳化器會利用它的求積誤差：
     # 探測 D 格 d = 3 的 a 跑到 3.3e4，nll 比真值低 561，收斂碼 0（2026-12-13）
+    points_arg <- points
     if (is.null(points)) {
       points <- prog$meta$sr_adaptive %||% default_quad_points(d_u)
     }
@@ -132,6 +133,14 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     Q <- nrow(Z)
     log_w_raw <- log(w_prod) - rowSums(stats::dnorm(Z, log = TRUE))
     quad_rule <- "product"
+    # 只給測試用：重現 2026-12-13 以前 3 到 6 維的預設（Stroud 7 次規則，3 維 27 點），檢查鑑別度的盒限制擋得住壞解
+    if (isTRUE(getOption("jaba.torch.test_stroud7")) && d_u %in% 3:6 && is.null(points_arg) && is.null(prog$meta$sr_adaptive)) {
+      st7 <- stroud7_rule(d_u)
+      Z <- st7$x
+      Q <- nrow(Z)
+      log_w_raw <- log(st7$w) - rowSums(stats::dnorm(Z, log = TRUE))
+      quad_rule <- "stroud7"
+    }
   }
   log_w_t <- tt(log_w_raw)
   Z_t <- tt(as.numeric(t(Z)))$view(c(Q, d_u))
@@ -433,7 +442,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   n_rows_max <- if (length(block_k) > 0L) max(vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))) else 1L
-  q_chunk_sz <- max(1L, min(Q, as.integer(floor(500000L / max(1L, n_rows_max)))))
+  q_chunk_sz <- max(1L, min(Q, as.integer(floor(4e6 / max(1L, n_rows_max)))))
   q_chunks <- split(seq_len(Q), ceiling(seq_len(Q) / q_chunk_sz))
   q_batch_map <- list()
   can_q_batch <- TRUE

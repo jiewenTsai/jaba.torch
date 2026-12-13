@@ -33,11 +33,17 @@ jaba_fit(
 
 \item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
 
-\item{points}{Optional inner quadrature points per dimension for \verb{|> integrate()}.}
+\item{points}{Optional inner quadrature points per dimension for \verb{|> integrate()}. Default: 10 for 1 and 2
+dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).}
 
 \item{adaptive}{Logical; adaptive inner quadrature? Default \code{TRUE}.}
 
-\item{lower, upper}{Optional box bounds passed to \code{\link[stats:nlminb]{stats::nlminb()}}. Defaults to \verb{[-Inf, Inf]} for \code{identity} parameters and \verb{[-15, 15]} for transformed (\code{log}, \code{logit}, \code{simplex}, \code{pd}) parameters.}
+\item{lower, upper}{Optional box bounds on the optimizer scale (full-length vectors). Defaults to \verb{[-Inf, Inf]} for
+\code{identity} parameters and \verb{[-15, 15]} for transformed (\code{log}, \code{logit}, \code{simplex}, \code{pd}) parameters. With
+\code{method = "ml"} or \code{"map"}, coefficients that multiply an \verb{|> integrate()} variable (discriminations, loadings,
+e.g. \code{a} in \code{a[item] * theta[person]}) also get \verb{|value| <= 10} (upper \code{log(10)} when log-transformed); an estimate
+at that bound gives a warning naming it, a boundary flag, and \code{NA} for its SE. Giving \code{lower} or \code{upper} replaces
+the defaults on that side.}
 
 \item{control}{Control list. \code{iter.max} and \code{eval.max} go to the outer optimizer; the defaults are kept when only some
 entries are given. \code{optimizer}: \code{"auto"} (default; BFGS started from a finite-difference Hessian for 2 to 200 outer
