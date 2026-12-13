@@ -65,18 +65,16 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
 
     opt_g <- stats::nlminb(p_start, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
     if (isTRUE(adaptive) && !is.null(obj_g$refresh_centers)) {
-      for (rc_i in seq_len(2L)) {
-        pp <- opt_g$par
-        sh <- obj_g$refresh_centers(pp)
-        opt_g <- stats::nlminb(pp, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control)
-        if ((!is.finite(sh) || sh < 1e-5) && max(abs(opt_g$par - pp)) < 1e-5) break
-      }
+      opt_g <- recentre_reoptimize(opt_g, obj_g$refresh_centers,
+        function(p, prev) stats::nlminb(p, obj_g$fn, obj_g$gr, lower = lo2, upper = hi2, control = control), rounds = 50L)
     }
+    # 換中心的迴圈和 jaba_fit 一樣最多 50 輪、同一個收斂判準。以前最多 2 輪、不檢查（第七輪）
+    settled <- is.null(opt_g$recentre) || isTRUE(opt_g$recentre$settled)
     p_hat <- stats::setNames(opt_g$par, names(obj_g$par))
     H_g <- if (!is.null(obj_g$he)) obj_g$he(p_hat) else scaled_hessian(obj_g$gr, p_hat)
     H_g <- 0.5 * (H_g + t(H_g))
     ev_g <- tryCatch(eigen(H_g, symmetric = TRUE), error = function(e) NULL)
-    ok_pd <- !is.null(ev_g) && all(is.finite(ev_g$values)) && min(ev_g$values) > 1e-10
+    ok_pd <- !is.null(ev_g) && hess_pd(ev_g$values)
     if (ok_pd) {
       V_g <- solve(H_g)
       log_det_H <- sum(log(ev_g$values))
@@ -96,7 +94,9 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
       sd = sd_g,
       vcov = V_g,
       log_ml = log_ml_g,
-      convergence = opt_g$convergence
+      convergence = opt_g$convergence,
+      settled = settled,
+      rounds = opt_g$recentre$rounds %||% 0L
     )
   }
   attr(solve_node, "build_node") <- build_node
@@ -134,6 +134,10 @@ cut_feedback_table <- function(sum_cut, sum_full) {
 #' quadrature synthesis (`cut(mode = "deterministic")`, ready for zero-refit
 #' [jaba_smi()] paths) or Stage-1 Monte Carlo posterior propagation (`cut(mode = "draws")`).
 #'
+#' @details The two-step sandwich SE uses per-unit scores of both steps. With `method = "map"` the priors
+#'   enter the Hessians but not the per-unit scores, a small approximation that vanishes as the number of
+#'   units grows. With a discrete (latent class) measurement module, `fit$modular$entropy_r2` reports the
+#'   stage-1 classification quality and a warning is given below 0.6.
 #' @param model A `jaba_dsl` blueprint with `|> cut()`.
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (Bayesian cut posterior), `"map"`, `"ml"`, or `"gva"` (`"gvem"`).
@@ -225,6 +229,12 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
   fit2 <- jaba_fit(mods$m2, data2, method = m2_method,
     inits = start_of(mods$m2), k = k, grid = grid, points = points,
     adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+  # 第一步的邊界旗標（不正定、條件數大於 1e8、中心沒收斂等）也要出現在回傳的 fit 上（第八輪）
+  if (isTRUE(fit1$boundary_flag) && nzchar(fit1$boundary_reason %||% "")) {
+    fit2$boundary_flag <- TRUE
+    fit2$boundary_reason <- paste(c(if (nzchar(fit2$boundary_reason %||% "")) fit2$boundary_reason,
+      paste0("stage 1: ", fit1$boundary_reason)), collapse = "; ")
+  }
   cov_naive <- fit2$vcov
   dn2 <- list(names(fit2$par), names(fit2$par))
   if (is.null(dimnames(cov_naive))) dimnames(cov_naive) <- dn2
@@ -281,7 +291,10 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       if (se_used %in% c("sandwich", "md", "auto") &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit1, for_score = TRUE), error = function(e) NULL)) &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit2, for_score = TRUE), error = function(e) NULL))) {
-        S1_u <- tryCatch(jaba_scores(fit1)[, idx_1, drop = FALSE], error = function(e) NULL)
+        # ψ̂ 的影響函數要用第一步全部參數的分數乘完整的 H1⁻¹ 再取 ψ 的欄（模組 1 有 ψ 以外的參數時，例如
+        # cut_pi_、cut_sd_，只用 ψ 的分數乘 ψ 的子矩陣是錯的）：IF_ψ,i = (H1⁻¹ S1_i)_ψ
+        S1_all <- tryCatch(jaba_scores(fit1), error = function(e) NULL)
+        S1_u <- if (is.null(S1_all) || ncol(S1_all) != nrow(fit1$vcov)) NULL else S1_all %*% fit1$vcov[, idx_1, drop = FALSE]
         S2_u <- tryCatch(jaba_scores(fit2), error = function(e) NULL)
         if (!is.null(S1_u) && !is.null(S2_u) && nrow(S1_u) == nrow(S2_u) && nrow(S2_u) >= 3L) {
           n_cl <- nrow(S2_u)
@@ -298,7 +311,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
           }
           eff_mode <- if (identical(se_used, "auto")) auto_pick else se_used
           if (eff_mode %in% c("sandwich", "md")) {
-            psi1_i <- S1_u %*% S11
+            psi1_i <- S1_u
             psi2_i <- (S2_u - psi1_i %*% t(H21)) %*% V2
             if (identical(eff_mode, "md")) {
               # Mancl & DeRouen (2001) (1 - h_i)^{-1} 槓桿放大修正（上限 h_i <= 0.75 防爆）
@@ -324,6 +337,11 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
         cov_corrected <- V2 + A %*% S11 %*% t(A)
       }
       dimnames(cov_corrected) <- dimnames(V2)
+      if (any(!is.finite(diag(cov_corrected)))) {
+        warning(sprintf(paste0("jaba_torch_cut: some two-step SEs (`se = \"%s\"`) are NA because the stage-1 ",
+          "covariance is not available (stage-1 Hessian not positive definite?); they are not replaced by naive SEs"),
+          se_used), call. = FALSE)
+      }
       fit2$vcov <- cov_corrected
       dv_c <- diag(cov_corrected)
       se_c <- ifelse(!is.na(dv_c) & dv_c > 0, sqrt(dv_c), NA_real_)
@@ -373,17 +391,31 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     ok_g <- logical(n_g)
     warm_p <- as.numeric(fit2$par)
 
+    # 第一步權重在 double 裡是 0 的節點（例如 CCD 點落在後驗很遠的地方）對結果沒有貢獻，不解第二步，
+    # 也不算失敗。其餘節點第二步失敗才警告（第七輪）
+    w_pos <- is.finite(w1_raw) & abs(w1_raw) > 0
+    st2_memo <- list()
     for (g in seq_len(n_g)) {
       th1_g <- stats::setNames(as.numeric(x1_mat[g, ]), names(fit1$par))
       v1_g <- fit1$objective$env$program$par_list(th1_g)[psi]
       psi_flat_list[[g]] <- unlist(v1_g)
       psi_vals_list[[g]] <- v1_g
-      res_g <- tryCatch(solve_st2(v1_g, warm_par = warm_p), error = function(e) list(ok = FALSE))
+      if (!w_pos[g]) next
+      # 第一步若有其他參數，很多節點的 psi 一樣（只差捨入誤差），第二步的解也一樣，只解一次
+      key_g <- cut_psi_key(v1_g)
+      res_g <- st2_memo[[key_g]] %||% tryCatch(solve_st2(v1_g, warm_par = warm_p),
+        error = function(e) list(ok = FALSE, error = conditionMessage(e)))
+      st2_memo[[key_g]] <- res_g
       st2_list[[g]] <- res_g
-      ok_g[g] <- isTRUE(res_g$ok) && is.finite(w1_raw[g]) && abs(w1_raw[g]) > 0
+      ok_g[g] <- isTRUE(res_g$ok)
     }
     if (!any(ok_g)) {
       stop("jaba_torch_cut: Stage-2 optimization failed at all Stage-1 ELGM quadrature nodes", call. = FALSE)
+    }
+    st2_reasons <- cut_stage2_node_check(st2_list[w_pos], ok_g[w_pos], "Stage-1 ELGM quadrature nodes with positive weight")
+    if (length(st2_reasons) > 0L) {
+      fit2$boundary_flag <- TRUE
+      fit2$boundary_reason <- paste(c(if (nzchar(fit2$boundary_reason %||% "")) fit2$boundary_reason, st2_reasons), collapse = "; ")
     }
 
     w1_ok <- w1_raw[ok_g]
@@ -527,12 +559,14 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     )
     warm_p <- as.numeric(fit2$par)
     ok_r <- logical(n_draws)
+    st2_r_list <- vector("list", n_draws)
 
     for (r in seq_len(n_draws)) {
       draw_r <- as.numeric(fit1$par + L1 %*% stats::rnorm(d1))
       names(draw_r) <- names(fit1$par)
       v1_r <- fit1$objective$env$program$par_list(draw_r)[psi]
       res_r <- tryCatch(solve_st2(v1_r, warm_par = warm_p), error = function(e) list(ok = FALSE))
+      st2_r_list[[r]] <- res_r
       if (isTRUE(res_r$ok)) {
         beta_draws[r, ] <- as.numeric(res_r$par)
         v_within <- v_within + res_r$vcov
@@ -542,6 +576,11 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     n_ok_r <- sum(ok_r)
     if (n_ok_r < 2L) {
       stop("jaba_torch_cut: fewer than 2 Stage-1 posterior draws converged in Stage 2", call. = FALSE)
+    }
+    st2_reasons <- cut_stage2_node_check(st2_r_list, ok_r, "Stage-1 posterior draws")
+    if (length(st2_reasons) > 0L) {
+      fit2$boundary_flag <- TRUE
+      fit2$boundary_reason <- paste(c(if (nzchar(fit2$boundary_reason %||% "")) fit2$boundary_reason, st2_reasons), collapse = "; ")
     }
     beta_draws <- beta_draws[ok_r, , drop = FALSE]
     v_within <- v_within / n_ok_r
@@ -577,8 +616,21 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     }
   }
 
+  # 離散潛在變項（LCA）：第一步的分類品質。entropy R² 低時，第二步的結論對第一步很敏感（低分離時類別截距的
+  # SE 可以是 naive 的 2 到 4 倍，科學組 review_r3b §2）
+  entropy_r2 <- NULL
+  pc1 <- fit1$report$post_class
+  if (is.matrix(pc1) && ncol(pc1) >= 2L && nrow(pc1) >= 1L) {
+    entropy_r2 <- 1 - sum(-pc1 * log(pmax(pc1, 1e-300))) / (nrow(pc1) * log(ncol(pc1)))
+    if (is.finite(entropy_r2) && entropy_r2 < 0.6) {
+      warning(sprintf(paste0("jaba_torch_cut: the measurement module separates the classes poorly (entropy R2 = %.2f < 0.6); ",
+        "the second-step results depend strongly on the first step. Report the sandwich SEs (cut(se = \"sandwich\"))"),
+        entropy_r2), call. = FALSE)
+    }
+  }
   fit2$modular <- list(
     method = if (method == "elgm") "bayes_cut" else "two_step",
+    entropy_r2 = entropy_r2,
     se = se_used,
     max_leverage = max_leverage,
     psi = psi,
@@ -612,3 +664,25 @@ print.jaba_torch_cut <- function(x, ...) {
   }
   NextMethod()
 }
+
+# 貝氏 cut 每個第一步節點（或抽樣）的第二步：沒收斂而被丟掉的、換中心沒收斂的，都要說，不悄悄重新加權（第七輪）
+cut_stage2_node_check <- function(st2_list, ok, what) {
+  n <- length(st2_list)
+  n_drop <- sum(!ok)
+  n_unsettled <- sum(vapply(st2_list, function(r) isFALSE(r$settled), logical(1)))
+  reasons <- character()
+  if (n_drop > 0L) {
+    warning(sprintf(paste0("jaba_torch_cut: Stage 2 failed at %d of %d %s (non-finite estimate or SE); they are left out ",
+      "and the remaining weights are renormalised"), n_drop, n, what), call. = FALSE)
+    reasons <- c(reasons, sprintf("stage 2 failed at %d of %d %s", n_drop, n, what))
+  }
+  if (n_unsettled > 0L) {
+    warning(sprintf(paste0("jaba_torch_cut: the adaptive integrate() centres of Stage 2 did not settle after 50 rounds ",
+      "at %d of %d %s; those estimates may not be the maximum"), n_unsettled, n, what), call. = FALSE)
+    reasons <- c(reasons, "stage-2 integrate() centres did not settle")
+  }
+  reasons
+}
+
+# 節點 psi 的比對鍵：有效位數 12 位，只差捨入誤差的節點視為同一個
+cut_psi_key <- function(v) paste(format(signif(unlist(v), 12L), digits = 12L), collapse = ",")

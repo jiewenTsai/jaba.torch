@@ -99,3 +99,93 @@ test_that("Bayesian cut posterior (method = 'elgm') propagates stage-1 uncertain
   # 解析檢查：b * mu ≈ mean(y2) => b_hat ≈ mean(y2) / mean(y1)
   expect_lt(abs(fit_bc$summary$mean[fit_bc$summary$par == "b"] - (mean(y2) / mean(y1))), 0.15)
 })
+
+test_that("a non-PD stage-1 Hessian gives NA two-step SEs with a warning, not naive SEs", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  # 第一步只認得 mu + nu，不認得 mu（review_r4 §6）
+  set.seed(901)
+  dat <- list(y1 = rnorm(40, 1.2, 0.6), y2 = rnorm(40, 1.8 * 1.2, 0.4))
+  for (se in c("corrected", "sandwich")) {
+    m <- eval(bquote(jaba({
+      mu ~ normal(0, 5) |> cut(se = .(se))
+      nu ~ normal(0, 5)
+      s ~ pc_sd(2, 0.01) |> cut(se = .(se))
+      y1 ~ normal(mu + nu, s)
+      b ~ normal(0, 5)
+      s2 ~ pc_sd(2, 0.01)
+      y2 ~ normal(b * mu, s2)
+    })))
+    w <- character()
+    f <- withCallingHandlers(m |> fit(dat, method = "ml"), warning = function(e) {
+      w <<- c(w, conditionMessage(e))
+      invokeRestart("muffleWarning")
+    })
+    expect_true(any(grepl("are NA because the stage-1 covariance is not available", w, fixed = TRUE)))
+    expect_true(is.na(f$vcov["b", "b"]))
+    expect_true(is.finite(f$modular$cov_naive["b", "b"]))
+    # 第一步的旗標要帶到回傳的 fit 上（第八輪）
+    expect_true(isTRUE(f$boundary_flag))
+    expect_match(f$boundary_reason, "stage 1: .*(non-PD|ill-conditioned)")
+  }
+})
+
+test_that("SMI flags an ill-conditioned tempered stage-2 Hessian (condition number > 1e8)", {
+  D <- c(1, 1e-9)
+  obj <- list(fn = function(p) 0.5 * sum(D * p^2), gr = function(p) D * p)
+  prior <- list(fn = function(p) 0, gr = function(p) c(0, 0))
+  r <- smi_tempered_log_ml(obj, prior, 1, c(0.1, 0.1), c(-Inf, -Inf), c(Inf, Inf), list())
+  expect_true(r$ok)
+  expect_true(r$ill)
+  r2 <- smi_tempered_log_ml(list(fn = function(p) 0.5 * sum(p^2), gr = function(p) p), prior, 1, c(0.1, 0.1),
+    c(-Inf, -Inf), c(Inf, Inf), list())
+  expect_false(r2$ill)
+})
+
+test_that("Bayesian cut stage 2 recentres to convergence at every stage-1 node (normal random intercept near 100)", {
+  skip_if_no_torch()
+  # 第二步的截距跟著 mu 移動 40 * (mu 節點差)，約 35。換中心只跑 2 輪時，位置參數 cut_loc_u 和 sig 吸收了一部分，
+  # b 只移動約 17（第七輪重現）。現在每個節點都跑到收斂：平衡設計下 b + cut_loc_u = mean(y) - 40 mu（手算）
+  set.seed(11); G <- 10; gi <- rep(1:G, each = 10); z0 <- rnorm(G)
+  dat <- list(G = G, g = gi, y1 = rnorm(4, 2, 1), y = 180 + 25 * z0[gi] + rnorm(length(gi), 0, 5))
+  m <- jaba({
+    mu ~ normal(0, 100) |> cut()
+    y1 ~ normal(mu, 1)
+    b ~ normal(0, 1000)
+    sig ~ exponential(0.01)
+    s ~ exponential(0.1)
+    u ~ normal(0, sig, dim = G) |> integrate()
+    y ~ normal(b + 40 * mu + u[g], s)
+  })
+  w <- character()
+  f <- withCallingHandlers(m |> fit(dat, method = "elgm"),
+    warning = function(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") })
+  bc <- f$modular$bayes_cut
+  expect_identical(bc$mode, "deterministic")
+  expect_false(any(grepl("Stage 2 failed|did not settle", w)))
+  mu_nodes <- as.numeric(f$modular$psi_draws[, 1])
+  expect_gt(diff(range(mu_nodes)), 1)
+  cm <- bc$cond_mean
+  expect_lt(max(abs(cm[, "b"] + cm[, "cut_loc_u"] - (mean(dat$y) - 40 * mu_nodes))), 0.05)
+  # 平衡設計下 sig、s 的條件眾數和 mu 無關
+  expect_lt(diff(range(cm[, "sig"])), 1e-4)
+  expect_lt(diff(range(cm[, "s"])), 1e-4)
+  # SMI 的 tempered 第二步也要換中心。eta = 1 時 log Z 就是 log_ml_2；節點之間只差 b 的先驗 normal(0, 1000)。
+  # 以前不換中心，偏離中心的節點 log Z 少了約 5.4
+  lz <- suppressWarnings(smi_log_ml_matrix(f$modular, 1))[1L, ]
+  expect_lt(max(abs(lz - bc$log_ml_2)), 1e-4)
+  b_tot <- cm[, "b"]
+  expect_lt(max(abs((lz - lz[1]) - (stats::dnorm(b_tot, 0, 1000, log = TRUE) - stats::dnorm(b_tot[1], 0, 1000, log = TRUE)))), 2e-3)
+})
+
+test_that("cut_stage2_node_check warns about dropped and unsettled stage-2 nodes", {
+  st <- list(list(ok = TRUE, settled = TRUE), list(ok = TRUE, settled = FALSE), list(ok = FALSE, settled = TRUE))
+  w <- character()
+  r <- withCallingHandlers(cut_stage2_node_check(st, c(TRUE, TRUE, FALSE), "nodes"),
+    warning = function(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") })
+  expect_length(w, 2L)
+  expect_match(w[1], "Stage 2 failed at 1 of 3 nodes")
+  expect_match(w[2], "did not settle after 50 rounds at 1 of 3 nodes")
+  expect_identical(r, c("stage 2 failed at 1 of 3 nodes", "stage-2 integrate() centres did not settle"))
+  expect_length(withCallingHandlers(cut_stage2_node_check(st[1], TRUE, "nodes"), warning = function(e) stop("unexpected")), 0L)
+})

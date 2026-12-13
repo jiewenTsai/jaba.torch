@@ -1397,6 +1397,7 @@ torch_make_obj <- function(prog, eval_fn, report_fn = NULL, scores_fn = NULL,
   env$last.par <- par0
   env$parList <- function(x = env$last.par) prog$par_list(x)
   env$program <- prog
+  env$eval_fn <- eval_fn
 
   fn <- function(p = par0) {
     p_num <- unname(as.numeric(p))
@@ -1569,7 +1570,8 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
 
   # 使用既有 auto_layers() 依 IR 自動分層與設定 log_par / pd_par，並補齊起始值
   latent_vars <- unlist(tr$latent, use.names = FALSE) %||% character()
-  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes)
+  # assigned：使用者用管線指定了方法的變數，不發「改用 Laplace」的提醒（探測 D：明寫 integrate() 卻印出 integrated by Laplace）
+  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = latent_vars)
   fixed <- auto$fixed
   log_par <- auto$log_par
   pd_par <- auto$pd_par

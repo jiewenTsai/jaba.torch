@@ -51,3 +51,9 @@ standard errors, as well as Bayesian Cut posteriors via deterministic ELGM
 quadrature synthesis (\code{cut(mode = "deterministic")}, ready for zero-refit
 \code{\link[=jaba_smi]{jaba_smi()}} paths) or Stage-1 Monte Carlo posterior propagation (\code{cut(mode = "draws")}).
 }
+\details{
+The two-step sandwich SE uses per-unit scores of both steps. With \code{method = "map"} the priors
+enter the Hessians but not the per-unit scores, a small approximation that vanishes as the number of
+units grows. With a discrete (latent class) measurement module, \code{fit$modular$entropy_r2} reports the
+stage-1 classification quality and a warning is given below 0.6.
+}

@@ -38,6 +38,7 @@ Suggests:
     lavaan,
     mirt,
     numDeriv,
+    statmod,
     GPArotation,
     gamlss.dist,
     mnlfa,
