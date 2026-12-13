@@ -133,6 +133,10 @@ test_that("torch_schur log_lik and laplace_check work for ordinal crossed design
   expect_identical(dim(ll), c(30L, J - n_empty))
   expect_identical(sort(as.integer(attr(ll, "empty_units"))), which(!seq_len(J) %in% d$stu))
   expect_true(all(is.finite(ll)))
+  # 共用效果的中心差 (v̂_nested − v̂_joint) ÷ sd（review_r3b §4）：有算出來，而且在 0.25 以下（沒有提醒）
+  cs <- attr(ll, "centre_shift")
+  expect_true(is.finite(cs))
+  expect_lt(cs, 0.25)
   lc <- jaba_laplace_check(f, S = 100L, proposal = "defensive_t6")
   expect_true(is.finite(lc$delta) && is.finite(lc$delta_se))
   expect_identical(lc$layer_vars, list(unit = "eta", shared = "xi"))

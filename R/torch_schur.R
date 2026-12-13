@@ -1665,25 +1665,31 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     st <- inner(p)
     if (!isTRUE(st$ok)) stop("jaba.torch schur: the inner problem failed at a parameter draw", call. = FALSE)
     bi <- st$bi
+    vi <- with_no_grad(torch::linalg_solve_triangular(st$fac$ls, eye_m$unsqueeze(1L)$expand(c(n_comp, m_max, m_max)), upper = FALSE))
     if (isTRUE(draw)) {
       with_no_grad({
-        vi <- torch::linalg_solve_triangular(st$fac$ls, eye_m$unsqueeze(1L)$expand(c(n_comp, m_max, m_max)), upper = FALSE)
         z <- tt(stats::rnorm(n_comp * m_max))$reshape(c(n_comp, m_max)) * i_act_t
         bi <- bi + torch_matmul(vi$transpose(2L, 3L), z$unsqueeze(3L))$squeeze(3L) * i_act_t
       })
     }
-    b <- pack_b(st$bp, bi)
-    pl <- list()
-    off <- 0L
-    for (v in rnd) {
-      n_v <- length(model$idx[[v]])
-      val <- as.numeric(base[[v]])
-      val[model$idx[[v]]] <- b[off + seq_len(n_v)]
-      pl[[v]] <- val
-      off <- off + n_v
+    # i 側的邊際 SD：S⁻¹ = L⁻ᵀ L⁻¹，對角線是 L⁻¹ 每一欄的平方和
+    sd_bi <- with_no_grad(torch::torch_sqrt(torch::torch_sum(vi^2, dim = 2L)) * i_act_t)
+    to_list <- function(b) {
+      pl <- list()
+      off <- 0L
+      for (v in rnd) {
+        n_v <- length(model$idx[[v]])
+        val <- as.numeric(base[[v]])
+        val[model$idx[[v]]] <- b[off + seq_len(n_v)]
+        pl[[v]] <- val
+        off <- off + n_v
+      }
+      pl
     }
+    pl <- to_list(pack_b(st$bp, bi))
+    sd_l <- to_list(pack_b(st$bp * 0, sd_bi))
     half_ld_s <- as.numeric(torch_sum(torch_log(torch_diagonal(st$fac$ls, dim1 = 2L, dim2 = 3L))))
-    list(values = pl, half_ld_s = half_ld_s, n_i = sum(as.numeric(i_act_t$sum()$item())))
+    list(values = pl, sd = sd_l, half_ld_s = half_ld_s, n_i = sum(as.numeric(i_act_t$sum()$item())))
   }
   env$eval_cg <- function(p = par, grad = FALSE) {
     torch_local_threads(n_threads)
