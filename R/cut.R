@@ -348,6 +348,20 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   # 有結構部分的未知數：分配裡用到其他未知數或決定性變數（例如 theta ~ normal(u[school], sw)）。
   # 模組 1 用到它時換成飽和版本 normal(0, sd)，它的上游（u、sw、z 的係數）不進模組 1
   structural <- vapply(unknown, \(v) !v %in% psi && uses_any(peeled[[v]]$dist, setdiff(name_of, v)), logical(1))
+  # 離散潛在變項 cls ~ categorical(p)，p 是自由的比例參數（p 自己的分配不含其他未知數，例如 dirichlet(alpha)）：
+  # 已經是飽和的類別比例，模組 1 照原樣保留（Bakk & Kuha 2018 第一步的 π），不算有結構部分
+  is_cat <- function(v) !bugs && identical(peeled[[v]]$dist[[1]], as.name("categorical"))
+  free_par <- function(nm) {
+    nm %in% unknown && !nm %in% psi && !uses_any(peeled[[nm]]$dist, setdiff(name_of, nm))
+  }
+  for (v in unknown[structural]) {
+    if (!is_cat(v)) next
+    d <- peeled[[v]]$dist
+    nms <- names(d) %||% rep("", length(d))
+    arg_p <- if (!is.null(d$p)) d$p else if (length(d) >= 2 && nms[2] == "") d[[2]] else NULL
+    # 只有 p 本身是一個自由參數的名稱時才算飽和；logit = 共變量的式子是結構部分
+    if (is.name(arg_p) && free_par(as.character(arg_p))) structural[[v]] <- FALSE
+  }
   cand <- unknown[structural]
   # 模組 1：從 obs1 往上追（經決定性式子與參數），遇到有結構的潛在變項就停
   keep <- obs1
@@ -359,12 +373,21 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     keep <- c(keep, new)
   }
   latent <- keep[keep %in% cand]
+  # 模組 1 裡的離散潛在變項（enumerate 的 categorical）：一次只支援一個
+  cat_in_m1 <- keep[keep %in% unknown & vapply(keep, \(v) v %in% unknown && is_cat(v), logical(1))]
+  if (length(cat_in_m1) > 1) {
+    stop(sprintf(paste0("jaba_model: cut() supports one discrete latent variable in the measurement module; `%s` are ",
+      "all categorical. Models with several latent class variables (for example latent transitions) are not supported ",
+      "yet; fit the measurement model yourself and give the estimates in `data`"), paste(cat_in_m1, collapse = "`, `")),
+      call. = FALSE)
+  }
+  cat_latent <- latent[vapply(latent, is_cat, logical(1))]
   fam <- if (bugs) "dnorm" else "normal"
-  bad_family <- latent[vapply(latent, \(v) !identical(peeled[[v]]$dist[[1]], as.name(fam)), logical(1))]
+  bad_family <- setdiff(latent[vapply(latent, \(v) !identical(peeled[[v]]$dist[[1]], as.name(fam)), logical(1))], cat_latent)
   if (length(bad_family) > 0) {
-    stop(sprintf(paste0("jaba_model: cut() needs the latent variable `%s` to be normal() for now (its structural part ",
-      "is replaced by normal(0, sd) in the measurement module). Fit the two modules yourself and give the estimates ",
-      "in `data`"), bad_family[1]), call. = FALSE)
+    stop(sprintf(paste0("jaba_model: cut() needs the latent variable `%s` to be normal() or categorical() for now (its ",
+      "structural part is replaced by normal(0, sd) or by free class proportions in the measurement module). Fit the ",
+      "two modules yourself and give the estimates in `data`"), bad_family[1]), call. = FALSE)
   }
   taken <- unique(c(all.names(model$expr), names(data)))
   fresh <- function(base) {
@@ -381,7 +404,23 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   m1 <- list()
   st2 <- list()
   info <- list()
-  for (v in latent) {
+  data1_extra <- list()
+  for (v in cat_latent) {
+    # 離散潛在變項（Bakk & Kuha 2018 的二步法）：模組 1 把 categorical(logit = 共變量的式子) 換成自由的類別比例
+    # categorical(cut_pi_v)，cut_pi_v ~ dirichlet(1, ..., 1)。Y ⟂ Z | X 時第一步對 Y 的邊際是正確設定的，
+    # 不需要位置、尺度參數。模組 2 照原式
+    n_cls <- cut_n_classes(v, peeled[[v]]$dist, stmts, peeled, obs_exprs, data, model$env)
+    pi_name <- fresh(paste0("cut_pi_", v))
+    al_name <- fresh(paste0("cut_alpha_", v))
+    d0 <- peeled[[v]]$dist
+    d1 <- call("categorical", as.name(pi_name))
+    if (!is.null(d0$dim)) d1$dim <- d0$dim
+    m1[[pi_name]] <- call("~", as.name(pi_name), call("dirichlet", as.name(al_name)))
+    m1[[v]] <- call("~", as.name(v), cut_wrap(d1, peeled[[v]]$wraps))
+    data1_extra[[al_name]] <- rep(1, n_cls)
+    info[[v]] <- list(fix_scale = NA, added = character(), discrete = TRUE, n_classes = n_cls, pi = pi_name)
+  }
+  for (v in setdiff(latent, cat_latent)) {
     # 乘在 θ 上、所有元素都自由的參數（鑑別度、負荷量）：尺度由它們決定，模組 1 的 SD 固定為 1（doc3 §4.2 第 4 條）
     mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
     mult_free <- mult[!vapply(mult, has_fix, logical(1))]
@@ -451,11 +490,57 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     added = unlist(lapply(info, `[[`, "added")))
   # 沒寫 from 時不加欄位（和改前的物件相同）
   if (!is.null(from)) out$from <- from
+  if (length(data1_extra) > 0) out$data1_extra <- data1_extra
   out
 }
 
 # 模組 1 的資料：寫了 cut(from = y[cond]) 時加上切好的列（沒寫時原樣回傳 data，不經過 c()）
-cut_data1 <- function(mods, data) if (is.null(mods$from)) data else c(data, mods$from$data1)
+cut_data1 <- function(mods, data) {
+  if (!is.null(mods$from)) data <- c(data, mods$from$data1)
+  if (!is.null(mods$data1_extra)) data <- c(data, mods$data1_extra)
+  data
+}
+
+# 離散潛在變項的類別數 K：categorical(p = 名稱) 時看 p 的 dirichlet(alpha) 或 dim；否則看觀測式裡
+# X[..., v[...], ...] 的用法，取 X 的 dim 在那個位置的長度
+cut_n_classes <- function(v, dist, stmts, peeled, obs_exprs, data, env) {
+  ev <- function(e) tryCatch(eval(e, data, env), error = function(err) NULL)
+  nms <- names(dist) %||% rep("", length(dist))
+  arg_p <- if (!is.null(dist$p)) dist$p else if (length(dist) >= 2 && nms[2] == "") dist[[2]] else NULL
+  if (is.name(arg_p) && as.character(arg_p) %in% names(stmts)) {
+    d <- peeled[[as.character(arg_p)]]$dist
+    if (identical(d[[1]], as.name("dirichlet"))) {
+      a <- ev(if (!is.null(d$alpha)) d$alpha else d[[2]])
+      if (is.numeric(a) && length(a) >= 2) return(length(a))
+    }
+    if (!is.null(d$dim)) {
+      k <- ev(d$dim)
+      if (is.numeric(k) && length(k) == 1) return(as.integer(k))
+    }
+  }
+  found <- integer()
+  walk <- function(e) {
+    if (!is.call(e)) return(invisible())
+    if (identical(e[[1]], as.name("[")) && is.name(e[[2]]) && as.character(e[[2]]) %in% names(stmts)) {
+      for (pos in seq_len(length(e) - 2L)) {
+        ix <- e[[pos + 2L]]
+        hit <- (is.name(ix) && identical(as.character(ix), v)) ||
+          (is.call(ix) && identical(ix[[1]], as.name("[")) && identical(ix[[2]], as.name(v)))
+        if (hit) {
+          dd <- peeled[[as.character(e[[2]])]]$dist$dim
+          dims <- if (is.null(dd)) NULL else ev(dd)
+          if (is.numeric(dims) && length(dims) >= pos) found <<- c(found, as.integer(dims[pos]))
+        }
+      }
+    }
+    for (a in as.list(e)[-1]) walk(a)
+  }
+  for (e in obs_exprs) walk(e)
+  found <- unique(found)
+  if (length(found) == 1) return(found)
+  stop(sprintf(paste0("jaba_model: cut() could not tell how many classes `%s` has. Give the class-specific parameters ",
+    "a dim (for example `a ~ normal(0, 5, dim = c(J, K))` used as `a[item, %s[person]]`)"), v, v), call. = FALSE)
+}
 
 # cut(from =) 的式子 → 來源清單 list(var, cond)：y、y[cond]、c(y1, y2[cond])（list() 也可以）
 cut_from_sources <- function(e) {
