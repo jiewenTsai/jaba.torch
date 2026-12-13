@@ -278,6 +278,21 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       unlist(lapply(exprs, find_any_idx_syms), use.names = FALSE)
     }), use.names = FALSE)), grid_cols)
 
+    find_nonsr_idx_syms <- function(e) {
+      if (!is.call(e)) return(character(0))
+      out <- character(0)
+      if (identical(e[[1L]], as.name("[")) && length(e) >= 3L && !identical(e[[2L]], as.name(sr_v))) {
+        for (a in as.list(e)[-(1:2)]) out <- c(out, collect_syms(a))
+      }
+      for (a in as.list(e)[-1L]) out <- c(out, find_nonsr_idx_syms(a))
+      out
+    }
+    nonsr_idx_syms <- unique(unlist(lapply(block_k, \(k) {
+      d <- ir$decls[[k]]
+      exprs <- if (d$type == "determ") list(d$rhs) else c(list(d$lhs), ir_dist_args(d))
+      unlist(lapply(exprs, find_nonsr_idx_syms), use.names = FALSE)
+    }), use.names = FALSE))
+
     q_overrides <- list()
     for (nm in ext_syms) {
       is_param <- nm %in% names(ir$vars) && !isTRUE(ir$vars[[nm]]$data)
@@ -294,9 +309,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       }
       len_v <- length(val)
       if (!len_v %in% c(n_unit, n_obs)) next
-      if (nm %in% sr_idx_syms && len_v == n_obs) {
-        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = n_obs)
-        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * n_obs, t_long = tl(shifted))
+      # 求積變數的單位索引要依格點平移，不論長度是 n_obs 或 n_unit。以前只平移長度 n_obs 的索引，
+      # 每人一列的結果（z ~ normal(b0 + b1 * theta[pid], s)）全部讀到第一個格點，-logLik 錯而且沒有警告（2026-12-13 探測 F 格）。
+      # 同一個索引也拿去索引別的變數時無法同時平移，改走一般路徑
+      if (nm %in% sr_idx_syms) {
+        if (nm %in% nonsr_idx_syms) return(NULL)
+        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
+        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * len_v, t_long = tl(shifted))
       } else if (nm %in% any_idx_syms) {
         rep_i <- rep(as.integer(val), times = Q_chunk)
         q_overrides[[nm]] <- jtp_arr(tt(as.numeric(rep_i)), Q_chunk * len_v, t_long = tl(rep_i))
@@ -769,6 +788,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
     he_mode = he_mode, he_max_d = he_max_d)
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
+  # 不屬於任何求積單位、卻進目標函數的觀測列數。> 0 時逐單位對數概似加起來少了這些列，jaba_log_lik() 要拒絕
+  obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_sr)
   if (isTRUE(adaptive)) {
     obj$refresh_centers <- function(p_num = obj$par, u_list = NULL) {
       old_u <- if (!is.null(mode_cache$frozen)) mode_cache$frozen$u_hat else NULL
@@ -796,6 +817,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   if (allow_random) {
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+    # 給定外層參數與 Laplace 變數的值，逐求積單位的對數概似（torch_laplace_quad 的 jaba_log_lik() 用）
+    obj$eval_unit_fn <- function(p_t, u_list) eval_core(p_t, u_list = u_list)$ll_unit
     if (is.null(mz) && !is.null(q_batch_map)) {
       louis_cache <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
