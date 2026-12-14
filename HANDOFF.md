@@ -100,7 +100,7 @@ P2 模擬（研究組，協定 `lab/research/review/signature_M.md` §3.2）
 |---|---|
 | `R/` | 套件原始碼。`torch_*.R` 是 torch 後端，其他是從 jaba a5f2cd6 分叉來的。`torch_elgm.R` 是 Z7 的 WIP |
 | `tests/testthat/` | testthat 測試。`test-torch-*.R` 是 torch 的，`test-l1-*`、`test-l2-*` 是 cut 和求積的 |
-| `checks/run_golden.R`、`checks/golden/` | golden 檢核和凍結的參考值，包括 jaba 快照 `jaba_a5f2cd6`、`jaba_5028497` 和分叉版的參考值 `ref_fork_*` |
+| jaba-golden repo（`run_golden.R`、`golden/`；2026-12-15 從 `checks/` 搬出） | golden 檢核和凍結的參考值，包括 jaba 快照 `jaba_a5f2cd6`、`jaba_5028497` 和分叉版的參考值 `ref_fork_*` |
 | `lab/jaba_torch/` | 工程組的任務報告 `eng_*.md` 和腳本，例如 D1、Z1、Z1b、Z7 的 R1 和時間 |
 | `lab/jaba_torch/aoti_probe/` | AOTI 測試，已放棄，只當紀錄 |
 | `lab/research/review/` | 研究組的稽核 `audit_*.md`、準備 `prep_*.md`，以及每個任務的資料夾 `task*/` |
@@ -130,7 +130,7 @@ taskset -c 10 Rscript -e 'pkgload::load_all("."); testthat::test_dir("tests/test
 
 ```bash
 export JABA_SRC=$PWD
-taskset -c 10 Rscript checks/run_golden.R rtmb            # golden，對分叉版參考值，435 案
+JT_ROOT=$PWD taskset -c 10 Rscript ../jaba-golden/run_golden.R rtmb            # golden，對分叉版參考值，435 案
 cd lab/jaba_torch && taskset -c 10 bash run.sh z1b_r1.R    # D1 的 R1（TD37 門檻），87 案；輸出 z1b_r1.csv
 taskset -c 10 bash run.sh z7_r1.R                          # Z7 樣板的 R1 和時間；輸出 z7_r1.csv、z7_time.csv
 ```
