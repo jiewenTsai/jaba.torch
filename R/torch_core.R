@@ -32,6 +32,39 @@ torch_cores <- function(cores, caller) {
 # 讓張量擁有自己的記憶體（呼叫點都經過這兩個函數，不逐個改）
 tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
+# 追蹤 f(...)，回傳通過 check(fn) 的可呼叫函數，或 NULL（TE88）。R torch 的追蹤有兩個和 gc 有關的問題：
+# (1) jit_trace 回傳的 script_function 若在第一次呼叫前發生 gc，之後結果就錯（存檔比對過：圖與常數都沒變），
+#     所以追蹤完立刻存檔再 jit_load，載入的 script_module 自己擁有圖與常數，之後不受 R 的 gc 影響；
+# (2) 追蹤途中若觸發 gc，錄下的圖偶爾就是錯的（推測是中間張量被回收、位址被重用）。所以追蹤前先 gc 一次，
+#     並用 check 驗證，不通過就重新追蹤，最多 tries 次
+jtp_trace <- function(f, args, check = NULL, tries = 3L) {
+  debug <- isTRUE(getOption("jaba.torch.jit_debug"))
+  for (k in seq_len(tries)) {
+    invisible(gc(verbose = FALSE))
+    tr <- tryCatch(suppressWarnings(do.call(torch::jit_trace, c(list(f), args))), error = function(e) {
+      if (debug) message("jaba.torch jit: trace failed: ", conditionMessage(e))
+      NULL
+    })
+    if (is.null(tr)) return(NULL)
+    fp <- tempfile(fileext = ".pt")
+    m <- tryCatch({
+      torch::jit_save(tr, fp)
+      torch::jit_load(fp)
+    }, error = function(e) {
+      if (debug) message("jaba.torch jit: save/load failed: ", conditionMessage(e))
+      NULL
+    }, finally = unlink(fp))
+    if (is.null(m)) return(NULL)
+    fn <- local({
+      m <- m
+      function(...) m(...)
+    })
+    ok <- is.null(check) || isTRUE(tryCatch(check(fn), error = function(e) FALSE))
+    if (debug) message(sprintf("jaba.torch jit: attempt %d check %s", k, ok))
+    if (ok) return(fn)
+  }
+  NULL
+}
 is_t <- function(v) inherits(v, "torch_tensor")
 ts <- function(v) {
   if (is_t(v)) {
@@ -776,7 +809,7 @@ torch_prepare <- function(model, ul = NULL) {
     }
   }
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
-  bad_kinds <- setdiff(unique(kinds), c("identity", "log"))
+  bad_kinds <- setdiff(unique(kinds), torch_ir_supported_kinds)
   if (length(bad_kinds) > 0) {
     stop("jaba.torch: transforms (", paste(bad_kinds, collapse = ", "), ") are not supported yet")
   }
@@ -795,6 +828,9 @@ torch_ir_apply_det <- function(ph, prep) {
   if (length(prep$det_stmts) == 0L) return(ph)
   st_det <- new.env(parent = emptyenv())
   st_det$phi_flat <- ph
+  # `[.jphi` 用 n_f／fcache 記索引快取；沒有初始化時，確定性敘述裡對矩陣變數取元素（例如 lkj 的 R_L[2, 1]）會失敗（TE91）
+  st_det$n_f <- 0L
+  st_det$fcache <- list()
   det_env <- new.env(parent = prep$ue)
   for (nm in names(t_fun)) assign(nm, t_fun[[nm]], envir = det_env)
   bind_var <- function(nm) {
@@ -828,8 +864,10 @@ torch_ir_apply_det <- function(ph, prep) {
   ph
 }
 
-# ---- Layer 1 IR：參數空間變換（identity / log）與 Jacobian 規格 ----
-torch_ir_supported_kinds <- c("identity", "log")
+# ---- Layer 1 IR：參數空間變換（identity / log / logit）與 Jacobian 規格 ----
+# logit：dbeta 先驗的參數（例如 lkj_corr 的典型偏相關 R_cpc）在 logit 尺度上估計，z = plogis(p)，
+# log Jacobian = log z + log(1 − z)，對 p 的導數 1 − 2z（TE90；之前快速路徑遇到相關矩陣就退回通用 Laplace）
+torch_ir_supported_kinds <- c("identity", "log", "logit")
 
 torch_ir_check_transforms <- function(model) {
   kinds <- vapply(model$ir$layer$transform, \(x) x$kind, character(1))
@@ -853,8 +891,12 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
   const <- numeric(0)
   phi_pos <- list()
   is_log_p <- logical(n_par)
+  is_logit_p <- logical(n_par)
   jac_mult <- numeric(n_par)
+  jac_mult_lg <- numeric(n_par)
   jac_const <- 0
+  fwd <- function(kind, x) if (kind == "log") exp(x) else stats::plogis(x)
+  ljac <- function(kind, x) if (kind == "log") x else stats::plogis(x, log.p = TRUE) + stats::plogis(x, lower.tail = FALSE, log.p = TRUE)
 
   for (v in phi_vars) {
     bv <- as.numeric(base[[v]])
@@ -863,7 +905,7 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
     if (!kind %in% torch_ir_supported_kinds) {
       fail(sprintf("transform `%s` on `%s` is not supported yet", kind, v))
     }
-    tr_idx <- if (kind == "log") as.integer(tr$info$idx) else integer(0)
+    tr_idx <- if (kind %in% c("log", "logit")) as.integer(tr$info$idx) else integer(0)
 
     ix <- integer(length(bv))
     pos_p <- which(par_names == v)
@@ -876,8 +918,8 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
         ix <- n_par + length(const) + seq_along(bv)
         bv_const <- bv
         if (length(tr_idx) > 0L) {
-          bv_const[tr_idx] <- exp(bv[tr_idx])
-          jac_const <- jac_const + sum(bv[tr_idx])
+          bv_const[tr_idx] <- fwd(kind, bv[tr_idx])
+          jac_const <- jac_const + sum(ljac(kind, bv[tr_idx]))
         }
         const <- c(const, bv_const)
       }
@@ -893,8 +935,8 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
         fix_tr <- intersect(fix_j, tr_idx)
         if (length(fix_tr) > 0L) {
           m_tr <- match(fix_tr, fix_j)
-          bv_fix[m_tr] <- exp(bv[fix_tr])
-          jac_const <- jac_const + sum(bv[fix_tr])
+          bv_fix[m_tr] <- fwd(kind, bv[fix_tr])
+          jac_const <- jac_const + sum(ljac(kind, bv[fix_tr]))
         }
         const <- c(const, bv_fix)
       }
@@ -904,8 +946,13 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
       for (j in tr_idx) {
         p_pos <- ix[j]
         if (p_pos <= n_par) {
-          is_log_p[p_pos] <- TRUE
-          jac_mult[p_pos] <- jac_mult[p_pos] + 1
+          if (kind == "log") {
+            is_log_p[p_pos] <- TRUE
+            jac_mult[p_pos] <- jac_mult[p_pos] + 1
+          } else {
+            is_logit_p[p_pos] <- TRUE
+            jac_mult_lg[p_pos] <- jac_mult_lg[p_pos] + 1
+          }
         }
       }
     }
@@ -925,18 +972,26 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
   }
 
   phi_idx <- lapply(phi_pos, tl)
-  id_p_idx <- which(!is_log_p)
+  if (any(is_log_p & is_logit_p)) fail("a parameter is shared between log and logit transforms")
+  id_p_idx <- which(!is_log_p & !is_logit_p)
   log_p_idx <- which(is_log_p)
+  logit_p_idx <- which(is_logit_p)
   log_jac_idx <- which(jac_mult > 0)
   log_jac_mult <- jac_mult[log_jac_idx]
+  logit_jac_idx <- which(jac_mult_lg > 0)
+  logit_jac_mult <- jac_mult_lg[logit_jac_idx]
 
   # 供 torch_elgm_build 探測用的受限尺度初始 z0（含 log 位置標記）
   p0 <- unname(as.numeric(par))
   p0_tr <- p0
   if (length(log_p_idx) > 0L) p0_tr[log_p_idx] <- exp(p0[log_p_idx])
+  if (length(logit_p_idx) > 0L) p0_tr[logit_p_idx] <- stats::plogis(p0[logit_p_idx])
   z0_tr <- c(p0_tr, const)
   is_log_z <- rep(FALSE, length(z0_tr))
   if (length(log_p_idx) > 0L) is_log_z[log_p_idx] <- TRUE
+  is_logit_z <- rep(FALSE, length(z0_tr))
+  if (length(logit_p_idx) > 0L) is_logit_z[logit_p_idx] <- TRUE
+  perm_parts <- c(id_p_idx, log_p_idx, logit_p_idx)
 
   list(
     n_par = n_par,
@@ -948,31 +1003,65 @@ torch_ir_phi_spec <- function(phi_vars, tmb, ir, par = tmb$par, fail = \(why) st
     const_t = tt(const),
     z0_tr = z0_tr,
     is_log_z = is_log_z,
+    is_logit_z = is_logit_z,
     id_p_idx = id_p_idx,
     log_p_idx = log_p_idx,
-    all_log = length(log_p_idx) > 0L && length(id_p_idx) == 0L,
+    logit_p_idx = logit_p_idx,
+    all_log = length(log_p_idx) > 0L && length(id_p_idx) == 0L && length(logit_p_idx) == 0L,
     id_p_idx_t = if (length(id_p_idx) > 0L) tl(id_p_idx) else NULL,
     log_p_idx_t = if (length(log_p_idx) > 0L) tl(log_p_idx) else NULL,
-    inv_perm_t = if (length(log_p_idx) > 0L && length(id_p_idx) > 0L) tl(order(c(id_p_idx, log_p_idx))) else NULL,
+    logit_p_idx_t = if (length(logit_p_idx) > 0L) tl(logit_p_idx) else NULL,
+    inv_perm_t = if (sum(c(length(id_p_idx), length(log_p_idx), length(logit_p_idx)) > 0L) > 1L) tl(order(perm_parts)) else NULL,
     log_jac_idx = log_jac_idx,
     log_jac_idx_t = if (length(log_jac_idx) > 0L) tl(log_jac_idx) else NULL,
     log_jac_mult = log_jac_mult,
     log_jac_mult_t = if (length(log_jac_idx) > 0L) tt(log_jac_mult) else NULL,
+    logit_jac_idx = logit_jac_idx,
+    logit_jac_idx_t = if (length(logit_jac_idx) > 0L) tl(logit_jac_idx) else NULL,
+    logit_jac_mult = logit_jac_mult,
+    logit_jac_mult_t = if (length(logit_jac_idx) > 0L) tt(logit_jac_mult) else NULL,
     jac_const = jac_const
   )
 }
 
+# bayes = TRUE 時 log Jacobian 對未受限 p 的梯度（R 向量，長度 n_par）：log 為 multiplicity，logit 為 mult × (1 − 2 plogis(p))
+torch_ir_jac_grad <- function(spec, p) {
+  g <- numeric(spec$n_par)
+  if (!isTRUE(spec$bayes)) return(g)
+  if (length(spec$log_jac_idx) > 0L) g[spec$log_jac_idx] <- spec$log_jac_mult
+  if (length(spec$logit_jac_idx %||% integer(0)) > 0L) {
+    pl <- as.numeric(p)[spec$logit_jac_idx]
+    g[spec$logit_jac_idx] <- g[spec$logit_jac_idx] + spec$logit_jac_mult * (1 - 2 * stats::plogis(pl))
+  }
+  g
+}
+# 外層梯度從受限尺度 z 換回未受限 p 的因子（R 向量）：identity 1、log exp(p)、logit z(1 − z)
+torch_ir_dz_dp <- function(spec, p) {
+  d <- rep(1, spec$n_par)
+  pv <- as.numeric(p)
+  if (length(spec$log_p_idx) > 0L) d[spec$log_p_idx] <- exp(pv[spec$log_p_idx])
+  if (length(spec$logit_p_idx %||% integer(0)) > 0L) {
+    zl <- stats::plogis(pv[spec$logit_p_idx])
+    d[spec$logit_p_idx] <- zl * (1 - zl)
+  }
+  d
+}
+
 # 將未受限向量 p_t 解包為受限尺度 z（供求值器）、ph（具名清單）與 jac_t（bayes = TRUE 時的對數 Jacobian）
 torch_ir_unpack_phi <- function(p_t, spec) {
-  if (length(spec$log_p_idx) == 0L) {
+  n_lg <- length(spec$logit_p_idx)
+  if (length(spec$log_p_idx) == 0L && n_lg == 0L) {
     p_tr <- p_t
   } else if (spec$all_log) {
     p_tr <- torch::torch_exp(p_t)
+  } else if (is.null(spec$inv_perm_t)) {
+    p_tr <- torch::torch_sigmoid(p_t) # 全部都是 logit
   } else {
-    p_tr <- torch_cat(list(
-      p_t$index_select(1L, spec$id_p_idx_t),
-      torch::torch_exp(p_t$index_select(1L, spec$log_p_idx_t))
-    ))$index_select(1L, spec$inv_perm_t)
+    parts <- list()
+    if (length(spec$id_p_idx) > 0L) parts <- c(parts, list(p_t$index_select(1L, spec$id_p_idx_t)))
+    if (length(spec$log_p_idx) > 0L) parts <- c(parts, list(torch::torch_exp(p_t$index_select(1L, spec$log_p_idx_t))))
+    if (n_lg > 0L) parts <- c(parts, list(torch::torch_sigmoid(p_t$index_select(1L, spec$logit_p_idx_t))))
+    p_tr <- torch_cat(parts)$index_select(1L, spec$inv_perm_t)
   }
   z <- torch_cat(list(p_tr, spec$const_t))
   ph <- lapply(spec$phi_idx, \(ix) z$index_select(1L, ix))
@@ -980,10 +1069,14 @@ torch_ir_unpack_phi <- function(p_t, spec) {
   if (isTRUE(spec$bayes)) {
     if (length(spec$log_jac_idx) > 0L) {
       jac_t <- torch_sum(p_t$index_select(1L, spec$log_jac_idx_t) * spec$log_jac_mult_t)
-      if (spec$jac_const != 0) jac_t <- jac_t + spec$jac_const
-    } else if (spec$jac_const != 0) {
-      jac_t <- tt(spec$jac_const)
     }
+    if (length(spec$logit_jac_idx %||% integer(0)) > 0L) {
+      # log z + log(1 − z) = −softplus(−p) − softplus(p)
+      pl <- p_t$index_select(1L, spec$logit_jac_idx_t)
+      j_lg <- -torch_sum((torch::nnf_softplus(-pl) + torch::nnf_softplus(pl)) * spec$logit_jac_mult_t)
+      jac_t <- if (is.null(jac_t)) j_lg else jac_t + j_lg
+    }
+    if (spec$jac_const != 0) jac_t <- if (is.null(jac_t)) tt(spec$jac_const) else jac_t + spec$jac_const
   }
   list(p_t = p_t, z = z, ph = ph, jac_t = jac_t)
 }
@@ -1137,7 +1230,8 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
   }
   # 任務 Z7（eng_Z7 §1.2）：只求第一行密度的一個引數 expr（樣板的探測用；每個引數各用一個新的求值器，因為快取依呼叫順序）。
   # 回傳 R 的數值向量，長度 = 這一行的列數
-  eval_arg <- function(psi, ph, expr) {
+  # tensor = TRUE：回傳帶計算圖的張量、不檢查列對齊（elgm 的事前精度區塊用來對 φ 求導，TE91）
+  eval_arg <- function(psi, ph, expr, tensor = FALSE) {
     st$psi <- psi
     st$n_t <- 1L
     st$n_g <- 0L
@@ -1161,6 +1255,7 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     st$n_rows <- n_rows[1]
     st$mode <- "unit"
     v <- eval(expr, env)
+    if (tensor) return(if (is_t(v)) v else tt(as.numeric(v)))
     v <- if (is_t(v)) as.numeric(v$detach()$reshape(-1L)) else as.numeric(v)
     if (length(v) == 1 && n_rows[1] != 1) v <- rep(v, n_rows[1])
     if (length(v) != n_rows[1]) stop("jaba.torch: an argument is not row-aligned")

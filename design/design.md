@@ -16,10 +16,27 @@
 - 做法（Claude 的建議，還沒做）：T1 內層 Newton 的問題修好以後，從 jaba commit a5f2cd6 複製 dsl.R、ir.R、codegen.R 和它們的相依檔到 jaba.torch，記下分叉點。之後兩邊的語法差異要記錄，方便以後合併。
 - 外層最佳化、SE、ELGM、cut、SMI、SAM 這幾層要不要也複製，還沒決定。
 
-招牌菜（使用者，2026-12-07，TD14）：
-- 主張放在統計層：測量—結構模式的確定性模組化貝氏。從 cut 一路到完整貝氏的 SMI 路徑都能算，不用巢狀 MCMC。
+定位更新（使用者，2026-12-14，TD51）：
+- jaba.torch 是 jaba 的 torch 版，把 TMB 換成 torch。心理計量很少用到 TMB 擅長的大型稀疏；torch 的 AD 環境較好。
+- 引擎自己做，外圍接現成。引擎是要碰每個單位的張量、或要穿過潛在層求導數的部分，出口是 as_objective()。外層 ELGM 用 aghq、mvQuad，也就是原論文的 TMB + aghq 做法，把 TMB 換成 torch。
+- 大型稀疏交叉、三向交叉退回 jaba。
+- INLA 只當對照答案和演算法參考，不當後端，不掛名。
+- 模組化做到 cut 和 SAM，SMI 凍結。下面招牌菜的 C 改成 cut 對完整貝氏的兩端比較。
+- 規劃清單在 leads.md §3。
+
+定位重申（使用者，2026-12-14，TD54）：
+- jaba.torch 是適用大部分心理計量模式的貝氏近似計算框架，原理是分層巢狀估計（個人層 θ 求積、內層 ψ Laplace、外層 φ）。
+- 主推模式：factor-structure CCREM、cut 這類模式。也向下支援其他模式，但要有主推，像 Blimp。
+  - factor-structure CCREM 三型都要（使用者）：(a) 人 × 題目交叉、題目隨機效果；(b) 人 × 評分者 × 題目；(c) 縱貫，人 × 時間點交叉加成長因素。
+  - 同日追加：LCA、DCM、MNLFA、IPCR、SHASH。
+- 工具：R torch、lumos（把 libtorch 的底層能力釋放到 R，例如 torch.func 式轉換）、jaba.ir（介面，要像 PyMC 一樣工程化）。
+- 數學不超過 Chaudhury《Math and Architectures of Deep Learning》的程度。原理盡量簡單，靠現代軟硬體（AD、GPU）做估計的突破。
+- 推論（Claude）：能交給 AD 算的就不手推（三階導數、著色、Louis 恆等式改用 lumos 轉換）；規劃清單要依「和主推模式的關係」與「是否超過數學上限」重新排序。
+
+招牌菜（使用者，2026-12-07，TD14；C 在 2026-12-14 由 TD51 修改，見上）：
+- 主張放在統計層：測量—結構模式的確定性模組化貝氏。cut 和完整貝氏都能算，不用巢狀 MCMC。（原本是「從 cut 一路到完整貝氏的 SMI 路徑」，TD51 改。）
 - B：確定性 cut 後驗。ψ 抽樣、ELGM 格點、Laplace 塊三個軸一起批次。
-- C：把 SMI 的 η 路徑當成測量模式和結構模式衝突的診斷。
+- C：把 SMI 的 η 路徑當成測量模式和結構模式衝突的診斷。（TD51 改成：cut 對完整貝氏的兩端比較，差小於 0.2 個後驗 SD 算沒有衝突。SMI 凍結。）
 - 批次分解只是讓它跑得動的工程手段。「格點批次化」本身不是新的，INLA 和 sTiles 已經這樣做。
 - 成立條件：P-T1b-1、P-H2-B、P-H2-C 三個預測都沒被推翻（lab/research/review/positioning.md）。
 - 排在 T2a-2 之後做。
