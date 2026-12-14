@@ -799,11 +799,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     # 路徑 1（integrate × laplace）：內層 Newton 每一步都要重跑 θ 的求積。中心凍結後（mode_cache$frozen）
     # 這個函數的計算圖固定，用 TorchScript 追蹤（torch::jit_trace）跑在 libtorch 上，省掉 R 逐運算子的直譯
     # 成本（TE85：單次求值約快 14 倍，值、一二階導數一致）。中心更新（frozen_ver 改變）或 u 的形狀改變就重新追蹤；
-    # 追蹤失敗或追蹤當下的值和直譯不一致就退回直譯。options(jaba.torch.jit = FALSE) 關掉
+    # 追蹤失敗或追蹤當下的值和直譯不一致就退回直譯。
+    # 預設關閉（TE89）：TorchScript 在 PyTorch 2.9 起已標為 deprecated，且 R torch 的追蹤和 gc 有衝突（見 jtp_trace）。
+    # options(jaba.torch.jit = TRUE) 打開，當實驗性選項
     eval_joint_eager <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
     jit_cache <- new.env(parent = emptyenv())
     obj$eval_joint_fn <- function(p_t, u_list = NULL) {
-      if (!isTRUE(getOption("jaba.torch.jit", TRUE)) || !is.null(mz) || is.null(mode_cache$frozen) ||
+      if (!isTRUE(getOption("jaba.torch.jit", FALSE)) || !is.null(mz) || is.null(mode_cache$frozen) ||
           !is_t(p_t) || !all(vapply(u_list, is_t, logical(1)))) {
         return(eval_joint_eager(p_t, u_list))
       }
@@ -818,12 +820,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           eval_joint_eager(p, if (length(ul) > 0L) ul else NULL)
         }
         args <- c(list(p_t$detach()), unname(lapply(u_list, \(t) t$detach())))
-        tr <- tryCatch(suppressWarnings(do.call(torch::jit_trace, c(list(f_tr), args))), error = function(e) NULL)
-        if (!is.null(tr)) {
-          v_e <- as.numeric(torch::with_no_grad(do.call(f_tr, args))$item())
-          v_t <- tryCatch(as.numeric(torch::with_no_grad(do.call(tr, args))$item()), error = function(e) NA_real_)
-          if (!is.finite(v_t) || abs(v_e - v_t) > 1e-10 * max(1, abs(v_e))) tr <- NULL
-        }
+        v_e <- as.numeric(torch::with_no_grad(do.call(f_tr, args))$item())
+        tr <- jtp_trace(f_tr, args, check = function(tr) {
+          v_t <- as.numeric(torch::with_no_grad(do.call(tr, args))$item())
+          is.finite(v_t) && abs(v_e - v_t) <= 1e-10 * max(1, abs(v_e))
+        })
         jit_cache$fn <- tr
       }
       if (is.null(jit_cache$fn)) return(eval_joint_eager(p_t, u_list))
@@ -833,6 +834,44 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       louis_cache <- new.env(parent = emptyenv())
       # 拆成兩段（TE88）：前向段（求值、錄製取值與閉式局部導數，不用 autograd，可追蹤）與組裝段（plan、B、C、H_prior，
       # 會用 autograd）。fw = 前向段結果時跳過前向；forward_only = TRUE 只回傳前向段
+      # 外層對數密度（隨機效果的先驗與超參數先驗）與求值環境。追蹤時這段另外直譯重算（TE88）：H_prior 要對 outer_ll
+      # 做兩次反傳，若 outer_ll 是追蹤模組的輸出，反傳會跑整個模組的反向圖（含求積分那一大段）
+      # 只重算 H_prior 需要的外層步驟：牽涉隨機效果的隨機步驟，加上它們（遞移）用到的確定性步驟；其餘步驟對 u 的二階導數是 0
+      louis_u_steps <- function(u_names) {
+        st_vars <- function(sp) unique(c(sp$target, all.vars(sp$lhs), unlist(lapply(sp$args, all.vars)), all.vars(sp$rhs)))
+        vs <- lapply(outer_steps, st_vars)
+        typ <- vapply(outer_steps, \(sp) sp$type %||% "", character(1))
+        sel <- (typ == "stoch" & vapply(vs, \(v) any(u_names %in% v), logical(1))) | !(typ %in% c("stoch", "determ"))
+        need <- unique(unlist(vs[sel]))
+        for (i in rev(seq_along(outer_steps))) {
+          if (!sel[i] && typ[i] == "determ" && outer_steps[[i]]$target %in% need) {
+            sel[i] <- TRUE
+            need <- unique(c(need, vs[[i]]))
+          }
+        }
+        outer_steps[sel]
+      }
+      louis_outer <- function(p_t, u_list, steps = outer_steps) {
+        up <- prog$unpack(p_t)
+        base_env <- new.env(parent = static_parent)
+        for (v in names(up$ph)) {
+          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+          base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+        }
+        for (v in names(u_list)) {
+          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+          base_env[[v]] <- jtp_arr(u_list[[v]], dims)
+        }
+        outer_ll <- tt(0)
+        for (sp in steps) {
+          lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+          if (!is.null(lp)) {
+            outer_ll <- outer_ll + torch::torch_sum(lp)
+            if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
+          }
+        }
+        list(up = up, env = base_env, outer_ll = outer_ll)
+      }
       louis_core <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE, fw = NULL, forward_only = FALSE) {
         # 建立每個 random 變數的 flat -> global k (1..K) 查詢表（只建一次）
         if (is.null(louis_cache$kmap)) {
@@ -848,25 +887,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         kmap <- louis_cache$kmap
 
         if (is.null(fw)) {
-        up <- prog$unpack(p_t)
-        base_env <- new.env(parent = static_parent)
-        for (v in names(up$ph)) {
-          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
-          base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
-        }
-        for (v in names(u_list)) {
-          dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
-          base_env[[v]] <- jtp_arr(u_list[[v]], dims)
-        }
-
-        outer_ll <- tt(0)
-        for (sp in outer_steps) {
-          lp <- torch_prog_eval_step(sp, base_env, dists, ir)
-          if (!is.null(lp)) {
-            outer_ll <- outer_ll + torch::torch_sum(lp)
-            if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
-          }
-        }
+        ob <- louis_outer(p_t, u_list)
+        up <- ob$up
+        base_env <- ob$env
+        outer_ll <- ob$outer_ll
 
         # 為單位求積步驟掛上錄製器與閉式局部導數攔截器（dtppcm / dbern_logit 零 autograd_grad）
         rec <- new.env(parent = emptyenv())
@@ -1214,7 +1238,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       louis_jit <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
         core <- function(fw = NULL) louis_core(p_t, u_list, u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
-        if (!isTRUE(getOption("jaba.torch.jit", TRUE)) || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
+        if (!isTRUE(getOption("jaba.torch.jit", FALSE)) || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
             !is_t(p_t) || !is_t(u_t) || !all(vapply(u_list, is_t, logical(1)))) {
           return(core())
         }
@@ -1224,6 +1248,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         if (!identical(louis_jit$key, key)) {
           louis_jit$key <- key
           louis_jit$fn <- NULL
+          louis_jit$u_steps <- louis_u_steps(nms)
           f_tr <- function(p, ut, ...) {
             ul <- list(...)
             names(ul) <- nms
@@ -1242,6 +1267,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             fw <- louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl)
             ul <- args[-(1:2)]
             names(ul) <- nms
+            fw$outer_ll <- louis_outer(args[[1L]], ul, louis_jit$u_steps)$outer_ll
             louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
           }
           via_eager <- function(args) {
@@ -1250,6 +1276,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
           }
           same <- function(a, b) {
+            if (isTRUE(getOption("jaba.torch.jit_debug")) && !is.null(a) && !is.null(b)) {
+              message(sprintf("jaba.torch jit (Louis): |df| %.3e |dH| %.3e |H| %.3e", abs(as.numeric(a$f$item()) - as.numeric(b$f$item())),
+                as.numeric((a$H - b$H)$abs()$max()$item()), as.numeric(a$H$abs()$max()$item())))
+            }
             !is.null(a) && !is.null(b) &&
               abs(as.numeric(a$f$item()) - as.numeric(b$f$item())) <= 1e-10 * max(1, abs(as.numeric(a$f$item()))) &&
               as.numeric((a$H - b$H)$abs()$max()$item()) <= 1e-9 * max(1, as.numeric(a$H$abs()$max()$item()))
@@ -1259,23 +1289,23 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             NULL
           })
           args <- mk_args(0, 0)
-          # 追蹤用不帶 requires_grad 的輸入：帶梯度的輸入追蹤出來的圖和直譯不一致（TE88，原因未查明）；
-          # 追蹤出的圖照樣可以對帶梯度的輸入求導，下面用帶梯度的輸入在兩點驗證
+          # 追蹤用不帶 requires_grad 的輸入（最早用帶梯度的輸入時追蹤圖和直譯不一致，可能就是 jtp_trace 說明的 gc 問題，
+          # 沒有再回頭驗證）。追蹤出的圖照樣可以對帶梯度的輸入求導，下面用帶梯度的輸入在兩點驗證
           args_plain <- c(list(p_t$detach(), u_t$detach()), unname(lapply(u_list, \(t) t$detach())))
-          tr <- safe(suppressWarnings(do.call(torch::jit_trace, c(list(f_tr), args_plain))))
-          if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch jit (Louis): traced ", !is.null(tr))
-          if (!is.null(tr)) {
-            args2 <- mk_args(0.013, 0.021)
-            ok1 <- same(safe(via_eager(args)), safe(via_tr(tr, args)))
-            ok2 <- ok1 && same(safe(via_eager(args2)), safe(via_tr(tr, args2)))
-            if (isTRUE(getOption("jaba.torch.jit_debug"))) message(sprintf("jaba.torch jit (Louis): check1 %s check2 %s", ok1, ok2))
-            if (!isTRUE(ok2)) tr <- NULL
-          }
+          args2 <- mk_args(0.013, 0.021)
+          ref1 <- safe(via_eager(args))
+          ref2 <- safe(via_eager(args2))
+          tr <- torch::with_enable_grad(jtp_trace(f_tr, args_plain, check = function(tr) {
+            ok1 <- same(ref1, safe(via_tr(tr, args)))
+            ok1 && same(ref2, safe(via_tr(tr, args2)))
+          }))
           louis_jit$fn <- tr
         }
         if (is.null(louis_jit$fn)) return(core())
         tens <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list)))
-        core(fw = louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl))
+        fw <- louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl)
+        fw$outer_ll <- louis_outer(p_t, u_list, louis_jit$u_steps)$outer_ll
+        core(fw = fw)
       }
     }
   }

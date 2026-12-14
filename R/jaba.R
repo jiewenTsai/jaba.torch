@@ -1378,16 +1378,26 @@ ridge_is_flat <- function(obj, par, free, dir, h, rise = 2, min_ratio = 0.25) {
 # 步長遠大於 SE 時差分低估曲率、高估 SE，但高估後的 SE 通常仍比步長小很多（E44 的 GLMM：高估 6 倍），照樣會縮小。
 # 這樣多數參數只要 2 次梯度，不是 4 次（有 Laplace 層時每次梯度都是一次內層最佳化：TPPCM 題目參數
 # Laplace、34 個外層參數時一個 Hessian 要幾分鐘）
-scaled_hessian <- function(gr, x, start = 1e-3, max_shrink = 8, rel_tol = 0.01, se_frac = 0.1) {
+# inner = list(get = , set = )：內層 Laplace 眾數的讀取與設定起點（TE88）。給了的話，呼叫端要保證最後一次 gr 是在 x
+# 算的（此時內層眾數就是 u(x)）。+h 那一點從 u(x) 出發，−h 那一點從線性外插 2 u(x) − u(x + h) 出發，
+# 內層 Newton 通常少走幾步；不給就沿用上一次的眾數當起點
+scaled_hessian <- function(gr, x, start = 1e-3, max_shrink = 8, rel_tol = 0.01, se_frac = 0.1, inner = NULL) {
   n <- length(x)
+  u_c <- if (!is.null(inner)) tryCatch(inner$get(), error = function(e) NULL) else NULL
   # 一個步長的中心差分：整條梯度差（Hessian 的第 k 欄）與第 k 個元素的曲率。
   # 選定步長後直接用存下的那一欄，不再多算兩次梯度（有 Laplace 時每次梯度都是一次內層最佳化）
   diff_col <- function(k, step_k) {
     e <- replace(numeric(n), k, step_k)
     xp <- x + e
     xm <- x - e
+    if (!is.null(u_c)) inner$set(u_c)
+    g_p <- as.numeric(gr(xp))
+    if (!is.null(u_c)) {
+      u_p <- tryCatch(inner$get(), error = function(e) NULL)
+      if (!is.null(u_p)) inner$set(u_c * 2 - u_p)
+    }
     # 分母用實際走的距離（E44）
-    col <- (as.numeric(gr(xp)) - as.numeric(gr(xm))) / (xp[k] - xm[k])
+    col <- (g_p - as.numeric(gr(xm))) / (xp[k] - xm[k])
     list(col = col, curv = abs(col[k]))
   }
   h <- matrix(0, n, n)
@@ -1419,6 +1429,7 @@ scaled_hessian <- function(gr, x, start = 1e-3, max_shrink = 8, rel_tol = 0.01, 
     }
     h[, k] <- chosen$col
   }
+  if (!is.null(u_c)) inner$set(u_c)
   h <- real_matrix(h)
   (h + t(h)) / 2
 }
