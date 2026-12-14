@@ -448,9 +448,11 @@ torch_fast_laplace_obj <- function(prog) {
   }
   tr_plan <- lay$transform %||% list()
   kinds <- vapply(tr_plan, \(x) x$kind, character(1))
-  if (any(!kinds %in% c("identity", "log"))) {
-    return(fast_none(sprintf("parameter transforms other than identity/log (%s)",
-      paste(unique(kinds[!kinds %in% c("identity", "log")]), collapse = ", "))))
+  # logit（dbeta 先驗，例如 lkj_corr 的 R_cpc）由 jaba_build 依先驗自動決定，這裡只需放行（TE90）
+  ok_k <- c("identity", "log", "logit")
+  if (any(!kinds %in% ok_k)) {
+    return(fast_none(sprintf("parameter transforms other than identity/log/logit (%s)",
+      paste(unique(kinds[!kinds %in% ok_k]), collapse = ", "))))
   }
   fixed <- names(tr_plan)
   log_par <- fixed[kinds == "log"]
