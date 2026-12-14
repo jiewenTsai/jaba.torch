@@ -734,7 +734,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     for (rc_it in seq_len(4L)) {
       p_prev <- opt$par
       shift <- obj$refresh_centers(p_prev)
-      opt <- outer_optimize(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+      ctl_rc <- control
+      if (is.null(ctl_rc$B0) && is.matrix(opt$B_inv)) ctl_rc$B0 <- opt$B_inv
+      opt <- outer_optimize(p_prev, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_rc)
       if ((!is.finite(shift) || shift < 1e-5) && max(abs(opt$par - p_prev)) < 1e-5) break
     }
   }

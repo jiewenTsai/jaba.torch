@@ -595,6 +595,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     })
     if (is.null(cls_idx)) {
       mode_cache$frozen <- res_md
+      mode_cache$frozen_ver <- (mode_cache$frozen_ver %||% 0L) + 1L
     } else {
       mode_cache$frozen_cls[[cls_idx]] <- res_md
     }
@@ -795,7 +796,39 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
   if (allow_random) {
-    obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+    # 路徑 1（integrate × laplace）：內層 Newton 每一步都要重跑 θ 的求積。中心凍結後（mode_cache$frozen）
+    # 這個函數的計算圖固定，用 TorchScript 追蹤（torch::jit_trace）跑在 libtorch 上，省掉 R 逐運算子的直譯
+    # 成本（TE85：單次求值約快 14 倍，值、一二階導數一致）。中心更新（frozen_ver 改變）或 u 的形狀改變就重新追蹤；
+    # 追蹤失敗或追蹤當下的值和直譯不一致就退回直譯。options(jaba.torch.jit = FALSE) 關掉
+    eval_joint_eager <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
+    jit_cache <- new.env(parent = emptyenv())
+    obj$eval_joint_fn <- function(p_t, u_list = NULL) {
+      if (!isTRUE(getOption("jaba.torch.jit", TRUE)) || !is.null(mz) || is.null(mode_cache$frozen) ||
+          !is_t(p_t) || !all(vapply(u_list, is_t, logical(1)))) {
+        return(eval_joint_eager(p_t, u_list))
+      }
+      nms <- names(u_list)
+      key <- paste(c(mode_cache$frozen_ver %||% 0L, nms,
+        vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
+      if (!identical(jit_cache$key, key)) {
+        jit_cache$key <- key
+        f_tr <- function(p, ...) {
+          ul <- list(...)
+          names(ul) <- nms
+          eval_joint_eager(p, if (length(ul) > 0L) ul else NULL)
+        }
+        args <- c(list(p_t$detach()), unname(lapply(u_list, \(t) t$detach())))
+        tr <- tryCatch(suppressWarnings(do.call(torch::jit_trace, c(list(f_tr), args))), error = function(e) NULL)
+        if (!is.null(tr)) {
+          v_e <- as.numeric(torch::with_no_grad(do.call(f_tr, args))$item())
+          v_t <- tryCatch(as.numeric(torch::with_no_grad(do.call(tr, args))$item()), error = function(e) NA_real_)
+          if (!is.finite(v_t) || abs(v_e - v_t) > 1e-10 * max(1, abs(v_e))) tr <- NULL
+        }
+        jit_cache$fn <- tr
+      }
+      if (is.null(jit_cache$fn)) return(eval_joint_eager(p_t, u_list))
+      do.call(jit_cache$fn, c(list(p_t), unname(u_list)))
+    }
     if (is.null(mz) && !is.null(q_batch_map)) {
       louis_cache <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
@@ -1118,6 +1151,53 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         H <- H_prior - B_mat - C_mat
         H <- tt(0.5) * (H + H$t())
         list(f = f_val, H = H)
+      }
+      # 第二級（TE86）：Louis Hessian 也在中心凍結後追蹤。第一次呼叫（建 plan、驗證結構）照常直譯；
+      # 之後同一組中心與形狀只追蹤一次。u_list 由 u_t 切出（在追蹤之外），對 u_t 的梯度仍經由 u_list 傳回
+      louis_eager <- obj$eval_louis_fn
+      louis_jit <- new.env(parent = emptyenv())
+      obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
+        eager <- function() louis_eager(p_t, u_list, u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
+        if (!isTRUE(getOption("jaba.torch.jit", TRUE)) || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
+            !is_t(p_t) || !is_t(u_t) || !all(vapply(u_list, is_t, logical(1)))) {
+          return(eager())
+        }
+        nms <- names(u_list)
+        key <- paste(c(mode_cache$frozen_ver %||% 0L, create_graph, nms, paste(u_t$shape, collapse = "x"),
+          vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
+        if (!identical(louis_jit$key, key)) {
+          louis_jit$key <- key
+          f_tr <- function(p, ut, ...) {
+            ul <- list(...)
+            names(ul) <- nms
+            r <- louis_eager(p, ul, ut, rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
+            list(r$f, r$H)
+          }
+          # Louis 內部可能對 u 呼叫 autograd_grad：追蹤記錄不到這種呼叫，梯度會被當成常數寫死。
+          # 所以除了追蹤點，還在第二個擾動點比對直譯與追蹤的 f 和 H，不一致就不用追蹤
+          mk_args <- function(dp, du) {
+            ut <- (u_t$detach() + du)$requires_grad_(TRUE)
+            c(list(p_t$detach() + dp, ut), unname(lapply(u_list, \(t) (t$detach() + du)$requires_grad_(TRUE))))
+          }
+          same <- function(a, b) {
+            !is.null(a) && !is.null(b) &&
+              abs(as.numeric(a[[1L]]$item()) - as.numeric(b[[1L]]$item())) <= 1e-10 * max(1, abs(as.numeric(a[[1L]]$item()))) &&
+              as.numeric((a[[2L]] - b[[2L]])$abs()$max()$item()) <= 1e-9 * max(1, as.numeric(a[[2L]]$abs()$max()$item()))
+          }
+          run <- function(f, args) tryCatch(torch::with_enable_grad(do.call(f, args)), error = function(e) NULL)
+          args <- mk_args(0, 0)
+          r_e <- run(f_tr, args)
+          tr <- if (is.null(r_e)) NULL else tryCatch(suppressWarnings(torch::with_enable_grad(do.call(torch::jit_trace, c(list(f_tr), args)))),
+            error = function(e) NULL)
+          if (!is.null(tr)) {
+            args2 <- mk_args(0.013, 0.021)
+            if (!same(r_e, run(tr, args)) || !same(run(f_tr, args2), run(tr, args2))) tr <- NULL
+          }
+          louis_jit$fn <- tr
+        }
+        if (is.null(louis_jit$fn)) return(eager())
+        r <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list)))
+        list(f = r[[1L]], H = r[[2L]])
       }
     }
   }
