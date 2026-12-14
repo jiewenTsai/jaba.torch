@@ -1,5 +1,15 @@
 # jaba.torch (development version)
 
+## Bug fixes
+
+* The q vs 2q integration check in `jaba_fit()` gave false warnings on models with both `laplace()` and
+  `quadrature()` (or `integrate()`). It rebuilt the objective and evaluated it at the estimate without moving the
+  quadrature centres to the Laplace mode, so the "fresh centres" value came out too high (by 1.97 on a 2000 x 20
+  partial-credit model). The check now recentres first, as the fit does. On a small partial-credit model the gap
+  went from 1.73 to 8.5e-09; with 3 points per dimension the check still warns, as it should.
+* `jaba_fit()` now warns about `control` elements it does not use, such as `control = list(torch = list(chunks =
+  8))`, which only `jaba()` reads. Before, they were ignored without a word.
+
 ## Changes that alter results
 
 * `jaba_fit(method = "elgm")` now uses sparse-grid level `k = 4` by default when the model has at most 6 outer
