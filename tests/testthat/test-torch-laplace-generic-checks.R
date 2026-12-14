@@ -1,4 +1,4 @@
-# P4 準備：options(jaba.torch.fast_laplace = FALSE) 時 jaba_fit 走通用 Laplace（torch_laplace_prog_obj），
+# 通用 Laplace（torch_laplace_prog_obj；P4a 之後 jaba_fit 的純 Laplace 只走它）
 # 它的 is_check（逐單位 IS）與 laplace_schur（交叉的共用側）要接上 jaba_laplace_check() 與 jaba_log_lik()
 
 test_that("generic Laplace is_check: exact for a Gaussian model with padded 2-D blocks", {
@@ -28,7 +28,7 @@ test_that("generic Laplace is_check: exact for a Gaussian model with padded 2-D 
   expect_lt(abs(r6$delta), 4 * r6$delta_se + 1e-8)
 })
 
-test_that("fast_laplace = FALSE: generic is_check matches the elgm template, log_lik runs", {
+test_that("generic is_check on a block-diagonal fit is reproducible, log_lik runs", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   set.seed(1)
@@ -41,19 +41,18 @@ test_that("fast_laplace = FALSE: generic is_check matches the elgm template, log
     u ~ normal(0, s, dim = 150) |> laplace()
     y ~ bernoulli(logit = b0 + u[g])
   })
-  f1 <- suppressWarnings(jaba_fit(m, list(y = y, g = g), method = "ml"))
-  withr::local_options(jaba.torch.fast_laplace = FALSE)
+  # P4a 之後只有通用版：和 elgm 樣板的比對在 P4 準備階段做過（逐單位差 ≤ 1.2e-12），這裡只驗通用版本身
   f2 <- suppressWarnings(jaba_fit(m, list(y = y, g = g), method = "ml"))
-  expect_false(identical(f2$backend, f1$backend))
-  expect_equal(as.numeric(f2$par), as.numeric(f1$par), tolerance = 1e-6)
-  r1 <- jaba_laplace_check(f1, S = 400L)
+  expect_identical(f2$report$backend, "torch_laplace_block")
+  r1 <- jaba_laplace_check(f2, S = 400L)
   r2 <- jaba_laplace_check(f2, S = 400L)
-  expect_equal(r2$delta_unit, r1$delta_unit, tolerance = 1e-6)
-  expect_equal(r2$pareto_k, r1$pareto_k, tolerance = 1e-4)
+  expect_equal(r2$delta_unit, r1$delta_unit, tolerance = 1e-12) # 同一個種子，結果可重現
+  expect_length(r2$delta_unit, J)
+  expect_true(all(is.finite(r2$delta_unit)))
   expect_identical(dim(jaba_log_lik(f2, S = 20L, seed = 1L)), c(20L, J))
 })
 
-test_that("fast_laplace = FALSE: crossed fit carries laplace_schur; unit log-lik rebuilds the joint Laplace", {
+test_that("crossed fit carries laplace_schur; unit log-lik rebuilds the joint Laplace", {
   skip_if_no_torch()
   skip_if_not_installed("statmod")
   torch::torch_set_num_threads(1L)
@@ -69,7 +68,6 @@ test_that("fast_laplace = FALSE: crossed fit carries laplace_schur; unit log-lik
     b ~ normal(0, t, dim = J) |> laplace()
     y ~ bernoulli(logit = theta[p] - b[i])
   })
-  withr::local_options(jaba.torch.fast_laplace = FALSE)
   f <- suppressWarnings(jaba_fit(m, dat, method = "ml"))
   info <- lq_schur_info(f)
   expect_false(is.null(f$objective$laplace_schur))
