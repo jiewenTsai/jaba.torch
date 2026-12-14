@@ -1,0 +1,37 @@
+# jaba.torch 0.3.0
+
+## Changes that alter results
+
+* `jaba_fit(method = "elgm")` now uses sparse-grid level `k = 3` by default for any number of outer parameters
+  (before: `k = 4` with exactly 3 outer parameters). Pass `k = 4L` to raise it by hand.
+
+  Why: in the science group's simulation with 3 easy items (2PL, 6 outer parameters, an importance-sampling
+  reference), level 4 was not more accurate than level 3. Level 3 log_ml was on average 0.022 too low at N = 300
+  and 0.041 too low at N = 1000; level 4 was 0.044 too low at both. At N = 1000, 82% of the level-3 fits were off
+  by more than 0.03. These numbers come from few easy items only. With 6 outer parameters level 3 uses 73 nodes
+  and level 4 uses 257.
+
+  What changes: `log_normconst`, the posterior summaries, draws and anything built on them for ELGM fits with
+  exactly 3 outer parameters (19 nodes instead of 39).
+
+* `jaba_log_lik()` on a GVA fit whose only latent layer is `integrate()` now evaluates each unit by adaptive
+  Gauss-Hermite quadrature centred at the modes at the estimate, as ML fits do. Before it used importance
+  sampling from the variational distribution fixed at the estimate (16 draws) and ignored `points`; at
+  posterior draws away from the estimate a unit's log-likelihood was off by up to 1.70.
+
+* `jaba_log_lik()` and `jaba_cpo()` now default to `points = NULL`: the points declared in
+  `integrate(points = )`, or the default rule an ML fit of the same model uses (before: 7). ML and GVA fits of
+  one model then give the same per-unit values on the same draws (1.3e-6 apart on an 11-point Rasch model).
+  GVA fits with `laplace()` or `enumerate()` layers still use importance sampling from the variational
+  distribution fixed at the estimate, and `jaba_log_lik()` now says so in a message.
+
+## New features
+
+* `control = list(elgm_check = TRUE)` also computes the ELGM log marginal likelihood at level `k + 1` and stores
+  log_ml(k) minus log_ml(k + 1) in `fit$elgm_diag$log_ml_check`. It is off by default, since it refits the outer
+  grid. Read it as indicative only: it can understate the error (on a 6-parameter 2PL, the first 3 LSAT7 items,
+  levels 3 and 4 agree to 1.5e-4 while both are about 0.028 too low against product grids).
+* `print()` of an ELGM fit states the grid, its level and node count and the error order. At `k <= 4` without the
+  check it reminds that log_ml can be too low (with 3 easy items, level 3 was on average 0.022 too low at N = 300
+  and 0.041 at N = 1000, and level 4 was not better), that the check reports the difference to level `k + 1`
+  (indicative only), and that posterior SDs may be too small.

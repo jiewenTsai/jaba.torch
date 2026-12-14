@@ -4,14 +4,15 @@
 \alias{jaba_scores}
 \title{Compute \verb{N_unit x P} per-unit score matrix for \code{strucchange::gefp()} / score-based invariance tests}
 \usage{
-jaba_scores(fit, par = fit$par, points = 7L)
+jaba_scores(fit, par = fit$par, points = NULL)
 }
 \arguments{
 \item{fit}{A \code{jaba_torch_fit} object.}
 
 \item{par}{Optional parameter vector at which to evaluate scores. Defaults to \code{fit$par}.}
 
-\item{points}{Quadrature points per dimension when evaluating a GVA fit. Default \code{7L}.}
+\item{points}{Quadrature points per dimension when the scores need a fresh quadrature object. Default \code{NULL}:
+the model's \code{integrate()} points, as in \code{\link[=jaba_log_lik]{jaba_log_lik()}}.}
 }
 \value{
 Numeric matrix of dimension \verb{N_unit x P}, ready for \code{strucchange::gefp()}.
