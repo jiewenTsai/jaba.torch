@@ -12,6 +12,22 @@ jaba.torch 現在有兩套前端，把模型變成 torch 運算：
 
 只要舊前端還在，build.R、codegen.R、engine_tmb.R、casewise.R 就刪不掉。jaba.torch 也就一直帶著一份 jaba 的程式產生器。
 
+## 改走的路（TE94 之後，使用者同意 P1–P4，12-15）
+
+原計畫要寫轉接層，把 elgm、Schur 樣板搬到 torch_program 上（見下方「原計畫」）。TE94 量過之後發現不必：通用 AD Laplace（torch_laplace_prog_obj）本來就建在 torch_program 上，也處理三層。它慢只因為 Hessian 是一次一個方向反傳。
+
+- **P1**：通用 Laplace 的 Hessian 改用一次批次反傳（lumos 0.5.3 的 lumos_batched_grad；vmap 不支援的運算會自動退回逐次反傳）。屬於精確改寫。
+- **P2**：通用 Laplace 加上交叉結構 is_schur。
+  - 在 ψ 變數的子集裡找 p 側（自成小塊）與 q 側（少量交叉元素）。
+  - H 存成 (B, C, D)，Newton 步、log det、IFT 求解與事後標準差都走 Schur 補數。
+  - 測試：test-torch-laplace-schur.R，和稠密 Hessian 比。
+- **P3**：三層預設改用穿過 θ 求積的 AD 批次 Hessian，Louis 先留在選項後面。用自適應求積重量 TE92。
+- **P4**：快速路徑改走通用版。elgm 與 Schur 樣板、Louis、舊前端，以及 build、codegen、casewise、engine_tmb，都**移到 jaba-golden 封存**，不直接刪（使用者 12-15 指示）。
+  - torch_cut、診斷、lq_schur_*、laplace_check 改接通用版。
+  - elgm 的內層 AGHQ（quad_points > 1）與 TE91 精度區塊怎麼處理，刪除前再請使用者決定。
+
+## 原計畫（已改走上面的路，保留作紀錄）
+
 ## 目標
 
 快速路徑只透過一個抽象介面拿模型結構。這個介面由 torch_program 實作，舊前端整個刪掉。
