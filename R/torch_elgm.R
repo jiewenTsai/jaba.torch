@@ -533,7 +533,7 @@ elgm_block_ll <- function(tb, pb, s, deriv = 1L, graph = FALSE) {
 
 torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threads = NULL, check = TRUE) {
   t_build <- proc.time()[[3]]
-  torch_local_threads(n_threads)
+  lumos_local_threads(n_threads)
   bd <- torch_elgm_build(model, par)
   n_unit <- bd$n_unit
   d <- bd$d
@@ -738,7 +738,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     st
   }
   fn <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_fn <- stats$sec_fn + proc.time()[[3]] - t0, add = TRUE)
     stats$n_fn <- stats$n_fn + 1L
@@ -843,7 +843,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     as.numeric(g_phi[seq_len(n_par)])
   }
   gr <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
     stats$n_gr <- stats$n_gr + 1L
@@ -926,7 +926,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     pl
   }
   env$tmc_shift <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(p)
     if (!isTRUE(st$ok)) return(NULL)
     with_no_grad({
@@ -975,7 +975,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
   # 權重矩陣 S × U 交給 jaba_psis()，每個單位一個 k̂。補空的維度不抽（ε 在那些維度設 0）。
   is_check <- function(p = par, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
     proposal <- match.arg(proposal)
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(p)
     if (!st$ok) stop("jaba.torch elgm: the inner problem failed")
     S <- as.integer(S)

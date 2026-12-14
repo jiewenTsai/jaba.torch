@@ -454,7 +454,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
                             max_p_dim = 8L, max_i_dim = getOption("jaba.torch.schur_max_i_dim", 500L),
                             row_chunk = 8192L) {
   t_build <- proc.time()[[3]]
-  torch_local_threads(n_threads)
+  lumos_local_threads(n_threads)
   fail <- function(why) stop("jaba.torch schur: ", why, call. = FALSE)
 
   part <- schur_partition(model, max_p_dim = max_p_dim, max_i_dim = max_i_dim)
@@ -1364,7 +1364,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
   }
 
   fn <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_fn <- stats$sec_fn + proc.time()[[3]] - t0, add = TRUE)
     stats$n_fn <- stats$n_fn + 1L
@@ -1542,7 +1542,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
   # 純張量可微出口（Neural-GLMM / Differentiable Mixed-Effects 切縫）：
   # 接收任意 attached cg_list，內層 no_grad 求解並以 Straight-Through 輸出可 backward() 的負對數邊際概似
   surrogate_from_cg <- function(cg_list, b0 = NULL, tol = tol_now()) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     force(cg_list)
     cg_det <- with_no_grad(lapply(cg_list, detach_cg_item))
     starts <- if (is.null(b0)) list(memo$b, psi_build, numeric(k)) else list(b0, numeric(k))
@@ -1584,7 +1584,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
   }
 
   gr <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
     stats$n_gr <- stats$n_gr + 1L
@@ -1647,7 +1647,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     pl
   }
   env$tmc_shift <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(p)
     if (!isTRUE(st$ok)) return(NULL)
     adj_info <- schur_adjoint_stage1(st)
@@ -1661,7 +1661,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
   # （= 聯合 Laplace 高斯 N(b̂, H⁻¹) 的 i 側邊際）。p 側留在眾數（逐單位對數概似會在每個單位重新找眾數）。
   # 回傳每個 laplace() 變數的完整值（同 parList 的形狀）、i 側的 log|S| 的一半與 i 側元素數
   env$draw_random <- function(p = par, draw = TRUE) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(p)
     if (!isTRUE(st$ok)) stop("jaba.torch schur: the inner problem failed at a parameter draw", call. = FALSE)
     bi <- st$bi
@@ -1692,7 +1692,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
     list(values = pl, sd = sd_l, half_ld_s = half_ld_s, n_i = sum(as.numeric(i_act_t$sum()$item())))
   }
   env$eval_cg <- function(p = par, grad = FALSE) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     ph <- phi_t(p, grad = grad)$ph
     if (grad) lapply(blocks, \(blk) eval_block_cg(blk, ph)) else with_no_grad(lapply(blocks, \(blk) eval_block_cg(blk, ph)))
   }

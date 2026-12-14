@@ -1,22 +1,22 @@
 # 外層最佳化（outer_opt.R）與快速路徑退回通知（2026-12-13，perf/outer-optimizer）
 
-test_that("outer_qn reaches the same minimum as optim on an ill-scaled quadratic", {
+test_that("lumos_bfgs reaches the same minimum as optim on an ill-scaled quadratic", {
   set.seed(11)
   d <- 12L
   Q <- crossprod(matrix(rnorm(d * d), d)) + diag(10^seq(-1, 2, length.out = d))
   b <- rnorm(d)
   fn <- function(p) 0.5 * sum(p * (Q %*% p)) - sum(b * p)
   gr <- function(p) as.numeric(Q %*% p - b)
-  o <- outer_qn(rep(0, d), fn, gr)
+  o <- lumos_bfgs(rep(0, d), fn, gr)
   expect_equal(o$convergence, 0L)
   expect_equal(o$par, as.numeric(solve(Q, b)), tolerance = 1e-6)
   expect_lt(o$iterations, 10L)
 })
 
-test_that("outer_optimize hands over to nlminb when a bound becomes active", {
+test_that("lumos_outer_optimize hands over to nlminb when a bound becomes active", {
   fn <- function(p) sum((p - c(2, -3))^2)
   gr <- function(p) 2 * (p - c(2, -3))
-  o <- outer_optimize(c(0, 0), fn, gr, lower = c(-Inf, -1), upper = c(Inf, Inf))
+  o <- lumos_outer_optimize(c(0, 0), fn, gr, lower = c(-Inf, -1), upper = c(Inf, Inf))
   expect_match(o$optimizer, "^qn\\+nlminb")
   expect_equal(o$par, c(2, -1), tolerance = 1e-6)
 })

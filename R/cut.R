@@ -1214,7 +1214,7 @@ cut_bayes <- function(mods, data, start_of, run) {
 }
 
 # 確定性 cut 後驗（Phase 5）：對模組 1 的 ELGM 格點節點與帶號權重逐節點配適模組 2，
-# 以 jaba_latent_marginal / jaba_signed_mixture 嚴格解析合成（零 MC 雜訊），並記錄 log_ml_2 供 jaba_smi() 使用
+# 以 lumos_latent_marginal / lumos_signed_mixture 嚴格解析合成（零 MC 雜訊），並記錄 log_ml_2 供 jaba_smi() 使用
 # jaba_smi() 需要的 Stage-2 節點建構器；第一次用到時才編譯
 smi_lazy_inputs <- function(m2, data, psi_list, inits2) {
   cache <- NULL
@@ -1337,7 +1337,7 @@ cut_bayes_deterministic <- function(mods, data, start_of, run) {
 cut_det_mixture_summary <- function(w, cond_mean, cond_sd, par_names) {
   p <- length(par_names)
   has_neg <- any(w < 0)
-  ctor <- if (has_neg) jaba_signed_mixture else jaba_latent_marginal
+  ctor <- if (has_neg) lumos_signed_mixture else lumos_latent_marginal
   m_out <- numeric(p)
   sd_out <- numeric(p)
   q025 <- numeric(p)

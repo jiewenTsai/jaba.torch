@@ -19,16 +19,6 @@ dt64 <- function() torch_float64()
 # 之後，要 fork 的地方一律改成 1 核，並警告。沒建過（RTMB 路徑）時 cores 原樣回傳，什麼都不碰
 torch_state <- new.env(parent = emptyenv())
 torch_state$used <- FALSE
-# control$torch$threads：在呼叫者的函數裡設 torch 的執行緒數，離開時用 on.exit 還原（不改全域設定；研究組 TE15）。
-# n 是 NULL 或已經是 n 時什麼都不做，所以巢狀呼叫（with_moments → moment_centre → fn）只在最外層設、最外層還原
-torch_local_threads <- function(n, envir = parent.frame()) {
-  if (is.null(n)) return(invisible(NULL))
-  old <- torch_get_num_threads()
-  if (old == n) return(invisible(NULL))
-  torch_set_num_threads(n)
-  do.call(on.exit, list(call("torch_set_num_threads", old), add = TRUE), envir = envir)
-  invisible(NULL)
-}
 torch_cores <- function(cores, caller) {
   if (cores > 1 && isTRUE(torch_state$used)) {
     warning(caller, ": cores = ", cores, " is not used after laplace_engine = \"torch\" in this R session ",
@@ -688,38 +678,13 @@ torch_line_bpr <- function(dens, d = 1L) {
   walk(dens)
   bpr
 }
-torch_mem_budget <- function() {
-  opt <- getOption("jaba.torch_chunk_bytes")
-  if (!is.null(opt)) return(as.numeric(opt))
-  avail <- tryCatch({
-    if (file.exists("/proc/meminfo")) {
-      mi <- readLines("/proc/meminfo")
-      kb <- function(lines, key) {
-        v <- grep(paste0("^", key, ":"), lines, value = TRUE)
-        if (length(v) == 0) NA_real_ else as.numeric(gsub("[^0-9]", "", v)) * 1024
-      }
-      mem <- kb(mi, "MemAvailable")
-      lim <- grep("^Max address space", readLines("/proc/self/limits"), value = TRUE)
-      lim_b <- suppressWarnings(as.numeric(strsplit(trimws(sub("^Max address space", "", lim)), "[[:space:]]+")[[1]][1]))
-      vm <- kb(readLines("/proc/self/status"), "VmSize")
-      as_left <- if (is.finite(lim_b)) lim_b - vm else Inf
-      min(mem, as_left, na.rm = TRUE)
-    } else if (identical(Sys.info()[["sysname"]], "Darwin")) {
-      as.numeric(system2("sysctl", c("-n", "hw.memsize"), stdout = TRUE, stderr = FALSE))
-    } else {
-      NA_real_
-    }
-  }, error = function(e) NA_real_, warning = function(w) NA_real_)
-  if (!is.finite(avail)) return(4e9)
-  max(2.5e8, 0.25 * avail)
-}
 torch_mem_estimate <- function(prep, n_t = 1L, k_dense = 0, d = 1L) {
   bytes <- sum(vapply(prep$lines, \(l) as.numeric(l$n) * torch_line_bpr(l$dens, d), numeric(1)))
   list(per_unit = bytes * n_t + 24 * prep$n_unit * k_dense * n_t, fixed = 32 * k_dense^2)
 }
 torch_auto_chunks <- function(prep, n_t = 1L, k_dense = 0, d = 1L) {
   est <- torch_mem_estimate(prep, n_t, k_dense, d)
-  total <- torch_mem_budget()
+  total <- lumos_mem_budget(getOption("jaba.torch_chunk_bytes"))
   budget <- max(total - est$fixed, 0.1 * total)
   as.integer(max(1, min(prep$n_unit, ceiling(est$per_unit / budget))))
 }
