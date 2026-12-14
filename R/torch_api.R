@@ -729,6 +729,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   if (is.null(upper)) upper <- ifelse(is_tr, 15, id_upper)
 
   # 外層最佳化：預設 BFGS + 差分 Hessian 起點（outer_opt.R），control$optimizer = "nlminb" 可改回
+  # 先在起始值凍結一次 AGHQ 中心（TE88）：第一輪最佳化也走凍結中心（可追蹤、不必每次重找中心）的路徑，
+  # 之後的更新輪照樣在新估計值重找中心。options(jaba.torch.freeze_start = FALSE) 可改回第一輪不凍結
+  if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && isTRUE(getOption("jaba.torch.freeze_start", TRUE))) {
+    invisible(obj$refresh_centers(obj$par))
+  }
   opt <- outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
     for (rc_it in seq_len(4L)) {
@@ -750,7 +755,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
 
   compute_se <- isTRUE(se) || identical(method, "elgm")
   if (compute_se) {
-    H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat)
+    # g_hat 剛在 par_hat 算過，內層眾數就是 u(par_hat)，可以給 scaled_hessian 當差分的起點
+    H <- if (!is.null(obj$he)) obj$he(par_hat) else scaled_hessian(obj$gr, par_hat, inner = obj$inner_u)
     H_sym <- 0.5 * (H + t(H))
     ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
     pd_hess <- all(is.finite(ev_H)) && (d == 0L || min(ev_H) > 1e-10 * max(1, max(abs(ev_H))))

@@ -42,6 +42,39 @@ torch_cores <- function(cores, caller) {
 # 讓張量擁有自己的記憶體（呼叫點都經過這兩個函數，不逐個改）
 tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
+# 追蹤 f(...)，回傳通過 check(fn) 的可呼叫函數，或 NULL（TE88）。R torch 的追蹤有兩個和 gc 有關的問題：
+# (1) jit_trace 回傳的 script_function 若在第一次呼叫前發生 gc，之後結果就錯（存檔比對過：圖與常數都沒變），
+#     所以追蹤完立刻存檔再 jit_load，載入的 script_module 自己擁有圖與常數，之後不受 R 的 gc 影響；
+# (2) 追蹤途中若觸發 gc，錄下的圖偶爾就是錯的（推測是中間張量被回收、位址被重用）。所以追蹤前先 gc 一次，
+#     並用 check 驗證，不通過就重新追蹤，最多 tries 次
+jtp_trace <- function(f, args, check = NULL, tries = 3L) {
+  debug <- isTRUE(getOption("jaba.torch.jit_debug"))
+  for (k in seq_len(tries)) {
+    invisible(gc(verbose = FALSE))
+    tr <- tryCatch(suppressWarnings(do.call(torch::jit_trace, c(list(f), args))), error = function(e) {
+      if (debug) message("jaba.torch jit: trace failed: ", conditionMessage(e))
+      NULL
+    })
+    if (is.null(tr)) return(NULL)
+    fp <- tempfile(fileext = ".pt")
+    m <- tryCatch({
+      torch::jit_save(tr, fp)
+      torch::jit_load(fp)
+    }, error = function(e) {
+      if (debug) message("jaba.torch jit: save/load failed: ", conditionMessage(e))
+      NULL
+    }, finally = unlink(fp))
+    if (is.null(m)) return(NULL)
+    fn <- local({
+      m <- m
+      function(...) m(...)
+    })
+    ok <- is.null(check) || isTRUE(tryCatch(check(fn), error = function(e) FALSE))
+    if (debug) message(sprintf("jaba.torch jit: attempt %d check %s", k, ok))
+    if (ok) return(fn)
+  }
+  NULL
+}
 is_t <- function(v) inherits(v, "torch_tensor")
 ts <- function(v) {
   if (is_t(v)) {
