@@ -47,6 +47,22 @@ jtp_to_long_t <- function(v) {
   }
 }
 
+# 第一級優化（TE85）：x[a:b] 這種連續區段（含整段 1:n，向量化敘述的迴圈索引）不轉 long 張量、不做 index_select：
+# 整段直接回傳，部分區段用 narrow（view，不複製）。只在不需要記錄（x$rec 為 NULL）時走這條
+jtp_range <- function(v) {
+  if (!is.numeric(v) || length(v) < 2L || !is.null(dim(v))) return(NULL)
+  a <- v[[1L]]
+  b <- v[[length(v)]]
+  if (!is.finite(a) || !is.finite(b) || b - a + 1 != length(v) || is.unsorted(v, strictly = TRUE)) return(NULL)
+  c(as.integer(a), as.integer(b))
+}
+jtp_range_take <- function(flat, r) {
+  n <- flat$size(1L)
+  if (r[1L] == 1L && r[2L] == n) return(flat)
+  if (r[1L] < 1L || r[2L] > n) return(NULL)
+  flat$narrow(1L, r[1L], r[2L] - r[1L] + 1L)
+}
+
 # 編譯期明確標註哪些軸含迴圈變數（loop_axes），消除 N <= K 或 N == Km1 時的長度猜測歧義
 jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
   if (!inherits(x, "jtp_arr")) {
@@ -55,6 +71,14 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
   dims <- x$dims
   m_ax <- length(idx_list)
   if (m_ax == 1L) {
+    if (is.null(x$rec)) {
+      r <- jtp_range(idx_list[[1L]])
+      if (!is.null(r)) {
+        if (length(dims) == 1L && r[1L] == 1L && r[2L] == dims[1L]) return(x)
+        out <- jtp_range_take(x$t$reshape(c(-1L)), r)
+        if (!is.null(out)) return(out)
+      }
+    }
     idx_t <- jtp_to_long_t(idx_list[[1L]])$reshape(c(-1L))
     return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, idx_t), idx_t))
   }
@@ -168,6 +192,15 @@ jtp_slice <- function(x, idx_list, loop_axes, n_loop) {
         }
       }
       return(jtp_record(x, x$t$reshape(c(-1L))$index_select(1L, flat_t), flat_t))
+    }
+    if (is.null(x$rec)) {
+      r <- jtp_range(i)
+      if (!is.null(r)) {
+        # 一維整段：回傳 x 本身，保留編譯期快取的 long 版本（當索引用時不必再轉型）
+        if (length(dims) == 1L && r[1L] == 1L && r[2L] == dims[1L]) return(x)
+        out <- jtp_range_take(x$t$reshape(c(-1L)), r)
+        if (!is.null(out)) return(out)
+      }
     }
     idx_t <- jtp_to_long_t(i)
     if (idx_t$ndim == 0L) idx_t <- idx_t$unsqueeze(1L)

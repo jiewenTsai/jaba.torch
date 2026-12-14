@@ -160,7 +160,11 @@ test_that("Phase 5: cut(mode = 'deterministic'), jaba_post(), and jaba_smi() wor
     beta ~ normal(0, 10)
     y ~ normal(theta[person] + b[item], 1)
   })
-  fc_mc <- suppressMessages(jaba(m_mc, dat, method = "bayes", control = list(laplace_engine = "torch")))
+  # 這裡只測非 deterministic 的 cut 會被 jaba_smi()／jaba_post() 拒絕；draws = 4 的 SIR 只有 20 個提議點，
+  # 有效樣本數警告是否出現取決於全套測試的亂數狀態（leads B3），只壓這一則，其他警告照常
+  fc_mc <- withCallingHandlers(
+    suppressMessages(jaba(m_mc, dat, method = "bayes", control = list(laplace_engine = "torch"))),
+    warning = function(w) if (grepl("SIR effective sample size", conditionMessage(w))) invokeRestart("muffleWarning"))
   expect_error(jaba_smi(fc_mc), "deterministic")
   expect_error(jaba_post(fc_mc), "deterministic")
 })

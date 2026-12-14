@@ -289,7 +289,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
   }
 
-  find_mode <- function(p_t) {
+  # need_H = FALSE（TE88）：收斂後不另外在眾數重算 f 與 H（cache$H_hat 設為 NULL）。給 gr 用：gr 自己會在眾數用 Louis
+  # 算 f 與 H，再回填快取
+  find_mode <- function(p_t, need_H = TRUE) {
     p_det <- p_t$detach()
     p_key <- as.numeric(p_det$to(device = "cpu"))
     if (!is.null(cache$last_p) && identical(p_key, cache$last_p) && !is.null(cache$H_hat) &&
@@ -315,8 +317,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
 
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
-      # 若已有先前分解且尚未需重算 Hessian，先只算 (f, g)（1 次反傳而非 K 次）
-      need_h <- is.null(fac) || (!H_fresh && it > 1L && max_g > 0.2 * prev_max_g)
+      # 若已有先前分解，先只算 (f, g)（1 次反傳而非 K 次）；要不要重算 H 由下面算出新梯度之後的檢查決定。
+      # 原本這裡另外用上一步的 max_g 與 prev_max_g 判斷，但兩者在上一步結束時相同，從第 2 步起永遠重算 H（TE88）
+      need_h <- is.null(fac)
       if (need_h) {
         fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
         f_cur_t <- fgh$f$detach()
@@ -391,7 +394,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
 
     # 確保最終收斂點 u_cur 上有精確的 f_hat 與 H_hat 供 eval_fn() 與 gr() 共用
-    if (!H_fresh || is.null(H_cur) || is.null(f_cur_t)) {
+    skip_H <- !need_H && !H_fresh && !is.null(f_cur_t) && is.finite(max_g) && max_g < sqrt(tol)
+    if (skip_H) H_cur <- NULL
+    if (!skip_H && (!H_fresh || is.null(H_cur) || is.null(f_cur_t))) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
       fgh <- torch::with_enable_grad(compute_fgh(p_det, u_req, create_graph = FALSE))
       f_cur_t <- fgh$f$detach()
@@ -435,13 +440,22 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
   }
 
+  # 內層眾數的讀取與設定起點（scaled_hessian 的 inner =，TE88）。設定後下一次 find_mode 從這裡出發
+  obj$inner_u <- list(
+    get = function() cache$u$detach()$clone(),
+    set = function(u) {
+      cache$u <- u$detach()
+      cache$last_p <- NULL
+    }
+  )
+
   # 覆寫 gr：使用隱函數定理（IFT）單次 VJP 精確計算外層梯度（含三階導數項，使用無阻尼精確 H^{-1}）
   obj$gr <- function(p = obj$par) {
     torch_state$used <- TRUE
     p_num <- unname(as.numeric(p))
     obj$env$last.par <- stats::setNames(p_num, names(obj$par))
     p_t <- tt(p_num)$requires_grad_(TRUE)
-    u_hat <- find_mode(p_t)
+    u_hat <- find_mode(p_t, need_H = !louis_ok)
     if (!is.finite(cache$last_max_g) || cache$last_max_g > 1e-3) {
       warning(sprintf("torch_laplace_obj: inner Laplace Newton did not converge (max |g_u| = %.3g); outer gradient may be inaccurate",
         cache$last_max_g), call. = FALSE)
@@ -452,7 +466,11 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     if (louis_ok) {
       res_l <- eval_louis_fn(p_t, split_u(u_t), u_t, rnd_specs, K, ul_info = ul_info, create_graph = TRUE)
       if (!is.null(res_l)) {
-        H_det <- cache$H_hat %||% res_l$H$detach()
+        if (is.null(cache$H_hat)) {
+          cache$H_hat <- res_l$H$detach()
+          cache$f_hat <- res_l$f$detach()
+        }
+        H_det <- cache$H_hat
         ch <- torch::linalg_cholesky_ex(H_det)
         if (max(as.integer(ch$info$to(device = "cpu"))) == 0L) {
           W_det <- torch::torch_cholesky_inverse(ch$L)$detach()
@@ -469,6 +487,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         louis_ok <<- FALSE
       }
     }
+    if (is.null(cache$H_hat)) u_hat <- find_mode(p_t)
 
     # 稠密 K > 8 時改以 W = H^{-1} 逐欄收縮 0.5 * tr(W dH)，峰值記憶體由 O(K * graph) 降至 O(1 * graph)
     if (!is_block && K > 8L && !is.null(cache$H_hat)) {
