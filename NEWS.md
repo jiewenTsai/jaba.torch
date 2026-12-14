@@ -1,4 +1,4 @@
-# jaba.torch (development version)
+# jaba.torch 0.3.0
 
 ## Changes that alter results
 
