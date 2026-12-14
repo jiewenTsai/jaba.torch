@@ -16,14 +16,30 @@ jaba.torch 現在有兩套前端，把模型變成 torch 運算：
 
 快速路徑只透過一個抽象介面拿模型結構。這個介面由 torch_program 實作，舊前端整個刪掉。
 
-## 介面：torch_fast_frontend(prog, rnd)
+## 三層結構（使用者提醒，12-15）
+
+jaba.torch 是三層，不是兩層：
+
+- **個人層 θ**：逐單位求積，integrate() / quadrature()，也就是 IR 的 sr 層。
+- **內層 ψ**：題目、評分者、群集的隨機效果，用 laplace()；可能交叉。
+- **外層 φ**：用 ML、MAP、ELGM、GVA 處理。
+
+現況：
+
+- 快速路徑（elgm 樣板、Schur）只處理 ψ + φ 兩層。路徑 4 的入口要求沒有 sr。
+- 三層模型走路徑 1：torch_laplace_quad，也就是 torch_quad 加 Louis。三型旗艦 CCREM 都在這裡。路徑 1 已經建在 torch_program 上，這次改寫不動它。
+
+設計要求：介面不能把兩層寫死。每條敘述的每一列都要能同時標出 θ 單位與 ψ 單位，每個潛在變數都要標出所屬的層。這樣以後路徑 1 的內層 ψ 也能換成塊對角或 Schur 的結構化 Newton，不用再改一次前端。路徑 1 的內層現在是通用 Newton 加 Louis，是旗艦模型最慢的部分（TE85–TE89）。
+
+## 介面：torch_fast_frontend(prog)
 
 回傳一個清單：
 
 | 欄位 | 內容 | 舊前端的對應 |
 |---|---|---|
-| `lines` | 每條會進目標函數的隨機敘述，各含：分配族（elgm_fams 的名稱）、引數運算式（具名清單）、反應值、列數 n_r、每列的單位 `unit`（1..n_unit；n_unit + 1 表示全域） | prep$lines 的 dens、unit、glob、n |
-| `n_unit`、`elem_unit` | Laplace 元素的單位標籤 | unit_labels() |
+| `layers` | 每個潛在變數屬於哪一層：θ（sr）、ψ（random）、離散（marginalize） | model$layers |
+| `lines` | 每條會進目標函數的隨機敘述，各含：分配族（elgm_fams 的名稱）、引數運算式（具名清單）、反應值、列數 n_r。每列的單位分層標出：`unit_theta`（θ 的求積單位）、`unit_psi`（ψ 的 Laplace 單位；交叉時有兩欄，例如人與題目），NA 表示不依賴該層，n_unit + 1 表示全域 | prep$lines 的 dens、unit、glob、n（舊前端只有一種單位） |
+| `units` | 每層各自的單位標籤：θ 與 ψ 各一組 elem_unit、n_unit；ψ 交叉時另給二部圖的兩側 | unit_labels()（只有一層） |
 | `pos` | 每個 Laplace 變數的元素在 ψ 向量的位置（NA = 不估計，補在尾端） | torch_layout(prep)$info[[v]]$pos |
 | `phi` | 外層參數排列、轉換（identity / log / logit）、map、起始值 | eng_par_list(model$obj)、torch_ir_phi_spec(…, tmb, …) |
 | `eval_arg(psi, ph, line, expr, rows)` | 給定 ψ 與 φ，算某條敘述某個引數在指定列的值（tensor） | torch_evaluator(prep, lay, …)$eval_arg |
@@ -49,6 +65,8 @@ elgm 與 Schur 的探測邏輯（probe_linear、probe_scale、二部圖分塊）
 6. **M6 刪舊 RTMB 引擎與舊入口**：分類表第 5 節的 R 類檔案，與 jaba_ml、jaba_elgm、jaba_mcmc、jaba_rtmb、jaba_rtmb_build 的匯出。
    - 刪之前，逐檔和 jaba repo 比對，把分岔的修正列成清單給使用者看。
    - DESCRIPTION 拿掉 Suggests 的 RTMB、TMB、tmbstan（對照答案改由 jaba 產生）。
+
+7. **M7（之後，選做）路徑 1 的內層換成結構化 Newton**：θ 求積在外，ψ 的 Hessian 用塊對角或 Schur。目標是旗艦 CCREM 的內層。M1–M6 完成後另外評估。
 
 ## 風險
 
