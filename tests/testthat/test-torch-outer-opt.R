@@ -45,15 +45,48 @@ test_that("jaba_fit gives the same ML fit with qn and nlminb, and records backen
   expect_equal(f_nl$convergence, 0L)
 })
 
+# 只有 fast_fallback_notice() 讀到的部分：laplace() 變數與它們的元素
+fake_lap_prog <- function(k) list(meta = list(ir = list(layer = list(vars = list(random = "u"), idx = list(u = seq_len(k))))))
+
 test_that("fast_fallback_notice reports the reason, and can error or stay silent", {
   fast_none("test reason")
-  expect_message(fast_fallback_notice(), "test reason")
+  expect_message(fast_fallback_notice(fake_lap_prog(10)), "test reason")
   withr::with_options(list(jaba.torch.fallback = "error"), {
     fast_none("strict reason")
-    expect_error(fast_fallback_notice(), "strict reason")
+    expect_error(fast_fallback_notice(fake_lap_prog(10)), "strict reason")
   })
   withr::with_options(list(jaba.torch.fallback = "silent"), {
     fast_none("quiet")
-    expect_silent(fast_fallback_notice())
+    expect_silent(fast_fallback_notice(fake_lap_prog(10)))
   })
+})
+
+test_that("the generic Laplace stops above jaba.torch.generic_laplace_max_dim (default 500)", {
+  # plans/eng/r10_scope/notes.md: K = 500 fits in 33.55 s and 0.88 GB, K = 1000 takes 179.72 s and 2.51 GB
+  expect_identical(generic_laplace_max_dim, 500L)
+  fast_none("test reason")
+  expect_error(fast_fallback_notice(fake_lap_prog(600)), "600 dimensions.*limit of 500.*quadrature\\(\\).*jaba")
+  fast_none("test reason")
+  expect_message(fast_fallback_notice(fake_lap_prog(300)), "using the generic Laplace")
+  withr::with_options(list(jaba.torch.generic_laplace_max_dim = 1000L), {
+    fast_none("test reason")
+    expect_message(fast_fallback_notice(fake_lap_prog(600)), "using the generic Laplace")
+  })
+})
+
+test_that("jaba_fit stops with the limit error on a 600-dimension crossed model without the fast path", {
+  # the fast path is switched off here, so the model takes the generic fallback; the error comes before any fitting
+  local_mocked_bindings(torch_fast_laplace_obj = function(prog) fast_none("switched off for this test"))
+  set.seed(1)
+  g <- expand.grid(person = 1:550, item = 1:50)
+  dat <- list(n_p = 550L, n_i = 50L, person = g$person, item = g$item, y = rbinom(nrow(g), 1, 0.5))
+  m <- jaba_model({
+    mu ~ normal(0, 3)
+    s_u ~ half_normal(2)
+    s_v ~ half_normal(2)
+    u ~ normal(0, s_u, dim = n_p) |> laplace()
+    v ~ normal(0, s_v, dim = n_i) |> laplace()
+    y ~ bernoulli(logit = mu + u[person] + v[item])
+  })
+  expect_error(jaba_fit(m, dat, method = "ml"), "600 dimensions, above the limit of 500")
 })
