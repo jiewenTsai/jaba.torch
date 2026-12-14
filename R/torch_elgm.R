@@ -182,6 +182,7 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
   }
   tdist <- make_t_dist(NULL)
   blocks <- list()
+  mvn <- list() # 潛在變數的多變量常態事前（精度區塊，TE91）
   glob_needed <- FALSE
   n_static <- 0L
   n_probe <- 0L
@@ -229,6 +230,40 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     if (length(rows) < l$n) glob_needed <- TRUE
     if (length(rows) == 0) next
     fam_name <- sub("^\\.d_", "", as.character(l$dens[[1]]))
+    # 潛在變數的多變量常態事前：不經線性式，當成內層的二次項 ½ rᵀQr − ½ log|Q|（INLA 的高斯場寫法）。
+    # cov 寫成 inverse(M)（DSL 的 prec = M）時直接用 Q = M，否則 Q = cov⁻¹；Q 可以是 φ 的任意（非線性）函數，
+    # 外層梯度交給 autograd（隱函數路徑），不走閉式 grad_closed（TE91）
+    if (fam_name %in% c("dmnorm_rows", "dmnorm")) {
+      mc <- match.call(tdist[[fam_name]], l$dens)
+      args <- as.list(mc)[-1]
+      if (!any(all.vars(args[["x"]]) %in% rnd)) fail("a multivariate normal on data is not in the template")
+      for (a_nm in c("mean", "cov")) {
+        if (any(all.vars(args[[a_nm]]) %in% rnd)) fail("the mean or covariance of a latent multivariate normal depends on latent variables")
+      }
+      ev_x <- torch_evaluator(prep, lay, shared, q, list(rows))
+      # x 的位置：在 R 裡求值，潛在變數換成它在 ψ 的位置（不經 torch 求值器：x 的取值不是逐列對齊）
+      if (length(rows) != l$n) fail("a multivariate normal prior line has rows outside the latent units")
+      unit_r <- l$unit[rows]
+      env_x <- new.env(parent = prep$ue)
+      for (v in rnd) {
+        pv <- lay$info[[v]]$pos
+        dm <- dim(model$ir$values[[v]])
+        assign(v, if (length(dm) >= 2L) array(pv, dm) else pv, envir = env_x)
+      }
+      own_m <- tryCatch(eval(args[["x"]], env_x), error = function(e) NULL)
+      n_r <- length(rows)
+      if (!is.matrix(own_m) && length(own_m) %% n_r == 0L) own_m <- matrix(own_m, n_r, byrow = TRUE)
+      ok_m <- function(mm) is.matrix(mm) && nrow(mm) == n_r && all(mm == round(mm)) && all(mm >= 1 & mm <= k) &&
+        all(eu[mm] == unit_r)
+      if (!ok_m(own_m)) fail("cannot place the latent variables of a multivariate normal prior line")
+      K <- ncol(own_m)
+      od <- matrix(dim_of_elem[own_m], n_r, K)
+      cov_e <- args[["cov"]]
+      is_prec <- is.call(cov_e) && identical(cov_e[[1L]], as.name("inverse"))
+      mvn[[length(mvn) + 1L]] <- list(unit = unit_r, od = od, K = K, mean = args[["mean"]],
+        mat = if (is_prec) cov_e[[2L]] else cov_e, is_prec = is_prec, ev = ev_x, line = q)
+      next
+    }
     if (!fam_name %in% names(elgm_fams)) fail(sprintf("the distribution %s is not in the template", fam_name))
     mc <- match.call(tdist[[fam_name]], l$dens)
     args <- as.list(mc)[-1]
@@ -364,7 +399,7 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
   }
   if (length(blocks) == 0) fail("no rows belong to the latent units")
   gc(FALSE)
-  list(blocks = blocks, n_unit = n_unit, d = d, dims = dims, k = k, e_mat = e_mat, z0 = z0, n_par = n_par,
+  list(blocks = blocks, mvn = mvn, psi_of = psi_of, n_unit = n_unit, d = d, dims = dims, k = k, e_mat = e_mat, z0 = z0, n_par = n_par,
     n_phi = n_phi, phi_pos = ir_spec$phi_pos, phi_idx = phi_idx, ir_spec = ir_spec,
     n_static = n_static, n_probe = n_probe,
     psi_build = psi_build, tail_val = tail_val, prep = prep,
@@ -566,6 +601,102 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     -gl$eval(psi_g, lapply(bd$phi_idx, \(ix) phi$index_select(1L, ix)))$glob
   }
   zeros_u <- function() torch_zeros(n_unit, dtype = dt64())
+  # 事前精度區塊（TE91）：每列一個單位，P 是 [n, d, K] 的選取矩陣（單位的第 j 維 → 該先驗的第 k 維）
+  mvn <- lapply(bd$mvn %||% list(), function(mv) {
+    n_r <- length(mv$unit)
+    P <- array(0, c(n_r, d, mv$K))
+    for (kk in seq_len(mv$K)) P[cbind(seq_len(n_r), mv$od[, kk], kk)] <- 1
+    c(mv, list(unit_t = tl(mv$unit), P = tt(P), n = n_r))
+  })
+  has_mvn <- length(mvn) > 0L
+  psi_mv <- bd$psi_of(bd$psi_build)
+  # 矩陣引數：`V[i, j]`（或整個 V）而 V 是矩陣型的外層或確定性變數時，直接取出整個矩陣再切子矩陣
+  # （jphi 的 [i, j] 是逐元素配對，不是子矩陣）；其他式子交給求值器
+  ir_vals <- bd$prep$model$ir$values
+  mat_var <- function(e) is.name(e) && length(dim(ir_vals[[as.character(e)]])) == 2L
+  mvn_mat <- function(mv, ph, expr, K) {
+    sub <- is.call(expr) && identical(expr[[1L]], as.name("[")) && length(expr) == 4L && mat_var(expr[[2L]])
+    if (sub || mat_var(expr)) {
+      nm <- as.character(if (sub) expr[[2L]] else expr)
+      dm <- dim(ir_vals[[nm]])
+      phd <- torch_ir_apply_det(ph, bd$prep)
+      M <- phd[[nm]]$reshape(c(dm[2L], dm[1L]))$t()
+      if (sub) {
+        i <- as.integer(eval(expr[[3L]], bd$prep$ue))
+        j <- as.integer(eval(expr[[4L]], bd$prep$ue))
+        M <- M$index_select(1L, tl(i))$index_select(2L, tl(j))
+      }
+      return(M)
+    }
+    v <- mv$ev$eval_arg(psi_mv, ph, expr, tensor = TRUE)
+    if (v$numel() == K * K) v$reshape(c(K, K)) else if (v$numel() == K) v$reshape(K) else v
+  }
+  # φ（[n_phi]，或逐單位分數用的 [U, n_phi] 複製）→ 每個先驗的 Q [n, K, K]、log|Q| [n]、μ [n, K]
+  mvn_prep <- function(phi) {
+    if (!has_mvn) return(NULL)
+    one <- function(mv, ph) {
+      K <- mv$K
+      M <- mvn_mat(mv, ph, mv$mat, K)
+      if (M$ndim != 2L) stop("jaba.torch elgm: the covariance of a latent multivariate normal must be shared by all units")
+      M <- (M + M$t()) * 0.5
+      L <- linalg_cholesky(M)
+      ld <- torch_sum(torch_log(torch_diagonal(L))) * 2
+      Q <- if (mv$is_prec) M else torch::torch_cholesky_inverse(L)
+      mu <- mvn_mat(mv, ph, mv$mean, K)
+      if (mu$numel() != K) stop("jaba.torch elgm: the mean of a latent multivariate normal must be shared by all units")
+      list(Q = Q, ldQ = if (mv$is_prec) ld else -ld, mu = mu$reshape(K))
+    }
+    lapply(mvn, function(mv) {
+      if (phi$ndim == 1L) {
+        o <- one(mv, lapply(bd$phi_idx, \(ix) phi$index_select(1L, ix)))
+        list(Q = o$Q$unsqueeze(1L)$expand(c(mv$n, -1L, -1L)), ldQ = o$ldQ$expand(mv$n),
+          mu = o$mu$unsqueeze(1L)$expand(c(mv$n, -1L)))
+      } else {
+        # 參數複製：每個單位用自己那一列 φ 副本，逐單位分數才分得開
+        os <- lapply(seq_len(mv$n), \(i) {
+          pr <- phi[mv$unit[i], ]
+          one(mv, lapply(bd$phi_idx, \(ix) pr$index_select(1L, ix)))
+        })
+        list(Q = torch::torch_stack(lapply(os, `[[`, "Q")), ldQ = torch::torch_stack(lapply(os, `[[`, "ldQ")),
+          mu = torch::torch_stack(lapply(os, `[[`, "mu")))
+      }
+    })
+  }
+  make_pbs <- function(phi) {
+    pbs <- lapply(tbs, elgm_block_prep, phi = phi)
+    attr(pbs, "mvn") <- mvn_prep(phi)
+    pbs
+  }
+  # 先驗對 f_u、g 的貢獻；z：[U, d]。H 的貢獻 P Q Pᵀ 和 z 無關，放在 h_fixed
+  mvn_fg <- function(pbs, z, f_u, g) {
+    mp <- attr(pbs, "mvn")
+    if (is.null(mp)) return(list(f_u = f_u, g = g))
+    for (j in seq_along(mvn)) {
+      mv <- mvn[[j]]
+      m <- mp[[j]]
+      zr <- z$index_select(1L, mv$unit_t)
+      r <- torch_matmul(mv$P$transpose(2L, 3L), zr$unsqueeze(3L))$squeeze(3L) - m$mu
+      qr <- torch_matmul(m$Q, r$unsqueeze(3L))
+      f_r <- torch_sum(r * qr$squeeze(3L), dim = 2L) * 0.5 - m$ldQ * 0.5 + (0.5 * mv$K * log(2 * pi))
+      f_u <- f_u$index_add(1L, mv$unit_t, f_r)
+      g <- g$index_add(1L, mv$unit_t, torch_matmul(mv$P, qr)$squeeze(3L))
+    }
+    list(f_u = f_u, g = g)
+  }
+  # 節點上的先驗：zn [U, S, d] → 加到 f_un [U, S]
+  mvn_f_nodes <- function(pbs, zn, f_un) {
+    mp <- attr(pbs, "mvn")
+    if (is.null(mp)) return(f_un)
+    for (j in seq_along(mvn)) {
+      mv <- mvn[[j]]
+      m <- mp[[j]]
+      zr <- zn$index_select(1L, mv$unit_t)
+      r <- torch_matmul(zr, mv$P) - m$mu$unsqueeze(2L)
+      qf <- torch_sum(torch_matmul(r, m$Q) * r, dim = 3L)
+      f_un <- f_un$index_add(1L, mv$unit_t, qf * 0.5 - (m$ldQ * 0.5)$unsqueeze(2L) + (0.5 * mv$K * log(2 * pi)))
+    }
+    f_un
+  }
   # 所有區塊的 f_u、g、H。h0：和 z 無關的 H（常態區塊與補空），只對其他區塊逐輪加
   acc_fgh <- function(pbs, z, h0, which, graph = FALSE) {
     f_u <- zeros_u()
@@ -582,11 +713,21 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       if (b %in% which) h <- h$index_add(1L, tb$unit, -ll$d2$view(c(-1L, 1L, 1L)) * pb$gg)
       rows[[b]] <- list(s = sv, d1 = ll$d1, d2 = ll$d2)
     }
+    if (has_mvn) {
+      fg <- mvn_fg(pbs, z, f_u, g)
+      f_u <- fg$f_u
+      g <- fg$g
+    }
     list(f_u = f_u, g = g, h = h, rows = rows)
   }
   h_fixed <- function(pbs) {
     h <- torch_zeros(c(n_unit, d, d), dtype = dt64())
     for (b in which(is_norm)) h <- h$index_add(1L, tbs[[b]]$unit, pbs[[b]]$prec$view(c(-1L, 1L, 1L)) * pbs[[b]]$gg)
+    mp <- attr(pbs, "mvn")
+    for (j in seq_along(mp)) {
+      P <- mvn[[j]]$P
+      h <- h$index_add(1L, mvn[[j]]$unit_t, torch_matmul(torch_matmul(P, mp[[j]]$Q), P$transpose(2L, 3L)))
+    }
     if (any_pad) h <- h + pad_diag
     h
   }
@@ -596,6 +737,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       tb <- tbs[[b]]
       f_u <- f_u$index_add(1L, tb$unit, -elgm_block_ll(tb, pbs[[b]], elgm_block_s(tb, pbs[[b]], z), 0L)$ll)
     }
+    if (has_mvn) f_u <- mvn_fg(pbs, z, f_u, torch_zeros(c(n_unit, d), dtype = dt64()))$f_u
     f_u
   }
   vary <- which(!is_norm)
@@ -706,6 +848,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
         tb <- tbs[[b]]
         f_un <- f_un$index_add(1L, tb$unit, -elgm_block_ll(tb, pbs[[b]], elgm_block_s(tb, pbs[[b]], zn), 0L)$ll)
       }
+      f_un <- mvn_f_nodes(pbs, zn, f_un)
       l_u <- -(tt(d / 2 * log(2)) - half_ld + torch_logsumexp(log_w_t$unsqueeze(1L) - f_un, dim = 2L))
     }
     list(l_u = l_u, lt = lt)
@@ -718,7 +861,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     stats$n_inner <- stats$n_inner + 1L
     st <- with_no_grad({
       phi <- phi_full(p)$phi
-      pbs <- lapply(tbs, elgm_block_prep, phi = phi)
+      pbs <- make_pbs(phi)
       h0 <- h_fixed(pbs)
       r <- newton(pbs, h0, memo$z, tol)
       if (is.null(r)) r <- newton(pbs, h0, torch_zeros(c(n_unit, d), dtype = dt64()), tol)
@@ -757,7 +900,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
   # 外層梯度與每單位分數共用的 S = Σ L_u − vᵀ ∂_z f，v = H⁻¹ ∂_z Σ L_u（切斷）。phi：[n_phi] 或 [U, n_phi]
   implicit_s <- function(phi, z_hat) {
     z_t <- z_hat$detach()$clone()$requires_grad_(TRUE)
-    pbs <- lapply(tbs, elgm_block_prep, phi = phi)
+    pbs <- make_pbs(phi)
     ev <- acc_fgh(pbs, z_t, h_fixed(pbs), vary, graph = TRUE)
     ul <- unit_l(pbs, z_t, ev)
     l_tot <- torch_sum(ul$l_u)
@@ -851,7 +994,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     stats$n_gr <- stats$n_gr + 1L
     st <- inner(p)
     if (!st$ok) return(matrix(NaN, 1, length(p)))
-    if (quad_points == 1 && !isTRUE(getOption("jaba.torch_elgm_autograd"))) {
+    if (quad_points == 1 && !has_mvn && !isTRUE(getOption("jaba.torch_elgm_autograd"))) {
       g_out <- with_no_grad(grad_closed(st, p))
       g_out <- g_out * torch_ir_dz_dp(ir_spec, p)
       if (!is.null(gl)) {
@@ -995,6 +1138,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
         tb <- tbs[[b]]
         f_un <- f_un$index_add(1L, tb$unit, -elgm_block_ll(tb, st$pbs[[b]], elgm_block_s(tb, st$pbs[[b]], zn), 0L)$ll)
       }
+      f_un <- mvn_f_nodes(st$pbs, zn, f_un)
       half_ld <- as.numeric(torch_sum(torch_log(torch_diagonal(lt, dim1 = 2L, dim2 = 3L)), dim = 2L))
       l_u <- as.numeric(unit_l(st$pbs, st$z, st$ev)$l_u)
       f_m <- t(as.matrix(f_un)) # [S, U]

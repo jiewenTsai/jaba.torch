@@ -863,6 +863,9 @@ torch_ir_apply_det <- function(ph, prep) {
   if (length(prep$det_stmts) == 0L) return(ph)
   st_det <- new.env(parent = emptyenv())
   st_det$phi_flat <- ph
+  # `[.jphi` 用 n_f／fcache 記索引快取；沒有初始化時，確定性敘述裡對矩陣變數取元素（例如 lkj 的 R_L[2, 1]）會失敗（TE91）
+  st_det$n_f <- 0L
+  st_det$fcache <- list()
   det_env <- new.env(parent = prep$ue)
   for (nm in names(t_fun)) assign(nm, t_fun[[nm]], envir = det_env)
   bind_var <- function(nm) {
@@ -1262,7 +1265,8 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
   }
   # 任務 Z7（eng_Z7 §1.2）：只求第一行密度的一個引數 expr（樣板的探測用；每個引數各用一個新的求值器，因為快取依呼叫順序）。
   # 回傳 R 的數值向量，長度 = 這一行的列數
-  eval_arg <- function(psi, ph, expr) {
+  # tensor = TRUE：回傳帶計算圖的張量、不檢查列對齊（elgm 的事前精度區塊用來對 φ 求導，TE91）
+  eval_arg <- function(psi, ph, expr, tensor = FALSE) {
     st$psi <- psi
     st$n_t <- 1L
     st$n_g <- 0L
@@ -1286,6 +1290,7 @@ torch_evaluator <- function(prep, lay, shared, line_ids, rows = NULL, unit_loc =
     st$n_rows <- n_rows[1]
     st$mode <- "unit"
     v <- eval(expr, env)
+    if (tensor) return(if (is_t(v)) v else tt(as.numeric(v)))
     v <- if (is_t(v)) as.numeric(v$detach()$reshape(-1L)) else as.numeric(v)
     if (length(v) == 1 && n_rows[1] != 1) v <- rep(v, n_rows[1])
     if (length(v) != n_rows[1]) stop("jaba.torch: an argument is not row-aligned")
