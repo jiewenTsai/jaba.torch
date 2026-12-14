@@ -747,11 +747,12 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   elgm_check <- control$elgm_check
   control$elgm_check <- NULL
   # 其餘只認最佳化器的設定。認不得的名字（例如 control$torch，那是 jaba() 的 casewise 引擎用的）以前被默默忽略
-  ctl_known <- c("optimizer", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
+  # inv_hessian：BFGS 的起始逆 Hessian（lumos_outer_optimize 讀它）
+  ctl_known <- c("optimizer", "inv_hessian", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
     "step.max", "sing.tol", "scale.init", "diff.g")
   ctl_bad <- setdiff(names(control), ctl_known)
   if (length(ctl_bad) > 0L) {
-    warning(sprintf("jaba_fit: control element%s %s not used and ignored (jaba_fit reads optimizer, laplace_is, elgm_check and the nlminb settings)",
+    warning(sprintf("jaba_fit: control element%s %s not used and ignored (jaba_fit reads optimizer, inv_hessian, laplace_is, elgm_check and the nlminb settings)",
       if (length(ctl_bad) > 1L) "s" else "", paste(ctl_bad, collapse = ", ")), call. = FALSE)
     control <- control[setdiff(names(control), ctl_bad)]
   }

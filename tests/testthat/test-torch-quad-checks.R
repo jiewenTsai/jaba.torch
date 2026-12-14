@@ -176,4 +176,6 @@ test_that("jaba_fit warns about control elements it does not use", {
   expect_warning(f <- jaba_fit(m, list(y = y), method = "ml", control = list(torch = list(chunks = 8L))),
     "control element torch not used")
   expect_equal(unname(f$par), mean(y), tolerance = 1e-6)
+  # inv_hessian (the BFGS starting inverse Hessian) is read by lumos_outer_optimize, so no warning
+  expect_no_warning(jaba_fit(m, list(y = y), method = "ml", control = list(inv_hessian = matrix(1))))
 })
