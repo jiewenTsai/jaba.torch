@@ -444,6 +444,7 @@ fast_none <- function(why) {
 # options(jaba.torch.generic_laplace_max_dim = ) 可以改
 generic_laplace_max_dim <- 500L
 fast_fallback_notice <- function(prog) {
+  if (!isTRUE(getOption("jaba.torch.fast_laplace", TRUE))) return(invisible(NULL))
   why <- .jt_fast$why %||% "unknown reason"
   .jt_fast$why <- NULL
   ir <- prog$meta$ir
@@ -465,6 +466,8 @@ fast_fallback_notice <- function(prog) {
 
 # 純 R（tape = FALSE，零 RTMB 呼叫）橋接：把 jaba_torch_program 的純 Laplace 模式優先送入閉式批次 torch_elgm_obj 或二部圖 Schur 補數 torch_schur_obj！
 torch_fast_laplace_obj <- function(prog) {
+  # P4（design/frontend-unify.md）：關掉手寫的 elgm、Schur 樣板，改走通用 Laplace
+  if (!isTRUE(getOption("jaba.torch.fast_laplace", TRUE))) return(NULL)
   ir <- prog$meta$ir
   tr <- prog$meta$tr
   data_used <- prog$meta$data_used

@@ -222,7 +222,7 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 #'
 #' Crossed `|> laplace()` designs (backend `"torch_schur"`, for example students crossed with
 #' teachers) follow the same definition. The unit is the small-block side of the Schur partition
-#' (`fit$objective$env$fast_laplace$jaba_torch_laplace$p_vars`, usually the students). The other
+#' (`fit$objective$laplace_schur$p_vars`, usually the students). The other
 #' side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}
 #' the Schur complement of the joint Laplace Hessian, and each unit's own effects are integrated by
 #' adaptive Gauss-Hermite quadrature with the same number of points as `integrate()` uses by
@@ -246,7 +246,7 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = NULL
     stop("jaba_log_lik: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
   ll_draw <- if (!is.null(fit$objective)) fit$objective$env$unit_ll_draw else NULL
-  if (is.null(ll_draw) && identical(fit$backend, "torch_schur")) ll_draw <- lq_schur_unit_ll(fit)
+  if (is.null(ll_draw) && !is.null(lq_schur_info(fit))) ll_draw <- lq_schur_unit_ll(fit)
   unit_ll_t <- if (is.function(ll_draw)) NULL else log_lik_quad_fn(fit, points)
   if (is.null(unit_ll_t) && is.null(ll_draw)) {
     # GVA 有 laplace() 或 enumerate()：仍用固定在 ψ̂ 的變分 q 做重要性抽樣（review_r9 §1.3），說清楚
@@ -872,7 +872,7 @@ jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaus
     class(r) <- "jaba_laplace_check"
     return(r)
   }
-  if (identical(fit$backend, "torch_schur")) {
+  if (!is.null(lq_schur_info(fit))) {
     r <- lq_schur_is_check(fit, S = S, proposal = proposal, seed = seed)
     r$n_high_k <- sum(r$pareto_k > r$k_threshold, na.rm = TRUE)
     r$advise <- r$n_high_k > 0L || abs(r$delta) > 2 * r$delta_se
@@ -885,7 +885,7 @@ jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaus
   }
   inner_obj <- ob$env$fast_laplace %||% ob
   if (!is.function(inner_obj$is_check)) {
-    stop(sprintf("jaba_laplace_check: not available for the %s backend (only the block-diagonal torch Laplace, backend \"torch_elgm\")",
+    stop(sprintf("jaba_laplace_check: not available for the %s backend (needs a block-diagonal Laplace layer)",
       fit$backend %||% "current"), call. = FALSE)
   }
   r <- inner_obj$is_check(as.numeric(fit$par), S = S, proposal = proposal, seed = seed)
