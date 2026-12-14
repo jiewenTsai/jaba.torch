@@ -98,7 +98,7 @@
 
 | 歸屬 | 檔案 | torch 用到的函式 | 處理 |
 |---|---|---|---|
-| S | build.R | jaba_build（快速 Laplace 路徑用 tape = FALSE 取得參數排列、idx） | 改由 torch_program 直接提供 par 排列與單位標籤，之後拿掉這個依賴 |
+| S | build.R | jaba_build（快速 Laplace 路徑用 tape = FALSE）。更正（12-15）：不只取參數排列，make_unit_f 產生的程式文字是 torch_prepare 的輸入，快速路徑整個建在這個舊前端上 | 改寫到 torch_program 上，見 design/frontend-unify.md |
 | S | engine_tmb.R | eng_par_list、eng_map、eng_dense_block | 同上 |
 | S | casewise.R | gh_rule、stroud7_rule、unit_labels、sr_unit_info、unit_quadrature、weighted_ml | 求積規則與單位標籤搬進 torch_quad.R 或 lumos；其餘屬 R |
 | S | cut.R | dsl_has_cut、cut_split、cut_peel、cut_modules、cut_data1、paired_names | DSL 層的模組切分，搬到 jaba.ir |
