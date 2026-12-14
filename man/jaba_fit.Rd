@@ -54,7 +54,8 @@ parameters, falling back to \code{\link[stats:nlminb]{stats::nlminb()}}), \code{
 inner Laplace at every ELGM grid point (\code{method = "elgm"}, block-diagonal Laplace backend only); see
 \code{\link[=jaba_laplace_check]{jaba_laplace_check()}}. \code{elgm_check}: also compute the ELGM log marginal likelihood with level \code{k + 1} and store
 the difference in \code{fit$elgm_diag$log_ml_check} (default \code{FALSE}). Read it as indicative only: it can understate
-the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low).}
+the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low), and with
+10 outer parameters at \code{k = 3} it often misses the error altogether.}
 
 \item{se}{Logical; compute the outer Hessian for standard errors? Default \code{TRUE}. With \code{FALSE} the Hessian is
 skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code{method = "elgm"} always computes it, since the grid needs it.}
@@ -66,4 +67,10 @@ An object of class \code{jaba_torch_fit}.
 }
 \description{
 Fit a jaba_model() using pure torch (ELGM by default, or MAP / ML)
+}
+\details{
+A model with both \verb{|> laplace()} and \verb{|> integrate()} (or \code{quadrature()}) variables (backend
+\code{"torch_laplace_quad"}) has no limit on the number of Laplace dimensions, and its memory grows with them: on a
+crossed model with 500 persons under \code{quadrature()} and the item effects under \code{laplace()}, peak memory grew by
+about 2.4 GB at 300 Laplace dimensions and 4.1 GB at 1000 (one thread).
 }
