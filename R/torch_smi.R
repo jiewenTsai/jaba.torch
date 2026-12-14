@@ -197,15 +197,15 @@ smi_tempered_log_ml <- function(obj, prior, eta, start, lower, upper, control) {
   # 第二步有 integrate() 時，求積中心要跟著 θ 換，規則和 jaba_fit、cut 第二步一樣（最多 50 輪）。以前完全不換（第七輪）
   settled <- TRUE
   if (is.function(obj$refresh_centers)) {
-    opt <- recentre_reoptimize(opt, obj$refresh_centers,
+    opt <- lumos_recentre_loop(opt, obj$refresh_centers,
       function(p, prev) stats::nlminb(p, fn_e, gr_e, lower = lower, upper = upper, control = control), rounds = 50L)
     settled <- isTRUE(opt$recentre$settled)
   }
-  H <- scaled_hessian(gr_e, opt$par)
+  H <- lumos_fd_hessian_central(gr_e, opt$par)
   H <- 0.5 * (H + t(H))
   ev <- tryCatch(eigen(H, symmetric = TRUE, only.values = TRUE)$values, error = function(e) NULL)
   d <- length(start)
-  if (is.null(ev) || !hess_pd(ev) || !is.finite(opt$objective)) {
+  if (is.null(ev) || !lumos_hess_pd(ev) || !is.finite(opt$objective)) {
     return(list(ok = FALSE, log_ml = NA_real_, par = opt$par, settled = settled))
   }
   # 和 jaba_fit 一樣：條件數大於 1e8 要標出來（第八輪）

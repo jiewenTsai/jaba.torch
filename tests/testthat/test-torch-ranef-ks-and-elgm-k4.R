@@ -56,13 +56,13 @@ test_that("jaba_ranef() Kass-Steffey correction widens CCREM u_i intervals and i
   expect_gt(cov_ks / n_rep, 0.85)
 })
 
-test_that("jaba_fit(method = 'elgm') defaults to k = 4 (39 nodes) for d = 3 sparse grid and respects overrides", {
+test_that("jaba_fit(method = 'elgm') defaults to k = 3 (19 nodes) for a d = 3 sparse grid and respects overrides", {
   skip_if_not_installed("torch")
   skip_if_not_installed("aghq")
   skip_if_not_installed("mvQuad")
   set.seed(404)
 
-  # d = 3 CCREM -> default sparse k = 4 (39 nodes), explicit k = 3 (19 nodes)
+  # d = 3 CCREM -> default sparse k = 3 (19 nodes), explicit k = 4 (39 nodes)
   P <- 40L
   I <- 10L
   g <- expand.grid(person = seq_len(P), item = seq_len(I))
@@ -77,17 +77,17 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 4 (39 nodes) for d = 3 spar
     y ~ bernoulli(logit = mu + u_p[person] + u_i[item])
   })
 
+  # 第十輪使用者決定：預設 k = 3，不分維度（以前 d = 3 稀疏格點預設 k = 4、39 點）；k = 4 仍可手動給
   f_def <- suppressWarnings(jaba_fit(m3, dat3, method = "elgm"))
   expect_identical(f_def$elgm_diag$grid, "sparse")
-  expect_identical(f_def$elgm_diag$k, 4L)
-  expect_identical(f_def$elgm_diag$n_nodes, 39L)
+  expect_identical(f_def$elgm_diag$k, 3L)
+  expect_identical(f_def$elgm_diag$n_nodes, 19L)
 
-  f_k3 <- suppressWarnings(jaba_fit(m3, dat3, method = "elgm", k = 3L))
-  expect_identical(f_k3$elgm_diag$k, 3L)
-  expect_identical(f_k3$elgm_diag$n_nodes, 19L)
+  f_k4 <- suppressWarnings(jaba_fit(m3, dat3, method = "elgm", k = 4L))
+  expect_identical(f_k4$elgm_diag$k, 4L)
+  expect_identical(f_k4$elgm_diag$n_nodes, 39L)
 
-  # d = 2 simple random-intercept GLMM -> product grid with default k = 4 (16 nodes).
-  # 第九輪 spec_B：外層 6 維以下預設 k = 4（以前 d = 2 是 k = 3、9 點）
+  # d = 2 simple random-intercept GLMM -> product grid with default k = 3 (9 nodes)
   dat2 <- list(P = P, person = g$person, y = y)
   m2 <- jaba({
     mu ~ normal(0, 5)
@@ -97,6 +97,6 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 4 (39 nodes) for d = 3 spar
   })
   f2 <- suppressWarnings(jaba_fit(m2, dat2, method = "elgm"))
   expect_identical(f2$elgm_diag$grid, "product")
-  expect_identical(f2$elgm_diag$k, 4L)
-  expect_identical(f2$elgm_diag$n_nodes, 16L)
+  expect_identical(f2$elgm_diag$k, 3L)
+  expect_identical(f2$elgm_diag$n_nodes, 9L)
 })

@@ -1309,7 +1309,7 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       val <- neg_elbo(p_t, Phi_det)
       as.numeric(torch::autograd_grad(val, p_t)[[1L]]$to(device = "cpu"))
     }
-    H <- scaled_hessian(gr_m_final, par_hat)
+    H <- lumos_fd_hessian_central(gr_m_final, par_hat)
     H_sym <- 0.5 * (H + t(H))
     vcov_mat <- tryCatch(solve(H_sym), error = function(e) matrix(NA_real_, d, d))
   }

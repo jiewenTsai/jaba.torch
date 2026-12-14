@@ -83,11 +83,11 @@ outer_ff <- function(model, recentre = TRUE) {
   gr <- function(u) -as.vector(obj_gr(tr$to_x(u))) * tr$dx_du(u) + tr$dlog_jac(u)
   # AD 的 Hessian 可用時（沒有 Laplace 層）用連鎖律轉到 u 尺度：
   #   H_u = -(D H_x D + diag(g_x * x'')) + diag(log Jacobian'')，D = diag(dx/du)
-  # 否則對梯度做數值差分，步長跟著每個參數的尺度走（見 jaba.R 的 scaled_hessian）
+  # 否則對梯度做數值差分，步長跟著每個參數的尺度走（見 lumos::lumos_fd_hessian_central）
   he <- function(u) {
     x <- tr$to_x(u)
     h_x <- ad_hessian(obj, x)
-    if (is.null(h_x)) return(scaled_hessian(gr, u))
+    if (is.null(h_x)) return(lumos_fd_hessian_central(gr, u))
     g_x <- as.vector(obj_gr(x))
     dx <- tr$dx_du(u)
     h_u <- -(h_x * outer(dx, dx) + diag(g_x * tr$d2x_du2(u), length(u))) + diag(tr$d2log_jac(u), length(u))
