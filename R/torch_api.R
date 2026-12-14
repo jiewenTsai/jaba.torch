@@ -439,9 +439,22 @@ fast_none <- function(why) {
   .jt_fast$why <- why
   NULL
 }
-fast_fallback_notice <- function() {
+# 一般 Laplace 的上限（第十輪第 3 步，plans/eng/r10_scope/notes.md）：交叉模型上一般路徑整個 ML 擬合
+# ≤ 60 秒且 RSS 增加 ≤ 2 GB 的最大維度。K = 500 是 33.55 秒、0.88 GB，K = 1000 是 179.72 秒、2.51 GB。
+# options(jaba.torch.generic_laplace_max_dim = ) 可以改
+generic_laplace_max_dim <- 500L
+fast_fallback_notice <- function(prog) {
   why <- .jt_fast$why %||% "unknown reason"
   .jt_fast$why <- NULL
+  ir <- prog$meta$ir
+  k_lap <- sum(lengths(ir$layer$idx[ir$layer$vars$random]))
+  k_max <- getOption("jaba.torch.generic_laplace_max_dim", generic_laplace_max_dim)
+  if (k_lap > k_max) {
+    stop(sprintf(paste0("jaba.torch: the fast Laplace path does not apply (%s), and the generic Laplace would have ",
+      "%d dimensions, above the limit of %d (options(jaba.torch.generic_laplace_max_dim)). Put the person-side ",
+      "effects (theta) under quadrature() instead of laplace(), or fit this model with jaba, which handles large ",
+      "sparse Laplace problems."), why, k_lap, k_max), call. = FALSE)
+  }
   mode <- getOption("jaba.torch.fallback", "message")
   msg <- paste0("jaba.torch: the fast Laplace path does not apply (", why,
     "); using the generic Laplace, which is slower")
@@ -667,7 +680,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   if (length(lay$random) > 0L) {
     fast_lap <- torch_fast_laplace_obj(prog)
     if (!is.null(fast_lap)) return(fast_lap)
-    fast_fallback_notice()
+    fast_fallback_notice(prog)
     o_gen <- torch_laplace_prog_obj(prog, he_mode = "none")
     if (is.environment(o_gen$env) && is.null(o_gen$env$backend)) o_gen$env$backend <- "torch_laplace_generic"
     return(o_gen)
