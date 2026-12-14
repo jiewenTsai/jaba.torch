@@ -37,7 +37,7 @@ shared effects (for example a new person answering the same items). Laplace elem
 to a single unit, and observations outside every \code{integrate()} unit, give an error.
 }
 \details{
-Crossed \verb{|> laplace()} designs (backend \code{"torch_schur"}, for example students crossed with
+Crossed \verb{|> laplace()} designs (backend \code{"torch_laplace_schur"}, for example students crossed with
 teachers) follow the same definition. The unit is the small-block side of the Schur partition
 (\code{fit$objective$env$fast_laplace$jaba_torch_laplace$p_vars}, usually the students). The other
 side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}

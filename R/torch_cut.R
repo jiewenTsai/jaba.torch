@@ -7,7 +7,6 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
   comp_base <- chk2$compiled
   psi_nms <- names(psi_vals0)
 
-  fallback_told <- FALSE # 每個 stage-2 求解器只說一次退回
   build_node <- function(psi_vals_g) {
     comp_g <- comp_base
     comp_g$ir$inputs[psi_nms] <- psi_vals_g[psi_nms]
@@ -32,12 +31,7 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
     } else if (length(lay_g$marginalize) > 0L) {
       torch_enum_obj(prog_g, he_mode = "auto")
     } else if (length(lay_g$random) > 0L) {
-      fast_l <- torch_fast_laplace_obj(prog_g)
-      if (!is.null(fast_l)) fast_l else {
-        if (!isTRUE(fallback_told)) fast_fallback_notice(prog_g)
-        fallback_told <<- TRUE
-        torch_laplace_prog_obj(prog_g, he_mode = "none")
-      }
+      torch_laplace_backend(torch_laplace_prog_obj(prog_g, he_mode = "none"))
     } else {
       torch_outer_obj(prog_g, he_mode = "auto")
     }

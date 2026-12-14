@@ -1,8 +1,8 @@
-test_that("Step 4D: Unified pure-torch Laplace routes GLMM to torch_elgm, CCREM to torch_schur, and unequal blocks to padded batch", {
+test_that("Step 4D: generic Laplace uses the block structure for a GLMM, the Schur structure for a CCREM, and padded blocks for unequal sizes", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
-  # 1. Block-diagonal logistic GLMM routes automatically to closed-form torch_elgm (zero RTMB, 1-pass TE46 scores!)
+  # 1. Block-diagonal logistic GLMM: the generic Laplace detects one block per group (P4a; was the elgm template)
   set.seed(2401)
   G <- 25L
   n_per <- 10L
@@ -22,23 +22,23 @@ test_that("Step 4D: Unified pure-torch Laplace routes GLMM to torch_elgm, CCREM 
   })
 
   obj_fast <- as_objective(m_glmm, dat_glmm, bayes = TRUE)
-  expect_equal(obj_fast$env$backend, "torch_elgm")
-  expect_true(is.function(obj_fast$scores))
+  expect_equal(obj_fast$env$backend, "torch_laplace_block")
 
-  # Cross-check fn, gr, and 1-pass scores against general torch_laplace_prog_obj
+  # Cross-check fn and gr against the dense Hessian (reference answer)
   prog_glmm <- obj_fast$env$program
-  obj_ref <- jaba.torch:::torch_laplace_prog_obj(prog_glmm)
+  obj_ref <- withr::with_options(list(jaba.torch.laplace_dense = TRUE, jaba.torch.fallback = "silent"),
+    jaba.torch:::torch_laplace_prog_obj(prog_glmm))
   p0 <- obj_fast$par
   expect_lt(abs(obj_fast$fn(p0) - obj_ref$fn(p0)), 1e-9)
   expect_lt(max(abs(obj_fast$gr(p0) - obj_ref$gr(p0))), 1e-8)
 
   fit_glmm <- jaba_fit(m_glmm, dat_glmm, method = "ml")
-  expect_equal(fit_glmm$report$backend, "torch_elgm")
+  expect_equal(fit_glmm$report$backend, "torch_laplace_block")
   sc_glmm <- jaba_scores(fit_glmm)
   expect_equal(dim(sc_glmm), c(G, 3L))
   expect_lt(max(abs(colSums(sc_glmm) + fit_glmm$objective$gr(fit_glmm$par))), 1e-8)
 
-  # 2. Crossed CCREM (person + item random factors) routes automatically to bipartite torch_schur (zero RTMB!)
+  # 2. Crossed CCREM (person + item random factors): the generic Laplace uses the Schur complement (P4a; was the Schur template)
   set.seed(2402)
   N_p <- 30L
   N_i <- 10L
@@ -60,14 +60,15 @@ test_that("Step 4D: Unified pure-torch Laplace routes GLMM to torch_elgm, CCREM 
   })
 
   obj_cc <- as_objective(m_ccrem, dat_ccrem, bayes = TRUE)
-  expect_equal(obj_cc$env$backend, "torch_schur")
-  obj_cc_ref <- jaba.torch:::torch_laplace_prog_obj(obj_cc$env$program)
+  expect_equal(obj_cc$env$backend, "torch_laplace_schur")
+  obj_cc_ref <- withr::with_options(list(jaba.torch.laplace_dense = TRUE, jaba.torch.fallback = "silent"),
+    jaba.torch:::torch_laplace_prog_obj(obj_cc$env$program))
   expect_lt(abs(obj_cc$fn(obj_cc$par) - obj_cc_ref$fn(obj_cc$par)), 1e-8)
   expect_lt(max(abs(obj_cc$gr(obj_cc$par) - obj_cc_ref$gr(obj_cc$par))), 1e-7)
 
   fit_cc <- jaba_fit(m_ccrem, dat_ccrem, method = "map")
   expect_equal(fit_cc$convergence, 0L)
-  expect_equal(fit_cc$report$backend, "torch_schur")
+  expect_equal(fit_cc$report$backend, "torch_laplace_schur")
   expect_true(!is.null(fit_cc$report$tmc_mean$u_person))
   expect_true(!is.null(fit_cc$report$sd$u_person))
   expect_true(!is.null(fit_cc$report$sd$u_item))

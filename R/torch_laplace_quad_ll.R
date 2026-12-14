@@ -165,17 +165,8 @@ lq_attach_unit_ll <- function(o_mix, q_inner, n_refresh = 0L) {
 #   log_lik：p 側用 1 點自適應求積，也就是每單位的 Laplace，和使用者選的 laplace() 一致
 #   laplace_check：p 側用每維 default_quad_points(d) 點（接近精確），i 側用重要性抽樣，
 #   和擬合的聯合 Laplace 比，所以兩層的 Laplace 誤差一起檢查
-# 交叉 Laplace 的共用側資訊：通用 Laplace 的 laplace_schur（P4），或舊的 Schur 樣板（torch_schur）。沒有時 NULL
-lq_schur_info <- function(fit) {
-  ob <- fit$objective
-  if (!is.null(ob$laplace_schur)) return(ob$laplace_schur)
-  fl <- ob$env$fast_laplace
-  if (identical(fit$backend, "torch_schur") && !is.null(fl)) {
-    return(list(p_vars = fl$jaba_torch_laplace$p_vars, d_p = fl$jaba_torch_laplace$d_p %||% 1L,
-      draw_random = fl$env$draw_random))
-  }
-  NULL
-}
+# 交叉 Laplace 的共用側資訊：通用 Laplace 的 laplace_schur（P4）。沒有交叉結構時 NULL
+lq_schur_info <- function(fit) fit$objective$laplace_schur
 
 lq_schur_nested <- function(fit, points) {
   env <- fit$objective$env

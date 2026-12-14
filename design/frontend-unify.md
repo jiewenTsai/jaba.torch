@@ -28,6 +28,13 @@ jaba.torch 現在有兩套前端，把模型變成 torch 運算：
 - **P4**：快速路徑改走通用版。elgm 與 Schur 樣板、Louis、舊前端，以及 build、codegen、casewise、engine_tmb，都**移到 jaba-golden 封存**，不直接刪（使用者 12-15 指示）。
   - torch_cut、診斷、lq_schur_*、laplace_check 改接通用版。
   - elgm 的內層 AGHQ（quad_points > 1）與 TE91 精度區塊怎麼處理，刪除前再請使用者決定。
+- **P4a（做完，12-15）**：jaba_fit() 與 torch_cut 的純 Laplace 只走通用版，不再呼叫樣板，也不再用 jaba_build(tape = FALSE) 重建模型。
+  - backend 標籤改成通用版偵測到的結構：torch_laplace_block、torch_laplace_schur、torch_laplace_dense。jaba_fit() 把標籤寫進 report$backend（每個 backend 都寫）。
+  - 「快速路徑不適用」的提示改成只在 Hessian 是稠密時出現：K > 50 提示，K > generic_laplace_max_dim（500）停下。
+  - options(jaba.torch.laplace_dense = TRUE) 強制稠密 Hessian，當參照答案。改寫的測試（test-torch-laplace-mvn、-laplace-logit、-step4-signature、-outer-opt）都是「結構化對稠密」。
+  - 找到並修好一個缺口：通用版的 scores() 回傳 NULL，jaba_scores() 原本會出錯。torch_cut 的夾心 SE 靠 jaba_scores()，若 stage 2 是純 Laplace，會默默退回 Murphy-Topel SE。現在改用 unit_ll_t，每批 256 個單位一次批次反傳，和逐單位迴圈一致到 4e-17。
+  - elgm 的內層 AGHQ：jaba_fit() 一直是用 quad_points = 1 呼叫樣板，所以 jaba_fit() 沒有失去功能；要內層求積就用 |> quadrature()。TE91 的精度區塊（multi_normal(prec = Q)）在通用版裡由 AD 處理，test-torch-laplace-mvn 和稠密比對通過。
+  - 樣板檔（torch_elgm.R、torch_schur.R）暫時不封存：舊入口 jaba_elgm(control = list(laplace_engine = "torch")) 經由 torch_laplace.R 仍在用（test-torch-t2a2、test-torch-schur）。和 P4b 一起移到 jaba-golden。
 
 ## 原計畫（已改走上面的路，保留作紀錄）
 

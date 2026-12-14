@@ -1,5 +1,6 @@
-# elgm 樣板的事前精度區塊（TE91）：潛在變數的 multi_normal 先驗（cov = R 或 prec = Q）走 torch_elgm，
-# 和同一個程式的通用 Laplace 比 fn、gr、逐單位分數
+# 潛在變數的 multi_normal 先驗（cov = R 或 prec = Q，lkj 相關）放在 laplace() 下：通用 Laplace 用塊對角結構
+# （每人一塊，加速器），和同一個程式的稠密 Hessian（options(jaba.torch.laplace_dense = TRUE)，參照答案）比 fn、gr、
+# 逐單位分數。原本測的是 elgm 樣板的事前精度區塊（TE91），樣板在 P4a 之後不再用於 jaba_fit()
 mvn_data <- function(N = 120L, seed = 3) {
   set.seed(seed)
   J <- 8L
@@ -12,10 +13,13 @@ mvn_data <- function(N = 120L, seed = 3) {
 
 mvn_compare <- function(m, dat, bayes) {
   prog <- jaba_torch_program(m, dat, bayes = bayes)
-  list(fast = suppressMessages(torch_fast_laplace_obj(prog)), gen = torch_laplace_prog_obj(prog, he_mode = "none"))
+  fast <- torch_laplace_backend(torch_laplace_prog_obj(prog, he_mode = "none"))
+  gen <- withr::with_options(list(jaba.torch.laplace_dense = TRUE, jaba.torch.fallback = "silent"),
+    torch_laplace_prog_obj(prog, he_mode = "none"))
+  list(fast = fast, gen = gen)
 }
 
-test_that("lkj correlation via multi_normal(cov = R) goes through torch_elgm and matches the generic Laplace", {
+test_that("lkj correlation via multi_normal(cov = R) uses the block structure and matches the dense Laplace", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   dat <- mvn_data()
@@ -28,22 +32,23 @@ test_that("lkj correlation via multi_normal(cov = R) goes through torch_elgm and
   })
   for (bayes in c(FALSE, TRUE)) {
     o <- suppressWarnings(mvn_compare(m, dat, bayes))
-    expect_identical(o$fast$env$backend, "torch_elgm")
+    expect_identical(o$fast$env$backend, "torch_laplace_block")
+    expect_false(o$gen$laplace_inner$is_block || o$gen$laplace_inner$is_schur)
     p <- o$gen$par + seq(-0.05, 0.05, length.out = length(o$gen$par))
     expect_lt(abs(o$fast$fn(p) - o$gen$fn(p)), 1e-6)
     g_f <- as.numeric(o$fast$gr(p))
     g_g <- as.numeric(o$gen$gr(p))
     expect_lt(max(abs(g_f - g_g) / (1 + abs(g_g))), 1e-6)
     if (!bayes) {
-      # 逐單位分數（參數複製走 mvn_prep 的 [U, n_phi] 分支）：總和等於 −gr（obj$fn = −logLik）
-      s_f <- o$fast$scores(p)
+      # 逐單位分數（jaba_scores，通用 Laplace 走 unit_ll_t）：總和等於 −gr（obj$fn = −logLik）
+      s_f <- jaba_scores(structure(list(objective = o$fast, par = stats::setNames(p, names(o$gen$par))), class = "jaba_torch_fit"), par = p)
       expect_equal(dim(s_f), c(dat$N, length(p)))
       expect_lt(max(abs(colSums(s_f) + g_g) / (1 + abs(g_g))), 1e-6)
     }
   }
 })
 
-test_that("multi_normal(prec = Q) uses Q directly in the precision block", {
+test_that("multi_normal(prec = Q) under laplace() matches the dense Laplace", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   dat <- mvn_data(N = 100L, seed = 5)
@@ -54,7 +59,7 @@ test_that("multi_normal(prec = Q) uses Q directly in the precision block", {
     y ~ bernoulli(logit = theta[person, dim_of[item]] - b[item])
   })
   o <- suppressWarnings(mvn_compare(m, dat, TRUE))
-  expect_identical(o$fast$env$backend, "torch_elgm")
+  expect_identical(o$fast$env$backend, "torch_laplace_block")
   p <- o$gen$par + seq(-0.05, 0.05, length.out = length(o$gen$par))
   expect_lt(abs(o$fast$fn(p) - o$gen$fn(p)), 1e-6)
   expect_lt(max(abs(as.numeric(o$fast$gr(p)) - as.numeric(o$gen$gr(p)))), 1e-5)
