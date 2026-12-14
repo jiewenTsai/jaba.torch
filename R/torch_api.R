@@ -681,7 +681,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for at most 6 outer parameters and `k = 3L` otherwise.
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`. Default: 10 for 1 and 2
 #'   dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
@@ -965,14 +965,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     if (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE)) {
       stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages", call. = FALSE)
     }
-    # 小維度 (d <= 2) 自動升為無負權重的乘積格點。外層 6 維以下預設 k = 4：k = 1 到 3 的誤差和 Laplace 同階
-    # (1/n)，k = 4、5 是 1/n^2（Bilodeau, Stringer & Tang, JASA, Theorem 1）；6 維時稀疏格點 257 點（第九輪，spec_B）
+    # 小維度 (d <= 2) 自動升為無負權重的乘積格點。預設 k = 3，不分維度（第十輪使用者決定）：科學組 D2 加做
+    # （plans/science/results_D2_k3.md，3 題偏易的 2PL，外層 6 維）k = 4 沒有比較準：N 300 時 k = 3 平均低 0.022、
+    # k = 4 低 0.044；N 1000 時 0.041 對 0.044。第九輪曾改成 6 維以下 k = 4，以前 d = 3 稀疏格點是 k = 4
     grid_eff <- if (d <= 2L) "product" else grid
-    k_eff <- if (is.null(k)) {
-      if (d <= 6L) 4L else 3L
-    } else {
-      as.integer(k)
-    }
+    k_eff <- if (is.null(k)) 3L else as.integer(k)
     if (k_eff < 2L) {
       stop("jaba_fit(method = \"elgm\"): `k` must be >= 2 (use `method = \"map\"` for Gaussian Laplace at the mode)",
         call. = FALSE)
@@ -1042,7 +1039,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     # log_ml 的誤差提示：control$elgm_check = TRUE 時用 k + 1 再算一次（只有外層格點，內層照舊）。
     # 只當量級看，可能低估：6 維模型（LSAT7 前 3 題）稀疏 k = 3、4 只差 1.5e-4，但對乘積格點的參考都低 0.028 以上；
     # k = 4 對 k = 5 差 0.015，量級較接近（review_r9 §3.1）。負權重從 k = 2 就有，不能拿來排除 k = 5。
-    # 預設不做：6 維時預設 k = 4 加上 k = 5 的檢查，時間是原來（k = 3）的 4.1 倍（第九輪，spec_B）
+    # 預設不做：6 維時 k = 4 加上 k = 5 的檢查，時間是 k = 3 的 4.1 倍（第九輪，spec_B）
     do_check <- isTRUE(elgm_check)
     log_ml_check <- NA_real_
     if (do_check) {
@@ -1203,7 +1200,7 @@ generics::fit
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
-#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 4L` for at most 6 outer parameters and `k = 3L` otherwise.
+#' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
@@ -1250,7 +1247,8 @@ print.jaba_torch_fit <- function(x, ...) {
         cat(sprintf("  k vs k+1 difference (indicative; may understate the error): %.2g (level %d minus level %d).\n",
           chk, ed$k, ed$k + 1L))
       } else if (ed$k <= 4L) {
-        cat(paste0("  ELGM log_ml at k <= 4 can be too low by about 0.01 to 0.03. ",
+        cat(paste0("  ELGM log_ml at k <= 4 can be too low. In a simulation with 3 easy items, k = 3 was too low by 0.022 ",
+          "on average at N = 300 and 0.041 at N = 1000 (82% of fits off by more than 0.03), and k = 4 was not better. ",
           "control = list(elgm_check = TRUE) reports the difference to level k + 1 (indicative only).\n"))
       }
       if (ed$k <= 4L) cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
