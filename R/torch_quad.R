@@ -831,7 +831,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
     if (is.null(mz) && !is.null(q_batch_map)) {
       louis_cache <- new.env(parent = emptyenv())
-      obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
+      # 拆成兩段（TE88）：前向段（求值、錄製取值與閉式局部導數，不用 autograd，可追蹤）與組裝段（plan、B、C、H_prior，
+      # 會用 autograd）。fw = 前向段結果時跳過前向；forward_only = TRUE 只回傳前向段
+      louis_core <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE, fw = NULL, forward_only = FALSE) {
         # 建立每個 random 變數的 flat -> global k (1..K) 查詢表（只建一次）
         if (is.null(louis_cache$kmap)) {
           km <- list()
@@ -845,6 +847,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         }
         kmap <- louis_cache$kmap
 
+        if (is.null(fw)) {
         up <- prog$unpack(p_t)
         base_env <- new.env(parent = static_parent)
         for (v in names(up$ph)) {
@@ -938,9 +941,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           n_before <- rec$n
           et <- if (is_t(eta)) eta else tt(eta)
           n_after <- rec$n
-          if ((n_after - n_before) == 1L && !is.null(sp) && is.call(sp$args$eta) &&
-              length(sp$args$eta) == 3L && identical(as.character(sp$args$eta[[1L]]), "-") &&
-              !(sr_v %in% all.vars(sp$args$eta[[3L]]))) {
+          # 這一步錄到的取值數：引數在呼叫前就已求值（n_after − n_before 是 0），所以直接數 entries（TE88）。
+          # 閉式公式要求唯一的隨機效果單獨出現在最後被減去的一項（eta = 其餘 − u[idx]），其餘部分不含隨機效果
+          n_step <- if (n_after > n_before) n_after - n_before else sum(vapply(rec$entries, \(e) identical(e$step, sid), logical(1)))
+          e_eta <- if (!is.null(sp)) sp$args$eta else NULL
+          rnd_nm <- names(u_list)
+          ok_shape <- is.call(e_eta) && length(e_eta) == 3L && identical(as.character(e_eta[[1L]]), "-") &&
+            is.call(e_eta[[3L]]) && identical(e_eta[[3L]][[1L]], as.name("[")) &&
+            as.character(e_eta[[3L]][[2L]]) %in% rnd_nm && !any(rnd_nm %in% all.vars(e_eta[[2L]]))
+          if (n_step == 1L && ok_shape && !(sr_v %in% all.vars(e_eta[[3L]]))) {
             xv <- if (is_t(x)) x$to(dtype = dt64()) else tt(as.numeric(x))
             p_hat <- torch::torch_sigmoid(et)
             lp <- xv * et - torch::nnf_softplus(et)
@@ -959,6 +968,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         ll <- outer_ll + torch::torch_sum(res_q$ll_unit)
         if (!is.null(up$jac_t)) ll <- ll + up$jac_t
         f_val <- -ll
+        fw <- list(outer_ll = outer_ll, log_post_q = res_q$log_post_q, f_val = f_val, rec = rec)
+        if (forward_only) return(fw)
+        }
+        outer_ll <- fw$outer_ll
+        res_q <- list(log_post_q = fw$log_post_q)
+        f_val <- fw$f_val
+        rec <- fw$rec
 
         if (isTRUE(rec$bare) || rec$n == 0L) return(NULL)
         entries <- rec$entries
@@ -1152,52 +1168,114 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         H <- tt(0.5) * (H + H$t())
         list(f = f_val, H = H)
       }
-      # 第二級（TE86）：Louis Hessian 也在中心凍結後追蹤。第一次呼叫（建 plan、驗證結構）照常直譯；
-      # 之後同一組中心與形狀只追蹤一次。u_list 由 u_t 切出（在追蹤之外），對 u_t 的梯度仍經由 u_list 傳回
-      louis_eager <- obj$eval_louis_fn
+      # 前向段在中心凍結後追蹤（TE88）。第一次呼叫（建 plan、驗證結構）照常直譯；之後同一組中心與形狀只追蹤一次。
+      # 追蹤函數把前向段的張量攤平輸出（f、outer_ll、log_post_q、錄製的取值、各步 lp、閉式局部導數），
+      # 呼叫時依追蹤當下記下的結構還原 rec，再交給組裝段（autograd 在追蹤之外，對追蹤輸出的中間張量求導可行）。
+      # 追蹤點與一個擾動點都比對直譯的 f 與 H，不一致就不用。options(jaba.torch.jit = FALSE) 關掉
+      louis_flat <- function(fw) {
+        rec <- fw$rec
+        out <- list(fw$f_val, fw$outer_ll, fw$log_post_q)
+        spec <- list(ent = integer(), lp = integer(), ana = list())
+        for (ei in seq_along(rec$entries)) { out[[length(out) + 1L]] <- rec$entries[[ei]]$val; spec$ent <- c(spec$ent, ei) }
+        for (sid in seq_along(rec$step_lp)) {
+          if (!is.null(rec$step_lp[[sid]])) { out[[length(out) + 1L]] <- rec$step_lp[[sid]]; spec$lp <- c(spec$lp, sid) }
+        }
+        for (key in names(rec$step_analytic)) {
+          ana <- rec$step_analytic[[key]]
+          n_g <- length(ana$g_list)
+          for (g_e in ana$g_list) out[[length(out) + 1L]] <- g_e
+          shp <- lapply(ana$S_blocks, length)
+          for (row in ana$S_blocks) for (blk in row) out[[length(out) + 1L]] <- blk
+          spec$ana[[key]] <- list(n_g = n_g, shp = unlist(shp))
+        }
+        list(out = out, spec = spec)
+      }
+      louis_unflat <- function(tens, spec, rec_tpl) {
+        rec <- new.env(parent = emptyenv())
+        for (nm in ls(rec_tpl, all.names = TRUE)) rec[[nm]] <- rec_tpl[[nm]]
+        i <- 4L
+        ents <- rec_tpl$entries
+        for (ei in spec$ent) { ents[[ei]]$val <- tens[[i]]; i <- i + 1L }
+        rec$entries <- ents
+        slp <- rec_tpl$step_lp
+        for (sid in spec$lp) { slp[[sid]] <- tens[[i]]; i <- i + 1L }
+        rec$step_lp <- slp
+        sa <- list()
+        for (key in names(spec$ana)) {
+          sp_a <- spec$ana[[key]]
+          g_list <- lapply(seq_len(sp_a$n_g), \(k) tens[[i + k - 1L]])
+          i <- i + sp_a$n_g
+          S_blocks <- lapply(sp_a$shp, \(nb) { r <- lapply(seq_len(nb), \(k) tens[[i + k - 1L]]); i <<- i + nb; r })
+          sa[[key]] <- list(g_list = g_list, S_blocks = S_blocks)
+        }
+        rec$step_analytic <- sa
+        list(f_val = tens[[1L]], outer_ll = tens[[2L]], log_post_q = tens[[3L]], rec = rec)
+      }
       louis_jit <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
-        eager <- function() louis_eager(p_t, u_list, u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
+        core <- function(fw = NULL) louis_core(p_t, u_list, u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
         if (!isTRUE(getOption("jaba.torch.jit", TRUE)) || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
             !is_t(p_t) || !is_t(u_t) || !all(vapply(u_list, is_t, logical(1)))) {
-          return(eager())
+          return(core())
         }
         nms <- names(u_list)
-        key <- paste(c(mode_cache$frozen_ver %||% 0L, create_graph, nms, paste(u_t$shape, collapse = "x"),
+        key <- paste(c(mode_cache$frozen_ver %||% 0L, nms, paste(u_t$shape, collapse = "x"),
           vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
         if (!identical(louis_jit$key, key)) {
           louis_jit$key <- key
+          louis_jit$fn <- NULL
           f_tr <- function(p, ut, ...) {
             ul <- list(...)
             names(ul) <- nms
-            r <- louis_eager(p, ul, ut, rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
-            list(r$f, r$H)
+            fw <- louis_core(p, ul, ut, rnd_specs, K, ul_info = ul_info, forward_only = TRUE)
+            fl <- louis_flat(fw)
+            louis_jit$spec <- fl$spec
+            louis_jit$rec_tpl <- fw$rec
+            fl$out
           }
-          # Louis 內部可能對 u 呼叫 autograd_grad：追蹤記錄不到這種呼叫，梯度會被當成常數寫死。
-          # 所以除了追蹤點，還在第二個擾動點比對直譯與追蹤的 f 和 H，不一致就不用追蹤
           mk_args <- function(dp, du) {
             ut <- (u_t$detach() + du)$requires_grad_(TRUE)
             c(list(p_t$detach() + dp, ut), unname(lapply(u_list, \(t) (t$detach() + du)$requires_grad_(TRUE))))
           }
+          via_tr <- function(tr, args) {
+            tens <- do.call(tr, args)
+            fw <- louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl)
+            ul <- args[-(1:2)]
+            names(ul) <- nms
+            louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
+          }
+          via_eager <- function(args) {
+            ul <- args[-(1:2)]
+            names(ul) <- nms
+            louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
+          }
           same <- function(a, b) {
             !is.null(a) && !is.null(b) &&
-              abs(as.numeric(a[[1L]]$item()) - as.numeric(b[[1L]]$item())) <= 1e-10 * max(1, abs(as.numeric(a[[1L]]$item()))) &&
-              as.numeric((a[[2L]] - b[[2L]])$abs()$max()$item()) <= 1e-9 * max(1, as.numeric(a[[2L]]$abs()$max()$item()))
+              abs(as.numeric(a$f$item()) - as.numeric(b$f$item())) <= 1e-10 * max(1, abs(as.numeric(a$f$item()))) &&
+              as.numeric((a$H - b$H)$abs()$max()$item()) <= 1e-9 * max(1, as.numeric(a$H$abs()$max()$item()))
           }
-          run <- function(f, args) tryCatch(torch::with_enable_grad(do.call(f, args)), error = function(e) NULL)
+          safe <- function(expr) tryCatch(torch::with_enable_grad(expr), error = function(e) {
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch jit (Louis): ", conditionMessage(e))
+            NULL
+          })
           args <- mk_args(0, 0)
-          r_e <- run(f_tr, args)
-          tr <- if (is.null(r_e)) NULL else tryCatch(suppressWarnings(torch::with_enable_grad(do.call(torch::jit_trace, c(list(f_tr), args)))),
-            error = function(e) NULL)
+          # 追蹤用不帶 requires_grad 的輸入：帶梯度的輸入追蹤出來的圖和直譯不一致（TE88，原因未查明）；
+          # 追蹤出的圖照樣可以對帶梯度的輸入求導，下面用帶梯度的輸入在兩點驗證
+          args_plain <- c(list(p_t$detach(), u_t$detach()), unname(lapply(u_list, \(t) t$detach())))
+          tr <- safe(suppressWarnings(do.call(torch::jit_trace, c(list(f_tr), args_plain))))
+          if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch jit (Louis): traced ", !is.null(tr))
           if (!is.null(tr)) {
             args2 <- mk_args(0.013, 0.021)
-            if (!same(r_e, run(tr, args)) || !same(run(f_tr, args2), run(tr, args2))) tr <- NULL
+            ok1 <- same(safe(via_eager(args)), safe(via_tr(tr, args)))
+            ok2 <- ok1 && same(safe(via_eager(args2)), safe(via_tr(tr, args2)))
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message(sprintf("jaba.torch jit (Louis): check1 %s check2 %s", ok1, ok2))
+            if (!isTRUE(ok2)) tr <- NULL
           }
           louis_jit$fn <- tr
         }
-        if (is.null(louis_jit$fn)) return(eager())
-        r <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list)))
-        list(f = r[[1L]], H = r[[2L]])
+        if (is.null(louis_jit$fn)) return(core())
+        tens <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list)))
+        core(fw = louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl))
       }
     }
   }
