@@ -30,7 +30,7 @@ torch_laplace_why <- function(model) {
 # par：外層起點；n_chunk、n_threads：control$torch
 torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_threads = NULL, max_dim = 8L) {
   t_build <- proc.time()[[3]]
-  torch_local_threads(n_threads)
+  lumos_local_threads(n_threads)
   fail <- function(why) stop("jaba.torch: ", why, call. = FALSE)
   why <- torch_laplace_why(model)
   if (!is.null(why)) fail(why)
@@ -359,7 +359,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     st
   }
   fn <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_fn <- stats$sec_fn + proc.time()[[3]] - t0, add = TRUE)
     stats$n_fn <- stats$n_fn + 1L
@@ -373,7 +373,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     v
   }
   gr <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
     stats$n_gr <- stats$n_gr + 1L
@@ -443,7 +443,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
     pl
   }
   env$tmc_shift <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(p)
     if (!isTRUE(st$ok)) return(NULL)
     w <- torch_zeros(k, dtype = dt64())

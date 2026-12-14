@@ -7,9 +7,9 @@
 
   Why: in the science group's simulation with 3 easy items (2PL, 6 outer parameters, an importance-sampling
   reference), level 4 was not more accurate than level 3. Level 3 log_ml was on average 0.022 too low at N = 300
-  and 0.041 too low at N = 1000; level 4 was 0.044 too low at both. At N = 1000, 82% of the level-3 fits were off
-  by more than 0.03. These numbers come from few easy items only. With 6 outer parameters level 3 uses 73 nodes
-  and level 4 uses 257.
+  and 0.041 too low at N = 1000; level 4 was 0.044 too low at both. Level-3 fits off by more than 0.03: 13% at
+  N = 300 and 82% at N = 1000 (3 easy items). These numbers come from few easy items only. With 6 outer
+  parameters level 3 uses 73 nodes and level 4 uses 257.
 
   What changes: `log_normconst`, the posterior summaries, draws and anything built on them for ELGM fits with
   exactly 3 outer parameters (19 nodes instead of 39).
@@ -35,3 +35,8 @@
   check it reminds that log_ml can be too low (with 3 easy items, level 3 was on average 0.022 too low at N = 300
   and 0.041 at N = 1000, and level 4 was not better), that the check reports the difference to level `k + 1`
   (indicative only), and that posterior SDs may be too small.
+* The outer optimiser and Hessian helpers moved to lumos 0.5.0 (`lumos_outer_optimize()`,
+  `lumos_fd_hessian_central()`, `lumos_exact_hessian()` and others), and posterior objects are built with
+  `lumos_posterior()` and friends instead of the deprecated `jaba_*` aliases. jaba.torch now needs
+  lumos (>= 0.5.0). Results are unchanged (probe A to F, D, ri_rasch, normal random intercept and grm_cross give
+  identical nll, par and SE).

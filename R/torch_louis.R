@@ -82,7 +82,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
                             n_chunk = model$torch_control$chunks) {
   t_build <- proc.time()[[3]]
   n_threads <- model$torch_control$threads
-  torch_local_threads(n_threads)
+  lumos_local_threads(n_threads)
   # jaba 的共用格點（實驗選項）原型沒有做：照做會默默用每單位適應格點，函數值和 RTMB 不同（研究組 Q1）
   if (isTRUE(getOption("jaba.louis_shared"))) stop("jaba.torch: options(jaba.louis_shared = TRUE) is not supported")
   prep <- torch_prepare(model)
@@ -330,7 +330,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
     st
   }
   fn <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     stats$threads_in <- torch_get_num_threads()
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_fn <- stats$sec_fn + proc.time()[[3]] - t0, add = TRUE)
@@ -343,7 +343,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   }
   phi_units <- NA
   gr <- function(p = par) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     t0 <- proc.time()[[3]]
     on.exit(stats$sec_gr <- stats$sec_gr + proc.time()[[3]] - t0, add = TRUE)
     stats$n_gr <- stats$n_gr + 1L
@@ -407,7 +407,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   }
 
   set_centre <- function(mode_new, h_new) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     apply_centre(mode_new, h_new)
     cur_centre <<- list(mode = mode_new, h = h_new)
     memo$key <- NULL
@@ -415,7 +415,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
     invisible(0L)
   }
   with_centre <- function(mode_new, h_new, f) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     saved <- list(cur = cur_centre, key = memo$key, st = memo$st)
     on.exit({
       apply_centre(saved$cur$mode, saved$cur$h)
@@ -428,7 +428,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   }
   # 動差中心：ψ̂ 下每個單位 θ 的後驗平均與變異（jaba 的 moment_centre() 同一個算法）
   moment_centre <- function(p, iters = 2L) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     eu <- ul$elem_unit
     if (any(tabulate(eu, n_unit) != 1)) return(invisible(FALSE))
     for (it in seq_len(iters)) {
@@ -454,7 +454,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
     invisible(TRUE)
   }
   with_moments <- function(p, f) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     if (any(tabulate(ul$elem_unit, n_unit) != 1)) return(NULL)
     with_centre(cur_centre$mode, cur_centre$h, function() {
       if (!moment_centre(p)) return(NULL)
@@ -463,7 +463,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   }
   # 外層的起點：ψ 固定在 ψ̂，只對外層最大化全域行（ψ 的分布）
   hyper_fit <- function(p, lower = -Inf, upper = Inf) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     if (is.null(gl)) return(NULL)
     st <- inner(p)
     if (!st$ok) return(NULL)
@@ -484,7 +484,7 @@ torch_louis_obj <- function(model, par, q, lap, lp, hess, start, pos, mode,
   env$map <- list()
   env$random <- integer(0)
   env$parList <- function(x = par, par = NULL) {
-    torch_local_threads(n_threads)
+    lumos_local_threads(n_threads)
     st <- inner(x)
     pl <- start[c(fixed_vars, rnd)]
     for (v in fixed_vars) pl[[v]][] <- x[par_names == v]

@@ -488,7 +488,7 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
 
   g <- as.numeric(obj_alt$gr(unname(psi0)))
   names(g) <- p_alt_nms
-  H <- if (!is.null(obj_alt$he)) obj_alt$he(unname(psi0)) else scaled_hessian(obj_alt$gr, unname(psi0))
+  H <- if (!is.null(obj_alt$he)) obj_alt$he(unname(psi0)) else lumos_fd_hessian_central(obj_alt$gr, unname(psi0))
   H <- 0.5 * (H + t(H))
   ev <- eigen(H, symmetric = TRUE, only.values = TRUE)$values
   if (all(is.finite(ev)) && min(ev) > 1e-8 * max(1, max(abs(ev)))) {
@@ -518,7 +518,7 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
         g_lik <- as.numeric(torch::autograd_grad(ll_sum, pt2)[[1L]]$to(device = "cpu"))
         as.numeric(obj_alt$gr(p_vec)) + g_lik
       }
-      H_prior <- scaled_hessian(gr_prior, unname(psi0))
+      H_prior <- lumos_fd_hessian_central(gr_prior, unname(psi0))
       H_prior <- 0.5 * (H_prior + t(H_prior))
       ev_pr <- eigen(H_prior, symmetric = TRUE)
       H_pr_psd <- ev_pr$vectors %*% diag(pmax(ev_pr$values, 0), length(g)) %*% t(ev_pr$vectors)
