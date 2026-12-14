@@ -172,19 +172,22 @@ test_that("L4: multi-component G > 1 nested normal and near-collinear sigma = 50
 
 test_that("L4: golden crossed pure-Laplace cases g338 and g330 match TMB R1", {
   skip_if_no_torch()
-  reg_path <- testthat::test_path("../../checks/golden/registry.csv")
+  # golden 檢核在 jaba-golden repo（2026-12-15 從 checks/ 搬出）；JABA_GOLDEN_DIR 指向它的 golden/ 資料夾
+  gold_dir <- Sys.getenv("JABA_GOLDEN_DIR", "")
+  skip_if(!nzchar(gold_dir), "JABA_GOLDEN_DIR not set (golden suite lives in the jaba-golden repo)")
+  reg_path <- file.path(gold_dir, "registry.csv")
   skip_if_not(file.exists(reg_path), "golden registry not present")
   torch::torch_set_num_threads(1L)
 
   reg <- read.csv(reg_path, stringsAsFactors = FALSE)
   ns_fork <- environment(jaba)
   build_formals <- names(formals(jaba_build_code))
-  guard_path <- testthat::test_path("../../checks/golden/tools/guard_jaba_ns.R")
+  guard_path <- file.path(gold_dir, "tools", "guard_jaba_ns.R")
   if (file.exists(guard_path)) source(guard_path, local = TRUE)
 
   for (id in c("g338", "g330")) {
     rrow <- reg[reg$id == id, , drop = FALSE]
-    cs <- read_case(testthat::test_path("../../checks/golden", rrow$path), id, ns_fork)
+    cs <- read_case(file.path(gold_dir, rrow$path), id, ns_fork)
     a <- cs$args
     if (!is.null(cs$seed)) withr::with_seed(1L, NULL)
     keep <- intersect(names(a), setdiff(build_formals, c("method", "control", "...")))
