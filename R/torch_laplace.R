@@ -415,9 +415,7 @@ torch_laplace_obj <- function(model, par = model$obj$par, n_chunk = NULL, n_thre
         g_p <- g_p + as.numeric(undef0(autograd_grad(jg, list(pt$p_t), allow_unused = TRUE)[[1]], pt$p_t))
       }
     }
-    if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
-      g_p[ir_spec$log_jac_idx] <- g_p[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
-    }
+    if (isTRUE(ir_spec$bayes)) g_p <- g_p - torch_ir_jac_grad(ir_spec, p)
     matrix(g_p, 1)
   }
   # SE 與 cut 的交叉 Hessian 用（eng_D1 §3.1，研究組 TE18 D 點）：expr 求值時內層停止條件改成 tol，結束後還原
