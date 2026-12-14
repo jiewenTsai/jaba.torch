@@ -34,7 +34,7 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
     } else if (length(lay_g$random) > 0L) {
       fast_l <- torch_fast_laplace_obj(prog_g)
       if (!is.null(fast_l)) fast_l else {
-        if (!isTRUE(fallback_told)) fast_fallback_notice()
+        if (!isTRUE(fallback_told)) fast_fallback_notice(prog_g)
         fallback_told <<- TRUE
         torch_laplace_prog_obj(prog_g, he_mode = "none")
       }
