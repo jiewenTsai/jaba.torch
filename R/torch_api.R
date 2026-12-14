@@ -729,6 +729,17 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     warning(sprintf(paste0("jaba_fit: %s is at the boundary of its parameter space (for example a variance near 0 or ",
       "a correlation near +-1); Hessian-based SEs are not valid there"), paste(hit_nms, collapse = ", ")), call. = FALSE)
   }
+  # 接近邊界但還沒到 ±15（F4，12-15 科學組）：型 c 有 6% 的重複 r 走到 ±1、收斂碼 0 卻沒有旗標。
+  # logit 尺度 |x| > 7（機率在 1e-3 以內，lkj 的 |r| > 0.998），log 尺度 x < −7（SD < 1e-3）
+  kind_vec <- vapply(par_nms, function(v) tr_plan[[v]]$kind %||% "identity", character(1))
+  near_b <- !hit_any & ((kind_vec == "logit" & abs(par_hat) > 7) | (kind_vec == "log" & par_hat < -7))
+  if (any(near_b)) {
+    near_nms <- unique(par_nms[near_b])
+    reasons <- c(reasons, sprintf("near parameter-space boundary: %s", paste(near_nms, collapse = ", ")))
+    warning(sprintf(paste0("jaba_fit: %s is near the boundary of its parameter space (a correlation near +-1, a ",
+      "probability near 0 or 1, or an SD below 1e-3); Hessian-based SEs and Wald intervals are unreliable there"),
+      paste(near_nms, collapse = ", ")), call. = FALSE)
+  }
   if (any(hit_any & !is_tr)) {
     hit_nms <- unique(par_nms[hit_any & !is_tr])
     reasons <- c(reasons, sprintf("at box bound: %s", paste(hit_nms, collapse = ", ")))
@@ -1005,6 +1016,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     summary_tab$q500 <- q500
     summary_tab$q975 <- q975
     summary_orig <- build_summary_orig(summary_tab, x_nodes = x_mat, w_nodes = w_post)
+    summary_orig <- rbind(summary_orig, lkj_summary_rows(model, par_hat, vcov_mat, x_nodes = x_mat, w_nodes = w_post))
 
     # 記錄 ELGM 後驗格點形狀與偏態診斷（特別監控 log 變異成分左長尾偏態，對齊 GLOSSARY.md）
     u_skew <- rep(NA_real_, d)
@@ -1029,10 +1041,15 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     )
   } else {
     summary_orig <- build_summary_orig(summary_tab)
+    summary_orig <- rbind(summary_orig, lkj_summary_rows(model, par_hat, vcov_mat))
   }
 
   rep <- obj$report(par_hat)
   if (is.list(rep) && is.null(rep$backend) && is.environment(obj$env)) rep$backend <- obj$env$backend # 每個 backend 都寫進 report
+  if (is.list(rep)) for (v in lkj_vars(model)) { # 相關矩陣本身（F7）；放在 report 裡也擋掉 $R 對 R_cpc 的部分比對
+    idx <- which(names(par_hat) == paste0(v, "_cpc"))
+    if (length(idx) > 0L && is.null(rep[[v]])) rep[[v]] <- lkj_corr_num(par_hat[idx])$R
+  }
   elapsed <- proc.time()[["elapsed"]] - t0
 
   structure(list(
@@ -1280,6 +1297,98 @@ quad_exact_hessian <- function(obj, par, tol = 1e-4) {
     H
   }
   lumos_exact_hessian(ef, obj$gr, par, tol = tol, label = "jaba_fit", perturb = perturb)
+}
+
+# lkj_corr() 的相關矩陣（F7，12-15 科學組）：R 是 R_cpc 的決定性函數，report 與 summary_orig 原本只給 R_cpc
+# （u = (z + 1) / 2，不是相關係數），fit$report$R 還會靠 $ 的部分比對拿到 R_cpc。公式同 jaba.ir 的 dsl_lkj：
+# z = 2 plogis(x) − 1，L[r, c] = z[r, c] sqrt(1 − Σ_{m<c} L[r, m]²)，L[r, r] = sqrt(1 − Σ_{m<r} L[r, m]²)，R = L Lᵀ
+lkj_vars <- function(model) {
+  if (!inherits(model, "jaba_dsl")) return(list())
+  stmts <- as.list(model$expr)
+  if (length(stmts) > 0L && identical(stmts[[1]], as.name("{"))) stmts <- stmts[-1]
+  out <- list()
+  for (s in stmts) {
+    if (!(is.call(s) && identical(s[[1]], as.name("~")) && length(s) == 3L && is.name(s[[2]]))) next
+    r <- cut_peel(s[[3]])$dist
+    if (is.call(r) && identical(r[[1]], as.name("lkj_corr"))) out[[as.character(s[[2]])]] <- TRUE
+  }
+  names(out)
+}
+
+# x：logit 尺度的 R_cpc（torch 張量，長度 K(K − 1)/2，先列後欄）→ 下三角相關（同樣順序）與整個 R
+lkj_corr_t <- function(x) {
+  M <- as.integer(x$numel())
+  K <- as.integer(round((1 + sqrt(1 + 8 * M)) / 2))
+  pairs <- which(lower.tri(diag(K)), arr.ind = TRUE)
+  pairs <- pairs[order(pairs[, 1], pairs[, 2]), , drop = FALSE]
+  z <- torch::torch_sigmoid(x) * 2 - 1
+  L <- vector("list", K * K)
+  at <- function(r, c) (r - 1L) * K + c
+  for (r in seq_len(K)) {
+    acc <- NULL
+    for (c in seq_len(r)) {
+      if (r == 1L) {
+        L[[at(r, c)]] <- tt(1)
+      } else if (c == r) {
+        L[[at(r, c)]] <- torch::torch_sqrt(-acc + 1) # 張量在左：R 純量在左會把 0 維張量升成 float32
+      } else {
+        zz <- z[which(pairs[, 1] == r & pairs[, 2] == c)]
+        L[[at(r, c)]] <- if (c == 1L) zz else zz * torch::torch_sqrt(-acc + 1) # 張量在左：R 純量在左會把 0 維張量升成 float32
+      }
+      if (c < r) acc <- if (is.null(acc)) L[[at(r, c)]]^2 else acc + L[[at(r, c)]]^2
+    }
+  }
+  r_vec <- torch::torch_stack(lapply(seq_len(M), function(m) {
+    rr <- pairs[m, 1]
+    cc <- pairs[m, 2]
+    Reduce(`+`, lapply(seq_len(cc), function(k) L[[at(rr, k)]] * L[[at(cc, k)]]))$reshape(1L)
+  }))$reshape(c(-1L))
+  list(r = r_vec, pairs = pairs, K = K)
+}
+
+lkj_corr_num <- function(x) {
+  o <- lkj_corr_t(tt(as.numeric(x)))
+  r <- as.numeric(o$r)
+  R <- diag(o$K)
+  R[o$pairs] <- r
+  R[o$pairs[, 2:1, drop = FALSE]] <- r
+  list(r = r, R = R, pairs = o$pairs)
+}
+
+# summary_orig 的相關列：一般方法用 delta 法（Jacobian 由 AD 算），區間在 atanh 尺度上建；ELGM 用格點加權
+lkj_summary_rows <- function(model, par_hat, vcov_mat, x_nodes = NULL, w_nodes = NULL) {
+  rows <- list()
+  for (v in lkj_vars(model)) {
+    idx <- which(names(par_hat) == paste0(v, "_cpc"))
+    if (length(idx) == 0L) next
+    x <- as.numeric(par_hat[idx])
+    o <- lkj_corr_num(x)
+    lbl <- sprintf("%s[%d,%d]", v, o$pairs[, 1], o$pairs[, 2])
+    if (!is.null(x_nodes) && !is.null(w_nodes)) {
+      rn <- t(apply(x_nodes[, idx, drop = FALSE], 1, function(xx) lkj_corr_num(xx)$r))
+      if (length(idx) == 1L) rn <- matrix(rn, ncol = 1L)
+      m_o <- colSums(w_nodes * rn)
+      sd_o <- sqrt(pmax(colSums(w_nodes * (rn - rep(m_o, each = nrow(rn)))^2), 0))
+      ctr <- m_o
+    } else {
+      x_t <- tt(x)$requires_grad_(TRUE)
+      r_t <- lkj_corr_t(x_t)$r
+      J <- t(vapply(seq_along(o$r), function(m) {
+        as.numeric(torch::autograd_grad(r_t[m], x_t, retain_graph = TRUE)[[1L]])
+      }, numeric(length(idx))))
+      if (length(idx) == 1L) J <- matrix(J, nrow = 1L)
+      V <- if (!is.null(vcov_mat)) vcov_mat[idx, idx, drop = FALSE] else NULL
+      sd_o <- if (!is.null(V) && all(is.finite(V))) sqrt(pmax(diag(J %*% V %*% t(J)), 0)) else rep(NA_real_, length(o$r))
+      m_o <- o$r
+      ctr <- o$r
+    }
+    zc <- atanh(pmin(pmax(ctr, -1 + 1e-12), 1 - 1e-12))
+    zs <- sd_o / (1 - ctr^2)
+    rows[[length(rows) + 1L]] <- data.frame(par = lbl, transform = "lkj_corr", mean = m_o, sd = sd_o,
+      q025 = tanh(zc - stats::qnorm(0.975) * zs), q500 = ctr, q975 = tanh(zc + stats::qnorm(0.975) * zs),
+      stringsAsFactors = FALSE)
+  }
+  if (length(rows) == 0L) NULL else do.call(rbind, rows)
 }
 
 # lkj_corr() 的起始值：模型裡的 R 是由典型偏相關 R_cpc 算出來的決定性變數，給 inits$R（相關矩陣）以前會被靜靜忽略。

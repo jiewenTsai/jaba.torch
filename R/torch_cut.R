@@ -432,8 +432,40 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
       st2_list[[g]] <- res_g
       ok_g[g] <- isTRUE(res_g$ok)
     }
+    # 失敗的節點換起點再解一次：從 psi 最近的成功節點的第二步解出發（12-15 工程組：丟掉節點再正規化會偏，
+    # 一維 GH7 丟掉中心節點，平均 1.30 → 1.55）
+    retry_g <- which(w_pos & !ok_g)
+    if (length(retry_g) > 0L && any(ok_g)) {
+      psi_mat <- do.call(rbind, psi_flat_list)
+      for (g in retry_g) {
+        ok_idx <- which(ok_g)
+        near <- ok_idx[which.min(colSums((t(psi_mat[ok_idx, , drop = FALSE]) - psi_mat[g, ])^2))]
+        key_r <- cut_psi_key(psi_vals_list[[g]])
+        res_g <- if (isTRUE(st2_memo[[key_r]]$ok)) st2_memo[[key_r]] else
+          tryCatch(solve_st2(psi_vals_list[[g]], warm_par = as.numeric(st2_list[[near]]$par)),
+            error = function(e) list(ok = FALSE, error = conditionMessage(e)))
+        if (isTRUE(res_g$ok)) {
+          st2_list[[g]] <- res_g
+          ok_g[g] <- TRUE
+          st2_memo[[key_r]] <- res_g
+        }
+      }
+    }
     if (!any(ok_g)) {
       stop("jaba_torch_cut: Stage-2 optimization failed at all Stage-1 ELGM quadrature nodes", call. = FALSE)
+    }
+    # 還是失敗的節點：丟掉的 |w| 超過 options(jaba.torch.cut_node_tol)（預設 1%）就停下，不回偏的數字；
+    # 負權重多時剩下的權重和可能接近 0 或變號，也停下
+    lost <- sum(abs(w1_raw[w_pos & !ok_g])) / sum(abs(w1_raw[w_pos]))
+    tol_lost <- getOption("jaba.torch.cut_node_tol", 0.01)
+    if (lost > tol_lost) {
+      stop(sprintf(paste0("jaba_torch_cut: Stage-2 optimization failed at %d Stage-1 ELGM nodes holding %.1f%% of the ",
+        "absolute weight (limit %.1f%%, options(jaba.torch.cut_node_tol)); dropping them would bias the cut posterior. ",
+        "Try mode = \"mc\", better starting values, or a simpler Stage-2 model"),
+        sum(w_pos & !ok_g), 100 * lost, 100 * tol_lost), call. = FALSE)
+    }
+    if (!(sum(w1_raw[ok_g]) > 0.5 * sum(w1_raw[w_pos]))) {
+      stop("jaba_torch_cut: the Stage-1 weights of the nodes where Stage 2 succeeded sum to less than half the total; the cut posterior cannot be normalized reliably", call. = FALSE)
     }
     st2_reasons <- cut_stage2_node_check(st2_list[w_pos], ok_g[w_pos], "Stage-1 ELGM quadrature nodes with positive weight")
     if (length(st2_reasons) > 0L) {

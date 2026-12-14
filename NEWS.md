@@ -1,5 +1,34 @@
 # jaba.torch 0.3.0.9000
 
+## One Laplace engine for pure `laplace()` models
+
+* `jaba_fit()` and `jaba_torch_cut()` fit every pure `laplace()` model with the generic AD Laplace. The
+  hand-written block-diagonal (elgm) and crossed (Schur) templates are no longer called. The generic Laplace
+  builds the Hessian with one batched backward pass (`lumos_batched_grad`, lumos 0.5.3) and finds block-diagonal
+  and crossed structure itself; it is as fast as the templates were (crossed N = 1000: 0.066 s per fn + gr,
+  was 3.3 s). `report$backend` is `torch_laplace_block`, `torch_laplace_schur` or `torch_laplace_dense`.
+* `options(jaba.torch.laplace_dense = TRUE)` forces the dense Hessian (the reference answer).
+* The "fast path does not apply" message is gone; a message now appears only when the Hessian is dense and has
+  more than 50 dimensions, and the 500-dimension limit applies only to the dense case.
+
+## Fixes
+
+* `lkj_corr()`: `summary_orig` and `report` gave `R_cpc`, which is u = (r + 1) / 2, not the correlation (0.786
+  meant r = 0.571), and `fit$report$R` partially matched `R_cpc`. `report$R` is now the correlation matrix and
+  `summary_orig` has one row per correlation (`R[2,1]`, transform `"lkj_corr"`) with a delta-method SE (AD
+  Jacobian) and an interval built on the atanh scale.
+* `jaba_scores()` failed on a generic Laplace fit, so the `jaba_torch_cut()` sandwich SE silently fell back to
+  the Murphy-Topel SE when stage 2 was a pure `laplace()` model.
+* Bayesian cut (deterministic mode): a stage-1 node where stage 2 fails is retried from the nearest successful
+  node's solution. If failed nodes still hold more than 1% of the absolute weight
+  (`options(jaba.torch.cut_node_tol)`), the fit stops instead of renormalizing the rest, which biased the cut
+  posterior (dropping the centre node of a 7-point rule moved a mean from 1.30 to 1.55).
+* A transformed parameter close to, but not at, the edge of its space (logit scale |x| > 7, log scale x < -7) is
+  now flagged in `boundary_flag` with a warning; before, a correlation at +-1 could come back with convergence
+  code 0 and no flag.
+* Crossed Laplace: the Schur complement no longer builds an [n_u, n_q, n_q] intermediate (7.0 GB -> 0.88 GB at
+  n_u = 1000, n_q = 450).
+
 ## Speed: `integrate()` with `laplace()` (path 1) and the flagship CCREM models
 
 * Fits that put `integrate()` on the persons and `laplace()` on another crossed factor (path 1) are 4.6 to 5.9

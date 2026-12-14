@@ -234,3 +234,61 @@ test_that("a Bayesian cut fit with feedback = TRUE carries the z table and print
   expect_true(attr(tab, "test")$flag)  # stage 2 pulls psi toward 2.2: z about -13
   expect_output(print(f), "Feedback check against the full model: max \\|z\\|")
 })
+
+# 第二步在部分節點失敗（12-15 工程組）：先換起點重解；還是失敗、而且丟掉的 |w| 超過 1% 就停下，不回偏的數字
+cut_fail_case <- function() {
+  set.seed(5)
+  dat <- list(y1 = rnorm(6, 1, 1), x = rnorm(40), y = NA)
+  dat$y <- 0.5 + 1.2 * dat$x + rnorm(40, 0, 0.7)
+  m <- jaba({
+    mu ~ normal(0, 10) |> cut()
+    y1 ~ normal(mu, 1)
+    b ~ normal(0, 10)
+    s ~ exponential(1)
+    y ~ normal(b + mu * x, s)
+  })
+  list(m = m, dat = dat)
+}
+
+test_that("Bayesian cut: a stage-2 failure that a warm restart fixes gives the same answer", {
+  skip_if_no_torch()
+  cf <- cut_fail_case()
+  f0 <- suppressWarnings(cf$m |> fit(cf$dat, method = "elgm"))
+  real <- build_fast_stage2_solver
+  n_call <- 0L
+  local_mocked_bindings(build_fast_stage2_solver = function(...) {
+    sol <- real(...)
+    out <- function(psi_vals, warm_par = NULL) {
+      n_call <<- n_call + 1L
+      if (n_call == 1L) stop("simulated failure on the first try")
+      sol(psi_vals, warm_par = warm_par)
+    }
+    attributes(out) <- attributes(sol)
+    out
+  })
+  f1 <- suppressWarnings(cf$m |> fit(cf$dat, method = "elgm"))
+  expect_gt(n_call, 1L)
+  expect_identical(f1$modular$bayes_cut$mode, "deterministic")
+  expect_identical(f1$modular$bayes_cut$n_nodes, f0$modular$bayes_cut$n_nodes)
+  expect_equal(f1$modular$bayes_cut$cond_mean, f0$modular$bayes_cut$cond_mean, tolerance = 1e-5)
+  expect_equal(f1$summary$mean, f0$summary$mean, tolerance = 1e-6)
+  expect_equal(f1$summary$sd, f0$summary$sd, tolerance = 1e-6)
+})
+
+test_that("Bayesian cut stops when the failed stage-2 nodes hold more than 1% of the weight", {
+  skip_if_no_torch()
+  cf <- cut_fail_case()
+  real <- build_fast_stage2_solver
+  local_mocked_bindings(build_fast_stage2_solver = function(...) {
+    sol <- real(...)
+    mu0 <- NULL
+    out <- function(psi_vals, warm_par = NULL) {
+      if (is.null(mu0)) mu0 <<- psi_vals$mu # 第一個節點（中心）一直失敗
+      if (abs(psi_vals$mu - mu0) < 1e-12) stop("simulated persistent failure")
+      sol(psi_vals, warm_par = warm_par)
+    }
+    attributes(out) <- attributes(sol)
+    out
+  })
+  expect_error(suppressWarnings(cf$m |> fit(cf$dat, method = "elgm")), "holding .*% of the absolute weight")
+})
