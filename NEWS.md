@@ -2,6 +2,16 @@
 
 ## Changes that alter results
 
+* When a `laplace()` model cannot use the fast Laplace paths (block-diagonal or Schur) and has more than 500
+  Laplace dimensions, `jaba_fit()` now stops with an error instead of starting the generic dense Laplace. The
+  error suggests `quadrature()` for the person-side effects, or jaba for large sparse problems. Raise the limit
+  with `options(jaba.torch.generic_laplace_max_dim = )`. At or below the limit the generic path runs as before,
+  with its message.
+
+  Why: on a crossed model (persons and items, both `laplace()`, one ML fit with SE, one thread) the generic path
+  took 33.55 s and 0.88 GB more memory at 500 dimensions, and 179.72 s and 2.51 GB at 1000. The Schur path fitted
+  the same model in 5.83 s and 9.80 s.
+
 * `jaba_fit(method = "elgm")` now uses sparse-grid level `k = 4` by default when the model has at most 6 outer
   parameters (before: `k = 4` only with exactly 3, otherwise `k = 3`). With more than 6 outer parameters the
   default stays `k = 3`. Pass `k = 3L` to get the old grid back.
