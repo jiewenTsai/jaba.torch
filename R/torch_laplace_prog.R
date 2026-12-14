@@ -233,7 +233,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
       cb <- torch::linalg_cholesky_ex(B)
       if (max(as.integer(cb$info$to(device = "cpu"))) > 0L) return(NULL)
       W <- torch::torch_cholesky_solve(H$C, cb$L)                                   # B⁻¹ C
-      S <- H$D - torch::torch_sum(torch::torch_matmul(H$C$transpose(2L, 3L), W), dim = 1L)
+      # Σ_U C_Uᵀ W_U 攤平成一次 [n_u d_p, n_q]ᵀ [n_u d_p, n_q] 乘法；逐單位 matmul 再加總會先做出 [n_u, n_q, n_q]，
+      # n_u = 1000、n_q = 450 時峰值記憶體 7 GB（工程組審查）
+      S <- H$D - torch::torch_matmul(H$C$reshape(c(-1L, sch$n_q))$t(), W$reshape(c(-1L, sch$n_q)))
       S <- (S + S$t()) * 0.5
       if (lam != 0) S <- S + sch$eye_q * lam
       cs <- torch::linalg_cholesky_ex(S)
