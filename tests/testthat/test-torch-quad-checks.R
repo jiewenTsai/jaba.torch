@@ -118,3 +118,64 @@ test_that("jaba_check gives no misleading spelling hint for a malformed pipe", {
   }), dat), error = conditionMessage)
   expect_false(grepl("did you mean", err))
 })
+
+# 第十輪發現 4（plans/eng/notes.md）：laplace() 加 quadrature() 的模型，檢查用的新物件以前直接在 par_hat 算 fn，
+# 內層 laplace() 值從 0 起、θ 中心凍結在錯的地方，所以「換新中心」那一項比擬合值高（M_B 2000 × 20 高 1.97）。
+# 這個小 TPPCM 修正前：5 點擬合 594.1613，換新中心 595.8881，10 點 594.2088，誤報。修正後兩者差 8.5e-09
+tppcm_small <- function(pts) {
+  n_person <- 80L; n_item <- 6L
+  set.seed(2026)
+  log_a0 <- matrix(rnorm(n_item * 3, 0, 0.3), n_item, 3)
+  b0 <- matrix(rnorm(n_item * 3, rep(c(-1, 0, 1), each = n_item), 0.5), n_item, 3)
+  theta0 <- rnorm(n_person)
+  person <- rep(seq_len(n_person), times = n_item)
+  item <- rep(seq_len(n_item), each = n_person)
+  y <- integer(length(person))
+  for (r in seq_along(y)) {
+    lg <- c(0, cumsum(exp(log_a0[item[r], ]) * (theta0[person[r]] - b0[item[r], ])))
+    y[r] <- sample.int(4, 1, prob = exp(lg - max(lg)))
+  }
+  m <- eval(bquote(jaba_model({
+    mu_a ~ normal(0, 1)
+    sigma_a ~ half_normal(1)
+    mu_b ~ normal(0, 3, dim = 3)
+    sigma_b ~ half_normal(2)
+    log_a ~ normal(mu_a, sigma_a, dim = c(n_item, 3)) |> laplace()
+    b ~ normal(mu_b, sigma_b, dim = c(n_item, 3)) |> laplace()
+    theta ~ normal(0, 1, dim = n_person) |> quadrature(points = .(pts))
+    y ~ partial_credit(theta[person], b[item, ], disc = exp(log_a[item, ]))
+  })))
+  list(m = m, dat = list(y = y, person = person, item = item, n_person = n_person, n_item = n_item))
+}
+
+test_that("the q vs 2q check recentres before it evaluates a laplace() + quadrature() model", {
+  s5 <- tppcm_small(5L)
+  w5 <- character()
+  f5 <- withCallingHandlers(jaba_fit(s5$m, s5$dat, method = "ml", se = FALSE),
+    warning = function(w) {
+      w5 <<- c(w5, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  expect_identical(f5$backend, "torch_laplace_quad")
+  expect_false(any(grepl("not stable at the estimate", w5)))
+  expect_lt(abs(f5$quad_check$nll_fit - f5$quad_check$nll_q), 1e-3)
+  expect_true(f5$quad_check$ok)
+
+  # 3 點的求積誤差是真的（3 點 594.3005，6 點 594.1642），檢查仍要報
+  s3 <- tppcm_small(3L)
+  expect_warning(f3 <- jaba_fit(s3$m, s3$dat, method = "ml", se = FALSE), "not stable at the estimate")
+  expect_false(f3$quad_check$ok)
+})
+
+test_that("jaba_fit warns about control elements it does not use", {
+  y <- c(0.3, -0.2, 1.1, 0.4, -0.7, 0.9)
+  m <- jaba_model({
+    mu ~ normal(0, 3)
+    y ~ normal(mu, 1)
+  })
+  expect_warning(f <- jaba_fit(m, list(y = y), method = "ml", control = list(torch = list(chunks = 8L))),
+    "control element torch not used")
+  expect_equal(unname(f$par), mean(y), tolerance = 1e-6)
+  # inv_hessian (the BFGS starting inverse Hessian) is read by lumos_outer_optimize, so no warning
+  expect_no_warning(jaba_fit(m, list(y = y), method = "ml", control = list(inv_hessian = matrix(1))))
+})

@@ -759,6 +759,16 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   control$laplace_is <- NULL
   elgm_check <- control$elgm_check
   control$elgm_check <- NULL
+  # 其餘只認最佳化器的設定。認不得的名字（例如 control$torch，那是 jaba() 的 casewise 引擎用的）以前被默默忽略
+  # inv_hessian：BFGS 的起始逆 Hessian（lumos_outer_optimize 讀它）
+  ctl_known <- c("optimizer", "inv_hessian", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
+    "step.max", "sing.tol", "scale.init", "diff.g")
+  ctl_bad <- setdiff(names(control), ctl_known)
+  if (length(ctl_bad) > 0L) {
+    warning(sprintf("jaba_fit: control element%s %s not used and ignored (jaba_fit reads optimizer, inv_hessian, laplace_is, elgm_check and the nlminb settings)",
+      if (length(ctl_bad) > 1L) "s" else "", paste(ctl_bad, collapse = ", ")), call. = FALSE)
+    control <- control[setdiff(names(control), ctl_bad)]
+  }
 
   t0 <- proc.time()[["elapsed"]]
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
@@ -1314,6 +1324,15 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   nll_at <- function(pts) {
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
       adaptive = adaptive, he_mode = "none"))
+    # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
+    # 檢查會誤報（第十輪 M_B：擬合值 46481.1979，換新中心 10 點 46483.1674，20 點 46481.2022）。
+    # 先像擬合一樣把中心換到 par_hat 的眾數上，換到不再移動（同 lq_attach_unit_ll 的迴圈）
+    if (is.function(ob$refresh_centers)) {
+      for (r in seq_len(20L)) {
+        sh <- tryCatch(as.numeric(ob$refresh_centers(par_hat))[1], error = function(e) NA_real_)
+        if (!is.finite(sh) || sh < 1e-8) break
+      }
+    }
     tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
   }
   nll_q <- nll_at(q)
