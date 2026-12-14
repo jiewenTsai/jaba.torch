@@ -431,201 +431,32 @@ jaba_check <- function(model, data, inits = list()) {
   ), class = "jaba_check_result"))
 }
 
-# 快速路徑（批次塊對角或二部圖 Schur）不適用時，記下原因再回傳 NULL；呼叫端退回一般 Laplace 前用
-# fast_fallback_notice() 說出來（2026-12-13：GRM 切點欄無名，Schur 一直默默失敗，退回慢路徑沒人發現）。
+# 通用 Laplace 找不到塊對角或交叉結構時，Hessian 是稠密的 K × K（P4a，取代原本「快速路徑不適用」的提示）。
+# 稠密時記憶體與時間隨 K 長得很快：K > generic_laplace_max_dim 直接停下，K > dense_laplace_notice_dim 時說出來
+# （2026-12-13：GRM 切點欄無名，結構偵測失敗、默默變慢沒人發現）。
 # options(jaba.torch.fallback = )："message"（預設）、"error"（測試與基準實驗用）、"silent"
-.jt_fast <- new.env(parent = emptyenv())
-fast_none <- function(why) {
-  .jt_fast$why <- why
-  NULL
-}
-# 一般 Laplace 的上限（第十輪第 3 步，plans/eng/r10_scope/notes.md）：交叉模型上一般路徑整個 ML 擬合
+# 一般 Laplace 的上限（第十輪第 3 步，plans/eng/r10_scope/notes.md）：交叉模型上稠密路徑整個 ML 擬合
 # ≤ 60 秒且 RSS 增加 ≤ 2 GB 的最大維度。K = 500 是 33.55 秒、0.88 GB，K = 1000 是 179.72 秒、2.51 GB。
 # options(jaba.torch.generic_laplace_max_dim = ) 可以改
 generic_laplace_max_dim <- 500L
-fast_fallback_notice <- function(prog) {
-  if (!isTRUE(getOption("jaba.torch.fast_laplace", TRUE))) return(invisible(NULL))
-  why <- .jt_fast$why %||% "unknown reason"
-  .jt_fast$why <- NULL
-  ir <- prog$meta$ir
-  k_lap <- sum(lengths(ir$layer$idx[ir$layer$vars$random]))
+dense_laplace_notice_dim <- 50L
+dense_laplace_notice <- function(K) {
   k_max <- getOption("jaba.torch.generic_laplace_max_dim", generic_laplace_max_dim)
-  if (k_lap > k_max) {
-    stop(sprintf(paste0("jaba.torch: the fast Laplace path does not apply (%s), and the generic Laplace would have ",
-      "%d dimensions, above the limit of %d (options(jaba.torch.generic_laplace_max_dim)). Put the person-side ",
-      "effects (theta) under quadrature() instead of laplace(), or fit this model with jaba, which handles large ",
-      "sparse Laplace problems."), why, k_lap, k_max), call. = FALSE)
+  if (K > k_max) {
+    stop(sprintf(paste0("jaba.torch: the laplace() variables have no block-diagonal or crossed structure, so the ",
+      "Laplace Hessian would be dense with %d dimensions, above the limit of %d ",
+      "(options(jaba.torch.generic_laplace_max_dim)). Put the person-side effects (theta) under quadrature() instead ",
+      "of laplace(), or fit this model with jaba, which handles large sparse Laplace problems."), K, k_max), call. = FALSE)
   }
+  if (K <= dense_laplace_notice_dim) return(invisible(NULL))
   mode <- getOption("jaba.torch.fallback", "message")
-  msg <- paste0("jaba.torch: the fast Laplace path does not apply (", why,
-    "); using the generic Laplace, which is slower")
+  msg <- sprintf(paste0("jaba.torch: the laplace() variables have no block-diagonal or crossed structure; ",
+    "using a dense %d x %d Laplace Hessian, which is slower"), K, K)
   if (identical(mode, "error")) stop(msg, call. = FALSE)
   if (!identical(mode, "silent")) message(msg)
-  invisible(why)
+  invisible(msg)
 }
 
-# 純 R（tape = FALSE，零 RTMB 呼叫）橋接：把 jaba_torch_program 的純 Laplace 模式優先送入閉式批次 torch_elgm_obj 或二部圖 Schur 補數 torch_schur_obj！
-torch_fast_laplace_obj <- function(prog) {
-  # P4（design/frontend-unify.md）：關掉手寫的 elgm、Schur 樣板，改走通用 Laplace
-  if (!isTRUE(getOption("jaba.torch.fast_laplace", TRUE))) return(NULL)
-  ir <- prog$meta$ir
-  tr <- prog$meta$tr
-  data_used <- prog$meta$data_used
-  if (is.null(tr) || is.null(data_used)) return(fast_none("the program has no translated code or data"))
-  lay <- ir$layer
-  rnd_vars <- lay$vars$random
-  if (length(rnd_vars) == 0L || length(lay$vars$sr) > 0L || length(lay$vars$marginalize) > 0L) {
-    return(fast_none("the model mixes laplace() with quadrature() or marginalized variables"))
-  }
-  tr_plan <- lay$transform %||% list()
-  kinds <- vapply(tr_plan, \(x) x$kind, character(1))
-  # logit（dbeta 先驗，例如 lkj_corr 的 R_cpc）由 jaba_build 依先驗自動決定，這裡只需放行（TE90）
-  ok_k <- c("identity", "log", "logit")
-  if (any(!kinds %in% ok_k)) {
-    return(fast_none(sprintf("parameter transforms other than identity/log/logit (%s)",
-      paste(unique(kinds[!kinds %in% ok_k]), collapse = ", "))))
-  }
-  fixed <- names(tr_plan)
-  log_par <- fixed[kinds == "log"]
-  br <- tryCatch(
-    jaba_build(
-      code = tr$code,
-      constants = tr$constants %||% list(),
-      data = data_used,
-      inits = ir$values[fixed],
-      fixed = fixed,
-      random = rnd_vars,
-      sr = character(),
-      log_par = log_par,
-      bayes = isTRUE(lay$bayes),
-      map = prog$meta$map %||% list(),
-      parsed = list(ir = ir, sec = 0),
-      tape = FALSE
-    ),
-    error = function(e) e
-  )
-  if (inherits(br, "error")) return(fast_none(paste("building the tape-free model failed:", conditionMessage(br))))
-  if (is.null(br) || !identical(names(br$obj$par), names(prog$par)) ||
-      length(br$obj$par) != length(prog$par)) {
-    return(fast_none("the tape-free model has different outer parameters"))
-  }
-  f_mod <- list(
-    obj = br$obj,
-    ir = br$ir,
-    make_unit_f = br$make_unit_f,
-    layers = br$ir$layer$vars,
-    idx = br$idx,
-    bayes = isTRUE(lay$bayes)
-  )
-  ul <- unit_labels(br$ir, rnd_vars, character(), br$idx)
-  if (anyNA(ul$elem_unit) || any(ul$elem_unit > ul$n_unit)) return(fast_none("some Laplace elements belong to no unit"))
-  dims <- tabulate(ul$elem_unit, ul$n_unit)
-  fast <- if (max(dims) <= 8L) {
-    tryCatch(torch_elgm_obj(f_mod, par = prog$par, quad_points = 1L, n_threads = NULL, check = FALSE),
-      error = function(e) e)
-  } else {
-    NULL
-  }
-  why_blk <- if (inherits(fast, "error")) conditionMessage(fast) else sprintf("largest unit has %d elements", max(dims))
-  if (!is.list(fast) || inherits(fast, "error")) {
-    fast <- tryCatch(torch_schur_obj(f_mod, par = prog$par, n_threads = NULL, max_p_dim = 8L),
-      error = function(e) e)
-  }
-  if (inherits(fast, "error")) {
-    return(fast_none(sprintf("block-diagonal path: %s; Schur path: %s", why_blk, conditionMessage(fast))))
-  }
-  if (is.null(fast)) return(fast_none("no fast path applies"))
-
-  # 包裝成標準 jaba_torch_obj 契約（注意 fast$scores / fast$unit_values 為負對數概似 L_u = -ll_u，轉正號對齊 jaba_scores / unit_ll_t）
-  par0 <- prog$par
-  d <- length(par0)
-  env <- new.env(parent = emptyenv())
-  env$program <- prog
-  env$last.par <- par0
-  env$fast_laplace <- fast
-  env$f_mod <- f_mod # 給 jaba_laplace_check 的參考解與之後的 IS 修正重建用
-  env$backend <- fast$jaba_torch_laplace$backend %||% "torch_fast_laplace"
-
-  fn_wrap <- function(p = par0) {
-    p_num <- unname(as.numeric(p))
-    env$last.par <- stats::setNames(p_num, names(par0))
-    as.numeric(fast$fn(p_num))
-  }
-  gr_wrap <- function(p = par0) {
-    p_num <- unname(as.numeric(p))
-    env$last.par <- stats::setNames(p_num, names(par0))
-    as.numeric(fast$gr(p_num))
-  }
-  scores_wrap <- if (is.function(fast$scores)) {
-    function(p = par0) {
-      sc <- -fast$scores(unname(as.numeric(p)))
-      colnames(sc) <- make.unique(names(par0), sep = "_")
-      sc
-    }
-  } else {
-    NULL
-  }
-  if (is.function(fast$unit_values)) {
-    lazy_prog_lap <- NULL
-    env$unit_ll_t <- function(p_t) {
-      if (is_t(p_t) && isTRUE(p_t$requires_grad)) {
-        if (is.null(lazy_prog_lap)) lazy_prog_lap <<- torch_laplace_prog_obj(prog, he_mode = "none")
-        return(lazy_prog_lap$env$unit_ll_t(p_t))
-      }
-      p_num <- if (is_t(p_t)) as.numeric(p_t$detach()$to(device = "cpu")) else unname(as.numeric(p_t))
-      tt(-fast$unit_values(p_num))
-    }
-  }
-  report_wrap <- function(p = env$last.par) {
-    p_num <- unname(as.numeric(p))
-    pl_raw <- fast$env$parList(p_num)
-    tmc_res <- if (is.function(fast$env$tmc_shift)) tryCatch(fast$env$tmc_shift(p_num), error = function(e) NULL) else NULL
-    mode_list <- list()
-    sd_list <- list()
-    tmc_list <- list()
-    off_r <- 0L
-    for (v in rnd_vars) {
-      idx_v <- br$idx[[v]]
-      nv <- length(idx_v)
-      mv_full <- as.numeric(ir$values[[v]])
-      mv_full[idx_v] <- as.numeric(pl_raw[[v]])[idx_v]
-      mode_list[[v]] <- mv_full
-      if (!is.null(tmc_res)) {
-        sh_v <- tmc_res$shift[off_r + seq_len(nv)]
-        tm_full <- mv_full
-        tm_full[idx_v] <- mv_full[idx_v] + sh_v
-        tmc_list[[v]] <- tm_full
-        if (!is.null(tmc_res$sd)) {
-          sd_full <- rep(0, length(mv_full))
-          sd_full[idx_v] <- tmc_res$sd[off_r + seq_len(nv)]
-          sd_list[[v]] <- sd_full
-        }
-      }
-      off_r <- off_r + nv
-    }
-    c(
-      prog$par_list(p),
-      list(
-        mode = mode_list,
-        sd = if (length(sd_list) > 0L) sd_list else NULL,
-        tmc_mean = if (length(tmc_list) > 0L) tmc_list else mode_list,
-        backend = env$backend
-      )
-    )
-  }
-
-  list(
-    par = par0,
-    lower = prog$lower %||% stats::setNames(rep(-Inf, d), names(par0)),
-    upper = prog$upper %||% stats::setNames(rep(Inf, d), names(par0)),
-    fn = fn_wrap,
-    gr = gr_wrap,
-    he = NULL,
-    report = report_wrap,
-    scores = scores_wrap,
-    env = env
-  )
-}
 
 #' Build a universal MakeADFun-compatible objective (`par`, `fn`, `gr`, `he`, `report`, `scores`, `env`)
 #'
@@ -685,12 +516,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     return(set_backend(torch_enum_obj(prog, he_mode = he_mode), "torch_enum"))
   }
   if (length(lay$random) > 0L) {
-    fast_lap <- torch_fast_laplace_obj(prog)
-    if (!is.null(fast_lap)) return(fast_lap)
-    fast_fallback_notice(prog)
-    o_gen <- torch_laplace_prog_obj(prog, he_mode = "none")
-    if (is.environment(o_gen$env) && is.null(o_gen$env$backend)) o_gen$env$backend <- "torch_laplace_generic"
-    return(o_gen)
+    return(torch_laplace_backend(torch_laplace_prog_obj(prog, he_mode = "none")))
   }
   set_backend(torch_outer_obj(prog, he_mode = he_mode), "torch_outer")
 }
@@ -1048,7 +874,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     }
     lis <- NULL
     if (!is.null(lis_S)) {
-      inner_obj <- obj$env$fast_laplace %||% obj
+      inner_obj <- obj
       if (!is.function(inner_obj$is_check)) {
         stop(sprintf("jaba_fit(method = \"elgm\"): control$laplace_is needs the block-diagonal torch Laplace backend (this fit uses %s)",
           obj$env$backend %||% "another backend"), call. = FALSE)
@@ -1206,6 +1032,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   }
 
   rep <- obj$report(par_hat)
+  if (is.list(rep) && is.null(rep$backend) && is.environment(obj$env)) rep$backend <- obj$env$backend # 每個 backend 都寫進 report
   elapsed <- proc.time()[["elapsed"]] - t0
 
   structure(list(
@@ -1488,3 +1315,10 @@ lkj_inits <- function(model, inits) {
   inits
 }
 
+# 純 Laplace（沒有 integrate()）的 backend 標籤：依通用 Laplace 偵測到的結構
+torch_laplace_backend <- function(o) {
+  li <- o$laplace_inner
+  lab <- if (isTRUE(li$is_schur)) "torch_laplace_schur" else if (isTRUE(li$is_block)) "torch_laplace_block" else "torch_laplace_dense"
+  if (is.environment(o$env)) o$env$backend <- lab
+  o
+}

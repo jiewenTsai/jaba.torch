@@ -220,7 +220,7 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 #' shared effects (for example a new person answering the same items). Laplace elements that belong
 #' to a single unit, and observations outside every `integrate()` unit, give an error.
 #'
-#' Crossed `|> laplace()` designs (backend `"torch_schur"`, for example students crossed with
+#' Crossed `|> laplace()` designs (backend `"torch_laplace_schur"`, for example students crossed with
 #' teachers) follow the same definition. The unit is the small-block side of the Schur partition
 #' (`fit$objective$laplace_schur$p_vars`, usually the students). The other
 #' side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}
@@ -364,8 +364,9 @@ jaba_scores <- function(fit, par = fit$par, points = NULL) {
   d <- length(p_num)
   par_nms <- names(fit$par)
   # 優先使用單次反向傳播參數複製（TE46）快速通道（torch_elgm_obj / torch_outer_obj / jaba_gva）！
-  if (!is.null(fit$objective) && is.function(fit$objective$scores)) {
-    S_fast <- fit$objective$scores(p_num)
+  S_fast <- if (!is.null(fit$objective) && is.function(fit$objective$scores)) fit$objective$scores(p_num)
+  # 通用 Laplace 的 scores() 回傳 NULL（沒有參數複製通道），這時改用 unit_ll_t（P4a；之前快速樣板替它算，沒被發現）
+  if (!is.null(S_fast)) {
     if (!is.null(par_nms) && length(par_nms) == ncol(S_fast)) {
       colnames(S_fast) <- make.unique(par_nms, sep = "_")
     }
@@ -375,12 +376,17 @@ jaba_scores <- function(fit, par = fit$par, points = NULL) {
   p_t <- tt(p_num)$requires_grad_(TRUE)
   ll_u <- unit_ll_t(p_t)
   n_u <- as.integer(ll_u$numel())
+  # 逐單位梯度：每批 256 個單位一次批次反傳（one-hot 餘切向量，lumos_batched_grad）
   S_mat <- matrix(0, nrow = n_u, ncol = d)
-  for (i in seq_len(n_u)) {
-    g_i <- torch::autograd_grad(ll_u[i], p_t, retain_graph = (i < n_u), allow_unused = TRUE)[[1L]]
-    if (!is.null(g_i) && !torch::is_undefined_tensor(g_i)) {
-      S_mat[i, ] <- as.numeric(g_i$detach()$to(device = "cpu"))
-    }
+  ll_flat <- ll_u$reshape(c(-1L))
+  starts <- seq(1L, n_u, by = 256L)
+  for (st in starts) {
+    rows <- st:min(n_u, st + 255L)
+    E_r <- matrix(0, length(rows), n_u)
+    E_r[cbind(seq_along(rows), rows)] <- 1
+    E <- torch::torch_tensor(E_r, dtype = ll_flat$dtype, device = ll_flat$device)
+    G <- lumos::lumos_batched_grad(ll_flat, p_t, E, retain_graph = TRUE)
+    S_mat[rows, ] <- as.matrix(G$detach()$to(device = "cpu"))
   }
   if (!is.null(par_nms) && length(par_nms) == d) {
     colnames(S_mat) <- make.unique(par_nms, sep = "_")
@@ -850,7 +856,7 @@ print.jaba_pit <- function(x, ...) {
 #' Available for the block-diagonal torch Laplace backend (independent units) and for `|> laplace()`
 #' on top of `|> integrate()` (backend `"torch_laplace_quad"`), where the whole Laplace layer is one
 #' importance-sampling problem (one Pareto \eqn{\hat{k}}). For crossed designs (backend
-#' `"torch_schur"`) the small-block side is integrated by Gauss-Hermite quadrature and the shared
+#' `"torch_laplace_schur"`) the small-block side is integrated by Gauss-Hermite quadrature and the shared
 #' side by importance sampling, and \eqn{\Delta} is taken against the fitted joint Laplace value;
 #' `delta_inner_layer` is the part that comes from the small-block side.
 #'
@@ -883,7 +889,7 @@ jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaus
     class(r) <- "jaba_laplace_check"
     return(r)
   }
-  inner_obj <- ob$env$fast_laplace %||% ob
+  inner_obj <- ob
   if (!is.function(inner_obj$is_check)) {
     stop(sprintf("jaba_laplace_check: not available for the %s backend (needs a block-diagonal Laplace layer)",
       fit$backend %||% "current"), call. = FALSE)

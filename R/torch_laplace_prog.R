@@ -68,7 +68,9 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   # 偵測區塊對角結構（unit_labels；支援等維區塊與異質維度區塊 d_max <= 16 之精確單位補齊！）
   ul <- unit_labels(ir, rnd_vars, character(), ir$layer$idx[rnd_vars])
   counts <- tabulate(ul$elem_unit, nbins = ul$n_unit)
-  is_block <- ul$n_unit > 1L && !anyNA(ul$elem_unit) && all(counts >= 1L) && max(counts) <= 16L
+  # options(jaba.torch.laplace_dense = TRUE)：不用塊對角與交叉結構（加速器），一律稠密 K × K（參照答案，測試用）
+  force_dense <- isTRUE(getOption("jaba.torch.laplace_dense", FALSE))
+  is_block <- !force_dense && ul$n_unit > 1L && !anyNA(ul$elem_unit) && all(counts >= 1L) && max(counts) <= 16L
   if (is_block && length(ir$layer$vars$sr) > 0L) {
     all_lat <- c(rnd_vars, ir$layer$vars$sr)
     ul_all <- unit_labels(ir, all_lat, character(), ir$layer$idx[all_lat])
@@ -78,10 +80,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   # 交叉結構（TE94，P2）：沒有塊對角、也沒有 θ 求積時，在 ψ 變數的子集裡找 p 側（自成小塊，例如每人的 θ）
   # 與 q 側（少量交叉元素，例如題目），H 用一次批次反傳得到 p 側的塊與 q 側的整欄，Newton 步與 log det 用 Schur 補數
   sch <- if (!is_block && length(ir$layer$vars$sr) == 0L && length(ir$layer$vars$marginalize) == 0L &&
-    isTRUE(getOption("jaba.torch.laplace_schur", TRUE))) {
+    !force_dense && isTRUE(getOption("jaba.torch.laplace_schur", TRUE))) {
     torch_laplace_schur_split(ir, rnd_vars, rnd_specs, max_q = getOption("jaba.torch.schur_max_q", 500L))
   }
   is_schur <- !is.null(sch)
+  # 純 Laplace 沒有結構時是稠密 K × K：超過上限停下，夠大時提示（P4a）
+  if (!is_block && !is_schur && is.null(eval_joint_fn)) dense_laplace_notice(K)
 
   has_pad <- FALSE
   active_pad_pos_t <- NULL

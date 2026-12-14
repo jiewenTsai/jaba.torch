@@ -28,10 +28,10 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
     "# M2: integrate (1D random intercept)",
     "m2 <- jaba_model({ mu ~ normal(0, 5); su ~ pc_sd(2, 0.01); se ~ pc_sd(2, 0.01); u ~ normal(0, su, dim = G) |> integrate(points = 9); y ~ normal(mu + u[g], se) })",
     "f2 <- jaba_fit(m2, data = list(y = rnorm(30, rep(rnorm(10), each = 3), 0.5), g = rep(1:10, each = 3), G = 10L), method = 'ml')",
-    "# M3: laplace (1D Gaussian LMM -> torch_elgm)",
+    "# M3: laplace (1D Gaussian LMM -> torch_laplace_block)",
     "m3 <- jaba_model({ mu ~ normal(0, 5); su ~ pc_sd(2, 0.01); se ~ pc_sd(2, 0.01); u ~ normal(0, su, dim = G) |> laplace(); y ~ normal(mu + u[g], se) })",
     "f3 <- jaba_fit(m3, data = list(y = rnorm(30, rep(rnorm(10), each = 3), 0.5), g = rep(1:10, each = 3), G = 10L), method = 'elgm', k = 2L)",
-    "# M3b: crossed CCREM (torch_schur) + GVA + deterministic Cut + SMI",
+    "# M3b: crossed CCREM (torch_laplace_schur) + GVA + deterministic Cut + SMI",
     "gp <- expand.grid(p = 1:12, i = 1:5)",
     "mcc <- jaba({ b0 ~ normal(0, 3); up ~ normal(0, 0.7, dim = 12) |> laplace(); ui ~ normal(0, 0.6, dim = 5) |> laplace(); y ~ bernoulli(logit = b0 + up[p] + ui[i]) })",
     "fcc <- jaba_fit(mcc, list(y = rbinom(nrow(gp), 1L, 0.5), p = gp$p, i = gp$i), method = 'map')",
@@ -54,7 +54,7 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
   })
   txt <- paste(out, collapse = "\n")
   expect_match(txt, "CONVS: 0 0 0 0 0 0 0", info = txt)
-  expect_match(txt, "BACKENDS: torch_elgm torch_schur cut_elgm_deterministic 2", info = txt)
+  expect_match(txt, "BACKENDS: torch_laplace_block torch_laplace_schur cut_elgm_deterministic 2", info = txt)
   expect_match(txt, "RTMB_LOADED: FALSE TMB_LOADED: FALSE", info = txt)
 })
 

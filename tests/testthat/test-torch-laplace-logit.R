@@ -1,13 +1,15 @@
-# 快速 Laplace 路徑接受 logit 轉換（dbeta 先驗的外層參數，例如 lkj_corr 的典型偏相關）：
-# 和同一個程式的通用 Laplace（torch_laplace_prog_obj）比 fn、gr；bayes = TRUE 時含 log Jacobian（TE90）
+# logit 轉換的外層參數（dbeta 先驗，例如 lkj_corr 的典型偏相關）：通用 Laplace 的結構化 Hessian（加速器）和
+# 稠密 Hessian（options(jaba.torch.laplace_dense = TRUE)，參照答案）比 fn、gr；bayes = TRUE 時含 log Jacobian（TE90）。
+# 原本測的是快速樣板對通用 Laplace，樣板在 P4a 之後不再用於 jaba_fit()
 fast_vs_generic <- function(m, dat, bayes) {
   prog <- jaba_torch_program(m, dat, bayes = bayes)
-  fast <- torch_fast_laplace_obj(prog)
-  gen <- torch_laplace_prog_obj(prog, he_mode = "none")
+  fast <- torch_laplace_backend(torch_laplace_prog_obj(prog, he_mode = "none"))
+  gen <- withr::with_options(list(jaba.torch.laplace_dense = TRUE, jaba.torch.fallback = "silent"),
+    torch_laplace_prog_obj(prog, he_mode = "none"))
   list(fast = fast, gen = gen)
 }
 
-test_that("fast Laplace with a logit-scale parameter matches the generic Laplace (block-diagonal)", {
+test_that("structured Laplace with a logit-scale parameter matches the dense Laplace (block-diagonal)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   set.seed(91)
@@ -25,14 +27,15 @@ test_that("fast Laplace with a logit-scale parameter matches the generic Laplace
   for (bayes in c(FALSE, TRUE)) {
     o <- fast_vs_generic(m, dat, bayes)
     expect_false(is.null(o$fast))
-    expect_true(o$fast$env$backend %in% c("torch_elgm", "torch_schur"))
+    expect_true(o$fast$env$backend %in% c("torch_laplace_block", "torch_laplace_schur"))
+    expect_false(o$gen$laplace_inner$is_block || o$gen$laplace_inner$is_schur)
     p <- o$gen$par + seq(-0.1, 0.1, length.out = length(o$gen$par))
     expect_lt(abs(o$fast$fn(p) - o$gen$fn(p)), 1e-6)
     expect_lt(max(abs(as.numeric(o$fast$gr(p)) - as.numeric(o$gen$gr(p)))), 1e-5)
   }
 })
 
-test_that("fast Laplace with lkj-style correlation via a beta parameter matches the generic Laplace (Schur)", {
+test_that("structured Laplace with lkj-style correlation via a beta parameter matches the dense Laplace", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   set.seed(3)
