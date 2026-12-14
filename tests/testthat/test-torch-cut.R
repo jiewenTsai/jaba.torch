@@ -189,3 +189,48 @@ test_that("cut_stage2_node_check warns about dropped and unsettled stage-2 nodes
   expect_identical(r, c("stage 2 failed at 1 of 3 nodes", "stage-2 integrate() centres did not settle"))
   expect_length(withCallingHandlers(cut_stage2_node_check(st[1], TRUE, "nodes"), warning = function(e) stop("unexpected")), 0L)
 })
+
+# 第十輪 D3（plans/science/d3_stage1_analyse.R）：回饋表的 Hausman 型 z、cut 參數本身的列、Bonferroni 旗標
+test_that("cut_feedback_table uses the D3 z, adds the cut parameter from stage 1 and drops the 0.2 SD rule", {
+  s1 <- data.frame(par = c("psi", "lam"), mean = c(1.0, 0.5), sd = c(0.06, 0.1))
+  s2 <- data.frame(par = c("beta", "gamma"), mean = c(0.80, 0.30), sd = c(0.20, 0.1000500))
+  sf <- data.frame(par = c("psi", "beta", "gamma", "lam"), mean = c(1.3, 0.76, 0.31, 0.5), sd = c(0.045, 0.19, 0.1, 0.1))
+  tab <- cut_feedback_table(s2, sf, s1, psi = "psi")
+  expect_identical(tab$par, c("psi", "beta", "gamma"))  # lam is in stage 1 but is not the cut parameter
+  expect_identical(tab$source, c("stage 1", "stage 2", "stage 2"))
+  expect_false("std_shift" %in% names(tab))
+  expect_equal(tab$z[1], (1.0 - 1.3) / sqrt(0.06^2 - 0.045^2), tolerance = 1e-12)
+  expect_equal(tab$z[2], (0.80 - 0.76) / sqrt(0.20^2 - 0.19^2), tolerance = 1e-12)
+  expect_true(is.na(tab$z[3]))  # sd ratio 1.0005 < 1.001
+  expect_match(tab$note[3], "1.001")
+  ts <- attr(tab, "test")
+  expect_identical(ts$m, 2L)
+  expect_equal(ts$crit, stats::qnorm(1 - 0.05 / 4), tolerance = 1e-12)
+  expect_true(ts$flag)
+  # max |z| is 7.56; alpha 1e-14 gives crit qnorm(1 - 1e-14 / 4) = 7.82, so no flag
+  withr::with_options(list(jaba.torch.cut_feedback_alpha = 1e-14), {
+    expect_false(attr(cut_feedback_table(s2, sf, s1, psi = "psi"), "test")$flag)
+  })
+})
+
+test_that("a Bayesian cut fit with feedback = TRUE carries the z table and prints the check", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(2405)
+  N <- 45L
+  x <- rnorm(N)
+  z1 <- rnorm(N, 1.0, 0.35)
+  y2 <- rnorm(N, 2.2 + 0.7 * x, 0.6)
+  m_cut <- jaba({
+    psi ~ normal(0, 3) |> cut(from = z1, feedback = TRUE)
+    beta ~ normal(0, 3)
+    z1 ~ normal(psi, 0.35)
+    y2 ~ normal(psi + beta * x, 0.6)
+  })
+  f <- suppressWarnings(jaba_fit(m_cut, list(z1 = z1, y2 = y2, x = x), method = "elgm"))
+  tab <- f$modular$feedback$table
+  expect_identical(tab$par[1], "psi")
+  expect_equal(tab$mean_cut[1], f$modular$stage1$summary$mean[f$modular$stage1$summary$par == "psi"])
+  expect_true(attr(tab, "test")$flag)  # stage 2 pulls psi toward 2.2: z about -13
+  expect_output(print(f), "Feedback check against the full model: max \\|z\\|")
+})

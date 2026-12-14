@@ -103,27 +103,56 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
   solve_node
 }
 
-# Cut 與完整聯合推論之回饋診斷比較表（標準化偏移 |mean_cut - mean_full| / sd_full）
-cut_feedback_table <- function(sum_cut, sum_full) {
-  k_cut <- make.unique(as.character(sum_cut$par), sep = "_")
-  k_full <- make.unique(as.character(sum_full$par), sep = "_")
-  common <- intersect(k_cut, k_full)
+# Cut 與完整模式（不加 cut）的回饋比較表。第十輪 D3（plans/science/d3_stage1_analyse.R、results_D3_stage1.md）：
+#   z = (mean_cut - mean_full) / sqrt(max(sd_cut^2 - sd_full^2, 1e-12))，用 $summary 的平均與 SD。
+#   沒有衝突時 cut 的後驗較寬，兩個平均之差的變異約是 sd_cut^2 - sd_full^2（Hausman 型）。
+#   sd_cut / sd_full < 1.001 時分母只是數值雜訊（D3 的 beta 約 1.0002），z 給 NA 並在 note 說明。
+#   旗標：用到的 m 個參數裡 max |z| > qnorm(1 - alpha / (2 m))（Bonferroni，雙尾），alpha 預設 0.05，
+#   options(jaba.torch.cut_feedback_alpha = ) 可改（D3 第二階段還在跑，門檻先留成可調）。
+#   cut 參數本身（psi）的列用第一步的摘要（stage1$summary）：衝突偏的就是它（D3 第一階段 n = 50 誤報率 0.057，
+#   n = 200 是 0.033，δ = 0.6 時檢定力 1.00）。舊的 0.2 SD 規則（std_shift）拿掉：沒有衝突時誤報 0.717。
+cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = character()) {
+  pick <- function(sm, keep = NULL) {
+    if (is.null(sm) || nrow(sm) == 0L) return(NULL)
+    if (!is.null(keep)) sm <- sm[sub("\\[.*$", "", as.character(sm$par)) %in% keep, , drop = FALSE]
+    if (nrow(sm) == 0L) return(NULL)
+    data.frame(key = make.unique(as.character(sm$par), sep = "_"), mean = sm$mean, sd = sm$sd,
+      stringsAsFactors = FALSE)
+  }
+  cut_rows <- rbind(pick(sum_stage1, psi), pick(sum_cut))
+  if (is.null(cut_rows)) return(NULL)
+  cut_rows <- cut_rows[!duplicated(cut_rows$key), , drop = FALSE]
+  full_rows <- pick(sum_full)
+  if (is.null(full_rows)) return(NULL)
+  common <- intersect(cut_rows$key, full_rows$key)
   if (length(common) == 0L) return(NULL)
-  i_c <- match(common, k_cut)
-  i_f <- match(common, k_full)
-  diff_m <- sum_cut$mean[i_c] - sum_full$mean[i_f]
-  z_shift <- ifelse(is.finite(sum_full$sd[i_f]) & sum_full$sd[i_f] > 0,
-    abs(diff_m) / sum_full$sd[i_f], NA_real_)
-  data.frame(
+  a <- cut_rows[match(common, cut_rows$key), ]
+  b <- full_rows[match(common, full_rows$key), ]
+  ratio <- a$sd / b$sd
+  z <- (a$mean - b$mean) / sqrt(pmax(a$sd^2 - b$sd^2, 1e-12))
+  use <- is.finite(ratio) & ratio >= 1.001 & is.finite(z)
+  note <- ifelse(use, "", "sd_cut / sd_full < 1.001: z not used")
+  z[!use] <- NA_real_
+  alpha <- getOption("jaba.torch.cut_feedback_alpha", 0.05)
+  m <- sum(use)
+  crit <- if (m > 0L) stats::qnorm(1 - alpha / (2 * m)) else NA_real_
+  tab <- data.frame(
     par = common,
-    mean_cut = sum_cut$mean[i_c],
-    sd_cut = sum_cut$sd[i_c],
-    mean_full = sum_full$mean[i_f],
-    sd_full = sum_full$sd[i_f],
-    diff = diff_m,
-    std_shift = z_shift,
+    source = ifelse(common %in% pick(sum_stage1, psi)$key, "stage 1", "stage 2"),
+    mean_cut = a$mean,
+    sd_cut = a$sd,
+    mean_full = b$mean,
+    sd_full = b$sd,
+    diff = a$mean - b$mean,
+    sd_ratio = ratio,
+    z = z,
+    note = note,
     stringsAsFactors = FALSE
   )
+  attr(tab, "test") <- list(alpha = alpha, m = m, crit = crit,
+    max_abs_z = if (m > 0L) max(abs(z[use])) else NA_real_,
+    flag = m > 0L && max(abs(z[use])) > crit)
+  tab
 }
 
 #' Fit a jaba model containing `cut()` using pure torch
@@ -352,7 +381,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = method, inits = start_of(mods$full),
         points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
   } else if (method %in% c("gva", "gvem") && se_used != "naive") {
     warning("jaba_torch_cut: two-step cross-Hessian correction is not computed for `method = \"gva\"`; reporting Stage-2 `se = \"naive\"`",
@@ -480,7 +509,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = "elgm", inits = start_of(mods$full),
         k = k, grid = grid, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
 
     se_used <- "cut_posterior"
@@ -612,7 +641,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = "map", inits = start_of(mods$full),
         points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
   }
 
@@ -651,7 +680,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
 #' @export
 print.jaba_torch_cut <- function(x, ...) {
   md <- x$modular
-  lev_note <- if (is.finite(md$max_leverage) && md$max_leverage > 0.75) {
+  lev_note <- if (isTRUE(is.finite(md$max_leverage) && md$max_leverage > 0.75)) {  # Bayesian cut fits have no max_leverage
     sprintf(", max_leverage = %.2f", md$max_leverage)
   } else {
     ""
@@ -661,6 +690,12 @@ print.jaba_torch_cut <- function(x, ...) {
   if (!is.null(md$between_share)) {
     cat("  Stage-1 uncertainty share (between_share):",
       paste(sprintf("%s=%.1f%%", names(md$between_share), 100 * md$between_share), collapse = ", "), "\n")
+  }
+  ft <- attr(md$feedback$table, "test")
+  if (!is.null(ft)) {
+    cat(sprintf(paste0("  Feedback check against the full model: max |z| = %.2f over %d parameter%s, critical value %.2f ",
+      "(Bonferroni, alpha %.2g)%s; table in $modular$feedback$table\n"), ft$max_abs_z, ft$m, if (ft$m == 1L) "" else "s",
+      ft$crit, ft$alpha, if (isTRUE(ft$flag)) ": the cut and full posteriors conflict" else ""))
   }
   NextMethod()
 }

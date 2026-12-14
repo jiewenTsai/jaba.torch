@@ -690,6 +690,11 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 
 #' Fit a jaba_model() using pure torch (ELGM by default, or MAP / ML)
 #'
+#' @details A model with both `|> laplace()` and `|> integrate()` (or `quadrature()`) variables (backend
+#'   `"torch_laplace_quad"`) has no limit on the number of Laplace dimensions, and its memory grows with them: on a
+#'   crossed model with 500 persons under `quadrature()` and the item effects under `laplace()`, peak memory grew by
+#'   about 2.4 GB at 300 Laplace dimensions and 4.1 GB at 1000 (one thread).
+#'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.
 #' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
@@ -714,7 +719,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   inner Laplace at every ELGM grid point (`method = "elgm"`, block-diagonal Laplace backend only); see
 #'   [jaba_laplace_check()]. `elgm_check`: also compute the ELGM log marginal likelihood with level `k + 1` and store
 #'   the difference in `fit$elgm_diag$log_ml_check` (default `FALSE`). Read it as indicative only: it can understate
-#'   the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low).
+#'   the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low), and with
+#'   10 outer parameters at `k = 3` it often misses the error altogether.
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
@@ -1085,7 +1091,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     w_post <- nw$weights * exp(nw$logpost - raw_lnc)
     weight_cancel <- sum(abs(w_post)) / max(1e-300, abs(sum(w_post)))
     if (is.finite(weight_cancel) && weight_cancel > 10) {
-      warning(sprintf("jaba_fit(method = \"elgm\"): sparse-grid weight cancellation ratio is %.1f (> 10); consider `grid = \"product\"` or `torch_draws()` SIR check",
+      warning(sprintf(paste0("jaba_fit(method = \"elgm\"): sparse-grid weight cancellation ratio is %.1f (> 10): the grid ",
+        "has large negative weights. The ratio describes the grid; it is not a measure of the error in log_ml or ",
+        "the posterior summaries"),
         weight_cancel), call. = FALSE)
     }
 
