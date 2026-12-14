@@ -1,4 +1,4 @@
-# jaba.torch 0.3.0
+# jaba.torch 0.3.0.9000
 
 ## Bug fixes
 
@@ -9,6 +9,8 @@
   went from 1.73 to 8.5e-09; with 3 points per dimension the check still warns, as it should.
 * `jaba_fit()` now warns about `control` elements it does not use, such as `control = list(torch = list(chunks =
   8))`, which only `jaba()` reads. Before, they were ignored without a word.
+* `print()` of a Bayesian `cut()` fit failed with "missing value where TRUE/FALSE needed" (it read the leverage of
+  two-step fits).
 
 ## Changes that alter results
 
@@ -21,6 +23,17 @@
   Why: on a crossed model (persons and items, both `laplace()`, one ML fit with SE, one thread) the generic path
   took 33.55 s and 0.88 GB more memory at 500 dimensions, and 179.72 s and 2.51 GB at 1000. The Schur path fitted
   the same model in 5.83 s and 9.80 s.
+
+* The `cut(feedback = TRUE)` comparison table (`fit$modular$feedback$table`) now has a row for the cut parameter
+  itself, taken from stage 1 (`source = "stage 1"`), and a Hausman-type z for each row:
+  z = (mean_cut - mean_full) / sqrt(sd_cut^2 - sd_full^2). Rows with sd_cut / sd_full below 1.001 get `z = NA`
+  with a note, since the variance difference there is rounding noise. The table's `test` attribute and `print()`
+  report max |z| against a Bonferroni two-sided critical value over the rows used (alpha 0.05, set with
+  `options(jaba.torch.cut_feedback_alpha = )`). The `std_shift` column (shift in full-model SDs, used with a 0.2
+  rule) is gone.
+
+  Why: in the science group's simulation (D3 stage 1, normal model) the 0.2 SD rule flagged 71% to 72% of fits
+  with no conflict. The z rule flagged 5.7% (n = 50) and 3.3% (n = 200), and every fit with a large conflict.
 
 * `jaba_fit(method = "elgm")` now uses sparse-grid level `k = 3` by default for any number of outer parameters
   (before: `k = 4` with exactly 3 outer parameters). Pass `k = 4L` to raise it by hand.
@@ -44,6 +57,14 @@
   one model then give the same per-unit values on the same draws (1.3e-6 apart on an 11-point Rasch model).
   GVA fits with `laplace()` or `enumerate()` layers still use importance sampling from the variational
   distribution fixed at the estimate, and `jaba_log_lik()` now says so in a message.
+
+## Documentation
+
+* `control$elgm_check`: with 10 outer parameters at `k = 3` it often misses the error altogether.
+* The weight-cancellation warning of sparse ELGM grids no longer suggests that the ratio measures the error; it
+  describes the grid.
+* `jaba_fit()` states the memory of models with both `laplace()` and `quadrature()` (no dimension limit; about
+  2.4 GB more at 300 Laplace dimensions in a 500-person crossed model).
 
 ## New features
 
