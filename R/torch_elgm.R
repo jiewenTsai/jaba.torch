@@ -166,11 +166,13 @@ torch_elgm_build <- function(model, par = model$obj$par, max_dim = 8L) {
     on.exit(if (!is.null(old)) assign(".Random.seed", old, globalenv()), add = TRUE)
     set.seed(20261208)
     log_z_idx <- which(ir_spec$is_log_z)
+    logit_z_idx <- which(ir_spec$is_logit_z %||% FALSE)
     for (t in 1:2) {
       b1 <- rand_b()
       dz <- stats::runif(n_phi, -0.3, 0.3)
       z1 <- z0 + dz
       if (length(log_z_idx) > 0L) z1[log_z_idx] <- z0[log_z_idx] * exp(dz[log_z_idx])
+      if (length(logit_z_idx) > 0L) z1[logit_z_idx] <- stats::plogis(stats::qlogis(z0[logit_z_idx]) + dz[logit_z_idx])
       v <- f(b1, z1)
       w <- recon(b1, z1)
       if (any(!is.finite(w)) || max(abs(v - w) / (1 + abs(v))) > 1e-12) {
@@ -851,9 +853,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
     if (!st$ok) return(matrix(NaN, 1, length(p)))
     if (quad_points == 1 && !isTRUE(getOption("jaba.torch_elgm_autograd"))) {
       g_out <- with_no_grad(grad_closed(st, p))
-      if (length(ir_spec$log_p_idx) > 0L) {
-        g_out[ir_spec$log_p_idx] <- g_out[ir_spec$log_p_idx] * exp(as.numeric(p)[ir_spec$log_p_idx])
-      }
+      g_out <- g_out * torch_ir_dz_dp(ir_spec, p)
       if (!is.null(gl)) {
         pf <- phi_full(p, grad = TRUE)
         gv_g <- glob_val(pf$phi)
@@ -862,9 +862,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
           g_out <- g_out + as.numeric(undef0(gg, pf$p_t))
         }
       }
-      if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
-        g_out[ir_spec$log_jac_idx] <- g_out[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
-      }
+      if (isTRUE(ir_spec$bayes)) g_out <- g_out - torch_ir_jac_grad(ir_spec, p)
       return(matrix(g_out, 1))
     }
     pf <- phi_full(p, grad = TRUE)
@@ -888,10 +886,7 @@ torch_elgm_obj <- function(model, par = model$obj$par, quad_points = 1L, n_threa
       matrix(0, n_unit, ncol(phi_m))
     }
     out <- sc[, seq_len(n_par), drop = FALSE]
-    if (length(ir_spec$log_p_idx) > 0L) {
-      scale_p <- exp(as.numeric(p)[ir_spec$log_p_idx])
-      out[, ir_spec$log_p_idx] <- sweep(out[, ir_spec$log_p_idx, drop = FALSE], 2L, scale_p, `*`)
-    }
+    out <- sweep(out, 2L, torch_ir_dz_dp(ir_spec, p), `*`)
     colnames(out) <- bd$par_names
     out
   }

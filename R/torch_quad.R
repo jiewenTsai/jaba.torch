@@ -918,7 +918,17 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           a_t <- if (is_t(disc)) disc else tt(disc)
           n_after <- rec$n
           is_exp_disc <- !is.null(sp) && is.call(sp$args$disc) && identical(sp$args$disc[[1L]], as.name("exp"))
-          if (is_exp_disc && (n_after - n_before) == 2L && b_t$ndim == 2L && a_t$ndim == 2L &&
+          # 引數在呼叫前就已求值，n_after − n_before 是 0：直接數這一步的取值，並要求順序是 cut、disc 的隨機效果
+          # 且 eta 不含隨機效果（TE90，與 dbern_logit 的 TE88 同一個錯）
+          step_vn <- if (n_after > n_before) NULL else
+            unlist(lapply(rec$entries, \(e) if (identical(e$step, sid)) e$vname))
+          rnd_nm <- names(u_list)
+          ok_ent <- if (is.null(step_vn)) (n_after - n_before) == 2L else
+            length(step_vn) == 2L && !is.null(sp) &&
+              identical(step_vn[1L], intersect(all.vars(sp$args$cut), rnd_nm)[1L]) &&
+              identical(step_vn[2L], intersect(all.vars(sp$args$disc), rnd_nm)[1L]) &&
+              !any(rnd_nm %in% all.vars(sp$args$eta))
+          if (is_exp_disc && ok_ent && b_t$ndim == 2L && a_t$ndim == 2L &&
               identical(as.integer(b_t$shape), as.integer(a_t$shape))) {
             n_r <- b_t$shape[1L]
             H <- b_t$shape[2L]
@@ -950,6 +960,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             S_lala <- (u_mat$unsqueeze(3L) * u_mat$unsqueeze(2L)) * H_u + cc$eye_H * g_la$unsqueeze(3L)
             S_bla <- -(a_t$unsqueeze(3L) * u_mat$unsqueeze(2L)) * H_u + cc$eye_H * g_b$unsqueeze(3L)
             S_lab <- S_bla$transpose(2L, 3L)
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("louis: dtppcm closed form, step ", sid)
             rec$step_analytic[[as.character(sid)]] <- list(
               g_list = list(g_b, g_la),
               S_blocks = list(list(S_bb, S_bla), list(S_lab, S_lala))

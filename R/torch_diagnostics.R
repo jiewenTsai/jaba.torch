@@ -6,6 +6,17 @@ torch_fit_unit_ll_fn <- function(fit, points = 7L, for_score = FALSE) {
   if (isTRUE(for_score) && !is.null(fit$unit_score_fn)) {
     return(fit$unit_score_fn)
   }
+  # GVA：變分 IS 估計量固定在擬合時的 q，參數一離開 GVA 最佳點就有偏誤（Rasch 例子對精確積分差 0.08–0.42，TE90）。
+  # 潛在維度小（points^d ≤ 4096）時改用適應性求積，每個參數點重新放點；維度大才用變分 IS
+  if (identical(fit$method, "gva") && !is.null(fit$program) &&
+      length(fit$program$meta$ir$layer$vars$sr) > 0L && length(fit$program$meta$ir$layer$vars$random) == 0L) {
+    d_u <- NCOL(fit$variational$mean %||% matrix(0, 1, 1))
+    if (points^d_u <= 4096) {
+      q_obj <- tryCatch(torch_quad_obj(fit$program, points = points, adaptive = TRUE, he_mode = "none"),
+        error = function(e) NULL)
+      if (!is.null(q_obj$env$unit_ll_t)) return(q_obj$env$unit_ll_t)
+    }
+  }
   if (!is.null(fit$objective) && !is.null(fit$objective$env$unit_ll_t)) {
     return(fit$objective$env$unit_ll_t)
   }

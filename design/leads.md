@@ -62,7 +62,7 @@
 | B0 | README 拿掉「zero-refit SMI」和 SMI 的宣傳 | 待做 | TE71 後已不成立 |
 | B1 | RTMB 2.0 pbeta 錯誤：寫最小重現；查 golden 哪些案例用 beta 的 CDF 或截斷；要不要回報上游由使用者決定 | 錯誤已驗證（TE77） | 完成三步 |
 | B2 | Z8 加 inla.qinv 當第二個對照答案 | 合成 CCREM 已驗證 | Z6 判為交叉的案例，變異數和 log det 差 ≤ 1e-10（提案） |
-| B3 | 修 test-torch-diagnostics.R:162（GVA 對 ML 的 log_lik 差 0.31，門檻 0.12），查 test-torch-bc-int.R 的警告 | 待做 | 全套測試 0 失敗 0 警告 |
+| B3 | 修 test-torch-diagnostics.R:162（GVA 對 ML 的 log_lik 差 0.31，門檻 0.12），查 test-torch-bc-int.R 的警告 | 完成（TE90） | 全套測試 0 失敗 0 警告 |
 | C1 | torch 的 autograd_function 呼叫 RTMB tape，補 pgamma 對形狀的導數（設限 gamma RT）。RTMB 放 Suggests | 一階已驗證 | 二階對數值微分相對差 ≤ 1e-8，可以進 Laplace 內層（提案） |
 | C2 | pbeta 同樣做法 | 等 B1 | — |
 | D1 | jaba.ir → INLA 翻譯器，只做 INLA 原生能做的：Rasch、LLTM、CCREM（二元、序位 pom） | 待做 | 同一點的 log 概似和 jaba 差 ≤ 1e-8（提案） |
@@ -101,7 +101,7 @@ E1、E3 跟已經做好的 TMC 三階修正（TE57、TE65）功能重疊，動�
 | 項目 | 內容 | 處置 |
 |---|---|---|
 | RTMB pbeta 形狀導數 | 形狀剛好是整數時錯，多半變 0；jaba 走 RTMB 也受影響 | B1（TE77） |
-| 測試失敗 | test-torch-diagnostics.R:162 GVA 對 ML 差 0.31（門檻 0.12），main 上同樣失敗；test-torch-bc-int.R 有一個警告，單獨跑不出現 | B3（TE73、TE76） |
+| 測試失敗 | 已修：GVA 的逐人 log_lik 改用適應性求積；bc-int 只壓 cut(draws = 4) 的 SIR 警告 | B3 完成（TE90） |
 | torch_elgm 記憶體 | 2.07–2.95 倍 TMB（sem 20k 降到 3454 MB 仍超標）；grm_k5 的 D1 約 2 倍 | F2（TE60、TE62、TE66） |
 | 記憶體公式 | 靜態公式樣本外誤差 0.67–3.4 倍，F2 kill | 改首次探測（TE51、TE55、TD49） |
 | 跨平台停點 | Mac mini 上 golden 13 案跟 Linux 凍結檔差 1e-10 到 2e-9，推論是 nlminb 停點漂移 | 比較時用各平台自己的凍結檔（TE55） |

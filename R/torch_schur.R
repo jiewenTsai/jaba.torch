@@ -1618,9 +1618,7 @@ torch_schur_obj <- function(model, par = model$obj$par, n_threads = NULL,
         g_p_out <- g_p_out + as.numeric(undef0(gg, pt$p_t))
       }
     }
-    if (isTRUE(ir_spec$bayes) && length(ir_spec$log_jac_idx) > 0L) {
-      g_p_out[ir_spec$log_jac_idx] <- g_p_out[ir_spec$log_jac_idx] - ir_spec$log_jac_mult
-    }
+    if (isTRUE(ir_spec$bayes)) g_p_out <- g_p_out - torch_ir_jac_grad(ir_spec, p)
     matrix(g_p_out, 1L)
   }
 
