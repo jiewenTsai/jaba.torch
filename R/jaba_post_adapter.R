@@ -30,7 +30,7 @@ jaba_post_from_cut <- function(fit) {
   if (!identical(md$method, "cut_elgm_deterministic")) {
     stop("jaba_post: `jaba_cut_bayes` must be fitted with `cut(mode = \"deterministic\")`", call. = FALSE)
   }
-  jaba_posterior(
+  lumos_posterior(
     phi_nodes = md$cond_mean,
     phi_weights = md$w1,
     phi_names = md$par_names,
@@ -51,7 +51,7 @@ jaba_post_from_smi <- function(fit, eta) {
   } else {
     smi_reweight_logz(md$w1, smi_log_ml_matrix(md, eta)[1L, ])
   }
-  jaba_posterior(
+  lumos_posterior(
     phi_nodes = md$cond_mean,
     phi_weights = w_eta,
     phi_names = md$par_names,
@@ -118,7 +118,7 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
         }
       }
     }
-    return(jaba_posterior(
+    return(lumos_posterior(
       phi_nodes = phi_mat,
       phi_weights = w_norm,
       phi_names = phi_names,
@@ -214,7 +214,7 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
     }
   }
 
-  jaba_posterior(
+  lumos_posterior(
     phi_nodes = phi_mat,
     phi_weights = w_norm,
     phi_names = phi_names,

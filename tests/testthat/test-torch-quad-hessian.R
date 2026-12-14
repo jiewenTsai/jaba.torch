@@ -19,7 +19,7 @@ test_that("the exact Hessian of an integrate() objective matches central differe
   o <- f$objective
   expect_identical(o$env$backend, "torch_quad")
   He <- quad_exact_hessian(o, f$par)
-  Hc <- scaled_hessian(o$gr, f$par)
+  Hc <- lumos_fd_hessian_central(o$gr, f$par)
   expect_false(is.null(He))
   expect_lt(max(abs(He - t(He))), 1e-10)
   se_e <- sqrt(diag(solve(He)))

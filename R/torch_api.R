@@ -778,16 +778,19 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     }
   }
 
-  # 外層最佳化：預設 BFGS + 差分 Hessian 起點（outer_opt.R），control$optimizer = "nlminb" 可改回
-  opt <- outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = control)
+  # 外層最佳化：預設 BFGS + 差分 Hessian 起點（lumos_outer_optimize()），control$optimizer = "nlminb"
+  # 或 options(jaba.torch.optimizer = "nlminb") 可改回
+  ctl_opt <- control
+  ctl_opt$optimizer <- control$optimizer %||% getOption("jaba.torch.optimizer", "auto")
+  opt <- lumos_outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_opt)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
-    opt <- recentre_reoptimize(opt, obj$refresh_centers,
+    opt <- lumos_recentre_loop(opt, obj$refresh_centers,
       function(p, prev) {
-        ctl <- control
+        ctl <- ctl_opt
         # 換中心只讓目標函數小幅移動，沿用上一次 BFGS 的逆 Hessian，不再花 d 次梯度重算差分 Hessian
         # （D 格 d = 3：69.0 → 47.9 秒，nll 不變，2026-12-13）
         ctl$inv_hessian <- prev$inv_hessian
-        outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl)
+        lumos_outer_optimize(p, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl)
       }, rounds = 50L)
     # 換中心的不動點迴圈。以前最多 4 輪，沒收斂也不說：常態隨機截距（G = 20，SD 25，每組 15 筆）每輪 b 只移動約 4，
     # 4 輪後停在 b = 32（lme4 105），q 對 2q 檢查還通過（在那一點上求積是準的，只是那一點不是最大值）。
@@ -813,11 +816,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     H <- if (!is.null(obj$he)) {
       obj$he(par_hat)
     } else {
-      quad_exact_hessian(obj, par_hat) %||% scaled_hessian(obj$gr, par_hat)
+      quad_exact_hessian(obj, par_hat) %||% lumos_fd_hessian_central(obj$gr, par_hat)
     }
     H_sym <- 0.5 * (H + t(H))
     ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))
-    pd_hess <- d == 0L || hess_pd(ev_H)
+    pd_hess <- d == 0L || lumos_hess_pd(ev_H)
     cond_number <- if (pd_hess && d > 0L) max(ev_H) / min(ev_H) else Inf
   } else {
     H_sym <- NULL
@@ -984,7 +987,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       opt_u <- stats::nlminb(u_start, fn_u, gr_u,
         lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control[names(control) != "optimizer"])
       u_hat <- opt_u$par
-      H_u <- scaled_hessian(gr_u, u_hat)
+      H_u <- lumos_fd_hessian_central(gr_u, u_hat)
       H_u_sym <- 0.5 * (H_u + t(H_u))
     } else {
       fn_u <- obj$fn
@@ -1024,7 +1027,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     ff <- list(
       fn = if (is.null(lis)) function(u) -fn_u(u) else function(u) -fn_u(u) + delta_at(u),
       gr = function(u) -gr_u(u),
-      he = function(u) -scaled_hessian(gr_u, u)
+      he = function(u) -lumos_fd_hessian_central(gr_u, u)
     )
     sparse_rule <- getOption("jaba.sparse_rule", "nHe")
     basegrid <- if (grid_eff == "sparse") {
@@ -1248,7 +1251,8 @@ print.jaba_torch_fit <- function(x, ...) {
           chk, ed$k, ed$k + 1L))
       } else if (ed$k <= 4L) {
         cat(paste0("  ELGM log_ml at k <= 4 can be too low. In a simulation with 3 easy items, k = 3 was too low by 0.022 ",
-          "on average at N = 300 and 0.041 at N = 1000 (82% of fits off by more than 0.03), and k = 4 was not better. ",
+          "on average at N = 300 and 0.041 at N = 1000 (off by more than 0.03: 13% at N = 300 and 82% at N = 1000), ",
+          "and k = 4 was not better. ",
           "control = list(elgm_check = TRUE) reports the difference to level k + 1 (indicative only).\n"))
       }
       if (ed$k <= 4L) cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
@@ -1306,22 +1310,6 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
     diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, tol = tol)
 }
 
-# 換中心再最佳化的迴圈（jaba_fit 4 輪、torch_cut 的格點 2 輪共用）：換中心後從上一個解重新最佳化，
-# 中心移動與參數移動都小於 tol 就停
-recentre_reoptimize <- function(opt, refresh, reoptimize, rounds, tol = 1e-5) {
-  settled <- FALSE
-  for (rc_it in seq_len(rounds)) {
-    p_prev <- opt$par
-    shift <- refresh(p_prev)
-    opt <- reoptimize(p_prev, opt)
-    if ((!is.finite(shift) || shift < tol) && max(abs(opt$par - p_prev)) < tol) {
-      settled <- TRUE
-      break
-    }
-  }
-  opt$recentre <- list(rounds = rc_it, settled = settled)
-  opt
-}
 
 # 鑑別度：在離散觀測（bernoulli、binomial、類別、序位、poisson 等，logit、probit、log 連結）的線性預測式裡和
 # integrate() 變數相乘的外層參數，例如 a[item] * theta[person]、多維時的負荷量。常態等連續觀測不加：那裡的負荷量
@@ -1402,42 +1390,13 @@ quad_exact_hessian <- function(obj, par, tol = 1e-4) {
   if (!(obj$env$backend %||% "") %in% c("torch_quad", "torch_quad_enum")) return(NULL)
   ef <- obj$env$eval_fn
   if (!is.function(ef)) return(NULL)
-  d <- length(par)
-  H <- tryCatch({
-    torch_state$used <- TRUE
-    p_t <- tt(unname(as.numeric(par)))$requires_grad_(TRUE)
-    val <- ef(p_t)
-    g_t <- torch::autograd_grad(val, p_t, create_graph = TRUE)[[1L]]
-    do.call(cbind, lapply(seq_len(d), \(j) {
-      as.numeric(torch::autograd_grad(g_t[j], p_t, retain_graph = j < d)[[1L]]$to(device = "cpu"))
-    }))
-  }, error = function(e) e)
-  why <- NULL
-  if (inherits(H, "error")) {
-    why <- conditionMessage(H)
-  } else if (!all(is.finite(H))) {
-    why <- "non-finite entries"
-  } else {
-    # 只給測試用：故意弄壞 H，確認抽查會擋下來並改用差分
-    if (isTRUE(getOption("jaba.torch.test_break_hessian"))) H[, 1] <- H[, 1] * 1.01
-    # 兩個固定方向的中央差分 H v，逐分量比：|Hv − Hv_fd|_k ÷ (|H| |v|)_k 的最大值。逐分量比，曲率小的欄不會被
-    # 其他大的分量稀釋（科學組 review_r5 §3）
-    h <- 1e-4 * max(1, sqrt(sum(par^2)) / sqrt(d))
-    rel <- 0
-    for (v in list(sin(seq_len(d) * 2.399963) + 0.1, cos(seq_len(d) * 1.618034) - 0.1)) {
-      v <- v / sqrt(sum(v^2))
-      hv_fd <- (as.numeric(obj$gr(par + h * v)) - as.numeric(obj$gr(par - h * v))) / (2 * h)
-      hv <- as.numeric(H %*% v)
-      den <- pmax(as.numeric(abs(H) %*% abs(v)), 1e-8)
-      rel <- max(rel, abs(hv - hv_fd) / den)
-    }
-    if (!is.finite(rel) || rel > tol) why <- sprintf("H v differs from a finite difference by %.2g (relative, per component)", rel)
+  torch_state$used <- TRUE
+  # 只給測試用：故意弄壞 H，確認抽查會擋下來並改用差分
+  perturb <- if (isTRUE(getOption("jaba.torch.test_break_hessian"))) function(H) {
+    H[, 1] <- H[, 1] * 1.01
+    H
   }
-  if (!is.null(why)) {
-    message(sprintf("jaba_fit: exact Hessian not usable (%s); standard errors use central differences of the gradient", why))
-    return(NULL)
-  }
-  H
+  lumos_exact_hessian(ef, obj$gr, par, tol = tol, label = "jaba_fit", perturb = perturb)
 }
 
 # lkj_corr() 的起始值：模型裡的 R 是由典型偏相關 R_cpc 算出來的決定性變數，給 inits$R（相關矩陣）以前會被靜靜忽略。
@@ -1473,8 +1432,3 @@ lkj_inits <- function(model, inits) {
   inits
 }
 
-# 外層 Hessian 是否正定：最小特徵值要大於最大特徵值絕對值的 tol 倍（相對容忍值，和參數的單位無關；
-# 科學組 review_r4 §5.4）。以前 jaba_fit 用 max(1, 最大特徵值) 當比較基準，cut 第一步用絕對的 1e-10
-hess_pd <- function(ev, tol = 1e-10) {
-  length(ev) > 0L && all(is.finite(ev)) && min(ev) > tol * max(abs(ev))
-}
