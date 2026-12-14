@@ -205,7 +205,7 @@ torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
 - 引擎比較的參考值規則（使用者，TD22）：
   - 兩邊都要先過眾數品質閘門。TD29 起的條件：newton_polish 的補步被接受、補步後 decrement ≤ 1e-5、梯度是有限值。conv 只記錄，不用來判斷（原本是 conv = 0 而且 decrement ≤ 1e-5）。
   - 驗證引擎時在同一個眾數上比，門檻 1e-8。
-  - ELGM 的參考值用 5028497（TD26，快照在 checks/golden/jaba_5028497/）。a5f2cd6 留作歷史對照。
+  - ELGM 的參考值用 5028497（TD26，快照在 jaba-golden repo 的 golden/jaba_5028497/，原本在 checks/golden/）。a5f2cd6 留作歷史對照。
   - 可重現性的門檻是 1e-8，前提是兩次都通過眾數閘門。
 
 ## 8. T1 目前進度（2026-12-07，子代理做到一半被停）
