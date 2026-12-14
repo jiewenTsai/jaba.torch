@@ -21,7 +21,10 @@ jaba.torch 現在有兩套前端，把模型變成 torch 運算：
   - 在 ψ 變數的子集裡找 p 側（自成小塊）與 q 側（少量交叉元素）。
   - H 存成 (B, C, D)，Newton 步、log det、IFT 求解與事後標準差都走 Schur 補數。
   - 測試：test-torch-laplace-schur.R，和稠密 Hessian 比。
-- **P3**：三層預設改用穿過 θ 求積的 AD 批次 Hessian，Louis 先留在選項後面。用自適應求積重量 TE92。
+- **P3（做完，結論和原先預期相反）**：旗艦 a、b、c 完整估計時，AD 批次 Hessian 比 Louis 慢 1.6、1.5、1.2 倍，估計值一致到 1e-13。
+  - 原因：K 組餘切向量要穿過整個求積的計算圖；Louis 用每人的後驗動差加 Bernoulli-logit 閉式，不必做二階 AD。
+  - 處置：**Louis 保留為預設，當成 A 類加速器**；AD 是參照答案（options(jaba.torch.louis = FALSE)）。
+  - 新測試 test-torch-louis-vs-ad.R 比對兩者。P4 不封存 Louis。
 - **P4**：快速路徑改走通用版。elgm 與 Schur 樣板、Louis、舊前端，以及 build、codegen、casewise、engine_tmb，都**移到 jaba-golden 封存**，不直接刪（使用者 12-15 指示）。
   - torch_cut、診斷、lq_schur_*、laplace_check 改接通用版。
   - elgm 的內層 AGHQ（quad_points > 1）與 TE91 精度區塊怎麼處理，刪除前再請使用者決定。
