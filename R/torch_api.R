@@ -476,9 +476,11 @@ torch_fast_laplace_obj <- function(prog) {
   }
   tr_plan <- lay$transform %||% list()
   kinds <- vapply(tr_plan, \(x) x$kind, character(1))
-  if (any(!kinds %in% c("identity", "log"))) {
-    return(fast_none(sprintf("parameter transforms other than identity/log (%s)",
-      paste(unique(kinds[!kinds %in% c("identity", "log")]), collapse = ", "))))
+  # logit（dbeta 先驗，例如 lkj_corr 的 R_cpc）由 jaba_build 依先驗自動決定，這裡只需放行（TE90）
+  ok_k <- c("identity", "log", "logit")
+  if (any(!kinds %in% ok_k)) {
+    return(fast_none(sprintf("parameter transforms other than identity/log/logit (%s)",
+      paste(unique(kinds[!kinds %in% ok_k]), collapse = ", "))))
   }
   fixed <- names(tr_plan)
   log_par <- fixed[kinds == "log"]
@@ -811,6 +813,11 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   # 或 options(jaba.torch.optimizer = "nlminb") 可改回
   ctl_opt <- control
   ctl_opt$optimizer <- control$optimizer %||% getOption("jaba.torch.optimizer", "auto")
+  # 先在起始值凍結一次 AGHQ 中心（TE88）：第一輪最佳化也走凍結中心（可追蹤、不必每次重找中心）的路徑，
+  # 之後的換中心輪照樣在新估計值重找中心。options(jaba.torch.freeze_start = FALSE) 可改回第一輪不凍結
+  if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && isTRUE(getOption("jaba.torch.freeze_start", TRUE))) {
+    invisible(obj$refresh_centers(obj$par))
+  }
   opt <- lumos_outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_opt)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
     opt <- lumos_recentre_loop(opt, obj$refresh_centers,
@@ -842,10 +849,13 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
 
   compute_se <- isTRUE(se) || identical(method, "elgm")
   if (compute_se) {
+    # 路徑 1（有 obj$inner_u）：g_hat 剛在 par_hat 算過，內層眾數就是 u(par_hat)，差分時拿它當內層 Newton 的起點（TE88）
     H <- if (!is.null(obj$he)) {
       obj$he(par_hat)
     } else {
-      quad_exact_hessian(obj, par_hat) %||% lumos_fd_hessian_central(obj$gr, par_hat)
+      quad_exact_hessian(obj, par_hat) %||%
+        (if (!is.null(obj$inner_u)) fd_hessian_inner(obj$gr, par_hat, inner = obj$inner_u) else
+          lumos_fd_hessian_central(obj$gr, par_hat))
     }
     H_sym <- 0.5 * (H + t(H))
     ev_H <- tryCatch(eigen(H_sym, symmetric = TRUE, only.values = TRUE)$values, error = function(e) rep(NA_real_, d))

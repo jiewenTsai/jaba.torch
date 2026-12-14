@@ -1899,3 +1899,37 @@
 ### TE76 2026-12-13 實驗 全套測試
 - 結果：41 個測試檔，920 個預期，1 失敗（test-torch-diagnostics.R:162，main 上同樣失敗，0.31 對 0.12），1 跳過，1 警告。警告出在 test-torch-bc-int.R，單獨重跑這個檔時沒有出現，原因未查。
 - 狀態：已驗證（Linux），警告未解。
+
+### TE77 2026-12-14 實驗 RTMB 補導數、RTMB pbeta 錯誤、INLA selected inverse 對 Schur
+- 問題：libtorch、INLA、TMB 的 C++ 有沒有接得上的地方，能不能補 jaba.torch 的缺口
+- 設定：腳本在 lab/jaba_torch/probe_20261214/。本機 RTMB 2.0、TMB 1.9.25、INLA 26.8.7、torch 0.17.0
+- 結果：
+  - pgamma 對形狀的導數：RTMB tape 和數值微分一致。torch 的 autograd_function 在 backward 呼叫 RTMB tape 的 VJP，跟 RTMB 直接算的差 0，n = 1e4 的 backward 0.057 秒（rtmb_bridge_pgamma.R）。只驗了一階
+  - RTMB 2.0 的 pbeta 對形狀參數的導數有錯：形狀剛好是整數時錯，多半變成 0。225 格錯 34%，錯的全是整數形狀；非整數 27 格全對；形狀加 1e-9 就恢復（rtmb_pbeta_grid.R）。例：y = 0.5、a = 2、b = 3，RTMB 給 d/da = 0，數值微分 −0.1953
+  - CCREM 合成（3000 人 × 400 題，6 萬筆）：inla.qinv 和 Schur 消去的邊際變異數差 ≤ 1.1e-16，log det 差 5e-12（inla_qinv_vs_schur.R）。時間 Schur 0.024 秒、qinv 0.28 秒，qinv 含外部執行檔和檔案交換，不能當速度比較
+- 結構上的事實（讀原始碼和授權）：
+  - TMB 授權 GPL-2（只有第 2 版），不能抄進 GPL ≥ 3 的 jaba.torch。RTMB 是 GPL ≥ 2，執行時呼叫沒有問題
+  - INLA 是獨立執行檔，用檔案溝通，沒有同行程的 API。外掛點只有 rgeneric（R）、cgeneric（C，潛在場的 Q(θ)）、cloglike（C，概似）
+  - RTMB 的外掛點是 ADjoint(f, df)。df 要用 RTMB 認得的函數寫才有高階導數，用 torch 寫只有一階
+- 判定：
+  - RTMB 補導數可以當 L2 的暫時做法，但還要驗二階
+  - pbeta 錯誤是 RTMB 的問題。jaba 走 RTMB 的路徑也受影響，要查 golden 哪些案例用到
+  - INLA 可以當 Z8 的第二個對照答案
+- 狀態：已驗證（Linux 實際跑過）
+
+### TD51 2026-12-14 決策 定位：引擎自己做、外圍接現成；INLA 只當對照；SMI 凍結
+- 決策者：使用者
+- 內容：
+  - jaba.torch 是 jaba 的 torch 版，把 TMB 換成 torch。理由：心理計量很少用到 TMB 擅長的大型稀疏；torch 的 AD 環境較好（任意階巢套 autograd、autograd_function、神經網路）
+  - 引擎的範圍（Claude 提，使用者沒反對）：要碰每個單位的張量、或要穿過潛在層求導數的，算引擎；只吃 φ 層 fn、gr、he 的，不算。引擎的出口是 as_objective() 的 {par, fn, gr, he, report, scores}，要再加 φ 的批次維度
+  - 引擎外圍接現成：外層 ELGM 用 aghq、mvQuad（原論文 Stringer 等人 2023 就是 TMB + aghq）；摘要和診斷用 posterior、loo、coda；對照答案用 TMB、tmbstan、INLA
+  - 大型稀疏交叉、三向交叉退回 jaba
+  - INLA 不當後端，只當對照答案和演算法參考（VB 修正、CCD、線性限制、GMRF 先驗）。不在名稱或定位裡掛 INLA；INLA 是 ELGM 的特例
+  - 模組化做到 cut 和 SAM。SMI 凍結：程式和測試留著，不再宣傳、不再擴充
+  - 原本 C（SMI 的 η 路徑當衝突診斷）改成 cut（η = 0）對完整貝氏（η = 1）的兩端比較。kill 門檻沿用：差小於 0.2 個後驗 SD 算沒有衝突
+  - GPU 驗證擱置，之後再談
+- 依據：
+  - SMI：TE71 發現舊定義錯，修正後每個節點每個 η 要多做一次 Laplace，模組 2 有潛在變數時只警告
+  - 兩端比較：TE67 強衝突 δ = 1.6 時，cut 偏誤 −0.0055、聯合 −0.0815。只有 15 次重複、MCSE 約 0.04，證據弱
+- 待辦：README 還寫「zero-refit SMI」，TE71 後已不成立，要改；jaba_smi 要不要從 NAMESPACE 拿掉，還沒定
+- 規劃清單寫在 design/leads.md §3（12-14 全面修訂版）
