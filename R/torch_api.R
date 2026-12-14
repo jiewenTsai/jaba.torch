@@ -1188,6 +1188,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     report = rep,
     objective = obj,
     backend = obj$env$backend %||% attr(obj, "backend") %||% NA_character_,
+    structure_class = jt_classify_safe(ir),
     quad_check = quad_chk,
     optimizer = opt$optimizer %||% "nlminb",
     iterations = opt$iterations,
