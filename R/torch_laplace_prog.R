@@ -661,6 +661,39 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     c(prog$par_list(p), list(mode = mode_list, sd = sd_list, tmc_mean = tmc_list))
   }
 
+  # 交叉結構的共用側（q 側）邊際：v ~ N(v̂, S⁻¹)，S 是 Schur 補數。給 jaba_log_lik() 與 jaba_laplace_check()
+  # （lq_schur_unit_ll()、lq_schur_is_check()）用；draw = FALSE 回傳眾數。half_ld_s = ½ log|S|，n_i = q 側元素數
+  if (is_schur) {
+    obj$laplace_schur <- list(p_vars = sch$p_vars, q_vars = sch$q_vars, d_p = sch$d_p,
+      draw_random = function(p = obj$par, draw = TRUE) {
+        p_t <- tt(unname(as.numeric(p)))
+        u_hat <- find_mode(p_t)
+        fac <- schur_factor(cache$H_hat %||% {
+          u_r <- u_hat$detach()$requires_grad_(TRUE)
+          det_H(torch::with_enable_grad(compute_fgh(p_t, u_r, create_graph = FALSE))$H)
+        })
+        u_new <- u_hat$detach()$clone()
+        torch::with_no_grad({
+          LS_inv <- torch::linalg_solve_triangular(fac$LS, sch$eye_q, upper = FALSE)     # L⁻¹；S⁻¹ = L⁻ᵀ L⁻¹
+          sd_q <- torch::torch_sqrt(torch::torch_sum(LS_inv^2, dim = 1L))
+          if (isTRUE(draw)) {
+            z <- tt(stats::rnorm(sch$n_q))
+            q_new <- u_new$index_select(1L, sch$q_t) + torch::torch_matmul(LS_inv$t(), z)
+            u_new <- u_new$index_put(list(sch$q_t), q_new)
+          }
+          sd_flat <- torch::torch_zeros(K, dtype = dt64())$index_put(list(sch$q_t), sd_q)
+        })
+        to_full <- function(x) lapply(split_u(x), \(t) as.numeric(t$to(device = "cpu")))
+        sd_l <- lapply(rnd_specs, \(sp) {
+          v <- numeric(sp$n_tot)
+          v[sp$idx_v] <- as.numeric(sd_flat$index_select(1L, sp$sl_pos_t)$to(device = "cpu"))
+          v
+        })
+        list(values = to_full(u_new), sd = sd_l,
+          half_ld_s = as.numeric(torch::torch_sum(torch::torch_log(torch::torch_diagonal(fac$LS)))), n_i = sch$n_q)
+      })
+  }
+
   # 內層狀態（torch_laplace_quad 的逐單位對數概似與 Laplace IS 檢查用）：
   # 給定外層參數的眾數 û 與 Hessian H（打包形狀：稠密 K、區塊 [n_unit] 或 [n_unit, d_u, d_u]）
   obj$laplace_inner <- list(
@@ -742,6 +775,77 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
 
     const_u_2pi <- tt(0.5 * as.numeric(counts) * log(2 * pi))
+
+    # 內層 Laplace 的逐單位重要性抽樣檢查（從 elgm 樣板移過來，P4）。在外層值 p、每個單位 u：
+    #   z_s = ẑ_u + L_u⁻ᵀ ε_s，ε_s 來自提案（"defensive_t6"：N(0, I) 與 t_6 各半；"gaussian"：N(0, I)），各單位獨立抽，
+    #   log w_{s,u} = log p(y_u, z_s | θ) − log q_u(z_s)，Δ_u = log mean_s w_{s,u} − Laplace_u。
+    # 權重矩陣 S × U 交給 jaba_psis()，每個單位一個 k̂。補空的維度不抽（ε 在那些維度設 0）
+    obj$is_check <- function(p = obj$par, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
+      proposal <- match.arg(proposal)
+      p_t <- tt(unname(as.numeric(p)))
+      u_hat <- find_mode(p_t)
+      H <- cache$H_hat
+      if (is.null(H)) {
+        u_r <- u_hat$detach()$requires_grad_(TRUE)
+        H <- det_H(torch::with_enable_grad(compute_fgh(p_t, u_r, create_graph = FALSE))$H)
+      }
+      d <- d_u
+      Hm <- if (d == 1L) H$reshape(c(n_unit, 1L, 1L)) else H
+      zh <- u_hat$reshape(c(n_unit, d))
+      S <- as.integer(S)
+      local_seed(seed)
+      eps <- array(stats::rnorm(n_unit * d * S), c(n_unit, d, S))
+      nu <- 6
+      if (proposal == "defensive_t6") {
+        is_t6 <- seq_len(S) > S %/% 2L
+        sc <- matrix(1, n_unit, S)
+        sc[, is_t6] <- 1 / sqrt(stats::rchisq(n_unit * sum(is_t6), nu) / nu)
+        for (j in seq_len(d)) eps[, j, ] <- eps[, j, ] * sc
+      }
+      act <- matrix(1, n_unit, d)
+      if (has_pad) for (uu in seq_len(n_unit)) if (counts[uu] < d) act[uu, (counts[uu] + 1L):d] <- 0
+      eps <- eps * array(act, c(n_unit, d, S))
+      torch::with_no_grad({
+        lt <- torch::linalg_cholesky(Hm)
+        off <- torch::linalg_solve_triangular(lt$transpose(2L, 3L), tt(eps), upper = TRUE)   # [U, d, S]
+        # S 個抽樣用 vmap 併批求值（每批 ≤ 256）；vmap 不支援時退回逐個求值
+        Z <- zh$unsqueeze(1L) + off$permute(c(3L, 1L, 2L))                                  # [S, U, d]
+        if (d == 1L) Z <- Z$reshape(c(S, n_unit))
+        f_m <- tryCatch(
+          as.matrix(lumos::lumos_vmap(function(z) eval_unit_joint_lap(p_t, z), chunk_size = 256L)(Z)$to(device = "cpu")),
+          error = function(e) NULL)
+        if (is.null(f_m)) {
+          f_m <- matrix(0, S, n_unit)
+          for (s_i in seq_len(S)) f_m[s_i, ] <- as.numeric(eval_unit_joint_lap(p_t, Z[s_i, ..]))
+        }
+        half_ld <- as.numeric(torch::torch_sum(torch::torch_log(torch::torch_diagonal(lt, dim1 = 2L, dim2 = 3L)), dim = 2L))
+        f_hat <- as.numeric(eval_unit_joint_lap(p_t, u_hat))
+      })
+      dims_u <- rowSums(act)
+      l_u <- f_hat + half_ld - 0.5 * dims_u * log(2 * pi)
+      q2 <- t(apply(eps^2, c(1L, 3L), sum))
+      if (n_unit == 1L) q2 <- matrix(q2, S, 1L)
+      lg <- -0.5 * q2 - outer(rep(1, S), dims_u) * (0.5 * log(2 * pi))
+      if (proposal == "defensive_t6") {
+        lt6 <- outer(rep(1, S), lgamma(0.5 * (nu + dims_u)) - lgamma(0.5 * nu) - 0.5 * dims_u * log(nu * pi)) -
+          0.5 * outer(rep(1, S), nu + dims_u) * log1p(q2 / nu)
+        top <- pmax(lg, lt6)
+        lq_std <- top + log(0.5 * exp(lg - top) + 0.5 * exp(lt6 - top))
+      } else {
+        lq_std <- lg
+      }
+      lr <- -f_m - sweep(lq_std, 2L, half_ld, `+`)
+      ps <- jaba_psis(lr)
+      lme <- apply(lr, 2L, \(l) {
+        top <- max(l)
+        top + log(mean(exp(l - top)))
+      })
+      delta_u <- lme + l_u
+      w <- exp(sweep(lr, 2L, apply(lr, 2L, max), `-`))
+      var_c <- apply(w, 2L, stats::var) / S / colMeans(w)^2
+      list(delta = sum(delta_u), delta_se = sqrt(sum(var_c)), delta_unit = delta_u, pareto_k = ps$pareto_k,
+        n_eff = ps$n_eff, k_threshold = ps$k_threshold, S = S, proposal = proposal, engine = ps$engine)
+    }
     obj$env$unit_ll_t <- function(p_t) {
       u_det <- find_mode(p_t$detach())
       need_g <- is_t(p_t) && isTRUE(p_t$requires_grad)

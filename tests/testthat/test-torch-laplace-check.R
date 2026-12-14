@@ -17,12 +17,17 @@ test_that("jaba_laplace_check recovers the Laplace error of a sparse binary rand
     y ~ bernoulli(logit = b0 + u[g])
   })
   f <- suppressWarnings(jaba_fit(m, list(y = y, g = g), method = "ml"))
-  expect_equal(f$backend, "torch_elgm")
-  # 參考答案：同一外層值的 25 點 AGHQ
+  # 參考答案：同一外層值、同一個模型改成 |> quadrature(points = 25)（每單位 25 點 AGHQ）
+  m_q <- jaba({
+    s ~ half_normal(2)
+    b0 ~ normal(0, 2)
+    u ~ normal(0, s, dim = 150) |> quadrature(points = 25)
+    y ~ bernoulli(logit = b0 + u[g])
+  })
   p <- as.numeric(f$par)
-  ob <- f$objective$env$fast_laplace
-  ob25 <- torch_elgm_obj(f$objective$env$f_mod, par = f$par, quad_points = 25L, check = FALSE)
-  delta_true <- ob$fn(p) - ob25$fn(p)
+  ob25 <- as_objective(m_q, list(y = y, g = g), bayes = FALSE)
+  expect_identical(names(ob25$par), names(f$par))
+  delta_true <- f$objective$fn(p) - ob25$fn(p)
   r <- jaba_laplace_check(f, S = 2000L)
   expect_s3_class(r, "jaba_laplace_check")
   expect_length(r$pareto_k, J)

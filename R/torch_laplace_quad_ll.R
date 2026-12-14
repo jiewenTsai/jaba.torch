@@ -165,12 +165,24 @@ lq_attach_unit_ll <- function(o_mix, q_inner, n_refresh = 0L) {
 #   log_lik：p 側用 1 點自適應求積，也就是每單位的 Laplace，和使用者選的 laplace() 一致
 #   laplace_check：p 側用每維 default_quad_points(d) 點（接近精確），i 側用重要性抽樣，
 #   和擬合的聯合 Laplace 比，所以兩層的 Laplace 誤差一起檢查
+# 交叉 Laplace 的共用側資訊：通用 Laplace 的 laplace_schur（P4），或舊的 Schur 樣板（torch_schur）。沒有時 NULL
+lq_schur_info <- function(fit) {
+  ob <- fit$objective
+  if (!is.null(ob$laplace_schur)) return(ob$laplace_schur)
+  fl <- ob$env$fast_laplace
+  if (identical(fit$backend, "torch_schur") && !is.null(fl)) {
+    return(list(p_vars = fl$jaba_torch_laplace$p_vars, d_p = fl$jaba_torch_laplace$d_p %||% 1L,
+      draw_random = fl$env$draw_random))
+  }
+  NULL
+}
+
 lq_schur_nested <- function(fit, points) {
   env <- fit$objective$env
   key <- paste0("schur_nested_", points)
   if (!is.null(env[[key]])) return(env[[key]])
-  info <- env$fast_laplace$jaba_torch_laplace
-  prog <- env$program
+  info <- lq_schur_info(fit)
+  prog <- env$program %||% fit$objective$program
   if (is.null(prog) || is.null(info$p_vars)) {
     stop("jaba_log_lik: this torch_schur fit does not carry its program; refit with jaba_fit()", call. = FALSE)
   }
@@ -210,11 +222,12 @@ lq_schur_nested <- function(fit, points) {
 # points = 1L 就是每單位 Laplace，只給測試用（恆等式：單位加回去等於聯合 Laplace）
 lq_schur_unit_ll <- function(fit, points = NULL) {
   env <- fit$objective$env
-  d_p <- env$fast_laplace$jaba_torch_laplace$d_p %||% 1L
+  info <- lq_schur_info(fit)
+  d_p <- info$d_p %||% 1L
   if (is.null(points)) points <- default_quad_points(d_p)
   key <- paste0("schur_unit_ll_draw_", points)
   if (is.function(env[[key]])) return(env[[key]])
-  fast_env <- env$fast_laplace$env
+  fast_env <- list(draw_random = info$draw_random)
   if (!is.function(fast_env$draw_random)) {
     stop("jaba_log_lik: this torch_schur fit cannot draw its shared effects; refit with jaba_fit()", call. = FALSE)
   }
@@ -244,7 +257,7 @@ lq_schur_unit_ll <- function(fit, points = NULL) {
 }
 
 lq_schur_is_check <- function(fit, S, proposal, seed) {
-  d_p <- fit$objective$env$fast_laplace$jaba_torch_laplace$d_p %||% 1L
+  d_p <- lq_schur_info(fit)$d_p %||% 1L
   pts <- default_quad_points(d_p)
   o2 <- lq_schur_nested(fit, pts)
   p <- as.numeric(fit$par)

@@ -29,10 +29,9 @@ test_that("torch_schur unit log-likelihood rebuilds the joint Laplace objective 
   torch::torch_set_num_threads(1L)
   dat <- schur_ccrem_data()
   f <- jaba_fit(schur_ccrem_model(), dat, method = "ml")
-  expect_identical(f$backend, "torch_schur")
-  expect_identical(f$objective$env$fast_laplace$jaba_torch_laplace$p_vars, "u_p")
-  fe <- f$objective$env$fast_laplace$env
-  dr <- fe$draw_random(f$par, draw = FALSE)
+  expect_false(is.null(lq_schur_info(f)))
+  expect_identical(lq_schur_info(f)$p_vars, "u_p")
+  dr <- lq_schur_info(f)$draw_random(f$par, draw = FALSE)
   ll0 <- lq_schur_unit_ll(f, points = 1L)(f$par, draw = FALSE)
   expect_length(ll0, dat$P)
   # 恆等式：聯合 Laplace nll = -(Σ_p ll_p(v̂) + log p(v̂)) + ½ log|S| - (n_i / 2) log 2π
@@ -67,7 +66,7 @@ test_that("jaba_log_lik and jaba_laplace_check run on torch_schur fits", {
   torch::torch_set_num_threads(1L)
   dat <- schur_ccrem_data(P = 60L, I = 10L, seed = 5L)
   f <- jaba_fit(schur_ccrem_model(), dat, method = "ml")
-  expect_identical(f$backend, "torch_schur")
+  expect_false(is.null(lq_schur_info(f)))
   ll <- jaba_log_lik(f, S = 40L, seed = 3L)
   expect_identical(dim(ll), c(40L, dat$P))
   expect_match(attr(ll, "unit_integration"), "conditional on u_i")
@@ -118,13 +117,12 @@ test_that("torch_schur log_lik and laplace_check work for ordinal crossed design
     y ~ ordered_logistic(lc * eta[stu] + lr * xi[ins], cut[item, ])
   })
   f <- suppressWarnings(jaba_fit(m, dat, method = "ml"))
-  skip_if(!identical(f$backend, "torch_schur"), "grm_cross did not go to torch_schur")
+  skip_if(is.null(lq_schur_info(f)), "grm_cross has no crossed Laplace structure")
   # 恆等式（1 點）：單位加回去等於聯合 Laplace
-  fe <- f$objective$env$fast_laplace$env
-  dr <- fe$draw_random(f$par, draw = FALSE)
+  dr <- lq_schur_info(f)$draw_random(f$par, draw = FALSE)
   ll1 <- lq_schur_unit_ll(f, points = 1L)(f$par, draw = FALSE)
   pl <- f$objective$env$program$par_list(f$par)
-  sh <- f$objective$env$fast_laplace$jaba_torch_laplace$p_vars
+  sh <- lq_schur_info(f)$p_vars
   expect_identical(sh, "eta")
   v <- dr$values$xi
   rebuilt <- -(sum(ll1) + sum(dnorm(v, pl$gamma * z, 1, log = TRUE))) + dr$half_ld_s - dr$n_i / 2 * log(2 * pi)
