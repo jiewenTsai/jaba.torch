@@ -207,7 +207,8 @@ test_that("cut_feedback_table uses the D3 z, adds the cut parameter from stage 1
   expect_identical(ts$m, 2L)
   expect_equal(ts$crit, stats::qnorm(1 - 0.05 / 4), tolerance = 1e-12)
   expect_true(ts$flag)
-  withr::with_options(list(jaba.torch.cut_feedback_alpha = 1e-12), {
+  # max |z| is 7.56; alpha 1e-14 gives crit qnorm(1 - 1e-14 / 4) = 7.82, so no flag
+  withr::with_options(list(jaba.torch.cut_feedback_alpha = 1e-14), {
     expect_false(attr(cut_feedback_table(s2, sf, s1, psi = "psi"), "test")$flag)
   })
 })
