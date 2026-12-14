@@ -38,7 +38,7 @@ test_that("ELGM level 3 and 4 on LSAT7 match the IS reference within the frozen 
   expect_true(is.na(f4$elgm_diag$log_ml_check))
 })
 
-test_that("ELGM uses level 4 by default with at most 6 outer parameters", {
+test_that("ELGM uses level 3 by default, also with at most 6 outer parameters", {
   skip_if_no_torch()
   skip_if_not_installed("mirt")
   Y <- mirt::expand.table(mirt::LSAT7)[, 1:3]
@@ -52,6 +52,8 @@ test_that("ELGM uses level 4 by default with at most 6 outer parameters", {
     y ~ bernoulli(logit = a[item] * theta[person] + d[item])
   })
   f <- suppressWarnings(jaba_fit(m, dat, method = "elgm"))
-  expect_identical(f$elgm_diag$k, 4L)
-  expect_identical(f$elgm_diag$n_nodes, 257L)
+  # 第十輪使用者決定（plans/science/results_D2_k3.md）：J = 3 時 k = 4 沒有比 k = 3 準，預設回到 k = 3（73 點）
+  expect_identical(f$elgm_diag$k, 3L)
+  expect_identical(f$elgm_diag$n_nodes, 73L)
+  expect_output(print(f), "k = 3 was too low by 0.022 on average at N = 300 and 0.041 at N = 1000")
 })

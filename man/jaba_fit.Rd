@@ -29,7 +29,7 @@ jaba_fit(
 
 \item{inits}{Optional named list of starting values.}
 
-\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 4L} for at most 6 outer parameters and \code{k = 3L} otherwise.}
+\item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 3L}.}
 
 \item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
 
