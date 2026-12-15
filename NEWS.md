@@ -8,6 +8,14 @@
   has the Pareto k-hat, ESS, IS means and SDs, their distance from ELGM and the IS log marginal likelihood; `print()`
   shows the verdict. A warning says when ELGM is off (mean > 0.1 SD, SD > 10%, log_ml > 0.1) or when k-hat is too
   high for IS to judge. LSAT7 (10 outer parameters): k-hat 0.32, ELGM within 0.03 SD.
+* `outer_is` now runs adaptive multiple importance sampling (AMIS) in `outer_is_rounds` rounds (default 3): each
+  round after the first is centred at the weighted mean of all draws so far with 1.5 times their weighted covariance,
+  and the weights use the mixture of all proposals. `outer_is_rounds = 1` keeps the single proposal at the mode.
+  Reason: on the flagship type c model (N = 300) the single proposal had k-hat 0.42 but SDs 6-26% below NUTS, while
+  the same importance sampling with the NUTS mean and covariance as proposal came within 4-8%: a low k-hat does not
+  show that the proposal covers the tails. Skewed random intercept (G = 4) against a dense-grid integral, 10 seeds:
+  RMSE of the means 0.040 / 0.049 (single) vs 0.019 / 0.025 (AMIS), ESS 1222 vs 2459. The 1.5 inflation keeps k-hat
+  stable (above 0.67 in 1 of 20 runs instead of 5 of 20 without it).
 * `jaba_laplace_check(shift = TRUE)` reports how far the inner Laplace IS correction would move the estimates, in SE
   units (one Newton step V grad(Delta), central differences with common random numbers). Bernoulli random
   intercept with 4 observations per group: predicted 0.244 SE for tau, a 20-point quadrature refit moves it 0.247 SE.
