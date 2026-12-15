@@ -557,7 +557,12 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
-#' @return An object of class `jaba_torch_fit`.
+#' @return An object of class `jaba_torch_fit`. For models with `|> integrate()`, `$quad_check` compares the objective
+#'   at the estimate with fresh centres at q and 2q points per dimension. With a positive-definite Hessian the
+#'   criterion is the one-step Newton shift under the 2q objective, `shift_se` (largest shift in SE units, tolerance
+#'   0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but `-logLik` moves by
+#'   more than 0.1 (`loglik_ok = FALSE`), a message says so: raise the points before likelihood-ratio tests or AIC.
+#'   Without a Hessian (`se = FALSE`) the criterion is the change in `-logLik` itself.
 #' @export
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
@@ -673,8 +678,6 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       call. = FALSE)
   }
   par_hat <- stats::setNames(opt$par, names(obj$par))
-  # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數（門檻與理由見 quad_stability_check()）
-  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info)
   g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
   max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
 
@@ -697,6 +700,10 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     pd_hess <- NA
     cond_number <- NA_real_
   }
+  # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數，有 H 時用 2q 的一步 Newton
+  # 位移 ÷ SE 當判準（門檻與理由見 quad_stability_check()）
+  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info,
+    H = if (isTRUE(pd_hess)) H_sym else NULL, g_hat = g_hat)
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
@@ -758,11 +765,20 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   if (!is.null(opt$recentre) && !isTRUE(opt$recentre$settled)) reasons <- c(reasons, "integrate() centres did not settle")
   if (!is.null(quad_chk) && !isTRUE(quad_chk$ok)) {
     reasons <- c(reasons, "unstable integrate() quadrature")
+    shift_txt <- if (identical(quad_chk$criterion, "shift")) {
+      sprintf("; with %d points the estimates would move by up to %.2f SE (tolerance %.2g SE)",
+        quad_chk$q2, quad_chk$shift_se, quad_chk$shift_tol)
+    } else ""
     warning(sprintf(paste0("jaba_fit: the integrate() objective is not stable at the estimate: %.4f as fitted, ",
-      "%.4f with fresh centres and %d points per dimension, %.4f with %d points (tolerance %.2g). ",
+      "%.4f with fresh centres and %d points per dimension, %.4f with %d points (tolerance %.2g)%s. ",
       "The estimates may exploit quadrature error; raise the points, e.g. |> integrate(points = %d)"),
-      quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, quad_chk$q2),
+      quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, shift_txt, quad_chk$q2),
       call. = FALSE)
+  } else if (!is.null(quad_chk) && !isTRUE(quad_chk$loglik_ok)) {
+    # 估計值穩定（位移 ÷ SE 小），只有對數概似的水準隨點數移動：LRT、AIC 用的 logLik 差了這麼多
+    message(sprintf(paste0("jaba_fit: the estimates are stable in the integrate() points (shift %.3f SE with %d points), ",
+      "but -logLik moves from %.4f to %.4f; for likelihood-ratio tests or AIC use |> integrate(points = %d)"),
+      quad_chk$shift_se, quad_chk$q2, quad_chk$nll_q, quad_chk$nll_2q, quad_chk$q2))
   }
   boundary_flag <- length(reasons) > 0L
   boundary_reason <- if (boundary_flag) paste(reasons, collapse = "; ") else ""
@@ -1174,14 +1190,18 @@ logLik.jaba_torch_fit <- function(object, ...) {
   structure(-object$nll, df = length(object$par), class = "logLik")
 }
 
-# q 點對 2q 點的求積檢查（2026-12-13，探測 D 格）。只對乘積 Gauss-Hermite（沒給固定格點時）做。
-# 在估計值上重建目標函數（新的自適應中心），各用 q 與 q2 點算一次：
-#   |nll_fit - nll_q| 大：擬合時凍結的中心過時，回報的 nll 不是真的
-#   |nll_q - nll_q2| 大：q 點的求積誤差大，估計值可能在利用求積誤差
-# 門檻 tol = 0.1（對數概似單位）。理由：概似比檢定 1 個自由度的臨界值是對數概似差 1.92，0.1 遠小於它，
-# 不會改變推論；探測裡正常的格子 q 對 2q 的差最大 1.4e-2（D d = 2，10 點），不會誤報。
+# q 點對 2q 點的求積檢查（2026-12-13，探測 D 格；F1 改判準，12-15 科學組與工程組）。只對乘積 Gauss-Hermite
+# （沒給固定格點時）做。在估計值上重建目標函數（新的自適應中心），各用 q 與 q2 點算一次：
+#   |nll_fit - nll_q| > tol：擬合時凍結的中心過時，回報的 nll 不是真的
+#   位移 / SE > shift_tol：換成 q2 點時估計值會移動。用 2q 目標函數的一步 Newton：δ = H⁻¹ (g_2q − g_hat)，
+#     shift_se = max_k |δ_k| / SE_k。H 是擬合用的 Hessian（q 點），一步就夠：q 與 2q 的 Hessian 只差求積誤差
+#   |nll_q - nll_q2| > tol 但位移小：估計值穩定，只有 logLik（LRT、AIC）差了這麼多，只發訊息
+# 以前直接拿 |nll_q - nll_q2| 當判準：旗艦型 c（d = 2，5 點）差 0.3 而估計值只移 0.024 SE，誤報。
+# 沒有 H（se = FALSE）或 H 不正定時退回舊判準。tol = 0.1（對數概似單位）：LRT 1 個自由度臨界值 1.92 的零頭；
+# shift_tol = 0.1 SE：區間端點移動不到 SE 的十分之一，不改變推論
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
-quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, tol = 0.1) {
+quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, H = NULL, g_hat = NULL,
+                                 tol = 0.1, shift_tol = 0.1) {
   if (is.null(qi) || !qi$rule %in% c("product", "stroud7") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
   # 非乘積的規則（只有測試用的 Stroud）拿預設點數的乘積規則來比
@@ -1189,7 +1209,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   q2 <- 2L * q
   while (q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
-  nll_at <- function(pts) {
+  at <- function(pts, grad = FALSE) {
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
       adaptive = adaptive, he_mode = "none"))
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
@@ -1201,13 +1221,32 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
         if (!is.finite(sh) || sh < 1e-8) break
       }
     }
-    tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
+    nll <- tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
+    gr <- if (grad) tryCatch(as.numeric(ob$gr(par_hat)), error = function(e) NULL) else NULL
+    list(nll = nll, gr = gr)
   }
-  nll_q <- nll_at(q)
-  nll_q2 <- nll_at(q2)
-  ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol && abs(nll_q - nll_q2) <= tol
-  list(ok = ok, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
-    diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, tol = tol)
+  use_shift <- !is.null(H) && length(par_hat) > 0L && all(is.finite(H))
+  r_q <- at(q)
+  r_q2 <- at(q2, grad = use_shift)
+  nll_q <- r_q$nll
+  nll_q2 <- r_q2$nll
+  shift_se <- NA_real_
+  shift <- NULL
+  if (use_shift && length(r_q2$gr) == length(par_hat) && all(is.finite(r_q2$gr))) {
+    g0 <- if (length(g_hat) == length(par_hat) && all(is.finite(g_hat))) g_hat else 0
+    V <- tryCatch(solve(H), error = function(e) NULL)
+    if (!is.null(V) && all(is.finite(diag(V))) && all(diag(V) > 0)) {
+      shift <- stats::setNames(-as.numeric(V %*% (r_q2$gr - g0)), names(par_hat))
+      shift_se <- max(abs(shift) / sqrt(diag(V)))
+    }
+  }
+  fresh_ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol
+  loglik_ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_q - nll_q2) <= tol
+  criterion <- if (is.finite(shift_se)) "shift" else "nll"
+  ok <- fresh_ok && (if (criterion == "shift") shift_se <= shift_tol else loglik_ok)
+  list(ok = ok, criterion = criterion, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
+    diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, shift = shift, shift_se = shift_se,
+    loglik_ok = loglik_ok, tol = tol, shift_tol = shift_tol)
 }
 
 
