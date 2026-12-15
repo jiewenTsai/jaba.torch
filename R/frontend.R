@@ -72,8 +72,16 @@ auto_layers <- function(ir, data_names, latent, bayes, sr_points = 10, assigned 
   sr_adaptive <- NULL
   if (length(cont) > 0) {
     idx <- lapply(setNames(cont, cont), \(v) ir_est_elems(ir, v))
+    # 同一組變數（依順序，elem_unit 的元素順序跟著變數順序）只算一次 unit_labels：下面的迴圈會反覆問同一組
+    # （TE115：型 c 一次擬合 3.2 s，佔 MAP 的 8.6%）
+    ul_memo <- new.env(parent = emptyenv())
+    ul_of <- function(vars) {
+      key <- paste(vars, collapse = "\r")
+      if (is.null(ul_memo[[key]])) ul_memo[[key]] <- unit_labels(ir, vars, marginalize, idx[vars])
+      ul_memo[[key]]
+    }
     unit_dim <- function(vars) {
-      ul <- unit_labels(ir, vars, marginalize, idx[vars])
+      ul <- ul_of(vars)
       max(tabulate(ul$elem_unit))
     }
     # 分層規則（RTMB 心計引擎的規則）：每單位資訊少的（每人的 theta）用求積，資訊多的（題目、學校、評分者）
@@ -92,10 +100,10 @@ auto_layers <- function(ir, data_names, latent, bayes, sr_points = 10, assigned 
     # 潛在變數，被拆成兩種方法，求積的重新置中會失敗（Blimp 6.12：梯度 1e11、-logLik 錯）。
     # 這時把 s 也交給 Laplace，重複到沒有變動
     per_unit <- function(vars, s) {
-      ul <- unit_labels(ir, vars, marginalize, idx[vars])
+      ul <- ul_of(vars)
       max(tabulate(ul$elem_unit[seq_along(idx[[s]])]))
     }
-    n_unit_of <- function(vars) unit_labels(ir, vars, marginalize, idx[vars])$n_unit
+    n_unit_of <- function(vars) ul_of(vars)$n_unit
     repeat {
       moved <- character()
       for (v in random) {

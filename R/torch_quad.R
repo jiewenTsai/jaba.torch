@@ -690,6 +690,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           rec$cur_step <- rec$cur_step + 1L
           rec$cur_sp <- sp
           rec$step_qu[[rec$cur_step]] <- sp$u_idx_q_t + tl(q_off)
+          rec$cur_env <- q_env
         }
         lp_rows <- torch_prog_eval_step(sp, q_env, eval_dists, ir)
         if (!is.null(lp_rows)) {
@@ -930,12 +931,20 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       if (!identical(jit_cache$tape_key, key)) {
         jit_cache$tape_key <- key
         jit_cache$tape_ver <- ver
+        jit_cache$tape_n_ok <- 0L
         jit_cache$tape <- jtp_trace(f_tr, rec_args(), check = chk)
       } else if (!identical(jit_cache$tape_ver, ver) && !is.null(jit_cache$tape)) {
         jit_cache$tape_ver <- ver
-        if (!isTRUE(tryCatch(chk(jit_cache$tape), error = function(e) FALSE))) {
-          if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape: new centres disagree, re-recording")
-          jit_cache$tape <- jtp_trace(f_tr, rec_args(), check = chk)
+        # 中心是 tape 的輸入（TE107），換中心不必重錄。前 tape_recheck 次換中心仍用 eager 驗一次，都通過後就信任這卷 tape
+        # （TE116：型 c 一次 MAP 換中心約 34 次，每次都差 0，驗證本身卻要整段 eager 求值）
+        if ((jit_cache$tape_n_ok %||% 0L) < tape_recheck_n()) {
+          if (isTRUE(tryCatch(chk(jit_cache$tape), error = function(e) FALSE))) {
+            jit_cache$tape_n_ok <- (jit_cache$tape_n_ok %||% 0L) + 1L
+          } else {
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape: new centres disagree, re-recording")
+            jit_cache$tape_n_ok <- 0L
+            jit_cache$tape <- jtp_trace(f_tr, rec_args(), check = chk)
+          }
         }
       }
       if (is.null(jit_cache$tape)) return(eval_joint_eager(p_t, u_list))
@@ -1107,33 +1116,33 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           }
           dists$dtppcm(x, et, b_t, a_t)
         }
-        # 閉式局部導數：dbern_logit(x, eta = theta[p] +/- b[i])
+        # 閉式局部導數：dbern_logit，eta 對這一步錄到的每筆 ψ 取值都是線性（TE116 起推廣，原本只接 eta = 其餘 − u[idx]）。
+        # eta = rest + Σ_j c_j·v_j，v_j 是第 j 筆取值（u[idx] 或展開的純量 u），c_j 是同一項裡其他因子的乘積（不含 ψ）。
+        # ∂lp/∂v_j = (x − p)·c_j，∂²lp/∂v_j∂v_k = −p(1 − p)·c_j·c_k。c_j 用運算式在這一步的環境裡重算，不用 autograd
         louis_dists$dbern_logit <- function(x, size = 1, eta) {
           sp <- rec$cur_sp
           sid <- rec$cur_step
-          n_before <- rec$n
           et <- if (is_t(eta)) eta else tt(eta)
-          n_after <- rec$n
-          # 這一步錄到的取值數：引數在呼叫前就已求值（n_after − n_before 是 0），所以直接數 entries（TE88）。
-          # 閉式公式要求唯一的隨機效果單獨出現在最後被減去的一項（eta = 其餘 − u[idx]），其餘部分不含隨機效果
-          n_step <- if (n_after > n_before) n_after - n_before else sum(vapply(rec$entries, \(e) identical(e$step, sid), logical(1)))
-          e_eta <- if (!is.null(sp)) sp$args$eta else NULL
-          rnd_nm <- names(u_list)
-          ok_shape <- is.call(e_eta) && length(e_eta) == 3L && identical(as.character(e_eta[[1L]]), "-") &&
-            is.call(e_eta[[3L]]) && identical(e_eta[[3L]][[1L]], as.name("[")) &&
-            as.character(e_eta[[3L]][[2L]]) %in% rnd_nm && !any(rnd_nm %in% all.vars(e_eta[[2L]]))
-          if (n_step == 1L && ok_shape && !(sr_v %in% all.vars(e_eta[[3L]]))) {
+          step_vn <- unlist(lapply(rec$entries, \(e) if (identical(e$step, sid)) e$vname))
+          lin <- if (!is.null(sp) && length(step_vn) > 0L) louis_linear_plan(sp$args$eta, names(u_list), sr_vars) else NULL
+          if (!is.null(lin) && identical(lin$vnames, step_vn) && et$ndim == 1L) {
             xv <- if (is_t(x)) x$to(dtype = dt64()) else tt(as.numeric(x))
             p_hat <- torch::torch_sigmoid(et)
             lp <- xv * et - torch::nnf_softplus(et)
-            g_b <- (p_hat - xv)$unsqueeze(2L)
-            S_bb <- (-p_hat * (ts(1) - p_hat))$view(c(et$numel(), 1L, 1L))
-            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("louis: dbern_logit closed form, step ", sid)
-            rec$step_analytic[[as.character(sid)]] <- list(
-              g_list = list(g_b),
-              S_blocks = list(list(S_bb))
-            )
-            return(lp)
+            n_r <- et$numel()
+            cs <- lapply(lin$coef, \(cf) {
+              v <- if (is.null(cf$expr)) ts(cf$sign) else as_jtp_t(eval(cf$expr, rec$cur_env)) * ts(cf$sign)
+              v$reshape(c(-1L))
+            })
+            if (all(vapply(cs, \(v) v$numel() %in% c(1L, n_r), logical(1)))) {
+              resid <- xv - p_hat
+              w <- -p_hat * (ts(1) - p_hat)
+              g_list <- lapply(cs, \(v) (resid * v)$unsqueeze(2L))
+              S_blocks <- lapply(cs, \(va) lapply(cs, \(vb) (w * va * vb)$view(c(n_r, 1L, 1L))))
+              if (isTRUE(getOption("jaba.torch.jit_debug"))) message("louis: dbern_logit closed form, step ", sid)
+              rec$step_analytic[[as.character(sid)]] <- list(g_list = g_list, S_blocks = S_blocks)
+              return(lp)
+            }
           }
           dists$dbern_logit(x, size = size, eta = et)
         }
@@ -1403,6 +1412,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           vapply(fz, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
         recheck <- tape && identical(louis_jit$key, key) && !is.null(louis_jit$fn) && !identical(louis_jit$ver, ver)
         louis_jit$ver <- ver
+        # 同 eval_joint_tape：這卷 tape 已在 tape_recheck 次換中心時驗過，就不再驗（TE116）
+        if (recheck && (louis_jit$n_ok %||% 0L) >= tape_recheck_n()) recheck <- FALSE
         if (!identical(louis_jit$key, key) || recheck) {
           louis_jit$key <- key
           old_fn <- louis_jit$fn
@@ -1457,18 +1468,25 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           args2 <- mk_args(0.013, 0.021)
           ref1 <- safe(via_eager(args))
           if (recheck) {
-            if (same(ref1, safe(via_tr(old_fn, args)))) {
+            r_tr <- safe(via_tr(old_fn, args))
+            if (same(ref1, r_tr)) {
               louis_jit$fn <- old_fn
-              return(core())
+              louis_jit$n_ok <- (louis_jit$n_ok %||% 0L) + 1L
+              # 這一次也用 tape 算（以前 return(core()) 又做一次 eager）。r_tr 的輸入是 detach 後的副本，
+              # 外層梯度要接回原本的 p_t、u_t，所以照常走下面的 tape 呼叫
+            } else {
+              if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape (Louis): new centres disagree, re-recording")
             }
-            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape (Louis): new centres disagree, re-recording")
           }
-          ref2 <- safe(via_eager(args2))
-          tr <- torch::with_enable_grad(jtp_trace(f_tr, args_plain, check = function(tr) {
-            ok1 <- same(ref1, safe(via_tr(tr, args)))
-            ok1 && same(ref2, safe(via_tr(tr, args2)))
-          }))
-          louis_jit$fn <- tr
+          if (is.null(louis_jit$fn)) {
+            louis_jit$n_ok <- 0L
+            ref2 <- safe(via_eager(args2))
+            tr <- torch::with_enable_grad(jtp_trace(f_tr, args_plain, check = function(tr) {
+              ok1 <- same(ref1, safe(via_tr(tr, args)))
+              ok1 && same(ref2, safe(via_tr(tr, args2)))
+            }))
+            louis_jit$fn <- tr
+          }
         }
         if (is.null(louis_jit$fn)) return(core())
         tens <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list), fz))
@@ -1479,4 +1497,55 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
   obj
+}
+
+# Louis 的 dbern_logit 閉式：把 eta 的運算式拆成帶號的項，每項是因子的乘積。每項最多一個因子含 ψ 變數，
+# 而且那個因子就是取值本身（u、u[idx] 或 jtp_slice(u, ...)，索引不含 ψ 與 θ）。回傳依求值順序（由左到右）的
+# 變數名 vnames 與各取值的係數 coef（expr = 其他因子的乘積，NULL 表示 1；sign = ±1）。不合就回傳 NULL
+louis_linear_plan <- function(e, rnd_nm, sr_v) {
+  terms <- list()
+  add_terms <- function(z, sg) {
+    if (is.call(z) && identical(z[[1L]], as.name("(")) && length(z) == 2L) return(add_terms(z[[2L]], sg))
+    if (is.call(z) && identical(z[[1L]], as.name("+")) && length(z) == 3L) {
+      add_terms(z[[2L]], sg)
+      return(add_terms(z[[3L]], sg))
+    }
+    if (is.call(z) && identical(z[[1L]], as.name("-")) && length(z) == 3L) {
+      add_terms(z[[2L]], sg)
+      return(add_terms(z[[3L]], -sg))
+    }
+    if (is.call(z) && identical(z[[1L]], as.name("-")) && length(z) == 2L) return(add_terms(z[[2L]], -sg))
+    terms[[length(terms) + 1L]] <<- list(expr = z, sign = sg)
+  }
+  add_terms(e, 1)
+  factors_of <- function(z) {
+    if (is.call(z) && identical(z[[1L]], as.name("(")) && length(z) == 2L) return(factors_of(z[[2L]]))
+    if (is.call(z) && identical(z[[1L]], as.name("*")) && length(z) == 3L) return(c(factors_of(z[[2L]]), factors_of(z[[3L]])))
+    list(z)
+  }
+  is_access <- function(f) {
+    if (is.symbol(f)) return(as.character(f) %in% rnd_nm)
+    if (!is.call(f) || length(f) < 3L) return(FALSE)
+    head <- f[[1L]]
+    if (!(identical(head, as.name("[")) || identical(head, as.name("jtp_slice")))) return(FALSE)
+    if (!is.symbol(f[[2L]]) || !(as.character(f[[2L]]) %in% rnd_nm)) return(FALSE)
+    rest_vars <- unlist(lapply(as.list(f)[-(1:2)], all.vars))
+    !any(c(rnd_nm, sr_v) %in% rest_vars)
+  }
+  vnames <- character()
+  coef <- list()
+  for (tm in terms) {
+    fs <- factors_of(tm$expr)
+    has_rnd <- vapply(fs, \(f) any(rnd_nm %in% all.vars(f)), logical(1))
+    if (sum(has_rnd) == 0L) next
+    if (sum(has_rnd) > 1L) return(NULL)
+    fr <- fs[[which(has_rnd)]]
+    if (!is_access(fr)) return(NULL)
+    vnames <- c(vnames, as.character(if (is.symbol(fr)) fr else fr[[2L]]))
+    others <- fs[!has_rnd]
+    cexpr <- if (length(others) == 0L) NULL else Reduce(\(a, b) call("*", a, b), others)
+    coef[[length(coef) + 1L]] <- list(expr = cexpr, sign = tm$sign)
+  }
+  if (length(vnames) == 0L) return(NULL)
+  list(vnames = vnames, coef = coef)
 }
