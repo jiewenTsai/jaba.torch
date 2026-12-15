@@ -549,7 +549,10 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     obj$env$last.par <- stats::setNames(p_num, names(obj$par))
     p_t <- tt(p_num)$requires_grad_(TRUE)
     u_hat <- find_mode(p_t, need_H = !louis_ok)
-    if (!is.finite(cache$last_max_g) || cache$last_max_g > 1e-3) {
+    # 聯合對數密度本身不是有限值（例如 multi_normal 的共變異不正定，fn 是 Inf）時 Newton 本來就收斂不了，
+    # 這時不警告：最佳化器會因為 fn = Inf 退回這一步
+    f_ok <- is.null(cache$f_hat) || isTRUE(all(is.finite(as.numeric(cache$f_hat$detach()$cpu()))))
+    if (f_ok && (!is.finite(cache$last_max_g) || cache$last_max_g > 1e-3)) {
       warning(sprintf("torch_laplace_obj: inner Laplace Newton did not converge (max |g_u| = %.3g); outer gradient may be inaccurate",
         cache$last_max_g), call. = FALSE)
     }
