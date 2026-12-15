@@ -55,7 +55,14 @@ inner Laplace at every ELGM grid point (\code{method = "elgm"}, block-diagonal L
 \code{\link[=jaba_laplace_check]{jaba_laplace_check()}}. \code{elgm_check}: also compute the ELGM log marginal likelihood with level \code{k + 1} and store
 the difference in \code{fit$elgm_diag$log_ml_check} (default \code{FALSE}). Read it as indicative only: it can understate
 the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low), and with
-10 outer parameters at \code{k = 3} it often misses the error altogether.}
+10 outer parameters at \code{k = 3} it often misses the error altogether. \code{outer_is}: a number \code{M} (for example 2000)
+checks the ELGM summaries with importance sampling of the outer parameters (\code{method = "elgm"}): \code{M} draws from
+the same defensive Gaussian + \eqn{t_6} mixture as \code{torch_draws(source = "sir")}, centred at the mode with
+covariance \eqn{H^{-1}}, each costing one evaluation of the objective. \code{fit$elgm_diag$outer_is} holds the Pareto
+\eqn{\hat k}, the ESS, the IS means and SDs, their distance from ELGM (\code{z_diff}: mean difference in ELGM SDs;
+\code{sd_ratio}: IS SD / ELGM SD) and the IS log marginal likelihood. A warning follows when \eqn{\hat k} is above the
+threshold (the check cannot judge ELGM) or when ELGM is off by more than 0.1 SD in a mean, 10\\% in an SD or 0.1 in
+\code{log_ml}.}
 
 \item{se}{Logical; compute the outer Hessian for standard errors? Default \code{TRUE}. With \code{FALSE} the Hessian is
 skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code{method = "elgm"} always computes it, since the grid needs it.}

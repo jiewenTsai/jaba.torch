@@ -43,6 +43,103 @@ vcov.jaba_torch_fit <- function(object, ...) {
   object$vcov
 }
 
+# 外層的重要性抽樣（torch_draws(source = "sir") 與 jaba_fit(method = "elgm", control = list(outer_is = M)) 共用）。
+# 提議：50% 常態 + 50% 對偶 t_6 的防禦混合，以 mu 為中心、L 為共變異的 Cholesky 因子；2 * M_half 個點（後半是前半的對偶）。
+# 落在 lower/upper 外或 fn 報錯的點權重為 0（-Inf）。回傳 draws（M x d）與 log_w = -fn - log q
+outer_is_draws <- function(fn, mu, L, M_half, lower, upper, nu = 6.0) {
+  d <- length(mu)
+  M <- 2L * M_half
+  Z_half <- matrix(stats::rnorm(M_half * d), nrow = M_half, ncol = d)
+  Z_all <- rbind(Z_half, -Z_half)
+  chi_draws <- rep(1.0, M)
+  # 前半中的偶數列與對偶後半配對產生對偶 Student-t_6 提議（50% 常態 + 50% t_6 防禦混合）
+  t_sel <- seq.int(2L, M_half, by = 2L)
+  if (length(t_sel) > 0L) {
+    sc_t <- sqrt(nu / stats::rchisq(length(t_sel), df = nu))
+    chi_draws[t_sel] <- sc_t
+    chi_draws[M_half + t_sel] <- sc_t
+  }
+  Z_prop <- Z_all * chi_draws
+  prop_mat <- sweep(Z_prop %*% t(L), 2L, mu, "+")
+  L_inv <- solve(L)
+  log_det_L <- sum(log(abs(diag(L))))
+  const_norm <- -0.5 * d * log(2 * pi) - log_det_L
+  const_t6 <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - log_det_L
+  log_w <- rep(-Inf, M)
+  for (m in seq_len(M)) {
+    th_m <- prop_mat[m, ]
+    if (any(th_m <= lower | th_m >= upper)) next
+    nll_m <- tryCatch(as.numeric(fn(th_m)), error = function(e) Inf)
+    if (!is.finite(nll_m)) next
+    z_std <- as.numeric(L_inv %*% (th_m - mu))
+    q2 <- sum(z_std * z_std)
+    lp_n <- const_norm - 0.5 * q2
+    lp_t <- const_t6 - 0.5 * (nu + d) * log1p(q2 / nu)
+    m_mx <- max(lp_n, lp_t)
+    log_q <- log(0.5) + m_mx + log(exp(lp_n - m_mx) + exp(lp_t - m_mx))
+    log_w[m] <- (-nll_m) - log_q
+  }
+  list(draws = prop_mat, log_w = log_w)
+}
+
+# jaba_fit(method = "elgm", control = list(outer_is = M)) 的檢查：外層 IS 對 ELGM 的平均、SD、log_ml。
+# M 是總抽數（一半常態、一半對偶 t_6，見 outer_is_draws）。門檻：平均差 0.1 個 ELGM SD、SD 比 0.9 到 1.1、log_ml 差 0.1。
+# k̂ 超過門檻時 IS 本身不可靠（提議的尾巴不夠），只回報「無法判斷」，不拿它的數字去說 ELGM 錯
+elgm_outer_is_check <- function(fn, mode, H, M, lower, upper, elgm_mean, elgm_sd, elgm_log_ml, par_names = NULL,
+                                tol_mean = 0.1, tol_sd = 0.1, tol_log_ml = 0.1) {
+  d <- length(mode)
+  M_half <- max(10L, as.integer(ceiling(M / 2)))
+  H <- 0.5 * (H + t(H))
+  V <- tryCatch(solve(H), error = function(e) NULL)
+  L <- if (is.null(V)) NULL else tryCatch(t(chol(0.5 * (V + t(V)))), error = function(e) NULL)
+  if (is.null(L)) {
+    ev <- eigen(H, symmetric = TRUE)
+    L <- ev$vectors %*% diag(1 / sqrt(pmax(ev$values, 1e-8)), d)
+  }
+  ois <- outer_is_draws(fn, mode, L, M_half, lower, upper)
+  lw <- ois$log_w
+  n_ok <- sum(is.finite(lw))
+  if (n_ok < 10L) {
+    warning(sprintf("jaba_fit(method = \"elgm\"): outer_is: only %d of %d draws gave a finite objective; no check",
+      n_ok, length(lw)), call. = FALSE)
+    return(list(M = length(lw), n_finite = n_ok, verdict = "failed"))
+  }
+  ps <- jaba_psis(lw)
+  w <- exp(ps$log_weights[, 1L])
+  w[!is.finite(w)] <- 0
+  w <- w / sum(w)
+  X <- ois$draws
+  is_mean <- as.numeric(crossprod(w, X))
+  is_sd <- sqrt(pmax(as.numeric(crossprod(w, sweep(X, 2L, is_mean, "-")^2)), 0))
+  top <- max(lw[is.finite(lw)])
+  log_ml_is <- top + log(sum(exp(lw[is.finite(lw)] - top))) - log(length(lw))
+  z_diff <- (elgm_mean - is_mean) / is_sd
+  sd_ratio <- elgm_sd / is_sd
+  nm <- make.unique(par_names %||% paste0("p", seq_len(d)), sep = "_")
+  names(is_mean) <- names(is_sd) <- names(z_diff) <- names(sd_ratio) <- nm
+  k <- ps$pareto_k[1L]
+  dlm <- elgm_log_ml - log_ml_is
+  reliable <- is.finite(k) && k <= ps$k_threshold
+  off <- reliable && (max(abs(z_diff), na.rm = TRUE) > tol_mean || any(abs(sd_ratio - 1) > tol_sd, na.rm = TRUE) ||
+    (is.finite(dlm) && abs(dlm) > tol_log_ml))
+  verdict <- if (!reliable) "inconclusive" else if (off) "elgm_off" else "agrees"
+  if (identical(verdict, "inconclusive")) {
+    warning(sprintf(paste0("jaba_fit(method = \"elgm\"): outer_is: Pareto k-hat = %.2f (> %.2f, ESS %.0f of %d), so ",
+      "importance sampling cannot check ELGM here; the outer posterior is far from the Gaussian/t proposal at the mode. ",
+      "Full MCMC is the reference for this model"), k, ps$k_threshold, ps$n_eff[1L], length(lw)), call. = FALSE)
+  } else if (identical(verdict, "elgm_off")) {
+    j <- which.max(abs(z_diff))
+    warning(sprintf(paste0("jaba_fit(method = \"elgm\"): outer_is (k-hat %.2f, ESS %.0f) differs from ELGM: means by up ",
+      "to %.2f SD (%s), SD ratio ELGM/IS %.2f to %.2f, log_ml by %.3f. The IS summaries are in ",
+      "fit$elgm_diag$outer_is; raise k or use torch_draws(source = \"sir\")"),
+      k, ps$n_eff[1L], abs(z_diff[j]), nm[j], min(sd_ratio, na.rm = TRUE), max(sd_ratio, na.rm = TRUE), dlm),
+      call. = FALSE)
+  }
+  list(M = length(lw), n_finite = n_ok, pareto_k = k, k_threshold = ps$k_threshold, ess = ps$n_eff[1L],
+    mean = is_mean, sd = is_sd, z_diff = z_diff, sd_ratio = sd_ratio, log_ml = log_ml_is, log_ml_diff = dlm,
+    verdict = verdict)
+}
+
 #' Draw outer parameter samples from a `jaba_torch_fit` for coda / posterior / bayesplot
 #'
 #' Samples from the posterior Gaussian approximation (centered at ELGM mean or
@@ -130,42 +227,10 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
       }
       M_half <- max(250L, as.integer(ceiling(1.5 * S)))
       M <- 2L * M_half
-      Z_half <- matrix(stats::rnorm(M_half * d), nrow = M_half, ncol = d)
-      Z_all <- rbind(Z_half, -Z_half)
-      is_t6 <- seq_len(M) > M_half
-      nu <- 6.0
-      chi_draws <- rep(1.0, M)
-      # 前半中的偶數列與對偶後半配對產生對偶 Student-t_6 提議（50% 常態 + 50% t_6 防禦混合）
-      t_sel <- seq.int(2L, M_half, by = 2L)
-      if (length(t_sel) > 0L) {
-        sc_t <- sqrt(nu / stats::rchisq(length(t_sel), df = nu))
-        chi_draws[t_sel] <- sc_t
-        chi_draws[M_half + t_sel] <- sc_t
-      }
-      Z_prop <- Z_all * chi_draws
-      prop_mat <- sweep(Z_prop %*% t(L), 2L, mu, "+")
-
-      L_inv <- solve(L)
-      log_det_L <- sum(log(abs(diag(L))))
-      const_norm <- -0.5 * d * log(2 * pi) - log_det_L
-      const_t6 <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - log_det_L
-
-      id_lo <- fit$objective$lower %||% rep(-Inf, d)
-      id_hi <- fit$objective$upper %||% rep(Inf, d)
-      log_w <- rep(-Inf, M)
-      for (m in seq_len(M)) {
-        th_m <- prop_mat[m, ]
-        if (any(th_m <= id_lo | th_m >= id_hi)) next
-        nll_m <- tryCatch(as.numeric(fit$objective$fn(th_m)), error = function(e) Inf)
-        if (!is.finite(nll_m)) next
-        z_std <- as.numeric(L_inv %*% (th_m - mu))
-        q2 <- sum(z_std * z_std)
-        lp_n <- const_norm - 0.5 * q2
-        lp_t <- const_t6 - 0.5 * (nu + d) * log1p(q2 / nu)
-        m_mx <- max(lp_n, lp_t)
-        log_q <- log(0.5) + m_mx + log(exp(lp_n - m_mx) + exp(lp_t - m_mx))
-        log_w[m] <- (-nll_m) - log_q
-      }
+      ois <- outer_is_draws(fit$objective$fn, mu, L, M_half, fit$objective$lower %||% rep(-Inf, d),
+        fit$objective$upper %||% rep(Inf, d))
+      prop_mat <- ois$draws
+      log_w <- ois$log_w
       if (!any(is.finite(log_w))) {
         stop("torch_draws(source = \"sir\"): all defensive proposal draws evaluated to non-finite target density",
           call. = FALSE)
@@ -864,12 +929,31 @@ print.jaba_pit <- function(x, ...) {
 #' @param S Number of draws per unit.
 #' @param proposal `"defensive_t6"` (default) or `"gaussian"`.
 #' @param seed Random seed for the draws.
+#' @param shift If `TRUE`, also report how far the correction would move the estimates: the corrected
+#'   objective is \eqn{-\log p - \Delta(\phi)}, so one Newton step moves \eqn{\hat\phi} by
+#'   \eqn{V \nabla\Delta}, with `V = fit$vcov`. \eqn{\nabla\Delta} is a central difference (step 0.05 SE) with the
+#'   same seed at every point; this costs `2 * length(fit$par)` more checks. Adds `grad_delta`, `shift` and
+#'   `shift_sd` (shift in SE units).
+#' @param shift_tol With `shift = TRUE`, `advise` is also `TRUE` when any `|shift_sd|` exceeds this (default 0.1).
 #' @return A list of class `jaba_laplace_check` with `delta`, `delta_se`, `delta_unit`, `pareto_k`,
 #'   `n_eff`, `k_threshold`, `n_high_k`, and `advise` (`TRUE` when any \eqn{\hat{k}} is above the
-#'   threshold or \eqn{|\Delta| > 2} SE).
+#'   threshold or \eqn{|\Delta| > 2} SE, or with `shift = TRUE` when the shift exceeds `shift_tol` SE).
 #' @export
-jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L) {
+jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaussian"), seed = 20261213L,
+                               shift = FALSE, shift_tol = 0.1) {
   proposal <- match.arg(proposal)
+  r <- laplace_check_at(fit, S = S, proposal = proposal, seed = seed)
+  if (isTRUE(shift)) {
+    sh <- laplace_check_shift(fit, r$delta, S = S, proposal = proposal, seed = seed)
+    r[names(sh)] <- sh
+    r$shift_tol <- shift_tol
+    r$advise <- isTRUE(r$advise) || isTRUE(any(abs(r$shift_sd) > shift_tol))
+  }
+  r
+}
+
+# 在 fit$par 做一次 IS 檢查（三種後端：塊對角、integrate 上的 laplace、交叉）
+laplace_check_at <- function(fit, S, proposal, seed) {
   ob <- fit$objective
   if (is.function(ob$env$laplace_is_check)) {
     r <- ob$env$laplace_is_check(as.numeric(fit$par), S = S, proposal = proposal, seed = seed)
@@ -901,6 +985,37 @@ jaba_laplace_check <- function(fit, S = 200L, proposal = c("defensive_t6", "gaus
   r
 }
 
+# IS 修正會讓估計值移多少（TE80、TD52；和 quad_stability_check 的位移同一個想法）。修正後的目標是 nll − Δ(φ)，
+# 在估計值上梯度多了 −∇Δ，一步 Newton 走 δ = V ∇Δ（V 是 fit$vcov）。∇Δ 用中央差分，每一點用同一個種子
+# （共同亂數，Δ 是 φ 的平滑函數），步長 h_j = 0.05 SE_j。成本是 2d 次 IS 檢查
+laplace_check_shift <- function(fit, delta0, S, proposal, seed, h_frac = 0.05) {
+  V <- fit$vcov
+  p0 <- fit$par
+  d <- length(p0)
+  if (is.null(V) || any(!is.finite(V)) || d == 0L) {
+    warning("jaba_laplace_check(shift = TRUE): the fit has no finite vcov; no shift reported", call. = FALSE)
+    return(list(shift = NULL, shift_sd = NULL))
+  }
+  se <- sqrt(pmax(diag(V), 0))
+  at <- function(p) {
+    f2 <- fit
+    f2$par <- stats::setNames(p, names(p0))
+    laplace_check_at(f2, S = S, proposal = proposal, seed = seed)$delta
+  }
+  g <- numeric(d)
+  for (j in seq_len(d)) {
+    h <- h_frac * max(se[j], 1e-6)
+    e <- replace(numeric(d), j, h)
+    g[j] <- (at(as.numeric(p0) + e) - at(as.numeric(p0) - e)) / (2 * h)
+  }
+  # 求了 2d 次之後把物件的內層狀態放回估計值（IS 檢查會移動內層眾數的快取）
+  invisible(laplace_check_at(fit, S = S, proposal = proposal, seed = seed))
+  nm <- make.unique(names(p0) %||% paste0("p", seq_len(d)), sep = "_")
+  sh <- as.numeric(V %*% g)
+  names(g) <- names(sh) <- nm
+  list(grad_delta = g, shift = sh, shift_sd = stats::setNames(sh / se, nm), shift_h_frac = h_frac)
+}
+
 #' @export
 print.jaba_laplace_check <- function(x, ...) {
   cat(sprintf("Laplace IS check (%d draws per unit, %s proposal, PSIS via %s)\n", x$S, x$proposal, x$engine))
@@ -911,6 +1026,11 @@ print.jaba_laplace_check <- function(x, ...) {
     cat(sprintf("  from the unit side (%s): %.4f; from the shared side (%s): %.4f\n",
       paste(x$layer_vars$unit, collapse = ", "), x$delta_inner_layer,
       paste(x$layer_vars$shared, collapse = ", "), x$delta_shared_layer))
+  }
+  if (!is.null(x$shift_sd)) {
+    j <- which.max(abs(x$shift_sd))
+    cat(sprintf("  the correction would move the estimates by up to %.2f SE (%s); threshold %.2f\n",
+      abs(x$shift_sd[j]), names(x$shift_sd)[j], x$shift_tol))
   }
   if (isTRUE(x$advise)) {
     if (!is.null(x$delta_inner_layer) && abs(x$delta_inner_layer) >= abs(x$delta_shared_layer)) {

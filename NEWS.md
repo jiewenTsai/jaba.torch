@@ -1,5 +1,19 @@
 # jaba.torch 0.3.0.9000
 
+## Checks of the two Bayesian-approximation knobs
+
+* `jaba_fit(method = "elgm", control = list(outer_is = M))` checks ELGM with importance sampling of the outer
+  parameters: `M` draws from the defensive Gaussian + t_6 mixture of `torch_draws(source = "sir")` (now a shared
+  internal), centred at the mode with covariance H^-1, so the check does not use the ELGM grid. `fit$elgm_diag$outer_is`
+  has the Pareto k-hat, ESS, IS means and SDs, their distance from ELGM and the IS log marginal likelihood; `print()`
+  shows the verdict. A warning says when ELGM is off (mean > 0.1 SD, SD > 10%, log_ml > 0.1) or when k-hat is too
+  high for IS to judge. LSAT7 (10 outer parameters): k-hat 0.32, ELGM within 0.03 SD.
+* `jaba_laplace_check(shift = TRUE)` reports how far the inner Laplace IS correction would move the estimates, in SE
+  units (one Newton step V grad(Delta), central differences with common random numbers). Bernoulli random
+  intercept with 4 observations per group: predicted 0.244 SE for tau, a 20-point quadrature refit moves it 0.247 SE.
+  On the flagship CCREM types a, b and c the shift is at most 0.001 SE: their inner Laplace layer is accurate, so the
+  type c posterior SDs that are too small (README) come from the outer layer.
+
 ## The RTMB engine has moved out (P4b)
 
 * jaba.torch now has one engine, torch. The RTMB engine and everything that worked only on its fits are moved,
