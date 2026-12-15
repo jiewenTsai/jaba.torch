@@ -28,6 +28,17 @@
   code 0 and no flag.
 * Crossed Laplace: the Schur complement no longer builds an [n_u, n_q, n_q] intermediate (7.0 GB -> 0.88 GB at
   n_u = 1000, n_q = 450).
+* `integrate()` quadrature check: the q-versus-2q test now asks how far the estimates would move, one Newton step
+  under the 2q objective in SE units (`quad_check$shift_se`, tolerance 0.1), instead of how far `-logLik` moves.
+  The old test warned on fits whose estimates moved 0.02 SE. When only `-logLik` moves by more than 0.1, a
+  message says so (relevant for likelihood-ratio tests and AIC) and no flag is set. Without a Hessian
+  (`se = FALSE`) the old test is kept.
+
+## Documentation
+
+* README: a type c factor-CCREM example (correlated level and slope with crossed occasion effects) fitted by
+  `method = "map"`, with the reason ML is not recommended for it, and `lognormal(0, 0.5)` as the default prior
+  for discrimination and loading scales in place of `pc_sd(2, 0.01)`.
 
 ## Speed: `integrate()` with `laplace()` (path 1) and the flagship CCREM models
 

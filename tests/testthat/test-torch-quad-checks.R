@@ -73,8 +73,10 @@ test_that("jaba_fit warns when the integrate() objective changes between q and 2
     theta ~ normal(0, 1, dim = N) |> integrate(points = 2)
     y ~ bernoulli(logit = a[item] * theta[person] + d[item])
   })
-  expect_warning(f2 <- jaba_fit(m2, dat, method = "ml"), "not stable at the estimate")
+  expect_warning(f2 <- jaba_fit(m2, dat, method = "ml"), "would move by up to")
   expect_false(f2$quad_check$ok)
+  expect_identical(f2$quad_check$criterion, "shift")
+  expect_gt(f2$quad_check$shift_se, 0.1)
   expect_identical(f2$quad_check$q2, 4L)
   expect_equal(f2$quad_check$diff_q_fit, f2$quad_check$nll_q - f2$quad_check$nll_fit)
   expect_equal(f2$quad_check$diff_2q_q, f2$quad_check$nll_2q - f2$quad_check$nll_q)
@@ -87,6 +89,41 @@ test_that("jaba_fit warns when the integrate() objective changes between q and 2
   f10 <- jaba_fit(m10, dat, method = "ml")
   expect_true(f10$quad_check$ok)
   expect_lt(abs(f10$quad_check$nll_q - f10$quad_check$nll_2q), 0.1)
+  expect_lt(f10$quad_check$shift_se, 0.1)
+})
+
+# F1（12-15 科學組）：以前用 |nll_q − nll_2q| 判，估計值只移 0.02 SE 也會警告。現在用 2q 目標函數的一步 Newton
+# 位移 ÷ SE。LSAT7 5 點：nll 差 0.18 但位移 0.08 SE（實際重配 10 點是 0.09 SE），只發 logLik 的訊息
+test_that("quad check judges the 2q shift in SE units; a logLik-only change gives a message, not a flag", {
+  skip_if_no_torch()
+  skip_if_not_installed("mirt")
+  torch::torch_set_num_threads(1L)
+  Y <- mirt::expand.table(mirt::LSAT7)
+  N <- nrow(Y)
+  J <- ncol(Y)
+  d <- expand.grid(person = seq_len(N), item = seq_len(J))
+  dat <- list(N = N, J = J, person = d$person, item = d$item, y = as.vector(as.matrix(Y)))
+  mk <- function(P) eval(bquote(jaba_model({
+    a ~ normal(1, 2, dim = J)
+    d ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N) |> integrate(points = .(P))
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+  })))
+  expect_message(f5 <- jaba_fit(mk(5), dat, method = "ml"), "estimates are stable")
+  qc <- f5$quad_check
+  expect_true(qc$ok)
+  expect_false(qc$loglik_ok)
+  expect_gt(abs(qc$diff_2q_q), 0.1)
+  expect_lt(qc$shift_se, 0.1)
+  expect_false(isTRUE(f5$boundary_flag))
+  # 一步 Newton 對照實際用 10 點重配
+  f10 <- suppressMessages(jaba_fit(mk(10), dat, method = "ml"))
+  se <- sqrt(diag(f5$vcov))
+  expect_lt(max(abs((f10$par - f5$par) / se - qc$shift / se)), 0.03)
+  # 沒有 Hessian（se = FALSE）時退回 nll 差的判準：同一個 5 點模型會警告
+  expect_warning(f5n <- jaba_fit(mk(5), dat, method = "ml", se = FALSE), "not stable at the estimate")
+  expect_identical(f5n$quad_check$criterion, "nll")
+  expect_false(f5n$quad_check$ok)
 })
 
 test_that("jaba_check rejects a laplace() variable whose distribution depends on an integrate() variable", {

@@ -128,6 +128,37 @@ fit_cut <- jaba_fit(m_mod, dat, method = "elgm")
 smi_res <- jaba_smi(fit_cut, eta = c(0, 0.25, 0.5, 0.75, 1))
 ```
 
+### 5. Factor-CCREM with Correlated Growth Factors (type c)
+
+Persons carry two correlated factors (level and slope) integrated by quadrature;
+occasion effects are crossed and handled by Laplace. Fit this one with `method = "map"`
+(or full Bayes through jaba / tmbstan) rather than `method = "ml"`: in simulation, ML
+pulled log `sd_t` down by about 0.27 with 82% interval coverage, and about 6% of
+replications drove the factor correlation to ±1 while still reporting convergence code 0.
+Under ML such fits are now flagged as near the boundary of the parameter space.
+
+```r
+m_c <- jaba({
+  S ~ lkj_corr(eta = 2, dim = K)
+  sd_eta ~ lognormal(0, 0.5, dim = K)     # factor scales act as discriminations
+  gam ~ normal(0, 3)
+  b ~ normal(0, 3, dim = J)
+  sd_t ~ pc_sd(1, 0.01)
+  tau ~ normal(0, sd_t, dim = Tt) |> laplace()
+  eta ~ multi_normal(zero, cov = S, dim = N) |> integrate(points = 10)
+  y ~ bernoulli(logit = sd_eta[1] * eta[person, 1] + sd_eta[2] * eta[person, 2] * tt[occ] +
+                gam * tt[occ] + tau[occ] - b[item])
+})
+
+fit_c <- jaba_fit(m_c, dat, method = "map")
+fit_c$summary_orig   # includes the correlation as row "S[2,1]"
+fit_c$report$S       # the correlation matrix
+```
+
+For discrimination or loading scales, `lognormal(0, 0.5)` (median 1, 95% between
+about 0.38 and 2.7) is a better default than `pc_sd(2, 0.01)`, which shrinks scales
+toward 0 harder than item discriminations usually warrant.
+
 ## Notes on Numerics & Hardware
 
 - All core computations run in strict `float64` on CPU (or CUDA where `float64` is supported). Note that Apple Silicon MPS does not support `float64`.
