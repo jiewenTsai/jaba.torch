@@ -24,7 +24,7 @@ test_that("M1 torch_enum_obj matches RTMB and poLCA on real LCA (poLCA::carcinom
   })
 
   for (bayes in c(FALSE, TRUE)) {
-    m_rtmb <- jaba(dsl, data = dat, bayes = bayes)
+    m_rtmb <- rtmb_proxy(paste0("enum_lca_b", bayes), jaba_rtmb_build(dsl, data = dat, bayes = bayes))
     prog <- jaba_torch_program(dsl, data = dat, bayes = bayes)
     obj <- torch_enum_obj(prog)
 
@@ -83,7 +83,7 @@ test_that("M1 torch_enum_obj matches RTMB on real DINA (CDM::data.ecpe)", {
   })
   inits <- list(g = rep(0.2, J), s = rep(0.2, J))
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits)
+  m_rtmb <- rtmb_proxy("enum_dina", jaba_rtmb_build(dsl, data = dat, inits = inits))
   prog <- jaba_torch_program(dsl, data = dat, inits = inits)
   obj <- torch_enum_obj(prog, he_mode = "none")
 
@@ -126,7 +126,7 @@ test_that("M1 torch_enum_obj matches RTMB on native multi-attribute DINA (alpha[
   })
   inits <- list(pk = rep(0.5, K), guess = rep(0.2, J), slip = rep(0.2, J))
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = TRUE)
+  m_rtmb <- rtmb_proxy("enum_dina_multi", jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = TRUE))
   prog <- jaba_torch_program(dsl, data = dat, inits = inits, bayes = TRUE)
   obj <- torch_enum_obj(prog, he_mode = "none")
 
@@ -155,7 +155,7 @@ test_that("M1 torch_enum_obj matches RTMB on Gaussian Mixture Model (GMM)", {
   })
   inits <- list(p = c(0.5, 0.5), mu = c(-1, 1), sd = c(1, 1))
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits)
+  m_rtmb <- rtmb_proxy("enum_gmm", jaba_rtmb_build(dsl, data = dat, inits = inits))
   prog <- jaba_torch_program(dsl, data = dat, inits = inits)
   obj <- torch_enum_obj(prog)
 

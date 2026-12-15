@@ -15,22 +15,23 @@ test_that("M0 torch_program + torch_outer_obj matches RTMB on linear regression 
   })
 
   for (bayes in c(FALSE, TRUE)) {
-    m_rtmb <- jaba(dsl, data = dat, bayes = bayes)
+    # P4b：RTMB 的值凍結在 fixtures/rtmb_ref.rds（helper-rtmb-ref.R）
+    delayedAssign("m_rtmb", jaba_rtmb_build(dsl, data = dat, bayes = bayes))
     prog <- jaba_torch_program(dsl, data = dat, bayes = bayes)
     obj <- torch_outer_obj(prog)
 
-    p0 <- m_rtmb$obj$par
-    expect_equal(length(obj$par), length(p0))
-    p1 <- p0 + c(0.15, -0.2, 0.1)
+    ref <- rtmb_eval_ref(paste0("program_lm_b", bayes), m_rtmb, at = function(p0) list(p0 + c(0.15, -0.2, 0.1)), he = TRUE)
+    expect_equal(length(obj$par), length(ref$par))
+    p1 <- ref$pts[[1]]
 
-    expect_lt(abs(obj$fn(p1) - m_rtmb$obj$fn(p1)), 1e-10)
-    expect_lt(max(abs(obj$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-10)
-    expect_lt(max(abs(obj$he(p1) - m_rtmb$obj$he(p1))), 1e-7)
+    expect_lt(abs(obj$fn(p1) - ref$fn[[1]]), 1e-10)
+    expect_lt(max(abs(obj$gr(p1) - ref$gr[[1]])), 1e-10)
+    expect_lt(max(abs(obj$he(p1) - ref$he[[1]])), 1e-7)
 
     if (!bayes) {
       opt <- nlminb(obj$par, obj$fn, obj$gr, obj$he, lower = -15, upper = 15)
-      fit_rtmb <- jaba_ml(m_rtmb)
-      expect_lt(max(abs(opt$par - fit_rtmb$par)), 1e-6)
+      ml_par <- rtmb_ref("program_lm_ml_par", jaba_ml(m_rtmb)$par)
+      expect_lt(max(abs(opt$par - ml_par)), 1e-6)
     }
   }
 })
@@ -50,14 +51,15 @@ test_that("M0 torch_outer_obj matches RTMB and stats::glm on logistic regression
     y ~ bernoulli(logit = b0 + b1 * x)
   })
 
-  m_rtmb <- jaba(dsl, data = dat)
+  delayedAssign("m_rtmb", jaba_rtmb_build(dsl, data = dat))
   prog <- jaba_torch_program(dsl, data = dat)
   obj <- torch_outer_obj(prog)
 
-  p1 <- m_rtmb$obj$par + c(0.2, -0.15)
-  expect_lt(abs(obj$fn(p1) - m_rtmb$obj$fn(p1)), 1e-10)
-  expect_lt(max(abs(obj$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-10)
-  expect_lt(max(abs(obj$he(p1) - m_rtmb$obj$he(p1))), 1e-7)
+  ref <- rtmb_eval_ref("program_logit", m_rtmb, at = function(p0) list(p0 + c(0.2, -0.15)), he = TRUE)
+  p1 <- ref$pts[[1]]
+  expect_lt(abs(obj$fn(p1) - ref$fn[[1]]), 1e-10)
+  expect_lt(max(abs(obj$gr(p1) - ref$gr[[1]])), 1e-10)
+  expect_lt(max(abs(obj$he(p1) - ref$he[[1]])), 1e-7)
 
   opt <- nlminb(obj$par, obj$fn, obj$gr, obj$he, lower = -15, upper = 15)
   fit_glm <- stats::glm(y ~ x, family = stats::binomial())
@@ -83,13 +85,14 @@ test_that("M0 torch_program matches RTMB on simplex (dirichlet), beta, and pc_sd
   })
 
   inits <- list(p = c(0.3, 0.4, 0.3), q = 0.5, s = 0.8)
-  m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = TRUE)
+  delayedAssign("m_rtmb", jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = TRUE))
   prog <- jaba_torch_program(dsl, data = dat, inits = inits, bayes = TRUE)
   obj <- torch_outer_obj(prog)
 
-  p1 <- m_rtmb$obj$par + c(0.1, -0.1, 0.15, -0.05)
-  expect_lt(abs(obj$fn(p1) - m_rtmb$obj$fn(p1)), 1e-10)
-  expect_lt(max(abs(obj$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-10)
+  ref <- rtmb_eval_ref("program_simplex", m_rtmb, at = function(p0) list(p0 + c(0.1, -0.1, 0.15, -0.05)))
+  p1 <- ref$pts[[1]]
+  expect_lt(abs(obj$fn(p1) - ref$fn[[1]]), 1e-10)
+  expect_lt(max(abs(obj$gr(p1) - ref$gr[[1]])), 1e-10)
 })
 
 test_that("M0 torch_program handles fix() map masking and he_mode options", {
@@ -109,16 +112,17 @@ test_that("M0 torch_program handles fix() map masking and he_mode options", {
     y ~ normal(mu, s)
   })
 
-  m_rtmb <- jaba(dsl, data = dat)
+  delayedAssign("m_rtmb", jaba_rtmb_build(dsl, data = dat))
   prog <- jaba_torch_program(dsl, data = dat)
   obj_none <- torch_outer_obj(prog, he_mode = "none")
   obj_ex <- torch_outer_obj(prog, he_mode = "exact")
 
+  ref <- rtmb_eval_ref("program_fix", m_rtmb, at = function(p0) list(p0 + c(-0.1, 0.2, 0.05)))
   expect_null(obj_none$he)
-  expect_identical(length(obj_ex$par), length(m_rtmb$obj$par))
-  p1 <- m_rtmb$obj$par + c(-0.1, 0.2, 0.05)
+  expect_identical(length(obj_ex$par), length(ref$par))
+  p1 <- ref$pts[[1]]
   expect_equal(obj_ex$env$parList(p1)$beta[1L], 1)
-  expect_lt(abs(obj_ex$fn(p1) - m_rtmb$obj$fn(p1)), 1e-10)
-  expect_lt(max(abs(obj_ex$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-10)
+  expect_lt(abs(obj_ex$fn(p1) - ref$fn[[1]]), 1e-10)
+  expect_lt(max(abs(obj_ex$gr(p1) - ref$gr[[1]])), 1e-10)
   expect_lt(max(abs(obj_ex$he(p1) - numDeriv::jacobian(obj_ex$gr, p1))), 1e-7)
 })

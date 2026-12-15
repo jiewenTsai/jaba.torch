@@ -95,6 +95,8 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
     } else {
       u_mat
     }
+    # report() 照名字取參數（prog$par_list），apply() 出來的列沒有名字，要補回去（P4b 改測 torch 路徑時發現）
+    colnames(phi_mat) <- names(fit$par)
     phi_names <- make.unique(names(fit$par), sep = "_")
     psi_names <- character(0)
     psi_locs <- NULL

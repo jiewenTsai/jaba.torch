@@ -17,7 +17,7 @@ test_that("dpcm, dtppcm, dbin_logit+laplace, loglik+lgamma, max(), and R-recycli
     y ~ partial_credit(theta[person], delta[item, ], disc = a[item])
   })
   obj_gpcm <- as_objective(m_gpcm, dat_pcm, bayes = FALSE, adaptive = FALSE)
-  rt_gpcm <- jaba_rtmb_build(m_gpcm, dat_pcm, bayes = FALSE)
+  rt_gpcm <- rtmb_proxy("gaps_gpcm", jaba_rtmb_build(m_gpcm, dat_pcm, bayes = FALSE))
   expect_true(is.finite(obj_gpcm$fn(rt_gpcm$obj$par)))
   eps <- 1e-6
   p0 <- obj_gpcm$par
@@ -56,7 +56,7 @@ test_that("dpcm, dtppcm, dbin_logit+laplace, loglik+lgamma, max(), and R-recycli
     r ~ binomial(n, logit = a0 + a1 * x1 + b)
   })
   obj_bin <- as_objective(m_bin, dat_bin, bayes = FALSE)
-  rt_bin <- jaba_rtmb_build(m_bin, dat_bin, bayes = FALSE)
+  rt_bin <- rtmb_proxy("gaps_bin", jaba_rtmb_build(m_bin, dat_bin, bayes = FALSE))
   p_b <- rt_bin$obj$par
   expect_lt(abs(obj_bin$fn(p_b) - rt_bin$obj$fn(p_b)), 1e-6)
   expect_lt(max(abs(obj_bin$gr(p_b) - as.numeric(rt_bin$obj$gr(p_b)))), 1e-5)
@@ -73,7 +73,7 @@ test_that("dpcm, dtppcm, dbin_logit+laplace, loglik+lgamma, max(), and R-recycli
   })
   dat_ll <- list(y_p = y_p, x_p = x_p)
   obj_ll <- as_objective(m_ll, dat_ll, bayes = FALSE)
-  rt_ll <- jaba_rtmb_build(m_ll, dat_ll, bayes = FALSE)
+  rt_ll <- rtmb_proxy("gaps_ll", jaba_rtmb_build(m_ll, dat_ll, bayes = FALSE))
   expect_lt(abs(obj_ll$fn(rt_ll$obj$par) - rt_ll$obj$fn(rt_ll$obj$par)), 1e-8)
   expect_lt(max(abs(obj_ll$gr(rt_ll$obj$par) - as.numeric(rt_ll$obj$gr(rt_ll$obj$par)))), 1e-7)
 
@@ -96,7 +96,7 @@ test_that("dpcm, dtppcm, dbin_logit+laplace, loglik+lgamma, max(), and R-recycli
     y ~ ordered_probit(mu[g] / s[g], cutpoints = cut / s[g])
   })
   obj_h <- as_objective(m_hetop, dat_hetop, bayes = FALSE)
-  rt_h <- jaba_rtmb_build(m_hetop, dat_hetop, bayes = FALSE)
+  rt_h <- rtmb_proxy("gaps_hetop", jaba_rtmb_build(m_hetop, dat_hetop, bayes = FALSE))
   expect_lt(abs(obj_h$fn(rt_h$obj$par) - rt_h$obj$fn(rt_h$obj$par)), 1e-8)
   expect_lt(max(abs(obj_h$gr(rt_h$obj$par) - as.numeric(rt_h$obj$gr(rt_h$obj$par)))), 1e-7)
 })

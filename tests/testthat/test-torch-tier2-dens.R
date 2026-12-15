@@ -40,15 +40,18 @@ test_that("Tier-2 densities match RTMB on fn and gr", {
   )
   inits <- list(b0 = 0.1, b1 = 0.3, s_t = 0.9, sh_w = 1.4, phi_nb = 1.8, zi = 0.25)
 
-  m_rtmb <- jaba_rtmb_build(m_all, data = dat, inits = inits, bayes = TRUE)
+  # P4b：RTMB 的值凍結在 fixtures/rtmb_ref.rds（helper-rtmb-ref.R）
+  delayedAssign("m_rtmb", jaba_rtmb_build(m_all, data = dat, inits = inits, bayes = TRUE))
   obj_t <- as_objective(m_all, data = dat, inits = inits, bayes = TRUE)
-  p0 <- m_rtmb$obj$par
-  p1 <- p0 + rnorm(length(p0), 0, 0.1)
+  p0 <- rtmb_ref("tier2_all_p0", m_rtmb$obj$par)
+  p1 <- rtmb_ref("tier2_all_p1", p0 + rnorm(length(p0), 0, 0.1))
+  ref <- rtmb_ref("tier2_all_fg", list(f0 = m_rtmb$obj$fn(p0), g0 = as.numeric(m_rtmb$obj$gr(p0)),
+    f1 = m_rtmb$obj$fn(p1), g1 = as.numeric(m_rtmb$obj$gr(p1))))
 
-  expect_lt(abs(obj_t$fn(p0) - m_rtmb$obj$fn(p0)), 1e-8)
-  expect_lt(max(abs(obj_t$gr(p0) - as.numeric(m_rtmb$obj$gr(p0)))), 1e-7)
-  expect_lt(abs(obj_t$fn(p1) - m_rtmb$obj$fn(p1)), 1e-8)
-  expect_lt(max(abs(obj_t$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-7)
+  expect_lt(abs(obj_t$fn(p0) - ref$f0), 1e-8)
+  expect_lt(max(abs(obj_t$gr(p0) - ref$g0)), 1e-7)
+  expect_lt(abs(obj_t$fn(p1) - ref$f1), 1e-8)
+  expect_lt(max(abs(obj_t$gr(p1) - ref$g1)), 1e-7)
 })
 
 test_that("Tier-2 ordered_probit() matches RTMB with |> integrate(points = 11)", {
@@ -72,10 +75,13 @@ test_that("Tier-2 ordered_probit() matches RTMB with |> integrate(points = 11)",
   })
   inits <- list(cut = ct)
 
-  fit_rtmb <- suppressMessages(jaba_ml(jaba_rtmb_build(m_op, data = dat, inits = inits)))
+  ref <- rtmb_ref("tier2_op_fit", local({
+    fit_rtmb <- suppressMessages(jaba_ml(jaba_rtmb_build(m_op, data = dat, inits = inits)))
+    list(ll = as.numeric(logLik(fit_rtmb)), coef = coef(fit_rtmb))
+  }))
   fit_t <- suppressWarnings(m_op |> fit(dat, method = "ml", inits = inits))
-  expect_lt(abs(as.numeric(logLik(fit_t)) - as.numeric(logLik(fit_rtmb))), 1e-4)
-  expect_lt(max(abs(coef(fit_t) - coef(fit_rtmb))), 1e-3)
+  expect_lt(abs(as.numeric(logLik(fit_t)) - ref$ll), 1e-4)
+  expect_lt(max(abs(coef(fit_t) - ref$coef)), 1e-3)
 })
 
 test_that("Tier-2 multi_normal (dmnorm_rows) matches RTMB and lme4 on correlated sleepstudy LMM", {
@@ -102,15 +108,17 @@ test_that("Tier-2 multi_normal (dmnorm_rows) matches RTMB and lme4 on correlated
   })
   inits <- list(b0 = 250, b1 = 10, sd_e = 25, Sigma = diag(c(400, 30)))
 
-  m_rtmb <- jaba_rtmb_build(m_mvn, data = dat, inits = inits, bayes = FALSE)
+  delayedAssign("m_rtmb", jaba_rtmb_build(m_mvn, data = dat, inits = inits, bayes = FALSE))
   obj_t <- as_objective(m_mvn, data = dat, inits = inits, bayes = FALSE)
-  p0 <- m_rtmb$obj$par
+  p0 <- rtmb_ref("tier2_mvn_p0", m_rtmb$obj$par)
   p1 <- p0 + c(1, -0.5, 0.1, 0.05, 0.05, -0.05)
+  ref <- rtmb_ref("tier2_mvn_fg", list(f0 = m_rtmb$obj$fn(p0), g0 = as.numeric(m_rtmb$obj$gr(p0)),
+    f1 = m_rtmb$obj$fn(p1), g1 = as.numeric(m_rtmb$obj$gr(p1))))
 
-  expect_lt(abs(obj_t$fn(p0) - m_rtmb$obj$fn(p0)), 1e-5)
-  expect_lt(max(abs(obj_t$gr(p0) - as.numeric(m_rtmb$obj$gr(p0)))), 1e-5)
-  expect_lt(abs(obj_t$fn(p1) - m_rtmb$obj$fn(p1)), 1e-5)
-  expect_lt(max(abs(obj_t$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-5)
+  expect_lt(abs(obj_t$fn(p0) - ref$f0), 1e-5)
+  expect_lt(max(abs(obj_t$gr(p0) - ref$g0)), 1e-5)
+  expect_lt(abs(obj_t$fn(p1) - ref$f1), 1e-5)
+  expect_lt(max(abs(obj_t$gr(p1) - ref$g1)), 1e-5)
 
   fit_ml <- suppressWarnings(m_mvn |> fit(dat, method = "ml", inits = inits))
   fit_lmer <- lme4::lmer(Reaction ~ Days + (Days | Subject), data = ss, REML = FALSE)

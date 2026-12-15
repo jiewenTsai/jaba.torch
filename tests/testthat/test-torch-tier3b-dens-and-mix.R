@@ -8,7 +8,7 @@ test_that("Tier-3b: dshash, dordprobit_cols, and dmnorm_rows match RTMB on fn an
   x_sh <- c(-1.5, 0.2, 2.3)
   expect_lt(
     max(abs(as.numeric(td$dshash(tt(x_sh), 0.5, 1.3, 0.4, 0.8)) -
-      RTMB::dSHASHo(x_sh, 0.5, 1.3, 0.4, 0.8, log = TRUE))),
+      rtmb_ref("tier3b_dshash", RTMB::dSHASHo(x_sh, 0.5, 1.3, 0.4, 0.8, log = TRUE)))),
     1e-12
   )
 
@@ -26,7 +26,7 @@ test_that("Tier-3b: dshash, dordprobit_cols, and dmnorm_rows match RTMB on fn an
   S_mv <- matrix(c(1.4, 0.3, 0.3, 0.9), 2, 2)
   expect_lt(
     max(abs(as.numeric(td$dmnorm_rows(tt(X_mv), tt(mu_mv), tt(as.vector(S_mv)))) -
-      RTMB::dmvnorm(sweep(X_mv, 2, mu_mv, "-"), c(0, 0), S_mv, log = TRUE))),
+      rtmb_ref("tier3b_dmvnorm", RTMB::dmvnorm(sweep(X_mv, 2, mu_mv, "-"), c(0, 0), S_mv, log = TRUE)))),
     1e-12
   )
 
@@ -45,7 +45,7 @@ test_that("Tier-3b: dshash, dordprobit_cols, and dmnorm_rows match RTMB on fn an
     y ~ shash(mu = b0 + b1 * x, sigma = sig, skew = nu, tail = tau)
   })
   inits_sh <- list(b0 = 1.0, b1 = 0.5, sig = 0.8, nu = 0.2, tau = 0.9)
-  rtmb_sh <- jaba_rtmb_build(m_sh, data = dat_sh, inits = inits_sh, bayes = FALSE)
+  rtmb_sh <- rtmb_proxy("tier3b_shash", jaba_rtmb_build(m_sh, data = dat_sh, inits = inits_sh, bayes = FALSE))
   obj_sh <- as_objective(m_sh, data = dat_sh, inits = inits_sh, bayes = FALSE)
   p0 <- rtmb_sh$obj$par
   expect_lt(abs(obj_sh$fn(p0) - rtmb_sh$obj$fn(p0)), 1e-8)
@@ -69,7 +69,7 @@ test_that("Tier-3b: dshash, dordprobit_cols, and dmnorm_rows match RTMB on fn an
     y ~ ordered_probit(b * x, cutpoints = cut)
   })
   inits_op <- list(b = 0.6, cut = c(-0.6, 0.6))
-  rtmb_op <- jaba_rtmb_build(m_op, data = dat_op, inits = inits_op, bayes = FALSE)
+  rtmb_op <- rtmb_proxy("tier3b_op", jaba_rtmb_build(m_op, data = dat_op, inits = inits_op, bayes = FALSE))
   obj_op <- as_objective(m_op, data = dat_op, inits = inits_op, bayes = FALSE)
   p_op <- rtmb_op$obj$par
   expect_lt(abs(obj_op$fn(p_op) - rtmb_op$obj$fn(p_op)), 1e-8)

@@ -82,13 +82,16 @@ test_that("M2 torch_quad_obj matches RTMB and mirt on real LSAT7 2PL with |> int
   })
   inits <- list(a = rep(1, J), d = rep(0, J))
 
-  fit_rtmb <- suppressMessages(jaba_ml(jaba(dsl, data = dat, inits = inits)))
+  fit_rtmb <- rtmb_ref("quad_lsat7_ml", local({
+    f <- suppressMessages(jaba_ml(jaba_rtmb_build(dsl, data = dat, inits = inits)))
+    list(ll = as.numeric(logLik(f)), coef = coef(f))
+  }))
   fit_j <- suppressWarnings(jaba_fit(dsl, data = dat, method = "ml", inits = inits))
   fit_mirt <- mirt::mirt(Y, 1, verbose = FALSE)
 
-  expect_lt(abs(as.numeric(logLik(fit_j)) - as.numeric(logLik(fit_rtmb))), 1e-4)
+  expect_lt(abs(as.numeric(logLik(fit_j)) - fit_rtmb$ll), 1e-4)
   expect_lt(abs(as.numeric(logLik(fit_j)) - mirt::extract.mirt(fit_mirt, "logLik")), 1e-3)
-  expect_lt(max(abs(coef(fit_j) - coef(fit_rtmb))), 1e-3)
+  expect_lt(max(abs(coef(fit_j) - fit_rtmb$coef)), 1e-3)
   fs <- as.numeric(mirt::fscores(fit_mirt, verbose = FALSE))
   expect_gt(cor(fit_j$report$eap, fs), 0.999)
 })
@@ -116,10 +119,13 @@ test_that("M2 torch_quad_obj matches RTMB on GRM (ordered_logistic)", {
   })
   inits <- list(cut = ct)
 
-  fit_rtmb <- suppressMessages(jaba_ml(jaba(dsl, data = dat, inits = inits)))
+  fit_rtmb <- rtmb_ref("quad_grm_ml", local({
+    f <- suppressMessages(jaba_ml(jaba_rtmb_build(dsl, data = dat, inits = inits)))
+    list(ll = as.numeric(logLik(f)), coef = coef(f))
+  }))
   fit_j <- suppressWarnings(jaba_fit(dsl, data = dat, method = "ml", inits = inits))
-  expect_lt(abs(as.numeric(logLik(fit_j)) - as.numeric(logLik(fit_rtmb))), 1e-3)
-  expect_lt(max(abs(coef(fit_j) - coef(fit_rtmb))), 1e-3)
+  expect_lt(abs(as.numeric(logLik(fit_j)) - fit_rtmb$ll), 1e-3)
+  expect_lt(max(abs(coef(fit_j) - fit_rtmb$coef)), 1e-3)
 })
 
 test_that("M2 torch_quad_obj handles hybrid enumerate() + integrate() (Mixture 2PL)", {
@@ -146,10 +152,13 @@ test_that("M2 torch_quad_obj handles hybrid enumerate() + integrate() (Mixture 2
   })
   inits <- list(p = c(0.4, 0.6), mu = c(-0.5, 0.5), a = rep(1, J), d = rep(0, J))
 
-  fit_rtmb <- suppressMessages(jaba_ml(jaba(dsl, data = dat, inits = inits, bayes = TRUE)))
+  fit_rtmb <- rtmb_ref("quad_mix2pl_map", local({
+    f <- suppressMessages(jaba_ml(jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = TRUE)))
+    list(nll = f$nll, coef = coef(f))
+  }))
   fit_j <- jaba_fit(dsl, data = dat, method = "map", inits = inits)
   expect_lt(abs(-fit_j$nll - (-fit_rtmb$nll)), 1e-2)
-  expect_lt(max(abs(coef(fit_j) - coef(fit_rtmb))), 1e-2)
+  expect_lt(max(abs(coef(fit_j) - fit_rtmb$coef)), 1e-2)
   pc_adapt <- fit_j$report$post_class
   expect_equal(dim(pc_adapt), c(n, 2L))
   expect_lt(max(abs(rowSums(pc_adapt) - 1)), 1e-12)
@@ -176,9 +185,10 @@ test_that("jaba_fit(method = 'elgm') matches jaba_elgm() on GMM (enumerate) and 
   })
   inits_gmm <- list(p = c(0.5, 0.5), mu = c(-1, 1), sd = c(1, 1))
 
-  fit_rtmb_gmm <- suppressMessages(jaba_elgm(dsl_gmm, data = dat_gmm, inits = inits_gmm, k = 3, grid = "sparse"))
+  lnc_rtmb_gmm <- rtmb_ref("quad_gmm_elgm_lnc", aghq::get_log_normconst(suppressMessages(
+    jaba_elgm(dsl_gmm, data = dat_gmm, inits = inits_gmm, k = 3, grid = "sparse"))$quad))
   fit_torch_gmm <- jaba_fit(dsl_gmm, data = dat_gmm, method = "elgm", inits = inits_gmm, k = 3, grid = "sparse")
-  expect_lt(abs(fit_torch_gmm$log_normconst - aghq::get_log_normconst(fit_rtmb_gmm$quad)), 0.05)
+  expect_lt(abs(fit_torch_gmm$log_normconst - lnc_rtmb_gmm), 0.05)
 
   # 2. 1D random intercept ELGM
   set.seed(909)
@@ -194,8 +204,11 @@ test_that("jaba_fit(method = 'elgm') matches jaba_elgm() on GMM (enumerate) and 
     u ~ normal(0, s_u, dim = ng) |> integrate(points = 11)
     y ~ normal(mu + u[grp], s_e)
   })
-  fit_rtmb_ri <- suppressMessages(jaba_elgm(dsl_ri, data = dat_ri, k = 3, grid = "sparse"))
+  fit_rtmb_ri <- rtmb_ref("quad_ri_elgm", local({
+    f <- suppressMessages(jaba_elgm(dsl_ri, data = dat_ri, k = 3, grid = "sparse"))
+    list(lnc = aghq::get_log_normconst(f$quad), mean = f$summary[, "mean"])
+  }))
   fit_torch_ri <- jaba_fit(dsl_ri, data = dat_ri, method = "elgm", k = 3, grid = "sparse")
-  expect_lt(abs(fit_torch_ri$log_normconst - aghq::get_log_normconst(fit_rtmb_ri$quad)), 0.05)
-  expect_lt(max(abs(fit_torch_ri$summary$mean - fit_rtmb_ri$summary[, "mean"])), 1e-2)
+  expect_lt(abs(fit_torch_ri$log_normconst - fit_rtmb_ri$lnc), 0.05)
+  expect_lt(max(abs(fit_torch_ri$summary$mean - fit_rtmb_ri$mean)), 1e-2)
 })
