@@ -33,6 +33,10 @@
 ## Fixes
 
 * `jaba_post(include_latent = TRUE)` failed on a torch ELGM fit ("replacement has length zero").
+* `multi_normal()`: a covariance that is not positive definite (for example `lkj_corr()` at a correlation of +-1)
+  now gives a log density of -Inf instead of a Cholesky error, so the objective is `Inf` and the optimizer steps back.
+  Positive-definite covariances give bit-identical values; time and memory are unchanged. (The RTMB engine in jaba
+  returns +Inf there instead, which is the jaba bug noted in `design/p4b-inventory.md` A5.)
 
 * `lkj_corr()`: `summary_orig` and `report` gave `R_cpc`, which is u = (r + 1) / 2, not the correlation (0.786
   meant r = 0.571), and `fit$report$R` partially matched `R_cpc`. `report$R` is now the correlation matrix and

@@ -17,6 +17,19 @@ dt64 <- function() torch_float64()
 # fork 只複製呼叫的那個執行緒，池子在子行程裡不存在。torch 引擎的 fn 一定要反傳，所以子行程裡設執行緒數救不了
 # （工程組 TD05 第 5 條原本的結論只對「父行程沒反傳過」成立）。做法：這個行程建過 torch 物件（torch_state$used）
 # 之後，要 fork 的地方一律改成 1 核，並警告。沒建過（RTMB 路徑）時 cores 原樣回傳，什麼都不碰
+# 多元常態的對數密度。共變異不正定時回傳 -Inf（目標函數 +Inf，最佳化器退回這一步），不丟例外（2026-12-15）。
+# 失敗時 L 可能含 NaN，直接算再遮掉會讓反傳帶出 NaN：改用單位矩陣算一次有限值，再整體換成 -Inf（梯度為 0）。
+# 正定時和以前逐位相同（linalg_cholesky_ex 與 linalg_cholesky 是同一個分解）；info 的檢查和 linalg_cholesky
+# 本來就做的錯誤檢查一樣要同步一次
+t_mnorm_safe <- function(xv, mv, cv) {
+  ch <- torch::linalg_cholesky_ex(cv)
+  if (!isTRUE(as.logical((ch$info != 0L)$any()$item()))) return(lumos::td_mnorm_rows(xv, mv, ch$L))
+  k <- cv$size(-1L)
+  eye <- torch::torch_eye(k, dtype = cv$dtype, device = cv$device)$expand_as(cv)
+  out <- lumos::td_mnorm_rows(xv, mv, eye)
+  out * 0 - Inf
+}
+
 torch_state <- new.env(parent = emptyenv())
 torch_state$used <- FALSE
 torch_cores <- function(cores, caller) {
@@ -525,8 +538,7 @@ make_t_dist <- function(st) {
       cv <- if (is_t(cov)) cov else tt(cov)
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
-      L <- linalg_cholesky(cv)
-      lumos::td_mnorm_rows(xv, mv, L)
+      t_mnorm_safe(xv, mv, cv)
     },
     dmnorm_rows = function(x, mean, cov) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
@@ -534,8 +546,7 @@ make_t_dist <- function(st) {
       cv <- if (is_t(cov)) cov else tt(cov)
       k <- xv$shape[length(xv$shape)]
       if (cv$ndim == 1L) cv <- cv$view(c(k, k))$t()
-      L <- linalg_cholesky(cv)
-      lumos::td_mnorm_rows(xv, mv, L)
+      t_mnorm_safe(xv, mv, cv)
     },
     dwish = function(x, df, scale) {
       xv <- if (is_t(x)) x else data_tensor(st, x)
