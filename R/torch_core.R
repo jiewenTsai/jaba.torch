@@ -63,6 +63,9 @@ jit_mode <- function() {
   if (isTRUE(o) || identical(o, "torchscript")) return("torchscript")
   "off"
 }
+# tape 換中心時用 eager 驗幾次（TE116）。中心是 tape 的輸入，換中心本來不必重錄，驗證是安全網：
+# 同一卷 tape 連續通過這麼多次就不再驗。options(jaba.torch.tape_recheck = Inf) 每次都驗（舊行為）
+tape_recheck_n <- function() getOption("jaba.torch.tape_recheck", 2L)
 jtp_trace <- function(f, args, check = NULL, tries = 3L) {
   debug <- isTRUE(getOption("jaba.torch.jit_debug"))
   if (jit_mode() == "tape") {

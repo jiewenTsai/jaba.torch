@@ -24,9 +24,25 @@ jtp_rowvec <- function(x, n_loop) {
   t
 }
 
+# 每列一個純量的分配：敘述的每個引數都是長度 n_r 的列向量，純量引數展開成 n_r 列不改變結果
+jtp_row_scalar_dists <- c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog", "dbin", "dbin_logit", "dbin_probit",
+  "dbin_cloglog", "dpois", "dpois_log", "dnorm", "dlnorm", "dlogis")
+
 as_jtp_t <- function(x) {
   if (inherits(x, "jtp_arr")) {
-    if (!is.null(x$rec)) x$rec$bare <- TRUE
+    if (!is.null(x$rec)) {
+      # Louis 錄製中，純量的 laplace() 變數（例如 INLA 慣例移進 ψ 的 gam）直接用名字取值：展開成每列一份並記成取值，
+      # 逐列梯度才拿得到。以前一律標成 bare，Louis 整個放棄、默默退回 AD 批次 Hessian（TE116）。
+      # 只在每列一個純量的隨機敘述裡展開：矩陣形狀的敘述（例如 dtppcm 的 cut）展開成 n_r 會廣播錯
+      rec <- x$rec
+      sp <- rec$cur_sp
+      if (x$t$numel() == 1L && !is.null(sp) && identical(sp$type, "stoch") && sp$dist %in% jtp_row_scalar_dists &&
+          rec$cur_step > 0L && !is.null(rec$step_qu[[rec$cur_step]])) {
+        n_r <- rec$step_qu[[rec$cur_step]]$numel()
+        return(jtp_record(x, x$t$reshape(c(-1L))$expand(n_r), tl(1L)$expand(n_r)))
+      }
+      rec$bare <- TRUE
+    }
     return(x$t)
   }
   if (inherits(x, "jtp_rowvec")) return(x$t)

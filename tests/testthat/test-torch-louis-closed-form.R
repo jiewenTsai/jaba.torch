@@ -46,7 +46,7 @@ test_that("dbern_logit closed form is taken and agrees with AD (eta = rest - u[i
   expect_lt(o$dgr, 1e-7)
 })
 
-test_that("dbern_logit closed form is refused when u enters with +, and the general Louis path still agrees", {
+test_that("dbern_logit closed form is taken when u enters with + (eta linear in every laplace() access)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   set.seed(12)
@@ -54,7 +54,8 @@ test_that("dbern_logit closed form is refused when u enters with +, and the gene
   g <- expand.grid(person = seq_len(N), item = seq_len(J), occ = seq_len(Tt))
   y <- rbinom(nrow(g), 1, plogis(rnorm(N)[g$person] + rnorm(Tt, 0, 0.4)[g$occ] - rnorm(J)[g$item]))
   dat <- list(y = y, person = g$person, item = g$item, occ = g$occ, N = N, J = J, Tt = Tt)
-  # 型 c 的寫法：隨機效果 tau 以加號進入、不在最後一項，閉式公式（eta = 其餘 − u[idx]）不適用
+  # 型 c 的寫法：tau 以加號進入、不在最後一項。TE116 前閉式只接 eta = 其餘 − u[idx]，這裡會退回一般路徑；
+  # 推廣到 eta 對每筆取值線性之後要走閉式
   m <- jaba({
     b ~ normal(0, 3, dim = J)
     sd_t ~ pc_sd(2, 0.01)
@@ -63,12 +64,12 @@ test_that("dbern_logit closed form is refused when u enters with +, and the gene
     y ~ bernoulli(logit = theta[person] + tau[occ] - b[item])
   })
   o <- louis_paths(m, dat)
-  expect_equal(n_closed(o$msgs, "dbern_logit"), 0L)
+  expect_gt(n_closed(o$msgs, "dbern_logit"), 0L)
   expect_lt(o$dfn, 1e-8)
   expect_lt(o$dgr, 1e-7)
 })
 
-test_that("dbern_logit closed form is refused when the leading part holds a random effect", {
+test_that("dbern_logit closed form with two laplace() effects in the leading part (the TE88 case)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   set.seed(13)
@@ -77,7 +78,7 @@ test_that("dbern_logit closed form is refused when the leading part holds a rand
   g$rater <- sample.int(Rr, nrow(g), replace = TRUE)
   y <- rbinom(nrow(g), 1, plogis(rnorm(N)[g$person] - rnorm(J)[g$item] - rnorm(Rr, 0, 0.5)[g$rater]))
   dat <- list(y = y, person = g$person, item = g$item, rater = g$rater, N = N, J = J, Rr = Rr)
-  # 兩個 laplace() 效果：最後一項減的是 s，但前面還有隨機的 b，閉式公式不成立（TE88 的條件）
+  # 兩個 laplace() 效果：TE88 的錯是舊閉式只算最後一筆取值。推廣後每筆取值各有係數（−1、−1），要走閉式且和 AD 一致
   m <- jaba({
     sd_b ~ pc_sd(2, 0.01)
     sd_r ~ pc_sd(2, 0.01)
@@ -87,7 +88,7 @@ test_that("dbern_logit closed form is refused when the leading part holds a rand
     y ~ bernoulli(logit = theta[person] - b[item] - s[rater])
   })
   o <- louis_paths(m, dat)
-  expect_equal(n_closed(o$msgs, "dbern_logit"), 0L)
+  expect_gt(n_closed(o$msgs, "dbern_logit"), 0L)
   expect_lt(o$dfn, 1e-8)
   expect_lt(o$dgr, 1e-7)
 })
@@ -148,4 +149,55 @@ test_that("Louis under the lumos tape matches eager Louis, with adaptive (frozen
   # tape 下 Louis 和 AD 也一致
   expect_lt(t$dfn, 1e-8)
   expect_lt(t$dgr, 1e-7)
+})
+
+test_that("dbern_logit closed form with a scalar laplace() effect, data and theta coefficients (type c shape)", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(16)
+  N <- 40L; J <- 4L; Tt <- 4L
+  g <- expand.grid(person = seq_len(N), item = seq_len(J), occ = seq_len(Tt))
+  tt <- (seq_len(Tt) - 1) / (Tt - 1)
+  y <- rbinom(nrow(g), 1, plogis(rnorm(N)[g$person] * (1 + 0.5 * tt[g$occ]) + 0.8 * tt[g$occ] +
+    rnorm(Tt, 0, 0.3)[g$occ] - rnorm(J)[g$item]))
+  dat <- list(y = y, person = g$person, item = g$item, occ = g$occ, tt = tt, N = N, J = J, Tt = Tt)
+  # gam 是純量、只以名字出現（TE116 前 Louis 遇到它就整個放棄）；係數 tt[occ] 是資料；c 乘在 θ 上，留在外層
+  m <- jaba({
+    c1 ~ normal(0, 1)
+    sd_t ~ pc_sd(2, 0.01)
+    gam ~ normal(0, 3) |> laplace()
+    b ~ normal(0, 3, dim = J) |> laplace()
+    tau ~ normal(0, sd_t, dim = Tt) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = theta[person] + c1 * theta[person] * tt[occ] + gam * tt[occ] + tau[occ] - b[item])
+  })
+  o <- louis_paths(m, dat)
+  expect_gt(n_closed(o$msgs, "dbern_logit"), 0L)
+  expect_lt(o$dfn, 1e-8)
+  expect_lt(o$dgr, 1e-7)
+  o2 <- louis_paths(m, dat, adaptive = TRUE, jit = "tape")
+  expect_lt(o2$dfn, 1e-8)
+  expect_lt(o2$dgr, 1e-7)
+})
+
+test_that("dbern_logit closed form is refused when a laplace() effect enters nonlinearly", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(17)
+  N <- 40L; J <- 4L
+  g <- expand.grid(person = seq_len(N), item = seq_len(J))
+  y <- rbinom(nrow(g), 1, plogis(exp(rnorm(J, 0, 0.3))[g$item] * rnorm(N)[g$person] - rnorm(J)[g$item]))
+  dat <- list(y = y, person = g$person, item = g$item, N = N, J = J)
+  # la 進 exp()：不是線性，要走一般 Louis 路徑，結果仍和 AD 一致
+  m <- jaba({
+    sd_a ~ pc_sd(1, 0.01)
+    la ~ normal(0, sd_a, dim = J) |> laplace()
+    b ~ normal(0, 3, dim = J) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = exp(la[item]) * theta[person] - b[item])
+  })
+  o <- louis_paths(m, dat)
+  expect_equal(n_closed(o$msgs, "dbern_logit"), 0L)
+  expect_lt(o$dfn, 1e-8)
+  expect_lt(o$dgr, 1e-7)
 })
