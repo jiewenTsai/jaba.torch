@@ -61,32 +61,89 @@ outer_is_draws <- function(fn, mu, L, M_half, lower, upper, nu = 6.0) {
   }
   Z_prop <- Z_all * chi_draws
   prop_mat <- sweep(Z_prop %*% t(L), 2L, mu, "+")
-  L_inv <- solve(L)
-  log_det_L <- sum(log(abs(diag(L))))
-  const_norm <- -0.5 * d * log(2 * pi) - log_det_L
-  const_t6 <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - log_det_L
-  log_w <- rep(-Inf, M)
+  nll <- rep(Inf, M)
   for (m in seq_len(M)) {
     th_m <- prop_mat[m, ]
     if (any(th_m <= lower | th_m >= upper)) next
     nll_m <- tryCatch(as.numeric(fn(th_m)), error = function(e) Inf)
-    if (!is.finite(nll_m)) next
-    z_std <- as.numeric(L_inv %*% (th_m - mu))
-    q2 <- sum(z_std * z_std)
-    lp_n <- const_norm - 0.5 * q2
-    lp_t <- const_t6 - 0.5 * (nu + d) * log1p(q2 / nu)
-    m_mx <- max(lp_n, lp_t)
-    log_q <- log(0.5) + m_mx + log(exp(lp_n - m_mx) + exp(lp_t - m_mx))
-    log_w[m] <- (-nll_m) - log_q
+    if (is.finite(nll_m)) nll[m] <- nll_m
   }
-  list(draws = prop_mat, log_w = log_w)
+  log_q <- outer_is_logq(prop_mat, mu, L, nu)
+  log_w <- ifelse(is.finite(nll), -nll - log_q, -Inf)
+  list(draws = prop_mat, log_w = log_w, nll = nll)
+}
+
+# 防禦混合提議（50% N(mu, LL') + 50% t_nu(mu, LL')）在 X 每一列的對數密度
+outer_is_logq <- function(X, mu, L, nu = 6.0) {
+  d <- length(mu)
+  Z <- t(backsolve(L, t(X) - mu, upper.tri = FALSE))
+  q2 <- rowSums(Z * Z)
+  log_det_L <- sum(log(abs(diag(L))))
+  lp_n <- -0.5 * d * log(2 * pi) - log_det_L - 0.5 * q2
+  lp_t <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - log_det_L -
+    0.5 * (nu + d) * log1p(q2 / nu)
+  mx <- pmax(lp_n, lp_t)
+  log(0.5) + mx + log(exp(lp_n - mx) + exp(lp_t - mx))
+}
+
+# 自適應多重重要性抽樣（AMIS；Cornuet et al. 2012）。第 1 輪用 (mu, L)；之後每輪用到目前為止所有樣本的
+# PSIS 加權平均與共變異當新的中心與尺度。權重用確定性混合：q_mix(x) = 各輪提議的平均（每輪抽數相同），
+# 所以每一輪的樣本都留著用。旗艦型 c：以眾數與 H^-1 為提議時 k̂ 0.42，SD 卻比 NUTS 小 6–26%；
+# 提議換成 NUTS 的平均與共變異後只小 4–8%（2026-12-15）。k̂ 低不代表提議涵蓋了尾巴，所以要讓提議跟著樣本調整
+# 新的共變異乘上 inflate（預設 1.5）：只用幾百個有效樣本估的共變異偏窄，權重尾巴變重。兩個小模型各 10 個種子：
+# 不放大時 k̂ 有 5/20 次超過 0.67，放大 1.5 倍後 1/20，k̂ 中位數從 0.4–0.6 降到負值，平均與 SD 的 RMSE 不變或更小
+outer_is_amis <- function(fn, mu, L, M, rounds, lower, upper, nu = 6.0, inflate = 1.5) {
+  d <- length(mu)
+  rounds <- max(1L, as.integer(rounds))
+  M_half <- max(10L, as.integer(ceiling(M / (2 * rounds))))
+  props <- list()
+  X <- NULL
+  nll <- NULL
+  trace <- data.frame(round = integer(), pareto_k = numeric(), ess = numeric(), updated = logical())
+  lw <- NULL
+  for (r in seq_len(rounds)) {
+    props[[r]] <- list(mu = mu, L = L)
+    dr <- outer_is_draws(fn, mu, L, M_half, lower, upper, nu)
+    X <- rbind(X, dr$draws)
+    nll <- c(nll, dr$nll)
+    lq <- vapply(props, function(pr) outer_is_logq(X, pr$mu, pr$L, nu), numeric(nrow(X)))
+    lq <- matrix(lq, nrow = nrow(X))
+    mx <- apply(lq, 1L, max)
+    log_qmix <- mx + log(rowMeans(exp(lq - mx)))
+    lw <- ifelse(is.finite(nll), -nll - log_qmix, -Inf)
+    updated <- FALSE
+    k_r <- NA_real_
+    ess_r <- NA_real_
+    if (sum(is.finite(lw)) >= 10L) {
+      ps <- jaba_psis(lw)
+      k_r <- ps$pareto_k[1L]
+      ess_r <- ps$n_eff[1L]
+      if (r < rounds && is.finite(ess_r) && ess_r >= 2 * d) {
+        w <- exp(ps$log_weights[, 1L])
+        w[!is.finite(w)] <- 0
+        w <- w / sum(w)
+        m_new <- as.numeric(crossprod(w, X))
+        Xc <- sweep(X, 2L, m_new, "-")
+        V_new <- crossprod(Xc * sqrt(w))
+        V_new <- 0.5 * (V_new + t(V_new))
+        L_new <- tryCatch(t(chol(inflate * V_new)), error = function(e) NULL)
+        if (!is.null(L_new) && all(is.finite(L_new))) {
+          mu <- m_new
+          L <- L_new
+          updated <- TRUE
+        }
+      }
+    }
+    trace <- rbind(trace, data.frame(round = r, pareto_k = k_r, ess = ess_r, updated = updated))
+  }
+  list(draws = X, log_w = lw, nll = nll, trace = trace, final_mu = mu, final_L = L)
 }
 
 # jaba_fit(method = "elgm", control = list(outer_is = M)) 的檢查：外層 IS 對 ELGM 的平均、SD、log_ml。
 # M 是總抽數（一半常態、一半對偶 t_6，見 outer_is_draws）。門檻：平均差 0.1 個 ELGM SD、SD 比 0.9 到 1.1、log_ml 差 0.1。
 # k̂ 超過門檻時 IS 本身不可靠（提議的尾巴不夠），只回報「無法判斷」，不拿它的數字去說 ELGM 錯
 elgm_outer_is_check <- function(fn, mode, H, M, lower, upper, elgm_mean, elgm_sd, elgm_log_ml, par_names = NULL,
-                                tol_mean = 0.1, tol_sd = 0.1, tol_log_ml = 0.1) {
+                                tol_mean = 0.1, tol_sd = 0.1, tol_log_ml = 0.1, rounds = 3L) {
   d <- length(mode)
   M_half <- max(10L, as.integer(ceiling(M / 2)))
   H <- 0.5 * (H + t(H))
@@ -96,7 +153,8 @@ elgm_outer_is_check <- function(fn, mode, H, M, lower, upper, elgm_mean, elgm_sd
     ev <- eigen(H, symmetric = TRUE)
     L <- ev$vectors %*% diag(1 / sqrt(pmax(ev$values, 1e-8)), d)
   }
-  ois <- outer_is_draws(fn, mode, L, M_half, lower, upper)
+  ois <- if (rounds <= 1L) outer_is_draws(fn, mode, L, M_half, lower, upper) else
+    outer_is_amis(fn, mode, L, M, rounds, lower, upper)
   lw <- ois$log_w
   n_ok <- sum(is.finite(lw))
   if (n_ok < 10L) {
@@ -125,7 +183,7 @@ elgm_outer_is_check <- function(fn, mode, H, M, lower, upper, elgm_mean, elgm_sd
   verdict <- if (!reliable) "inconclusive" else if (off) "elgm_off" else "agrees"
   if (identical(verdict, "inconclusive")) {
     warning(sprintf(paste0("jaba_fit(method = \"elgm\"): outer_is: Pareto k-hat = %.2f (> %.2f, ESS %.0f of %d), so ",
-      "importance sampling cannot check ELGM here; the outer posterior is far from the Gaussian/t proposal at the mode. ",
+      "importance sampling cannot check ELGM here; the outer posterior is far from the Gaussian/t proposal. ",
       "Full MCMC is the reference for this model"), k, ps$k_threshold, ps$n_eff[1L], length(lw)), call. = FALSE)
   } else if (identical(verdict, "elgm_off")) {
     j <- which.max(abs(z_diff))
@@ -137,7 +195,7 @@ elgm_outer_is_check <- function(fn, mode, H, M, lower, upper, elgm_mean, elgm_sd
   }
   list(M = length(lw), n_finite = n_ok, pareto_k = k, k_threshold = ps$k_threshold, ess = ps$n_eff[1L],
     mean = is_mean, sd = is_sd, z_diff = z_diff, sd_ratio = sd_ratio, log_ml = log_ml_is, log_ml_diff = dlm,
-    verdict = verdict)
+    verdict = verdict, rounds = max(1L, as.integer(rounds)), trace = ois$trace)
 }
 
 #' Draw outer parameter samples from a `jaba_torch_fit` for coda / posterior / bayesplot
