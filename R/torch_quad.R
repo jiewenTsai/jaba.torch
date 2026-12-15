@@ -1772,6 +1772,20 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           TRUE
         },
         eval = linpred_eval,
+        # report 的 TMC 修正：外層在 ψ 上是二次式時（先驗的三階為零），H 與 tr(H⁻¹ ∂_j H) 都由核心算。
+        # 回傳 list(H, tr)，tr 只含概似部分；不合用時回傳 NULL，report 走 torch
+        tmc = function(p_t, u_t) {
+          st <- lp_state$cur
+          if (is.null(st) || is.null(st$quad)) return(NULL)
+          psi <- as.numeric(rv(u_t))
+          r2 <- lumos::lumos_linpred_fgh(st$obj, psi, st$nodes, st$lw, st$offset, st$A, st$coef, need = 2L)
+          H <- -(st$quad$H0 + r2$H)
+          H <- 0.5 * (H + t(H))
+          Ainv <- tryCatch(chol2inv(chol(H)), error = function(e) NULL)
+          if (is.null(Ainv)) return(NULL)
+          r3 <- lumos::lumos_linpred_fgh(st$obj, psi, st$nodes, st$lw, st$offset, st$A, st$coef, need = 3L, Ainv = Ainv)
+          list(H = H, Ainv = Ainv, tr = r3$tr)
+        },
         active = function() !isTRUE(lp_state$off)
       )
     }
