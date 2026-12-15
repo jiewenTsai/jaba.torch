@@ -564,6 +564,11 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   `sd_ratio`: IS SD / ELGM SD) and the IS log marginal likelihood. A warning follows when \eqn{\hat k} is above the
 #'   threshold (the check cannot judge ELGM) or when ELGM is off by more than 0.1 SD in a mean, 10\% in an SD or 0.1 in
 #'   `log_ml`.
+#' @param cores Number of processes for the ELGM grid (`method = "elgm"`). With `cores > 1` the grid points are
+#'   evaluated in that many background R sessions (PSOCK; forked processes hang in torch's autograd), each building
+#'   the same objective with the `integrate()` centres frozen at the same point as the main session. Starting them
+#'   costs one model build each, so it pays off when one evaluation of the objective is slow. Default
+#'   `getOption("jaba.torch.cores", 1)`. Not used with `control$laplace_is`.
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
@@ -577,7 +582,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
-                     control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE, ...) {
+                     control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE,
+                     cores = getOption("jaba.torch.cores", 1L), ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
@@ -667,12 +673,18 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   ctl_opt$optimizer <- control$optimizer %||% getOption("jaba.torch.optimizer", "auto")
   # 先在起始值凍結一次 AGHQ 中心（TE88）：第一輪最佳化也走凍結中心（可追蹤、不必每次重找中心）的路徑，
   # 之後的換中心輪照樣在新估計值重找中心。options(jaba.torch.freeze_start = FALSE) 可改回第一輪不凍結
+  # 最後一次凍結 integrate() 中心的位置。ELGM 的平行工作行程在同一點凍結，中心就和主行程完全相同
+  centre_at <- NULL
+  refresh_rec <- function(p) {
+    centre_at <<- as.numeric(p)
+    obj$refresh_centers(p)
+  }
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && isTRUE(getOption("jaba.torch.freeze_start", TRUE))) {
-    invisible(obj$refresh_centers(obj$par))
+    invisible(refresh_rec(obj$par))
   }
   opt <- lumos_outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_opt)
   if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
-    opt <- lumos_recentre_loop(opt, obj$refresh_centers,
+    opt <- lumos_recentre_loop(opt, refresh_rec,
       function(p, prev) {
         ctl <- ctl_opt
         # 換中心只讓目標函數小幅移動，沿用上一次 BFGS 的逆 Hessian，不再花 d 次梯度重算差分 Hessian
@@ -952,6 +964,27 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       gr = function(u) -gr_u(u),
       he = function(u) -lumos_fd_hessian_central(gr_u, u)
     )
+    # cores > 1：格點分給 PSOCK 工作行程（fork 會卡在 torch 的 autograd，見 torch_cores）。每個行程自己建一份
+    # 目標函數，在 centre_at 凍結 integrate() 中心，所以和主行程算的是同一個函數。laplace_is 的格點仍在主行程算
+    pool <- NULL
+    n_cores <- max(1L, as.integer(cores %||% 1L))
+    if (n_cores > 1L && is.null(lis)) {
+      pool <- tryCatch(elgm_worker_pool(n_cores, model, data, inits = inits, bayes = bayes, points = points,
+        adaptive = adaptive, centre = centre_at), error = function(e) {
+        warning(sprintf("jaba_fit(method = \"elgm\"): could not start %d worker processes (%s); running on 1 core",
+          n_cores, conditionMessage(e)), call. = FALSE)
+        NULL
+      })
+    }
+    if (!is.null(pool)) {
+      on.exit(pool$stop(), add = TRUE)
+      ff$fn_rows <- function(U) {
+        X <- if (has_id_bounds) t(apply(U, 1L, tr_u$to_x)) else U
+        X <- matrix(X, ncol = d)
+        lj <- if (has_id_bounds) apply(U, 1L, tr_u$log_jac) else 0
+        -(pool$fn_rows(X) - lj)
+      }
+    }
     sparse_rule <- getOption("jaba.sparse_rule", "nHe")
     basegrid <- if (grid_eff == "sparse") {
       mvQuad::createNIGrid(d, sparse_rule, k_eff, "sparse")

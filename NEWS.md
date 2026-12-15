@@ -8,6 +8,11 @@
   has the Pareto k-hat, ESS, IS means and SDs, their distance from ELGM and the IS log marginal likelihood; `print()`
   shows the verdict. A warning says when ELGM is off (mean > 0.1 SD, SD > 10%, log_ml > 0.1) or when k-hat is too
   high for IS to judge. LSAT7 (10 outer parameters): k-hat 0.32, ELGM within 0.03 SD.
+* `jaba_fit(method = "elgm", cores = n)` (or `options(jaba.torch.cores = n)`) evaluates the ELGM grid in `n` background
+  R sessions (PSOCK; forked processes hang in torch's autograd). Each builds the same objective and freezes the
+  `integrate()` centres at the same point as the main session, so the result is the same as on one core (flagship
+  type c, N = 300: means, SDs and log_ml within 1e-12). Type c: 343 s on 1 core, 238 s on 4 (NUTS with 4 chains on
+  4 cores: 545 s); about 200 s of the fit (MAP, the u-scale refit and Hessian) still runs on one core.
 * `outer_is` now runs adaptive multiple importance sampling (AMIS) in `outer_is_rounds` rounds (default 3): each
   round after the first is centred at the weighted mean of all draws so far with 1.5 times their weighted covariance,
   and the weights use the mixture of all proposals. `outer_is_rounds = 1` keeps the single proposal at the mode.

@@ -34,7 +34,9 @@ grid_normalize <- function(optres, k, basegrid = NULL, cores = 1L) {
   rows <- lapply(seq_len(nrow(nodes)), \(i) nodes[i, ])
   cores <- if (.Platform$OS.type == "windows") 1L else max(1L, as.integer(cores))
   cores <- torch_cores(cores, "jaba_elgm")
-  logpost <- if (cores > 1 && length(rows) > cores) {
+  logpost <- if (is.function(optres$ff$fn_rows)) {
+    as.numeric(optres$ff$fn_rows(nodes))
+  } else if (cores > 1 && length(rows) > cores) {
     unlist(parallel::mclapply(rows, optres$ff$fn, mc.cores = cores))
   } else {
     vapply(rows, optres$ff$fn, numeric(1))
@@ -418,3 +420,36 @@ elgm_gh <- function(q) {
 # ---- 原本在 R/torch_louis.R ----
 undef0 <- function(g, ref_t) if (is_undefined_tensor(g)) torch_zeros_like(ref_t) else g
 
+
+# ELGM 格點的平行工作行程（PSOCK）。每個行程載入 jaba.torch、單執行緒，建一份和主行程相同的目標函數，
+# 在 centre 凍結 integrate() 中心。fn_rows(X) 把 X 的列（自然尺度的外層參數）分成小塊、負載平衡地分給各行程，
+# 回傳 obj$fn 的值（報錯給 Inf）
+elgm_worker_pool <- function(cores, model, data, inits, bayes, points, adaptive, centre) {
+  cl <- parallel::makePSOCKcluster(cores)
+  ok <- FALSE
+  on.exit(if (!ok) parallel::stopCluster(cl), add = TRUE)
+  parallel::clusterCall(cl, function(libs, model, data, inits, bayes, points, adaptive, centre) {
+    .libPaths(libs)
+    suppressMessages(requireNamespace("jaba.torch", quietly = TRUE))
+    torch::torch_set_num_threads(1L)
+    obj <- suppressWarnings(suppressMessages(jaba.torch::as_objective(model, data, inits = inits, bayes = bayes,
+      points = points, adaptive = adaptive, he_mode = "none")))
+    if (isTRUE(adaptive) && is.function(obj$refresh_centers) && !is.null(centre)) invisible(obj$refresh_centers(centre))
+    assign(".jaba_elgm_obj", obj, envir = globalenv())
+    NULL
+  }, .libPaths(), model, data, inits, bayes, points, adaptive, centre)
+  ok <- TRUE
+  fn_rows <- function(X) {
+    X <- matrix(X, nrow = nrow(X))
+    n_chunk <- min(nrow(X), 4L * length(cl))
+    idx <- parallel::splitIndices(nrow(X), n_chunk)
+    res <- parallel::clusterApplyLB(cl, lapply(idx, function(ii) X[ii, , drop = FALSE]), function(Xi) {
+      o <- get(".jaba_elgm_obj", envir = globalenv())
+      vapply(seq_len(nrow(Xi)), function(i) tryCatch(as.numeric(o$fn(Xi[i, ])), error = function(e) Inf), numeric(1))
+    })
+    out <- numeric(nrow(X))
+    for (j in seq_along(idx)) out[idx[[j]]] <- res[[j]]
+    out
+  }
+  list(fn_rows = fn_rows, stop = function() try(parallel::stopCluster(cl), silent = TRUE))
+}
