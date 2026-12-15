@@ -53,7 +53,13 @@ louis_control 接受 "torch"、torch_dispatch、torch_laplace_engage、torch_lap
 - `RTMB::dmvnorm` 遇到奇異的共變異（`lkj_corr()` 的 S_cpc 在 logit 尺度 −41，plogis 下溢，z = −1）回傳 +Inf 的對數密度。
   - tmbstan 暖身時一步跳到那裡、接受、之後卡死（`jaba-golden/golden/posterior/flagship_c_N300/README.md`）。
   - 建議：log det 不是有限值時回 −Inf；或 dsl_lkj 把 z 夾在 (−1 + ε, 1 − ε)。
-  - ML、MAP 不受影響（轉換參數有 ±15 的盒限制）。jaba.torch 的 `|> laplace()` 多元常態有沒有同樣的問題還沒查；`|> integrate()` 只用 chol(S) 轉節點，不會。
+  - ML、MAP 不受影響（轉換參數有 ±15 的盒限制）。
+  - jaba.torch 沒有這個問題（2026-12-15 查）。`dmnorm` 用 `linalg_cholesky`，S_cpc = ±41 時直接報錯，不回傳有限或 +Inf
+    的值；`lumos_outer_optimize()`（qn 與 nlminb）把報錯當成退回的一步，照常收斂。`|> laplace()` 與 `|> integrate()`
+    在 r 到 0.9993 都平滑；常態觀測下 integrate 1、2、3、10 點和精確的 Laplace 逐位相同。
+  - 測的時候要注意：`as_objective()` 的 integrate 格點中心會凍結（`mode_cache$frozen`），換 φ 後要先
+    `obj$refresh_centers(p)` 才是那一點的 AGHQ。沒重設時在 r = 0.76 就差 30，看起來像錯，其實是中心還在起始值。
+    `jaba_fit()` 每輪都重設中心，不受影響。
 
 ## B. torch 端仍依賴舊檔的函式（封存前要先搬）
 
