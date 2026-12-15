@@ -48,6 +48,13 @@ louis_control 接受 "torch"、torch_dispatch、torch_laplace_engage、torch_lap
 - louis.R、casewise.R：anvl 後端（`backend = "anvl"`、anvl_louis、anvl_schur_obj）。
 - jaba.R：`jaba.internal_bugs` 入口，以及指向 jabaBugs 的錯誤訊息。
 
+### A5. jaba 自己的錯誤（2026-12-15 型 c 金標準找到）
+
+- `RTMB::dmvnorm` 遇到奇異的共變異（`lkj_corr()` 的 S_cpc 在 logit 尺度 −41，plogis 下溢，z = −1）回傳 +Inf 的對數密度。
+  - tmbstan 暖身時一步跳到那裡、接受、之後卡死（`jaba-golden/golden/posterior/flagship_c_N300/README.md`）。
+  - 建議：log det 不是有限值時回 −Inf；或 dsl_lkj 把 z 夾在 (−1 + ε, 1 − ε)。
+  - ML、MAP 不受影響（轉換參數有 ±15 的盒限制）。jaba.torch 的 `|> laplace()` 多元常態有沒有同樣的問題還沒查；`|> integrate()` 只用 chol(S) 轉節點，不會。
+
 ## B. torch 端仍依賴舊檔的函式（封存前要先搬）
 
 用 codetools::findGlobals 掃已安裝的命名空間，再加上字串形式的參照。`*` 表示 torch_*.R 直接呼叫，其他是它們往下的遞移閉包。
