@@ -134,4 +134,6 @@ torch_fast_laplace_obj 還在呼叫 `jaba_build(tape = FALSE)` 時，要再加 4
   torch_smi 刪掉沒人呼叫的定義（呼叫圖從保留的匯出與 S3 方法走，codetools）。`jaba()` 只寫模式（`R/jaba_dsl.R`）。
 - 沒有 torch 替代、跟著封存的功能：`surrogate_from_cg`（Neural-GLMM 接口，只在舊 Schur 物件裡）、`map` 的共用因子、
   cut 的 `se = "auto"` 等 RTMB 選項，以及第 3 節列的 RTMB 才有的事後工具。要的話從封存搬回來改寫成 torch 版。
-- 重凍參考值：裝 e848943（或封存快照）後設 `JABA_TORCH_FREEZE_RTMB=1` 跑。
+- 重凍參考值：設 `JABA_TORCH_FREEZE_RTMB=1` 跑，helper 改用 jaba 套件（`jaba_rtmb_build` 等接到 `jaba::`）。
+  用 jaba 0.9.1 重凍到暫存檔對照：108 個鍵相同（求值點逐位元一致），最大相對差 1.2e-5（LSAT7 ML 的估計值，
+  最佳化容忍度）；凍結檔沿用。
