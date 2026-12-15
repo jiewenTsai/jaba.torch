@@ -269,12 +269,14 @@ jaba_icc <- function(fit) {
   }
 
   par_est <- if (!is.null(fit$summary$mean) && all(is.finite(fit$summary$mean))) {
-    stats::setNames(fit$summary$mean, names(fit$par))
+    stats::setNames(fit$summary$mean[seq_along(fit$par)], names(fit$par)) # ELGM auto-psi 的列附在外層列之後
   } else {
     fit$par
   }
   rep_est <- prog$par_list(par_est)
   prior_sds <- ranef_prior_sds(ir, rep_est)
+  # ELGM auto-psi 移進 ψ 的固定效果（fit$auto_psi）不是變異成分
+  if (length(fit$auto_psi) > 0L) prior_sds <- prior_sds[setdiff(names(prior_sds), fit$auto_psi)]
   if (length(prior_sds) == 0L) {
     stop("jaba_icc: could not extract Gaussian variance components from latent factor priors", call. = FALSE)
   }

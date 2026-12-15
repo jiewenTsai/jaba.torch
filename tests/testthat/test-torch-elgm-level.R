@@ -3,6 +3,8 @@
 # 區間照 spec_B §4.3：k = 1 到 3 的誤差和 Laplace 同階（Bilodeau, Stringer & Tang, JASA, Theorem 1），
 # 所以 k = 3 用區間而不是單邊門檻，誤差突然變了也會被抓到
 test_that("ELGM level 3 and 4 on LSAT7 match the IS reference within the frozen intervals", {
+  # 這條測的是固定外層形狀下的機制（後端標籤、格點層級、點數警告），不是分層，所以關掉 ELGM 的 INLA 慣例（TD68）
+  withr::local_options(jaba.torch.auto_psi = FALSE)
   skip_if_no_torch()
   skip_on_cran()
   skip_if_not_installed("mirt")
@@ -39,6 +41,8 @@ test_that("ELGM level 3 and 4 on LSAT7 match the IS reference within the frozen 
 })
 
 test_that("ELGM uses level 3 by default, also with at most 6 outer parameters", {
+  # 這條測的是固定外層形狀下的機制（後端標籤、格點層級、點數警告），不是分層，所以關掉 ELGM 的 INLA 慣例（TD68）
+  withr::local_options(jaba.torch.auto_psi = FALSE)
   skip_if_no_torch()
   skip_if_not_installed("mirt")
   Y <- mirt::expand.table(mirt::LSAT7)[, 1:3]

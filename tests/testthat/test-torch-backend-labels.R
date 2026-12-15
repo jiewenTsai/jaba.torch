@@ -9,6 +9,8 @@ bl_irt_data <- function(N = 120L, J = 5L, seed = 4L) {
 }
 
 test_that("integrate(), enumerate(), both, and no latent variables all get a backend label", {
+  # 這條測的是固定外層形狀下的機制（後端標籤、格點層級、點數警告），不是分層，所以關掉 ELGM 的 INLA 慣例（TD68）
+  withr::local_options(jaba.torch.auto_psi = FALSE)
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   dat <- bl_irt_data()

@@ -263,8 +263,9 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
     idx <- sample.int(nrow(th_mat), size = S, replace = TRUE, prob = w)
     mat <- th_mat[idx, , drop = FALSE]
   } else {
-    mu <- if (!is.null(fit$summary$mean) && all(is.finite(fit$summary$mean))) {
-      as.numeric(fit$summary$mean)
+    # ELGM auto-psi 的列附在外層列之後（fit$auto_psi），這裡只取外層的 d 列
+    mu <- if (!is.null(fit$summary$mean) && all(is.finite(fit$summary$mean[seq_len(d)]))) {
+      as.numeric(fit$summary$mean[seq_len(d)])
     } else {
       as.numeric(fit$par)
     }
@@ -312,6 +313,15 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
     }
   }
   colnames(mat) <- col_nms
+  # ELGM 自動移進 ψ 的參數：source = "quad" 時在同一個格點上抽（保留和外層的相依）；其他來源依格點權重另抽一個
+  # 格點，和外層抽樣獨立（近似）
+  if (length(fit$auto_psi_nodes) > 0L && !is.null(fit$quad$nodesandweights)) {
+    nw_a <- fit$quad$nodesandweights
+    w_a <- pmax(0, nw_a$weights * exp(nw_a$logpost - (fit$quad$lognormconst %||% fit$log_normconst)))
+    idx_a <- if (source == "quad" && exists("idx", inherits = FALSE)) idx else
+      sample.int(nrow(nw_a), size = S, replace = TRUE, prob = w_a / sum(w_a))
+    mat <- cbind(mat, auto_psi_draw(fit$auto_psi_nodes, idx_a))
+  }
   if (!is.null(sir_ess)) {
     attr(mat, "ess") <- sir_ess
     attr(mat, "pareto_k") <- sir_k

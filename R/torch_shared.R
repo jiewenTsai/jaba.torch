@@ -428,8 +428,11 @@ elgm_worker_pool <- function(cores, model, data, inits, bayes, points, adaptive,
   cl <- parallel::makePSOCKcluster(cores)
   ok <- FALSE
   on.exit(if (!ok) parallel::stopCluster(cl), add = TRUE)
-  parallel::clusterCall(cl, function(libs, model, data, inits, bayes, points, adaptive, centre) {
+  # 主行程的 jaba.torch.* 選項（例如 jaba.torch.jit）一併帶到工作行程，兩邊才是同一個目標函數的同一種求值
+  opts <- options()[grep("^jaba\\.torch\\.", names(options()))]
+  parallel::clusterCall(cl, function(libs, opts, model, data, inits, bayes, points, adaptive, centre) {
     .libPaths(libs)
+    options(opts)
     suppressMessages(requireNamespace("jaba.torch", quietly = TRUE))
     torch::torch_set_num_threads(1L)
     obj <- suppressWarnings(suppressMessages(jaba.torch::as_objective(model, data, inits = inits, bayes = bayes,
@@ -437,7 +440,7 @@ elgm_worker_pool <- function(cores, model, data, inits, bayes, points, adaptive,
     if (isTRUE(adaptive) && is.function(obj$refresh_centers) && !is.null(centre)) invisible(obj$refresh_centers(centre))
     assign(".jaba_elgm_obj", obj, envir = globalenv())
     NULL
-  }, .libPaths(), model, data, inits, bayes, points, adaptive, centre)
+  }, .libPaths(), opts, model, data, inits, bayes, points, adaptive, centre)
   ok <- TRUE
   fn_rows <- function(X) {
     X <- matrix(X, nrow = nrow(X))
@@ -451,5 +454,21 @@ elgm_worker_pool <- function(cores, model, data, inits, bayes, points, adaptive,
     for (j in seq_along(idx)) out[idx[[j]]] <- res[[j]]
     out
   }
-  list(fn_rows = fn_rows, stop = function() try(parallel::stopCluster(cl), silent = TRUE))
+  # report_rows(X, vars)：在 X 的每一列呼叫 obj$report，只帶回 vars 的 mode、sd、tmc_mean（auto-psi 的格點混合用）
+  report_rows <- function(X, vars) {
+    X <- matrix(X, nrow = nrow(X))
+    n_chunk <- min(nrow(X), 4L * length(cl))
+    idx <- parallel::splitIndices(nrow(X), n_chunk)
+    res <- parallel::clusterApplyLB(cl, lapply(idx, function(ii) X[ii, , drop = FALSE]), function(Xi, vars) {
+      o <- get(".jaba_elgm_obj", envir = globalenv())
+      lapply(seq_len(nrow(Xi)), function(i) {
+        r <- o$report(unname(as.numeric(Xi[i, ])))
+        list(mode = r$mode[vars], sd = r$sd[vars], tmc_mean = r$tmc_mean[vars])
+      })
+    }, vars = vars)
+    out <- vector("list", nrow(X))
+    for (j in seq_along(idx)) out[idx[[j]]] <- res[[j]]
+    out
+  }
+  list(fn_rows = fn_rows, report_rows = report_rows, stop = function() try(parallel::stopCluster(cl), silent = TRUE))
 }
