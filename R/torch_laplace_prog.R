@@ -519,17 +519,25 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
 
   obj <- torch_make_obj(prog, eval_fn = eval_fn, he_mode = "none")
   if (!is.null(refresh_inner_fn)) {
-    obj$refresh_centers <- function(p_num = obj$par) {
+    # 中心是不動點：ψ 的眾數依賴目前凍結的 θ 中心，θ 中心又在 ψ 的眾數上找。只換一次的話，結果依賴上一次的
+    # 中心（求值歷史），ELGM 的平行工作行程（新建物件）和主行程會差約 1e-5（TE110）。所以反覆換到中心不再動
+    # （最多 max_it 次），回傳第一次的位移給 lumos_recentre_loop 判斷收斂
+    obj$refresh_centers <- function(p_num = obj$par, max_it = getOption("jaba.torch.centre_fixpoint_it", 8L)) {
       p_det <- tt(unname(as.numeric(p_num)))
-      u_hat <- find_mode(p_det)
-      u_flat <- unpack_block_u(u_hat)
-      sh <- refresh_inner_fn(p_det, split_u(u_flat))
-      cache$last_p <- NULL
-      cache$f_hat <- NULL
-      cache$H_hat <- NULL
-      cache$last_fac <- NULL
+      sh_first <- NULL
+      for (it in seq_len(max(1L, max_it))) {
+        u_hat <- find_mode(p_det)
+        u_flat <- unpack_block_u(u_hat)
+        sh <- refresh_inner_fn(p_det, split_u(u_flat))
+        cache$last_p <- NULL
+        cache$f_hat <- NULL
+        cache$H_hat <- NULL
+        cache$last_fac <- NULL
+        if (is.null(sh_first)) sh_first <- sh
+        if (is.finite(sh) && sh < 1e-10) break
+      }
       find_mode(p_det)
-      sh
+      sh_first
     }
   }
 

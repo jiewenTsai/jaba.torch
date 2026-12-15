@@ -61,6 +61,9 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 3 (19 nodes) for a d = 3 sp
   skip_if_not_installed("aghq")
   skip_if_not_installed("mvQuad")
   set.seed(404)
+  # 這條測格點預設（外層 d 維 → 格點種類與點數），外層要保持原本的 d，所以關掉 auto-psi（mu 會被移進 ψ，
+  # d 從 3 變 2、2 變 1）。auto-psi 本身在 test-torch-auto-psi.R
+  withr::local_options(jaba.torch.auto_psi = FALSE)
 
   # d = 3 CCREM -> default sparse k = 3 (19 nodes), explicit k = 4 (39 nodes)
   P <- 40L

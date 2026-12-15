@@ -219,6 +219,8 @@ test_that("jaba_fit warns about control elements it does not use", {
 
 # F5（12-15 科學組）：ELGM 的外層格點上，integrate() 的中心凍結在眾數。點數比預設少時警告，預設點數不警告
 test_that("ELGM warns when integrate() points are below the default, not at the default", {
+  # 這條測的是固定外層形狀下的機制（後端標籤、格點層級、點數警告），不是分層，所以關掉 ELGM 的 INLA 慣例（TD68）
+  withr::local_options(jaba.torch.auto_psi = FALSE)
   skip_if_no_torch()
   skip_if_not_installed("mirt")
   skip_if_not_installed("aghq")

@@ -101,10 +101,11 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
     psi_names <- character(0)
     psi_locs <- NULL
     psi_scales <- NULL
-    if (isTRUE(include_latent) && !is.null(fit$objective) && is.function(fit$objective$report)) {
+    # ELGM 自動移進 ψ 的參數（fit$auto_psi）是使用者寫的外層參數，include_latent = FALSE 時也要有
+    if ((isTRUE(include_latent) || length(fit$auto_psi) > 0L) && !is.null(fit$objective) && is.function(fit$objective$report)) {
       rep0 <- fit$objective$report(phi_mat[1L, ])
       if (!is.null(rep0$mode) && is.list(rep0$mode)) {
-        psi_names <- names(rep0$mode)
+        psi_names <- if (isTRUE(include_latent)) names(rep0$mode) else intersect(names(rep0$mode), fit$auto_psi)
         n_g <- nrow(phi_mat)
         psi_locs <- lapply(psi_names, \(nm) matrix(0, nrow = length(rep0$mode[[nm]]), ncol = n_g))
         names(psi_locs) <- psi_names
@@ -114,7 +115,10 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
           rg <- fit$objective$report(phi_mat[g, ])
           src_m <- if (isTRUE(tmc) && !is.null(rg$tmc_mean)) rg$tmc_mean else rg$mode
           for (nm in psi_names) {
-            psi_locs[[nm]][, g] <- as.numeric(src_m[[nm]])
+            # auto-psi 的參數和 fit$summary 一樣用 TMC 平均當條件中心
+            src_nm <- if (nm %in% fit$auto_psi && !is.null(rg$tmc_mean[[nm]]) &&
+              isTRUE(getOption("jaba.torch.auto_psi_tmc", TRUE))) rg$tmc_mean else src_m
+            psi_locs[[nm]][, g] <- as.numeric(src_nm[[nm]])
             if (!is.null(rg$sd[[nm]])) psi_scales[[nm]][, g] <- pmax(as.numeric(rg$sd[[nm]]), 1e-6)
           }
         }

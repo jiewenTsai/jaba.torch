@@ -19,6 +19,7 @@ jaba_check <- function(model, data, inits = list()) {
   if (!inherits(model, "jaba_dsl")) {
     stop("jaba_check: `model` must be created with jaba_model()", call. = FALSE)
   }
+  model <- dsl_strip_outer(model)
   if (is.data.frame(data)) data <- as.list(data)
   if (!is.list(data)) {
     stop("jaba_check: `data` must be a named list or data.frame", call. = FALSE)
@@ -586,6 +587,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
                      cores = getOption("jaba.torch.cores", 1L), ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
+  # |> outer()：先記下使用者明確留在外層的參數，再拿掉標記（jaba.ir 不認得它）
+  outer_vars <- if (inherits(model, "jaba_dsl")) dsl_outer_vars(model) else character()
+  model <- dsl_strip_outer(model)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
     return(jaba_torch_cut(model, data = data, method = method, inits = inits,
       k = k %||% 3L, grid = grid, points = points, adaptive = adaptive,
@@ -636,7 +640,28 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   }
 
   t0 <- proc.time()[["elapsed"]]
-  obj <- as_objective(model, data, inits = inits, bayes = bayes,
+  # auto-psi：ELGM 時照 INLA 慣例把固定效果放進潛在場（ψ）（見 R/auto_psi.R）。建不出目標函數或外層變空時退回原模型
+  auto_moved <- character()
+  if (method == "elgm" && inherits(model, "jaba_dsl") && is.null(lis_S) && isTRUE(getOption("jaba.torch.auto_psi", TRUE))) {
+    dat_l <- if (is.data.frame(data)) as.list(data) else data
+    # INLA 慣例（TD68）：符合潛在高斯模式定義的參數（高斯或 flat 先驗、引數只含常數、不是別的參數的先驗參數、
+    # 線性進入線性預測子）都放進潛在場，外層只留超參數。使用者明寫的分層優先
+    auto_moved <- setdiff(tryCatch(auto_psi_candidates(model, dat_l), error = function(e) character()), outer_vars)
+  }
+  obj <- NULL
+  if (length(auto_moved) > 0L) {
+    model_auto <- auto_psi_rewrite(model, auto_moved)
+    obj <- tryCatch(as_objective(model_auto, data, inits = inits[setdiff(names(inits), auto_moved)], bayes = bayes,
+      points = points, adaptive = adaptive, he_mode = "none"), error = function(e) NULL)
+    if (!is.null(obj) && length(obj$par) > 0L) {
+      model <- model_auto
+      inits <- inits[setdiff(names(inits), auto_moved)]
+    } else {
+      obj <- NULL
+      auto_moved <- character()
+    }
+  }
+  if (is.null(obj)) obj <- as_objective(model, data, inits = inits, bayes = bayes,
     points = points, adaptive = adaptive, he_mode = "none")
   d <- length(obj$par)
   ir <- obj$env$program$meta$ir
@@ -842,6 +867,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   se <- se_vec
 
   quad <- NULL
+  par_psi <- NULL
+  auto_psi_nodes <- NULL
   log_normconst <- NA_real_
   weight_cancel <- NA_real_
   elgm_diag <- NULL
@@ -1095,6 +1122,20 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     summary_tab$q975 <- q975
     summary_orig <- build_summary_orig(summary_tab, x_nodes = x_mat, w_nodes = w_post)
     summary_orig <- rbind(summary_orig, lkj_summary_rows(model, par_hat, vcov_mat, x_nodes = x_mat, w_nodes = w_post))
+    if (length(auto_moved) > 0L) {
+      rep_rows <- if (!is.null(pool)) function(X, v) pool$report_rows(X, v) else NULL
+      mix_rows <- tryCatch(auto_psi_mixture(obj, x_mat, w_post, auto_moved, report_rows = rep_rows), error = function(e) {
+        warning(sprintf("jaba_fit(method = \"elgm\"): auto-psi mixture summary failed (%s)", conditionMessage(e)), call. = FALSE)
+        NULL
+      })
+      if (!is.null(mix_rows)) {
+        summary_tab <- rbind(summary_tab, mix_rows)
+        rownames(summary_tab) <- NULL
+        par_psi <- stats::setNames(mix_rows$mean, mix_rows$par)
+        auto_psi_nodes <- attr(mix_rows, "nodes")
+        attr(summary_tab, "nodes") <- NULL
+      }
+    }
 
     # 外層 IS 檢查（control$outer_is = M）。提議只用眾數與 H，和 ELGM 的格點結果無關，所以是獨立的檢查。
     # 權重用和 ELGM 同一個目標（有 laplace_is 時加上內層的 IS 修正）
@@ -1156,6 +1197,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     boundary_reason = boundary_reason,
     weight_cancel = weight_cancel,
     elgm_diag = elgm_diag,
+    auto_psi = auto_moved,
+    par_psi = par_psi,
+    auto_psi_nodes = auto_psi_nodes,
     summary = summary_tab,
     summary_orig = summary_orig,
     vcov = vcov_mat,
@@ -1254,6 +1298,11 @@ print.jaba_torch_fit <- function(x, ...) {
   if (isTRUE(x$boundary_flag) && nzchar(x$boundary_reason %||% "")) {
     cat(sprintf("  [flag] %s\n", x$boundary_reason))
   }
+  if (length(x$auto_psi) > 0L) {
+    cat(sprintf(paste0("  Moved into the Laplace layer for ELGM (no hyperparameter in their prior, linear in the predictor): %s. ",
+      "Their rows are mixtures of the conditional posteriors over the outer grid; options(jaba.torch.auto_psi = FALSE) ",
+      "keeps them in the outer grid.\n"), paste(x$auto_psi, collapse = ", ")))
+  }
   print(x$summary, digits = 4, row.names = FALSE)
   invisible(x)
 }
@@ -1265,7 +1314,8 @@ summary.jaba_torch_fit <- function(object, ...) {
 
 #' @export
 coef.jaba_torch_fit <- function(object, ...) {
-  object$par
+  # ELGM 自動移進 ψ 的參數（fit$auto_psi）不在 fit$par（外層），附在後面：值是格點混合的後驗平均
+  c(object$par, object$par_psi)
 }
 
 #' @export
