@@ -12,8 +12,8 @@ These objects are imported from other packages. Follow the links
 below to see their documentation.
 
 \describe{
-  \item{generics}{\code{\link[generics]{fit}}}
+  \item{generics}{\code{\link[generics:fit]{fit()}}}
 
-  \item{jaba.ir}{\code{\link[jaba.ir]{jaba_model}}}
+  \item{jaba.ir}{\code{\link[jaba.ir:jaba_model]{jaba_model()}}}
 }}
 

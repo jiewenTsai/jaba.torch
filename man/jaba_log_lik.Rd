@@ -39,7 +39,7 @@ to a single unit, and observations outside every \code{integrate()} unit, give a
 \details{
 Crossed \verb{|> laplace()} designs (backend \code{"torch_laplace_schur"}, for example students crossed with
 teachers) follow the same definition. The unit is the small-block side of the Schur partition
-(\code{fit$objective$env$fast_laplace$jaba_torch_laplace$p_vars}, usually the students). The other
+(\code{fit$objective$laplace_schur$p_vars}, usually the students). The other
 side (the teachers) is shared and conditioned on: \eqn{v_s \sim N(\hat v, S^{-1})} with \eqn{S}
 the Schur complement of the joint Laplace Hessian, and each unit's own effects are integrated by
 adaptive Gauss-Hermite quadrature with the same number of points as \code{integrate()} uses by

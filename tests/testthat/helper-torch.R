@@ -57,14 +57,6 @@ c1_model <- function() {
   })
 }
 
-# adaptive_ml() 第一輪之前的物件：在 par 用 TMB Laplace 的眾數放點，再走 louis_dispatch()
-dispatch_obj <- function(model, engine, par = model$obj$par, torch = NULL) {
-  model$laplace_engine <- engine
-  model$torch_control <- torch_control(torch)
-  model$sr_units <- sr_unit_info(model)
-  adaptive_obj(model, par, 10)
-}
-
 # D1：純 Laplace 的兩因素 SEM（每人 2 維一塊；eng_D1 §0.2 的模式加一個共變數 x）
 sem_data <- function(n, binary = FALSE, seed = 1) {
   set.seed(seed)

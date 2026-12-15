@@ -10,21 +10,6 @@
 # 限制：模組 2 若含 Laplace／求積潛在變數，這裡調溫的是「對潛在變數積分後」的概似，
 # 不是原文嚴格要求的「潛在變數積分內」的概似；jaba_smi() 會發出警告。
 
-smi_reweight <- function(w1, log_ml_2, eta) {
-  if (eta == 0) return(w1 / sum(w1))
-  ok <- is.finite(w1) & (abs(w1) > 0) & is.finite(log_ml_2)
-  if (sum(ok) < 1L) stop("jaba_smi: no finite nodes available for reweighting", call. = FALSE)
-  lw <- log(abs(w1[ok])) + eta * log_ml_2[ok]
-  top <- max(lw)
-  w_raw <- numeric(length(w1))
-  w_raw[ok] <- sign(w1[ok]) * exp(lw - top)
-  w_sum <- sum(w_raw)
-  if (!is.finite(w_sum) || w_sum == 0) {
-    stop("jaba_smi: reweighted weights sum to zero", call. = FALSE)
-  }
-  w_raw / w_sum
-}
-
 #' Trace the Semi-Modular Inference (SMI) path \eqn{\eta \in [0, 1]} without refitting
 #'
 #' Reweights the Stage-1 deterministic quadrature weights \eqn{w_{1,g}} of a

@@ -61,8 +61,8 @@ jaba_post_from_smi <- function(fit, eta) {
 
 #' Convert an ELGM, deterministic Cut, or SMI fit into a `lumos` posterior distribution object
 #'
-#' @param fit A `jaba_torch_fit` (`method = "elgm"`), `jaba_torch_cut` (`cut(mode = "deterministic")`),
-#'   `jaba_smi`, `jaba_bayes`, or `jaba_cut_bayes` object.
+#' @param fit A `jaba_torch_fit` (`method = "elgm"`), `jaba_torch_cut` (`cut(mode = "deterministic")`), or
+#'   `jaba_smi` object.
 #' @param include_latent Logical; include latent/random factors in the posterior object? Default `FALSE`.
 #' @param tmc Logical; apply 3rd-order TMC mean shift to latent factors when `include_latent = TRUE`? Default `FALSE`.
 #' @param eta Optional scalar SMI learning rate in `[0, 1]` when `fit` is a `jaba_smi` object.
@@ -75,7 +75,7 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
   if (inherits(fit, "jaba_smi")) {
     return(jaba_post_from_smi(fit, eta = eta %||% fit$eta[1L]))
   }
-  if (inherits(fit, "jaba_torch_fit") && !inherits(fit, "jaba_bayes")) {
+  if (inherits(fit, "jaba_torch_fit")) {
     if (!identical(fit$method, "elgm") || is.null(fit$quad$nodesandweights)) {
       stop("jaba_post: pure-torch `jaba_torch_fit` requires `method = \"elgm\"` (or deterministic `cut()` / `jaba_smi()`)",
         call. = FALSE)
@@ -129,102 +129,9 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
       psi_scales = psi_scales
     ))
   }
-  if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
-    stop("jaba_post: requires a `jaba_bayes` (from `jaba_elgm()`), `jaba_cut_bayes`, or `jaba_smi` result",
-      call. = FALSE)
-  }
-  if (isTRUE(tmc) && !isTRUE(include_latent)) {
-    stop("jaba_post: `tmc = TRUE` requires `include_latent = TRUE`", call. = FALSE)
-  }
-  model <- fit$model
-  nw_info <- elgm_nodes_and_weights(fit)
-  phi_mat <- nw_info$phi_nodes
-  w_norm <- nw_info$w
-  d_phi <- ncol(phi_mat)
-  n_g <- nrow(phi_mat)
-
-  phi_names <- fit$summary$par %||% names(model$obj$par) %||% paste0("phi", seq_len(d_phi))
-  phi_scales <- if (isTRUE(fit$k == 1L) && !is.null(fit$summary$sd)) as.list(fit$summary$sd) else NULL
-  phi_eval_mat <- phi_mat
-  if (isTRUE(fit$k == 1L) && n_g == 1L && !is.null(fit$summary$mean) && all(is.finite(fit$summary$mean))) {
-    phi_mat[1L, ] <- as.numeric(fit$summary$mean)
-  }
-
-  psi_names <- character(0)
-  psi_locs <- NULL
-  psi_scales <- NULL
-  if (isTRUE(include_latent)) {
-    rnd <- model$layers$random
-    if (length(rnd) == 0L) {
-      stop("jaba_post: `include_latent = TRUE` requires a Laplace random-effects layer", call. = FALSE)
-    }
-    obj_use <- model$obj
-    tmb_use <- model$tmb_obj %||% model$obj
-    use_tmc <- isTRUE(tmc)
-    if (use_tmc && !is.function(obj_use$env$tmc_shift)) {
-      stop("jaba_post: `tmc = TRUE` requires a torch Laplace backend (laplace_engine = \"torch\")", call. = FALSE)
-    }
-    psi_names <- as.character(rnd)
-    psi_locs <- stats::setNames(vector("list", length(psi_names)), psi_names)
-    psi_scales <- stats::setNames(vector("list", length(psi_names)), psi_names)
-    for (nm in psi_names) {
-      n_el <- length(model$idx[[nm]])
-      psi_locs[[nm]] <- matrix(0, nrow = n_el, ncol = n_g)
-      psi_scales[[nm]] <- matrix(0, nrow = n_el, ncol = n_g)
-    }
-    for (g in seq_len(n_g)) {
-      phi_g <- as.numeric(phi_eval_mat[g, ])
-      names(phi_g) <- names(obj_use$par)
-      pl <- obj_use$env$parList(phi_g)
-      tm <- if (use_tmc) obj_use$env$tmc_shift(phi_g) else NULL
-      off_tm <- 0L
-      for (nm in psi_names) {
-        n_el <- length(model$idx[[nm]])
-        loc_g <- as.numeric(pl[[nm]][model$idx[[nm]]])
-        if (!is.null(tm) && !is.null(tm$shift)) {
-          loc_g <- loc_g + tm$shift[off_tm + seq_len(n_el)]
-        }
-        psi_locs[[nm]][, g] <- loc_g
-        off_tm <- off_tm + n_el
-      }
-      if (!is.null(tm) && !is.null(tm$sd)) {
-        off <- 0L
-        for (nm in psi_names) {
-          n_el <- length(model$idx[[nm]])
-          psi_scales[[nm]][, g] <- tm$sd[off + seq_len(n_el)]
-          off <- off + n_el
-        }
-      } else {
-        h_inv_diag <- tryCatch({
-          invisible(tmb_use$fn(phi_g))
-          h_sp <- tmb_use$env$spHess(tmb_use$env$last.par, random = TRUE)
-          Matrix::diag(Matrix::solve(h_sp))
-        }, error = function(e) NULL)
-        if (!is.null(h_inv_diag) && length(h_inv_diag) > 0L) {
-          off <- 0L
-          for (nm in psi_names) {
-            n_el <- length(model$idx[[nm]])
-            psi_scales[[nm]][, g] <- sqrt(pmax(as.numeric(h_inv_diag[off + seq_len(n_el)]), 1e-12))
-            off <- off + n_el
-          }
-        } else {
-          for (nm in psi_names) {
-            psi_scales[[nm]][, g] <- 1e-3
-          }
-        }
-      }
-    }
-  }
-
-  lumos_posterior(
-    phi_nodes = phi_mat,
-    phi_weights = w_norm,
-    phi_names = phi_names,
-    psi_names = psi_names,
-    psi_locs = psi_locs,
-    psi_scales = psi_scales,
-    phi_scales = phi_scales
-  )
+  # P4b：jaba_bayes（jaba_elgm() 的 RTMB 結果）的分支封存到 jaba-golden
+  stop("jaba_post: requires a `jaba_torch_fit` (method = \"elgm\"), `jaba_torch_cut`, or `jaba_smi` result",
+    call. = FALSE)
 }
 
 jaba_posterior_from_elgm <- jaba_post

@@ -1,5 +1,22 @@
 # jaba.torch 0.3.0.9000
 
+## The RTMB engine has moved out (P4b)
+
+* jaba.torch now has one engine, torch. The RTMB engine and everything that worked only on its fits are moved,
+  unchanged, to the jaba-golden repository (`archive/jaba.torch-p4b-e848943/`, the tree at commit e848943); the
+  jaba package keeps the RTMB engine. Removed exports: `jaba_ml()`, `jaba_elgm()`, `jaba_mcmc()`, `jaba_rtmb()`,
+  `jaba_rtmb_build()`, `jaba_register()`, `jaba_casewise()`, `jaba_code()`, `jaba_delta()`, `jaba_draws()`,
+  `jaba_fit_indices()`, `jaba_ipcr()`, `jaba_latent()`, `jaba_moment()`, `jaba_pbmi()`, `jaba_rotate()`,
+  `jaba_values()`, `jaba_vi()`, `jaba_wald()`, `post_class()`. Also gone: the four hand-written torch templates
+  (`torch_laplace_obj`, `torch_elgm_obj`, `torch_schur_obj`, `torch_louis_obj`), which nothing called since the
+  generic Laplace, and with them the Neural-GLMM hook `surrogate_from_cg`.
+* `jaba({ ... })` only writes a model. Giving it data or estimation settings is an error that points to
+  `jaba_fit(model, data)`; BUGS code is an error that points to the jabaBugs package.
+* `jaba_post()` takes `jaba_torch_fit` (ELGM), `jaba_torch_cut` and `jaba_smi` results; the `jaba_bayes` branch
+  went with the RTMB engine.
+* Tests that compared torch with RTMB read frozen RTMB values (`tests/testthat/helper-rtmb-ref.R`).
+* Suggests drops TMB, tmbstan, rstan, blavaan and eight packages only the archived code used.
+
 ## One Laplace engine for pure `laplace()` models
 
 * `jaba_fit()` and `jaba_torch_cut()` fit every pure `laplace()` model with the generic AD Laplace. The
@@ -12,6 +29,8 @@
   more than 50 dimensions, and the 500-dimension limit applies only to the dense case.
 
 ## Fixes
+
+* `jaba_post(include_latent = TRUE)` failed on a torch ELGM fit ("replacement has length zero").
 
 * `lkj_corr()`: `summary_orig` and `report` gave `R_cpc`, which is u = (r + 1) / 2, not the correlation (0.786
   meant r = 0.571), and `fit$report$R` partially matched `R_cpc`. `report$R` is now the correlation matrix and

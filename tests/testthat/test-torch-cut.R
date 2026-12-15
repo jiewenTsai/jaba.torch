@@ -18,12 +18,16 @@ test_that("cut(se = 'corrected') in pure torch matches RTMB estimates and correc
   })
 
   fit_t <- m_cut |> fit(dat, method = "ml")
-  fit_r <- suppressWarnings(jaba(m_cut, data = dat, method = "ml"))
+  # RTMB 的 cut（jaba_cut，P4b 封存）凍結在 fixtures/rtmb_ref.rds
+  ref_r <- rtmb_ref("cut_corrected_ml", {
+    fit_r <- suppressWarnings(jaba(m_cut, data = dat, method = "ml"))
+    list(par = fit_r$par, vdiag = diag(vcov(fit_r)))
+  })
 
   expect_s3_class(fit_t, "jaba_torch_cut")
   expect_equal(fit_t$convergence, 0L)
-  expect_lt(max(abs(coef(fit_t) - fit_r$par)), 1e-4)
-  expect_lt(max(abs(diag(fit_t$vcov) - diag(vcov(fit_r)))), 1e-4)
+  expect_lt(max(abs(coef(fit_t) - ref_r$par)), 1e-4)
+  expect_lt(max(abs(diag(fit_t$vcov) - ref_r$vdiag)), 1e-4)
   expect_gt(fit_t$vcov["b", "b"], fit_t$modular$cov_naive["b", "b"])
 
   # 故意顛倒 Stage-2 與 Stage-1 宣告順序，確認 joint 與 m1/m2 拓撲順序不同時參數名稱仍精確對齊！

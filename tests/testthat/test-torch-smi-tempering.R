@@ -23,7 +23,7 @@ test_that("jaba_smi tempers inside the module-2 integral (conjugate normal, exac
     theta ~ normal(0, 2)
     y ~ normal(psi + theta, 1)
   })
-  fc <- suppressMessages(jaba(m, list(z = z, y = y), method = "bayes", control = list(laplace_engine = "torch")))
+  fc <- suppressMessages(jaba_fit(m, list(z = z, y = y), method = "elgm"))
   expect_identical(fc$modular$method, "cut_elgm_deterministic")
   etas <- c(0, 0.3, 0.7, 1)
   smi <- jaba_smi(fc, eta = etas)
@@ -52,8 +52,7 @@ test_that("jaba_smi refuses improper stage-2 priors", {
     theta ~ flat()
     y ~ normal(psi + theta, 1)
   })
-  fc <- tryCatch(suppressMessages(jaba(m, list(z = z, y = y), method = "bayes",
-    control = list(laplace_engine = "torch"))), error = function(e) NULL)
+  fc <- tryCatch(suppressMessages(jaba_fit(m, list(z = z, y = y), method = "elgm")), error = function(e) NULL)
   skip_if(is.null(fc), "flat() prior not accepted by this cut path")
   expect_error(jaba_smi(fc, eta = c(0, 0.5)), "proper")
 })

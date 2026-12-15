@@ -1,45 +1,6 @@
 # 簡易介面：jaba(code, data, latent = ...) 不必分 data／constants、不必給 inits、不必指定各層
 # 只在使用者沒有自己給 fixed／random／sr／marginalize 時啟用（舊的寫法完全不變）
 
-# BUGS 碼裡出現在 `~` 左邊的變數名稱
-lhs_names <- function(code) {
-  out <- character()
-  walk <- function(e) {
-    if (!is.call(e)) return(invisible())
-    if (identical(e[[1]], as.name("~"))) {
-      out <<- c(out, all.vars(e[[2]])[1])
-      return(invisible())
-    }
-    for (a in call_args(e)) walk(a)
-  }
-  walk(code)
-  unique(out)
-}
-
-# 一個 data（list 或 data.frame）拆成 data 與 constants：
-# 出現在 `~` 左邊的是資料，其他（人數、題數、共變數、索引）是常數。因子轉成整數代碼
-split_inputs <- function(code, data, constants) {
-  if (is.data.frame(data)) data <- as.list(data)
-  if (!is.list(data)) stop("jaba: `data` must be a list or a data frame", call. = FALSE)
-  if (length(data) > 0 && (is.null(names(data)) || any(names(data) == ""))) {
-    stop("jaba: every element of `data` needs a name", call. = FALSE)
-  }
-  data <- lapply(data, \(x) {
-    if (is.factor(x)) return(as.integer(x))
-    if (is.data.frame(x)) return(as.matrix(x))
-    x
-  })
-  chr <- names(data)[vapply(data, is.character, logical(1))]
-  if (length(chr) > 0) {
-    stop(sprintf("jaba: `%s` is text; BUGS needs numbers. Convert it with as.integer(factor(...))", chr[1]),
-      call. = FALSE)
-  }
-  lhs <- lhs_names(code)
-  move <- setdiff(names(data), lhs)
-  constants <- utils::modifyList(data[move], constants)
-  list(data = data[setdiff(names(data), move)], constants = constants)
-}
-
 # 有先驗、影響資料、但不是（全部）觀測到的變數。順序照計算順序（拓撲順序）裡第一次出現
 unknown_vars <- function(ir, data_names) {
   # 參數順序照宣告在程式裡的位置（同 Stan、PyMC）；jaba 補上的先驗接在程式最後，所以排在最後
@@ -287,50 +248,4 @@ fill_inits <- function(ir, fixed, mult = character(), roles = character(), scale
   ir
 }
 
-# 估計了很多元素、看起來像每人一個的變數，卻沒有放進 latent：提醒（會變成逐人估計，有偏誤）
-warn_many_fixed <- function(ir, fixed) {
-  n_data <- ir_n_data_elems(ir)
-  for (v in fixed) {
-    n_el <- length(unlist(lapply(ir_latent_rows(ir, v), \(g) ir_row_elems(ir, g))))
-    if (n_el >= 50 && n_el >= 0.05 * n_data) {
-      warning(sprintf(paste0("jaba: `%s` has %d elements and will be estimated one by one as parameters. ",
-        "If it is one value per person or group (a latent variable), add latent = \"%s\""), v, n_el, v),
-        call. = FALSE)
-    }
-  }
-}
 
-# 印出各未知量的處理方式（給 print.jaba_model／print.jaba_fit 用）
-describe_layers <- function(model) {
-  lay <- model$layers
-  why <- model$auto$why
-  line <- function(label, vars) {
-    if (length(vars) == 0) return()
-    cat(sprintf("  %-34s %s\n", label, paste(vars, collapse = ", ")))
-  }
-  est_label <- if (isTRUE(model$bayes)) "parameters (posterior):" else "parameters (estimated):"
-  line(est_label, lay$fixed)
-  sr_label <- if (!is.null(model$sr_adaptive)) {
-    sprintf("integrated out (quadrature, %d pts):", model$sr_adaptive)
-  } else if (isTRUE(model$sr_laplace)) {
-    "integrated out (Laplace, 1 point):"
-  } else if (!is.null(model$sr_frozen)) {
-    if (is.null(model$recentred)) sprintf("integrated out (quadrature, %d pts at the mode):", model$sr_frozen) else
-      sprintf("integrated out (quadrature, %d pts, re-centred at each value):", model$sr_frozen)
-  } else {
-    "integrated out (grid sum):"
-  }
-  line(sr_label, lay$sr)
-  line("integrated out (Laplace):", lay$random)
-  line("summed over classes:", lay$marginalize)
-  if (length(model$auto$priors) > 0) {
-    cat(if (isTRUE(model$bayes)) "  priors added (none written in the code):\n" else
-      "  priors added (none written in the code; under ML only their range is used, as bounds):\n")
-    for (p in model$auto$priors) cat("    ", p, "\n", sep = "")
-  }
-  auto_latent <- setdiff(names(why), unlist(model$input$latent, use.names = FALSE))
-  if (length(auto_latent) > 0) {
-    for (v in auto_latent) cat(sprintf("    (%s is latent because %s)\n", v, why[[v]]))
-  }
-  invisible()
-}

@@ -63,7 +63,7 @@ skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_gva]{jaba_gva()}} when \code{method = "gva"}.}
 }
 \value{
-An object of class \code{jaba_torch_fit}. For models with \code{|> integrate()}, \code{$quad_check} compares the objective
+An object of class \code{jaba_torch_fit}. For models with \verb{|> integrate()}, \verb{$quad_check} compares the objective
 at the estimate with fresh centres at q and 2q points per dimension. With a positive-definite Hessian the
 criterion is the one-step Newton shift under the 2q objective, \code{shift_se} (largest shift in SE units, tolerance
 0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but \code{-logLik} moves by

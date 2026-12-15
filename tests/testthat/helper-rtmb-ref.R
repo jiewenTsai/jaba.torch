@@ -1,6 +1,8 @@
 # P4b（2026-12-15）：RTMB 參照值凍結。RTMB 引擎封存到 jaba-golden 以後，測試裡「torch 對 RTMB」的比較改讀凍結值。
 # rtmb_ref(key, expr)：fixtures/rtmb_ref.rds 有 key 就回傳凍結值，不求 expr（R 的延遲求值）。
 # 沒有時，只有設了 JABA_TORCH_FREEZE_RTMB=1（而且 RTMB 引擎還在）才計算並寫入；否則報錯，不悄悄跳過。
+# P4b 之後這個套件裡已經沒有 RTMB 引擎（jaba_rtmb_build 等）：要重凍，到 jaba-golden/archive/jaba.torch-p4b-e848943/
+# 的快照（或 commit e848943）裝起來跑
 # 凍結用的是 jaba.torch a0d1198 的 RTMB 引擎（和 jaba d808f1d 同一份 engine_tmb.R）。逐檔序列執行，避免同時寫檔
 rtmb_ref_path <- function() testthat::test_path("fixtures", "rtmb_ref.rds")
 

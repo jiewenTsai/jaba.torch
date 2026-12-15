@@ -17,7 +17,7 @@ test_that("building a torch object marks the session", {
   used0 <- torch_state$used
   withr::defer(torch_state$used <- used0)
   torch_state$used <- FALSE
-  m <- jaba(tppcm_model(), tppcm_data(100, 5))
-  dispatch_obj(m, "torch", torch = list(chunks = 2))
+  obj <- suppressMessages(as_objective(tppcm_model(), data = tppcm_data(100, 5)))
+  invisible(obj$gr(obj$par))
   expect_true(torch_state$used)
 })
