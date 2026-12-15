@@ -136,6 +136,10 @@ occasion effects are crossed and handled by Laplace. Fit this one with `method =
 pulled log `sd_t` down by about 0.27 with 82% interval coverage, and about 6% of
 replications drove the factor correlation to ±1 while still reporting convergence code 0.
 Under ML such fits are now flagged as near the boundary of the parameter space.
+MAP gives good point estimates here, but its Hessian SEs for `gam` and `b` are about 25% too small next to a
+full NUTS reference (0.30 vs 0.40 for `gam`): the occasion effects' trend is confounded with `gam`, and that
+variance follows the right-skewed posterior of `sd_t`, which a mode-based SE cannot see. ELGM with 11 outer
+parameters does not fix it either. For intervals on these parameters, use full Bayes.
 
 ```r
 m_c <- jaba({
