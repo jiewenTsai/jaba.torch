@@ -14,7 +14,9 @@
   `jaba_fit(model, data)`; BUGS code is an error that points to the jabaBugs package.
 * `jaba_post()` takes `jaba_torch_fit` (ELGM), `jaba_torch_cut` and `jaba_smi` results; the `jaba_bayes` branch
   went with the RTMB engine.
-* Tests that compared torch with RTMB read frozen RTMB values (`tests/testthat/helper-rtmb-ref.R`).
+* Tests that compared torch with RTMB read frozen RTMB values (`tests/testthat/helper-rtmb-ref.R`). To re-freeze, set
+  `JABA_TORCH_FREEZE_RTMB=1`: the helper then builds the references with the jaba package (0.9.1 gives the same 108
+  values as the old in-package engine, largest relative difference 1.2e-5, in ML optimum estimates).
 * Suggests drops TMB, tmbstan, rstan, blavaan and eight packages only the archived code used.
 
 ## One Laplace engine for pure `laplace()` models
