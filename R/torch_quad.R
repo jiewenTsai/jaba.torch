@@ -897,12 +897,57 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     # options(jaba.torch.jit = TRUE) 打開，當實驗性選項
     eval_joint_eager <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
     jit_cache <- new.env(parent = emptyenv())
+    # P5 tape：凍結的中心（u_hat、sd_hat、L_H、log_scale）當 tape 的輸入，不當常數，所以中心更新時不必重錄（學 TMB：
+    # 錄一次，參數都是輸入）。錄製時 lumos 以 TensorImpl 追蹤，函數內讀到的就是這幾個張量。只有輸入的形狀
+    # 改變才重錄；每次中心更新（frozen_ver 改變）在新中心比一次值，不一致就重錄
+    frozen_tensors <- function() {
+      fz <- mode_cache$frozen
+      Filter(Negate(is.null), list(fz$u_hat, fz$sd_hat, fz$L_H, fz$log_scale))
+    }
+    eval_joint_tape <- function(p_t, u_list) {
+      nms <- names(u_list)
+      fz <- frozen_tensors()
+      shp <- \(t) paste(t$shape, collapse = "x")
+      key <- paste(c(nms, vapply(u_list, shp, character(1)), vapply(fz, shp, character(1))), collapse = ";")
+      n_u <- length(u_list)
+      f_tr <- function(p, ...) {
+        a <- list(...)
+        ul <- a[seq_len(n_u)]
+        names(ul) <- nms
+        eval_joint_eager(p, if (n_u > 0L) ul else NULL)
+      }
+      args <- c(list(p_t), unname(u_list), fz)
+      # 錄製時中心要傳 mode_cache$frozen 裡的原張量（已 detach），不能再 detach：detach 會產生新的 TensorImpl，
+      # 函數內讀到的原張量就被當成常數錄死（TE107）
+      rec_args <- function() c(lapply(c(list(p_t), unname(u_list)), \(t) t$detach()), fz)
+      chk <- function(tr) {
+        a0 <- lapply(args, \(t) t$detach())
+        v_e <- as.numeric(torch::with_no_grad(do.call(f_tr, a0))$item())
+        v_t <- as.numeric(torch::with_no_grad(do.call(tr, a0))$item())
+        is.finite(v_t) && abs(v_e - v_t) <= 1e-10 * max(1, abs(v_e))
+      }
+      ver <- mode_cache$frozen_ver %||% 0L
+      if (!identical(jit_cache$tape_key, key)) {
+        jit_cache$tape_key <- key
+        jit_cache$tape_ver <- ver
+        jit_cache$tape <- jtp_trace(f_tr, rec_args(), check = chk)
+      } else if (!identical(jit_cache$tape_ver, ver) && !is.null(jit_cache$tape)) {
+        jit_cache$tape_ver <- ver
+        if (!isTRUE(tryCatch(chk(jit_cache$tape), error = function(e) FALSE))) {
+          if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape: new centres disagree, re-recording")
+          jit_cache$tape <- jtp_trace(f_tr, rec_args(), check = chk)
+        }
+      }
+      if (is.null(jit_cache$tape)) return(eval_joint_eager(p_t, u_list))
+      do.call(jit_cache$tape, args)
+    }
     obj$eval_joint_fn <- function(p_t, u_list = NULL) {
-      if (!isTRUE(getOption("jaba.torch.jit", FALSE)) || !is.null(mz) || is.null(mode_cache$frozen) ||
+      if (jit_mode() == "off" || !is.null(mz) || is.null(mode_cache$frozen) ||
           !is_t(p_t) || !all(vapply(u_list, is_t, logical(1)))) {
         return(eval_joint_eager(p_t, u_list))
       }
       nms <- names(u_list)
+      if (jit_mode() == "tape") return(eval_joint_tape(p_t, u_list))
       key <- paste(c(mode_cache$frozen_ver %||% 0L, nms,
         vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
       if (!identical(jit_cache$key, key)) {
@@ -1083,6 +1128,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             lp <- xv * et - torch::nnf_softplus(et)
             g_b <- (p_hat - xv)$unsqueeze(2L)
             S_bb <- (-p_hat * (ts(1) - p_hat))$view(c(et$numel(), 1L, 1L))
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("louis: dbern_logit closed form, step ", sid)
             rec$step_analytic[[as.character(sid)]] <- list(
               g_list = list(g_b),
               S_blocks = list(list(S_bb))
@@ -1342,19 +1388,28 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       louis_jit <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
         core <- function(fw = NULL) louis_core(p_t, u_list, u_t, rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
-        if (!isTRUE(getOption("jaba.torch.jit", FALSE)) || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
+        if (jit_mode() == "off" || is.null(mode_cache$frozen) || is.null(louis_cache$plan) ||
             !is_t(p_t) || !is_t(u_t) || !all(vapply(u_list, is_t, logical(1)))) {
           return(core())
         }
         nms <- names(u_list)
-        key <- paste(c(mode_cache$frozen_ver %||% 0L, nms, paste(u_t$shape, collapse = "x"),
-          vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
-        if (!identical(louis_jit$key, key)) {
+        n_u <- length(u_list)
+        # tape：中心當輸入（同 eval_joint_tape），key 不含 frozen_ver，中心更新時只在新中心驗一次
+        tape <- jit_mode() == "tape"
+        fz <- if (tape) frozen_tensors() else list()
+        ver <- mode_cache$frozen_ver %||% 0L
+        key <- paste(c(if (!tape) ver, nms, paste(u_t$shape, collapse = "x"),
+          vapply(u_list, \(t) paste(t$shape, collapse = "x"), character(1)),
+          vapply(fz, \(t) paste(t$shape, collapse = "x"), character(1))), collapse = ";")
+        recheck <- tape && identical(louis_jit$key, key) && !is.null(louis_jit$fn) && !identical(louis_jit$ver, ver)
+        louis_jit$ver <- ver
+        if (!identical(louis_jit$key, key) || recheck) {
           louis_jit$key <- key
+          old_fn <- louis_jit$fn
           louis_jit$fn <- NULL
           louis_jit$u_steps <- louis_u_steps(nms)
           f_tr <- function(p, ut, ...) {
-            ul <- list(...)
+            ul <- list(...)[seq_len(n_u)]
             names(ul) <- nms
             fw <- louis_core(p, ul, ut, rnd_specs, K, ul_info = ul_info, forward_only = TRUE)
             fl <- louis_flat(fw)
@@ -1364,19 +1419,22 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           }
           mk_args <- function(dp, du) {
             ut <- (u_t$detach() + du)$requires_grad_(TRUE)
-            c(list(p_t$detach() + dp, ut), unname(lapply(u_list, \(t) (t$detach() + du)$requires_grad_(TRUE))))
+            c(list(p_t$detach() + dp, ut), unname(lapply(u_list, \(t) (t$detach() + du)$requires_grad_(TRUE))), fz)
+          }
+          ul_of <- function(args) {
+            ul <- args[2L + seq_len(n_u)]
+            names(ul) <- nms
+            ul
           }
           via_tr <- function(tr, args) {
             tens <- do.call(tr, args)
             fw <- louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl)
-            ul <- args[-(1:2)]
-            names(ul) <- nms
+            ul <- ul_of(args)
             fw$outer_ll <- louis_outer(args[[1L]], ul, louis_jit$u_steps)$outer_ll
             louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph, fw = fw)
           }
           via_eager <- function(args) {
-            ul <- args[-(1:2)]
-            names(ul) <- nms
+            ul <- ul_of(args)
             louis_core(args[[1L]], ul, args[[2L]], rnd_specs, K, ul_info = ul_info, create_graph = create_graph)
           }
           same <- function(a, b) {
@@ -1395,9 +1453,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           args <- mk_args(0, 0)
           # 追蹤用不帶 requires_grad 的輸入（最早用帶梯度的輸入時追蹤圖和直譯不一致，可能就是 jtp_trace 說明的 gc 問題，
           # 沒有再回頭驗證）。追蹤出的圖照樣可以對帶梯度的輸入求導，下面用帶梯度的輸入在兩點驗證
-          args_plain <- c(list(p_t$detach(), u_t$detach()), unname(lapply(u_list, \(t) t$detach())))
+          args_plain <- c(list(p_t$detach(), u_t$detach()), unname(lapply(u_list, \(t) t$detach())), fz)
           args2 <- mk_args(0.013, 0.021)
           ref1 <- safe(via_eager(args))
+          if (recheck) {
+            if (same(ref1, safe(via_tr(old_fn, args)))) {
+              louis_jit$fn <- old_fn
+              return(core())
+            }
+            if (isTRUE(getOption("jaba.torch.jit_debug"))) message("jaba.torch tape (Louis): new centres disagree, re-recording")
+          }
           ref2 <- safe(via_eager(args2))
           tr <- torch::with_enable_grad(jtp_trace(f_tr, args_plain, check = function(tr) {
             ok1 <- same(ref1, safe(via_tr(tr, args)))
@@ -1406,7 +1471,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           louis_jit$fn <- tr
         }
         if (is.null(louis_jit$fn)) return(core())
-        tens <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list)))
+        tens <- do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list), fz))
         fw <- louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl)
         fw$outer_ll <- louis_outer(p_t, u_list, louis_jit$u_steps)$outer_ll
         core(fw = fw)
