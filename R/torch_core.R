@@ -21,13 +21,18 @@ dt64 <- function() torch_float64()
 # 失敗時 L 可能含 NaN，直接算再遮掉會讓反傳帶出 NaN：改用單位矩陣算一次有限值，再整體換成 -Inf（梯度為 0）。
 # 正定時和以前逐位相同（linalg_cholesky_ex 與 linalg_cholesky 是同一個分解）；info 的檢查和 linalg_cholesky
 # 本來就做的錯誤檢查一樣要同步一次
+# 共變異數不是正定時對數密度是 -Inf（941b05e）。只用張量運算，不把 info 讀回 R 分支，所以 lumos_tape
+# 的錄製不會因為依賴輸入的值回到 R 而失敗（P5）。先在不帶梯度的副本上分解只取 info；壞的那幾批把共變異數
+# 換成單位矩陣再分解（部分分解的 L 反傳會給 NaN 梯度），求值後換成 -Inf，梯度是 0
 t_mnorm_safe <- function(xv, mv, cv) {
-  ch <- torch::linalg_cholesky_ex(cv)
-  if (!isTRUE(as.logical((ch$info != 0L)$any()$item()))) return(lumos::td_mnorm_rows(xv, mv, ch$L))
+  bad <- torch::linalg_cholesky_ex(cv$detach())$info != 0L
   k <- cv$size(-1L)
   eye <- torch::torch_eye(k, dtype = cv$dtype, device = cv$device)$expand_as(cv)
-  out <- lumos::td_mnorm_rows(xv, mv, eye)
-  out * 0 - Inf
+  bad_m <- bad$reshape(c(bad$shape, 1L, 1L))
+  ch <- torch::linalg_cholesky_ex(torch::torch_where(bad_m, eye, cv))
+  out <- lumos::td_mnorm_rows(xv, mv, ch$L)
+  bad_o <- if (bad$dim() == 0L) bad else bad$reshape(c(bad$shape, rep(1L, max(0L, out$dim() - bad$dim()))))
+  torch::torch_where(bad_o, torch::torch_tensor(-Inf, dtype = out$dtype, device = out$device), out)
 }
 
 torch_state <- new.env(parent = emptyenv())
@@ -50,8 +55,27 @@ tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
 #     所以追蹤完立刻存檔再 jit_load，載入的 script_module 自己擁有圖與常數，之後不受 R 的 gc 影響；
 # (2) 追蹤途中若觸發 gc，錄下的圖偶爾就是錯的（推測是中間張量被回收、位址被重用）。所以追蹤前先 gc 一次，
 #     並用 check 驗證，不通過就重新追蹤，最多 tries 次
+# 追蹤後端。options(jaba.torch.jit =) FALSE（預設）不追蹤；"tape" 用 lumos_tape（P5：錄下一次直譯求值呼叫的 aten
+# 運算，之後在 C++ 經 dispatcher 重播，自動微分照常）；TRUE 或 "torchscript" 用 torch::jit_trace（TE85，已 deprecated）
+jit_mode <- function() {
+  o <- getOption("jaba.torch.jit", FALSE)
+  if (identical(o, "tape")) return("tape")
+  if (isTRUE(o) || identical(o, "torchscript")) return("torchscript")
+  "off"
+}
 jtp_trace <- function(f, args, check = NULL, tries = 3L) {
   debug <- isTRUE(getOption("jaba.torch.jit_debug"))
+  if (jit_mode() == "tape") {
+    fn <- tryCatch(lumos::lumos_tape(f, args, check = FALSE), error = function(e) {
+      if (debug) message("jaba.torch tape: recording failed: ", conditionMessage(e))
+      NULL
+    })
+    if (is.null(fn)) return(NULL)
+    ok <- is.null(check) || isTRUE(tryCatch(check(fn), error = function(e) FALSE))
+    if (debug) message(sprintf("jaba.torch tape: %d of %d operators replayed (%d folded, %d dropped), check %s",
+      attr(fn, "n_ops"), attr(fn, "n_recorded"), attr(fn, "n_folded"), attr(fn, "n_dead"), ok))
+    return(if (ok) fn else NULL)
+  }
   for (k in seq_len(tries)) {
     invisible(gc(verbose = FALSE))
     tr <- tryCatch(suppressWarnings(do.call(torch::jit_trace, c(list(f), args))), error = function(e) {
