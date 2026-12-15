@@ -8,7 +8,9 @@ jaba_laplace_check(
   fit,
   S = 200L,
   proposal = c("defensive_t6", "gaussian"),
-  seed = 20261213L
+  seed = 20261213L,
+  shift = FALSE,
+  shift_tol = 0.1
 )
 }
 \arguments{
@@ -19,11 +21,19 @@ jaba_laplace_check(
 \item{proposal}{\code{"defensive_t6"} (default) or \code{"gaussian"}.}
 
 \item{seed}{Random seed for the draws.}
+
+\item{shift}{If \code{TRUE}, also report how far the correction would move the estimates: the corrected
+objective is \eqn{-\log p - \Delta(\phi)}, so one Newton step moves \eqn{\hat\phi} by
+\eqn{V \nabla\Delta}, with \code{V = fit$vcov}. \eqn{\nabla\Delta} is a central difference (step 0.05 SE) with the
+same seed at every point; this costs \code{2 * length(fit$par)} more checks. Adds \code{grad_delta}, \code{shift} and
+\code{shift_sd} (shift in SE units).}
+
+\item{shift_tol}{With \code{shift = TRUE}, \code{advise} is also \code{TRUE} when any \verb{|shift_sd|} exceeds this (default 0.1).}
 }
 \value{
 A list of class \code{jaba_laplace_check} with \code{delta}, \code{delta_se}, \code{delta_unit}, \code{pareto_k},
 \code{n_eff}, \code{k_threshold}, \code{n_high_k}, and \code{advise} (\code{TRUE} when any \eqn{\hat{k}} is above the
-threshold or \eqn{|\Delta| > 2} SE).
+threshold or \eqn{|\Delta| > 2} SE, or with \code{shift = TRUE} when the shift exceeds \code{shift_tol} SE).
 }
 \description{
 At the fitted outer parameters, draws the latent variables of each unit from its Laplace

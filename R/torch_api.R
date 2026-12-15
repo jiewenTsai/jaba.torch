@@ -553,7 +553,14 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   [jaba_laplace_check()]. `elgm_check`: also compute the ELGM log marginal likelihood with level `k + 1` and store
 #'   the difference in `fit$elgm_diag$log_ml_check` (default `FALSE`). Read it as indicative only: it can understate
 #'   the error (on a 6-parameter IRT model, levels 3 and 4 differ by 1.5e-4 but both are about 0.03 too low), and with
-#'   10 outer parameters at `k = 3` it often misses the error altogether.
+#'   10 outer parameters at `k = 3` it often misses the error altogether. `outer_is`: a number `M` (for example 2000)
+#'   checks the ELGM summaries with importance sampling of the outer parameters (`method = "elgm"`): `M` draws from
+#'   the same defensive Gaussian + \eqn{t_6} mixture as `torch_draws(source = "sir")`, centred at the mode with
+#'   covariance \eqn{H^{-1}}, each costing one evaluation of the objective. `fit$elgm_diag$outer_is` holds the Pareto
+#'   \eqn{\hat k}, the ESS, the IS means and SDs, their distance from ELGM (`z_diff`: mean difference in ELGM SDs;
+#'   `sd_ratio`: IS SD / ELGM SD) and the IS log marginal likelihood. A warning follows when \eqn{\hat k} is above the
+#'   threshold (the check cannot judge ELGM) or when ELGM is off by more than 0.1 SD in a mean, 10\% in an SD or 0.1 in
+#'   `log_ml`.
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
@@ -603,13 +610,16 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   control$laplace_is <- NULL
   elgm_check <- control$elgm_check
   control$elgm_check <- NULL
+  # control$outer_is = M：ELGM 的外層 IS 檢查（torch_draws(source = "sir") 的同一套提議，中心在眾數、共變異 H^-1）
+  ois_M <- control$outer_is
+  control$outer_is <- NULL
   # 其餘只認最佳化器的設定。認不得的名字（例如 control$torch，那是 jaba() 的 casewise 引擎用的）以前被默默忽略
   # inv_hessian：BFGS 的起始逆 Hessian（lumos_outer_optimize 讀它）
   ctl_known <- c("optimizer", "inv_hessian", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
     "step.max", "sing.tol", "scale.init", "diff.g")
   ctl_bad <- setdiff(names(control), ctl_known)
   if (length(ctl_bad) > 0L) {
-    warning(sprintf("jaba_fit: control element%s %s not used and ignored (jaba_fit reads optimizer, inv_hessian, laplace_is, elgm_check and the nlminb settings)",
+    warning(sprintf("jaba_fit: control element%s %s not used and ignored (jaba_fit reads optimizer, inv_hessian, laplace_is, elgm_check, outer_is and the nlminb settings)",
       if (length(ctl_bad) > 1L) "s" else "", paste(ctl_bad, collapse = ", ")), call. = FALSE)
     control <- control[setdiff(names(control), ctl_bad)]
   }
@@ -1048,6 +1058,16 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     summary_orig <- build_summary_orig(summary_tab, x_nodes = x_mat, w_nodes = w_post)
     summary_orig <- rbind(summary_orig, lkj_summary_rows(model, par_hat, vcov_mat, x_nodes = x_mat, w_nodes = w_post))
 
+    # 外層 IS 檢查（control$outer_is = M）。提議只用眾數與 H，和 ELGM 的格點結果無關，所以是獨立的檢查。
+    # 權重用和 ELGM 同一個目標（有 laplace_is 時加上內層的 IS 修正）
+    ois <- NULL
+    if (!is.null(ois_M)) {
+      ois <- elgm_outer_is_check(
+        fn = if (is.null(lis)) obj$fn else function(x) obj$fn(x) - delta_at(if (has_id_bounds) tr_u$to_u(x) else x),
+        mode = as.numeric(par_hat), H = H_sym, M = as.integer(ois_M), lower = id_lower, upper = id_upper,
+        elgm_mean = q_mean, elgm_sd = q_sd, elgm_log_ml = raw_lnc, par_names = names(par_hat))
+    }
+
     # 記錄 ELGM 後驗格點形狀與偏態診斷（特別監控 log 變異成分左長尾偏態，對齊 GLOSSARY.md）
     u_skew <- rep(NA_real_, d)
     for (j in seq_len(d)) {
@@ -1067,7 +1087,8 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       improper_prior = has_improper,
       skewness = u_skew,
       laplace_is = if (!is.null(lis)) list(S = lis_S, delta_mode = lis$delta_mode, delta_range = range(lis$delta),
-        pareto_k_max = lis$k_max, n_high_k_max = lis$n_high)
+        pareto_k_max = lis$k_max, n_high_k_max = lis$n_high),
+      outer_is = ois
     )
   } else {
     summary_orig <- build_summary_orig(summary_tab)
@@ -1176,7 +1197,15 @@ print.jaba_torch_fit <- function(x, ...) {
           "and k = 4 was not better. ",
           "control = list(elgm_check = TRUE) reports the difference to level k + 1 (indicative only).\n"))
       }
-      if (ed$k <= 4L) cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
+      oi <- ed$outer_is
+      if (!is.null(oi) && !is.null(oi$pareto_k)) {
+        cat(sprintf(paste0("  Outer IS check (%d draws, k-hat %.2f, ESS %.0f): %s; largest mean difference %.2f SD, ",
+          "SD ratio ELGM/IS %.2f to %.2f, log_ml difference %.3f.\n"), oi$M, oi$pareto_k, oi$ess,
+          switch(oi$verdict, agrees = "agrees with ELGM", elgm_off = "ELGM is off", inconclusive = "inconclusive"),
+          max(abs(oi$z_diff), na.rm = TRUE), min(oi$sd_ratio, na.rm = TRUE), max(oi$sd_ratio, na.rm = TRUE), oi$log_ml_diff))
+      } else if (ed$k <= 4L) {
+        cat("  Posterior SDs may be too small; use torch_draws(source = \"sir\") for accurate SDs.\n")
+      }
     }
   } else {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",
