@@ -1019,6 +1019,30 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         }
         list(up = up, env = base_env, outer_ll = outer_ll)
       }
+      # 先驗 Hessian H_prior（g_pr = ∂(−outer_ll)/∂u；利用 ul_info 區塊著色，最多 d_b 次反傳；對角先驗僅 1 次）
+      louis_h_prior <- function(g_pr, u_t, K, ul_info, create_graph) {
+        if (is_undefined_tensor(g_pr)) return(torch::torch_zeros(c(K, K), dtype = dt64()))
+        if (!is.null(ul_info) && ul_info$max_blk == 1L) {
+          h_d <- torch::autograd_grad(torch::torch_sum(g_pr), u_t,
+            create_graph = create_graph, retain_graph = TRUE)[[1L]]
+          return(torch::torch_diag(h_d))
+        }
+        if (!is.null(ul_info) && ul_info$max_blk <= 16L) {
+          H_pr_flat <- torch::torch_zeros(K * K, dtype = dt64())
+          for (cid in seq_len(ul_info$max_blk)) {
+            c_info <- ul_info$colors[[cid]]
+            h_c <- torch::autograd_grad(torch::torch_sum(g_pr$index_select(1L, c_info$idx_t)), u_t,
+              create_graph = create_graph, retain_graph = TRUE)[[1L]]
+            H_pr_flat <- H_pr_flat$index_add(1L, c_info$flat_idx_t, h_c$index_select(1L, c_info$row_idx_t))
+          }
+          return(H_pr_flat$view(c(K, K)))
+        }
+        pr_cols <- lapply(seq_len(K), \(j) {
+          torch::autograd_grad(g_pr[j], u_t,
+            create_graph = create_graph, retain_graph = TRUE)[[1L]]
+        })
+        torch::torch_stack(pr_cols, dim = 2L)
+      }
       louis_core <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE, fw = NULL, forward_only = FALSE) {
         # 建立每個 random 變數的 flat -> global k (1..K) 查詢表（只建一次）
         if (is.null(louis_cache$kmap)) {
@@ -1141,6 +1165,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
               S_blocks <- lapply(cs, \(va) lapply(cs, \(vb) (w * va * vb)$view(c(n_r, 1L, 1L))))
               if (isTRUE(getOption("jaba.torch.jit_debug"))) message("louis: dbern_logit closed form, step ", sid)
               rec$step_analytic[[as.character(sid)]] <- list(g_list = g_list, S_blocks = S_blocks)
+              # lumos_linpred 融合核心（linpred_build）用：這一步的 eta、觀測與各取值的係數（含 θ 的值）
+              if (!is_t(size) && length(size) == 1L && identical(as.numeric(size), 1)) {
+                rec$step_lin[[as.character(sid)]] <- list(et = et, x = xv, cs = cs,
+                  key = paste(deparse(sp$args$eta), collapse = ""))
+              }
               return(lp)
             }
           }
@@ -1151,7 +1180,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         ll <- outer_ll + torch::torch_sum(res_q$ll_unit)
         if (!is.null(up$jac_t)) ll <- ll + up$jac_t
         f_val <- -ll
-        fw <- list(outer_ll = outer_ll, log_post_q = res_q$log_post_q, f_val = f_val, rec = rec)
+        fw <- list(outer_ll = outer_ll, log_post_q = res_q$log_post_q, f_val = f_val, rec = rec, u_all = res_q$u_all)
         if (forward_only) return(fw)
         }
         outer_ll <- fw$outer_ll
@@ -1322,30 +1351,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         w_vec <- pi_qn$reshape(c(Q * n_unit, 1L))
         C_mat <- torch::torch_matmul((d_mat * w_vec)$t(), d_mat)
 
-        # 先驗 Hessian H_prior（利用 ul_info 區塊著色，最多 d_b 次反傳；對角先驗僅 1 次）
         g_pr <- torch::autograd_grad(-outer_ll, u_t, create_graph = TRUE, retain_graph = TRUE, allow_unused = TRUE)[[1L]]
-        if (is_undefined_tensor(g_pr)) {
-          H_prior <- torch::torch_zeros(c(K, K), dtype = dt64())
-        } else if (!is.null(ul_info) && ul_info$max_blk == 1L) {
-          h_d <- torch::autograd_grad(torch::torch_sum(g_pr), u_t,
-            create_graph = create_graph, retain_graph = TRUE)[[1L]]
-          H_prior <- torch::torch_diag(h_d)
-        } else if (!is.null(ul_info) && ul_info$max_blk <= 16L) {
-          H_pr_flat <- torch::torch_zeros(K * K, dtype = dt64())
-          for (cid in seq_len(ul_info$max_blk)) {
-            c_info <- ul_info$colors[[cid]]
-            h_c <- torch::autograd_grad(torch::torch_sum(g_pr$index_select(1L, c_info$idx_t)), u_t,
-              create_graph = create_graph, retain_graph = TRUE)[[1L]]
-            H_pr_flat <- H_pr_flat$index_add(1L, c_info$flat_idx_t, h_c$index_select(1L, c_info$row_idx_t))
-          }
-          H_prior <- H_pr_flat$view(c(K, K))
-        } else {
-          pr_cols <- lapply(seq_len(K), \(j) {
-            torch::autograd_grad(g_pr[j], u_t,
-              create_graph = create_graph, retain_graph = TRUE)[[1L]]
-          })
-          H_prior <- torch::torch_stack(pr_cols, dim = 2L)
-        }
+        H_prior <- louis_h_prior(g_pr, u_t, K, ul_info, create_graph)
 
         H <- H_prior - B_mat - C_mat
         H <- tt(0.5) * (H + H$t())
@@ -1371,6 +1378,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           for (row in ana$S_blocks) for (blk in row) out[[length(out) + 1L]] <- blk
           spec$ana[[key]] <- list(n_g = n_g, shp = unlist(shp))
         }
+        # linpred_build 用：每步的 eta、係數與節點 u_all 也當 tape 的輸出
+        spec$lin <- list()
+        for (key in names(rec$step_lin)) {
+          sl <- rec$step_lin[[key]]
+          out[[length(out) + 1L]] <- sl$et
+          for (v in sl$cs) out[[length(out) + 1L]] <- v
+          spec$lin[[key]] <- length(sl$cs)
+        }
+        spec$u_all <- !is.null(fw$u_all)
+        if (spec$u_all) out[[length(out) + 1L]] <- fw$u_all
         list(out = out, spec = spec)
       }
       louis_unflat <- function(tens, spec, rec_tpl) {
@@ -1392,7 +1409,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           sa[[key]] <- list(g_list = g_list, S_blocks = S_blocks)
         }
         rec$step_analytic <- sa
-        list(f_val = tens[[1L]], outer_ll = tens[[2L]], log_post_q = tens[[3L]], rec = rec)
+        sl_all <- rec_tpl$step_lin
+        for (key in names(spec$lin)) {
+          sl <- sl_all[[key]]
+          sl$et <- tens[[i]]
+          i <- i + 1L
+          sl$cs <- lapply(seq_len(spec$lin[[key]]), \(k) tens[[i + k - 1L]])
+          i <- i + spec$lin[[key]]
+          sl_all[[key]] <- sl
+        }
+        rec$step_lin <- sl_all
+        u_all <- if (isTRUE(spec$u_all)) tens[[i]] else NULL
+        list(f_val = tens[[1L]], outer_ll = tens[[2L]], log_post_q = tens[[3L]], rec = rec, u_all = u_all)
       }
       louis_jit <- new.env(parent = emptyenv())
       obj$eval_louis_fn <- function(p_t, u_list, u_t, rnd_specs, K, ul_info = NULL, create_graph = FALSE) {
@@ -1494,6 +1522,258 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         fw$outer_ll <- louis_outer(p_t, u_list, louis_jit$u_steps)$outer_ll
         core(fw = fw)
       }
+
+      # ---- lumos_linpred 融合核心（TD83、TE124、TE125）----
+      # 中心凍結時，θ 的節點與 log 權重不隨 ψ 變。只要概似是 dbern_logit，而且 eta 對 ψ 線性、每項最多一個 θ 因子
+      # （eta = offset + A θ + Σ c ψ[idx] (θ_k 或 1)），內層 Newton 每一步的 f、g、Louis H 就交給 lumos 的 C++ 核心，
+      # 不必每步在 (Q × 列) 上跑 torch。每個 φ 點先用一次 Louis 前向（linpred_build）錄下 eta、係數、ψ 索引與節點，
+      # 再在 Q 個節點上把係數與其餘部分拆成「常數或 c θ_k」與「offset + A θ」；拆不乾淨（殘差 > 1e-9）就不用。
+      # 第一次另外在擾動點對 eval_core 驗一次 f。options(jaba.torch.linpred = FALSE) 關掉，退回 torch
+      lp_state <- new.env(parent = emptyenv())
+      rv <- function(t) as.array(t$detach()$cpu())
+      # Louis 前向：有 Louis tape 時重播 tape（eval_louis_fn 在換中心時會先對直譯驗過），否則直譯
+      linpred_forward <- function(p_t, u_list, u_t, rnd_specs, K) {
+        if (jit_mode() == "tape") {
+          ver <- mode_cache$frozen_ver %||% 0L
+          if (is.null(louis_jit$fn) || !identical(louis_jit$ver, ver)) {
+            # 只為了錄 tape（或換中心後對直譯重驗），結果不用；組裝段要 autograd，所以輸入要帶梯度
+            ul_r <- lapply(u_list, \(t) t$detach()$requires_grad_(TRUE))
+            tryCatch(torch::with_enable_grad(obj$eval_louis_fn(p_t$detach(), ul_r, u_t$detach()$requires_grad_(TRUE), rnd_specs, K)),
+              error = function(e) NULL)
+          }
+          if (!is.null(louis_jit$fn) && identical(louis_jit$ver, ver) && !is.null(louis_jit$spec$lin)) {
+            fz <- frozen_tensors()
+            tens <- torch::with_no_grad(do.call(louis_jit$fn, c(list(p_t, u_t), unname(u_list), fz)))
+            return(louis_unflat(tens, louis_jit$spec, louis_jit$rec_tpl))
+          }
+        }
+        torch::with_no_grad(louis_core(p_t, u_list, u_t, rnd_specs, K, forward_only = TRUE))
+      }
+      linpred_build <- function(p_t, u_list, u_t, rnd_specs, K) {
+        fw <- linpred_forward(p_t, u_list, u_t, rnd_specs, K)
+        rec <- fw$rec
+        if (is.null(fw$u_all) || rec$n == 0L || length(rec$step_lin) == 0L) return(NULL)
+        sids <- unique(vapply(rec$entries, \(e) e$step, integer(1)))
+        if (!all(as.character(sids) %in% names(rec$step_lin))) return(NULL)
+        sls <- rec$step_lin[as.character(sids)]
+        if (length(unique(vapply(sls, \(s) s$key, character(1)))) != 1L) return(NULL)
+        n_t <- length(sls[[1L]]$cs)
+        ents_of <- lapply(sids, \(sid) Filter(\(e) identical(e$step, sid), rec$entries))
+        if (any(vapply(ents_of, length, integer(1)) != n_t)) return(NULL)
+        cat_t <- function(xs) if (length(xs) == 1L) xs[[1L]] else torch::torch_cat(xs)
+        full <- function(v, n) { v <- v$reshape(c(-1L)); if (v$numel() == 1L) v$expand(n) else v }
+        n_s <- vapply(sls, \(s) s$et$numel(), numeric(1))
+        et_t <- cat_t(lapply(sls, \(s) s$et$reshape(c(-1L))))
+        kmap <- louis_cache$kmap
+        kk_t <- lapply(seq_len(n_t), \(j) cat_t(lapply(seq_along(sids), \(i) {
+          e <- ents_of[[i]][[j]]
+          if (e$val$ndim != 1L || e$val$numel() != n_s[i]) stop("linpred: entry shape")
+          kmap[[e$vname]]$index_select(1L, e$flat$reshape(c(-1L)))
+        })))
+        cs_t <- lapply(seq_len(n_t), \(j) cat_t(lapply(seq_along(sls), \(i) full(sls[[i]]$cs[[j]], n_s[i]))))
+        # 結構（列順序、單位、ψ 索引、觀測）只依中心與資料，每組中心建一次
+        ver <- mode_cache$frozen_ver %||% 0L
+        sc <- lp_state$struct
+        if (is.null(sc) || !identical(sc$ver, ver) || sc$M != sum(n_s)) {
+          qu <- as.integer(rv(cat_t(lapply(sids, \(sid) rec$step_qu[[sid]]))))
+          q_of <- (qu - 1L) %/% n_unit + 1L
+          cnt <- tabulate(q_of, Q)
+          if (any(cnt != cnt[1L]) || cnt[1L] == 0L) return(NULL)
+          n_r <- cnt[1L]
+          o <- order(q_of, seq_along(q_of))
+          unit_m <- matrix(((qu - 1L) %% n_unit + 1L)[o], n_r, Q)
+          x_m <- matrix(as.numeric(rv(cat_t(lapply(sls, \(s) full(s$x, s$et$numel())))))[o], n_r, Q)
+          if (any(unit_m != unit_m[, 1L]) || any(x_m != x_m[, 1L])) return(NULL)
+          term_psi <- matrix(0L, n_r, n_t)
+          for (j in seq_len(n_t)) {
+            kj <- matrix(as.integer(rv(kk_t[[j]]))[o], n_r, Q)
+            if (any(kj != kj[, 1L]) || any(kj[, 1L] < 1L)) return(NULL)
+            term_psi[, j] <- kj[, 1L]
+          }
+          unit_r <- unit_m[, 1L]
+          U_all <- fw$u_all
+          U_max <- max(unit_r)
+          sc <- list(ver = ver, M = sum(n_s), n_r = n_r, perm_t = tl(o), unit_r = unit_r, unit_t = tl(unit_r),
+            x_r = x_m[, 1L], x_t = tt(x_m[, 1L]), term_psi = term_psi, kj_t = lapply(seq_len(n_t), \(j) tl(term_psi[, j])),
+            U_max = U_max, Th = lapply(seq_len(d_u), \(k) U_all[, , k]$index_select(2L, tl(unit_r))$t()$contiguous()),
+            nodes = aperm(rv(U_all)[, seq_len(U_max), , drop = FALSE], c(1L, 3L, 2L)), term_theta = NULL, obj = NULL)
+          lp_state$struct <- sc
+        }
+        n_r <- sc$n_r
+        mat_t <- function(v) v$index_select(1L, sc$perm_t)$view(c(Q, n_r))$t()   # (n_r, Q)
+        E <- mat_t(et_t)
+        psi_t <- u_t$detach()$reshape(c(-1L))
+        R <- E
+        coef_t <- vector("list", n_t)
+        term_theta <- rep(NA_integer_, n_t)
+        tol_ok <- function(res, scl) as.numeric(res$abs()$max()$item()) <= 1e-10 * scl
+        for (j in seq_len(n_t)) {
+          C <- mat_t(cs_t[[j]])
+          R <- R - C * psi_t$index_select(1L, sc$kj_t[[j]])$unsqueeze(2L)
+          scl <- 1 + as.numeric(C$abs()$max()$item())
+          if (tol_ok(C - C[, 1:1], scl)) {
+            coef_t[[j]] <- C[, 1L]
+            next
+          }
+          for (k in seq_len(d_u)) {
+            Th <- sc$Th[[k]]
+            ck <- (C * Th)$sum(dim = 2L) / (Th * Th)$sum(dim = 2L)
+            if (tol_ok(C - ck$unsqueeze(2L) * Th, scl)) {
+              coef_t[[j]] <- ck
+              term_theta[j] <- k
+              break
+            }
+          }
+          if (is.null(coef_t[[j]])) return(NULL)
+        }
+        # 其餘部分：逐列在 Q 個節點上配 offset + A θ（正規方程，批次解）
+        X <- torch::torch_stack(c(list(torch::torch_ones(c(n_r, Q), dtype = dt64())), sc$Th), dim = 3L)
+        XtX <- torch::torch_matmul(X$transpose(2L, 3L), X)
+        XtR <- torch::torch_matmul(X$transpose(2L, 3L), R$unsqueeze(3L))
+        sol <- torch::linalg_solve(XtX, XtR)
+        fit <- torch::torch_matmul(X, sol)$squeeze(3L)
+        if (as.numeric((R - fit)$abs()$max()$item()) > 1e-9 * (1 + as.numeric(R$abs()$max()$item()))) return(NULL)
+        sol_r <- rv(sol$squeeze(3L))
+        # θ 的 log 權重：log_post_q 扣掉這一步在 ψ_ref 的概似（含 θ 先驗、求積權重、適應性尺度與其他不含 ψ 的步驟）
+        ll <- sc$x_t$unsqueeze(2L) * E - torch::nnf_softplus(E, threshold = 1e6)
+        LL <- torch::torch_zeros(c(n_unit, Q), dtype = dt64())$index_add(1L, sc$unit_t, ll)
+        lw_t <- fw$log_post_q - LL
+        U_max <- sc$U_max
+        tail_c <- if (U_max < n_unit) as.numeric(torch::torch_logsumexp(lw_t[(U_max + 1L):n_unit, , drop = FALSE], dim = 2L)$sum()$item()) else 0
+        lw <- t(rv(lw_t[seq_len(U_max), , drop = FALSE]))
+        if (is.null(sc$obj) || !identical(sc$term_theta, term_theta)) {
+          sc$obj <- lumos::lumos_linpred(sc$x_r, sc$unit_r, "bernoulli_logit", term_psi = sc$term_psi,
+            term_theta = term_theta, n_psi = K, K = d_u, Q = Q)
+          sc$term_theta <- term_theta
+          lp_state$struct <- sc
+        }
+        st <- list(obj = sc$obj, nodes = sc$nodes, lw = lw, offset = sol_r[, 1L], A = sol_r[, -1L, drop = FALSE],
+          coef = do.call(cbind, lapply(coef_t, rv)), tail = tail_c)
+        # 自我檢查：核心在 ψ_ref 的 Σ_u log ∫ 要等於 log_post_q 逐單位 logsumexp 的和
+        # （第一次就好：結構與拆解方式定了之後，log_post_q 與 lw 的關係是代數恆等）
+        if (!isTRUE(lp_state$verified)) {
+          psi <- as.numeric(rv(psi_t))
+          f_k <- lumos::lumos_linpred_fgh(st$obj, psi, st$nodes, st$lw, st$offset, st$A, st$coef, need = 0L)$f + tail_c
+          f_ref <- as.numeric(torch::torch_logsumexp(fw$log_post_q, dim = 2L)$sum()$item())
+          if (!is.finite(f_k) || abs(f_k - f_ref) > 1e-9 * (1 + abs(f_ref))) return(NULL)
+        }
+        st
+      }
+      # 外層（ψ 的先驗）在 ψ 上的 f、g、H。torch 求值
+      linpred_outer_t <- function(p_d, u_t, split_u, u_steps, ul_info) {
+        torch::with_enable_grad({
+          u_r <- u_t$detach()$requires_grad_(TRUE)
+          ob <- louis_outer(p_d, split_u(u_r), u_steps)
+          g_pr <- torch::autograd_grad(-ob$outer_ll, u_r, create_graph = TRUE, retain_graph = TRUE, allow_unused = TRUE)[[1L]]
+          H_pr <- louis_h_prior(g_pr, u_r, u_r$numel(), ul_info, FALSE)
+          g_pr <- if (is_undefined_tensor(g_pr)) torch::torch_zeros_like(u_r) else g_pr
+          list(f = as.numeric(ob$outer_ll$item()), g = -as.numeric(rv(g_pr)), H = -rv(H_pr))
+        })
+      }
+      linpred_eval <- function(p_t, u_t, split_u, need, ul_info = NULL) {
+        st <- lp_state$cur
+        psi <- as.numeric(rv(u_t))
+        r <- lumos::lumos_linpred_fgh(st$obj, psi, st$nodes, st$lw, st$offset, st$A, st$coef, need = min(need, 2L))
+        if (!is.null(st$quad)) {
+          # 外層在 ψ 上恰好是二次式（prep 時驗過）：outer_ll = f0 + g0'd + d'H0 d / 2
+          qd <- st$quad
+          d <- psi - qd$psi0
+          Hd <- as.numeric(qd$H0 %*% d)
+          ll <- qd$f0 + sum(qd$g0 * d) + 0.5 * sum(d * Hd) + r$f + st$tail + st$c_phi
+          out <- list(f = tt(-ll))
+          if (need >= 1L) out$g <- tt(-(qd$g0 + Hd + r$g))$reshape(u_t$shape)
+          if (need >= 2L) {
+            H <- -(qd$H0 + r$H)
+            out$H <- tt(0.5 * (H + t(H)))
+          }
+          return(out)
+        }
+        p_d <- p_t$detach()
+        # 只重算牽涉 ψ 的外層步驟；只含 φ 的外層項與 Jacobian 在 prep 時算好（st$c_phi）
+        # tt()：R 純量直接加 float64 張量會先變 float32
+        if (need == 0L) {
+          ob <- torch::with_no_grad(louis_outer(p_d, split_u(u_t$detach()), st$u_steps))
+          return(list(f = (-(ob$outer_ll + tt(r$f + st$tail + st$c_phi)))$detach()))
+        }
+        torch::with_enable_grad({
+          u_r <- u_t$detach()$requires_grad_(TRUE)
+          ob <- louis_outer(p_d, split_u(u_r), st$u_steps)
+          ll <- ob$outer_ll + tt(r$f + st$tail + st$c_phi)
+          g_pr <- torch::autograd_grad(-ob$outer_ll, u_r, create_graph = need >= 2L, retain_graph = TRUE, allow_unused = TRUE)[[1L]]
+          g_pr <- if (is_undefined_tensor(g_pr)) torch::torch_zeros_like(u_r) else g_pr
+          out <- list(f = (-ll)$detach(), g = (g_pr$detach() - tt(r$g))$reshape(u_t$shape))
+          if (need >= 2L) {
+            H_pr <- louis_h_prior(g_pr, u_r, length(psi), ul_info, FALSE)$detach()
+            H <- H_pr - tt(r$H)
+            out$H <- tt(0.5) * (H + H$t())
+          }
+        })
+        out
+      }
+      obj$linpred <- list(
+        # 每個 φ 點（與每組凍結中心）準備一次。回傳 TRUE 表示這個 φ 點可以用 linpred_eval
+        prep = function(p_t, u_t, split_u, rnd_specs, K, ul_info = NULL) {
+          if (!isTRUE(getOption("jaba.torch.linpred", TRUE)) || isTRUE(lp_state$off)) return(FALSE)
+          if (isTRUE(adaptive) && is.null(mode_cache$frozen)) return(FALSE)
+          key <- c(as.numeric(rv(p_t)), mode_cache$frozen_ver %||% 0L)
+          if (identical(lp_state$key, key)) return(!is.null(lp_state$cur))
+          u_d <- u_t$detach()
+          dbg <- isTRUE(getOption("jaba.torch.jit_debug"))
+          cur <- tryCatch(linpred_build(p_t$detach(), split_u(u_d), u_d, rnd_specs, K), error = function(e) {
+            if (dbg) message("jaba.torch linpred: ", conditionMessage(e))
+            NULL
+          })
+          if (!is.null(cur)) {
+            ul_d <- split_u(u_d)
+            cur$u_steps <- louis_u_steps(names(ul_d))
+            ob_all <- torch::with_no_grad(louis_outer(p_t$detach(), ul_d))
+            jac <- if (is.null(ob_all$up$jac_t)) 0 else as.numeric(ob_all$up$jac_t$sum()$item())
+            # 外層在 ψ 上是否恰好二次（常態先驗）：第一次在兩點比 H 與 g、第三點比 f；之後每個 φ 只比第三點的 f。
+            # 成立就改用二次式，內層每步不跑 torch
+            o0 <- tryCatch(linpred_outer_t(p_t$detach(), u_d, split_u, cur$u_steps, ul_info), error = function(e) NULL)
+            cur$quad <- if (!is.null(o0) && !isFALSE(lp_state$quad_ok)) tryCatch({
+              psi0 <- as.numeric(rv(u_d))
+              ok <- TRUE
+              if (is.null(lp_state$quad_ok)) {
+                d1 <- 0.1 * cos(seq_along(psi0))
+                o1 <- linpred_outer_t(p_t$detach(), u_d + tt(d1)$reshape(u_d$shape), split_u, cur$u_steps, ul_info)
+                ok <- max(abs(o1$H - o0$H)) <= 1e-12 * (1 + max(abs(o0$H))) &&
+                  max(abs(o1$g - (o0$g + o0$H %*% d1))) <= 1e-10 * (1 + max(abs(o0$g)))
+              }
+              d2 <- -0.07 * sin(2 * seq_along(psi0))
+              f2 <- as.numeric(torch::with_no_grad(louis_outer(p_t$detach(), split_u(u_d + tt(d2)$reshape(u_d$shape)), cur$u_steps))$outer_ll$item())
+              ok <- ok && abs(f2 - (o0$f + sum(o0$g * d2) + 0.5 * sum(d2 * (o0$H %*% d2)))) <= 1e-10 * (1 + abs(o0$f))
+              lp_state$quad_ok <- ok
+              if (ok) list(psi0 = psi0, f0 = o0$f, g0 = o0$g, H0 = o0$H)
+            }, error = function(e) NULL)
+            f_u <- if (!is.null(o0)) o0$f else as.numeric(torch::with_no_grad(louis_outer(p_t$detach(), ul_d, cur$u_steps))$outer_ll$item())
+            cur$c_phi <- as.numeric(ob_all$outer_ll$item()) - f_u + jac
+          }
+          lp_state$key <- key
+          lp_state$cur <- cur
+          if (is.null(cur)) {
+            if (dbg) message("jaba.torch linpred: not eligible, using torch")
+            lp_state$off <- TRUE
+            return(FALSE)
+          }
+          if (!isTRUE(lp_state$verified)) {
+            # 第一次：在擾動點對 eval_core（torch 直譯）驗 f，獨立於 linpred_build 的自我檢查
+            u2 <- u_d + tt(0.01 * sin(seq_len(u_d$numel())))$reshape(u_d$shape)
+            f_ref <- as.numeric(torch::with_no_grad(eval_core(p_t$detach(), split_u(u2))$nll)$item())
+            f_k <- as.numeric(linpred_eval(p_t, u2, split_u, 0L)$f$item())
+            if (dbg) message(sprintf("jaba.torch linpred: verify |df| %.3e", abs(f_k - f_ref)))
+            if (!is.finite(f_k) || abs(f_k - f_ref) > 1e-9 * (1 + abs(f_ref))) {
+              lp_state$off <- TRUE
+              lp_state$cur <- NULL
+              return(FALSE)
+            }
+            lp_state$verified <- TRUE
+          }
+          TRUE
+        },
+        eval = linpred_eval,
+        active = function() !isTRUE(lp_state$off)
+      )
     }
   }
   obj

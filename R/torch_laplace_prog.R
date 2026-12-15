@@ -8,7 +8,7 @@
 #' @noRd
 torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol = 1e-10,
                                    eval_joint_fn = NULL, refresh_inner_fn = NULL,
-                                   eval_louis_fn = NULL) {
+                                   eval_louis_fn = NULL, linpred = NULL) {
   ir <- prog$meta$ir
   rnd_vars <- ir$layer$vars$random
   if (length(rnd_vars) == 0L) {
@@ -375,6 +375,15 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         cache$last_max_g < sqrt(tol)) {
       return(cache$u)
     }
+    # lumos_linpred 融合核心（TE124、TE125）：這個 φ 點可用時，f、(f, g)、(f, g, H) 改由 C++ 核心算，
+    # H 便宜，所以和塊對角一樣每步重算 H（完整 Newton）。不可用時照舊走 torch
+    lp_on <- !is.null(linpred) && !is_block && !is_schur &&
+      isTRUE(linpred$prep(p_det, cache$u$detach(), split_u, rnd_specs, K, ul_info))
+    if (lp_on) {
+      eval_joint <- function(p_t, u_t) linpred$eval(p_t, u_t, split_u, 0L)$f
+      compute_fg <- function(p_t, u_t) linpred$eval(p_t, u_t, split_u, 1L, ul_info)
+      compute_fgh <- function(p_t, u_t, create_graph = FALSE) linpred$eval(p_t, u_t, split_u, 2L, ul_info)
+    }
     u_cur <- cache$u$detach()
     used_warm <- TRUE
     u_zero <- torch::torch_zeros(u_shape, dtype = dt64())
@@ -394,7 +403,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
 
     # H 便宜（塊對角、Schur：一次批次反傳）時每步都重算 H（完整 Newton，二次收斂），線搜尋的第一次試步直接算
     # (f, g, H)，被接受時下一步沿用，不再重算同一點（TE94）
-    cheap_H <- is_block || is_schur
+    cheap_H <- is_block || is_schur || lp_on
     pre <- NULL
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)

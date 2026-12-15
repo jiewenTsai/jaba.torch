@@ -498,7 +498,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       refresh_inner_fn = q_inner$refresh_centers,
       # 內層 ψ 的 Hessian：預設用 Louis 恆等式（加速器）；options(jaba.torch.louis = FALSE) 改用穿過 θ 求積的 AD 批次
       # Hessian（參照答案）。兩者一致到 1e-12，但旗艦 CCREM 完整估計時 AD 慢 1.2–1.6 倍（TE94，P3）
-      eval_louis_fn = if (isTRUE(getOption("jaba.torch.louis", TRUE))) q_inner$eval_louis_fn)
+      eval_louis_fn = if (isTRUE(getOption("jaba.torch.louis", TRUE))) q_inner$eval_louis_fn,
+      # 內層 Newton 的 f、g、H 用 lumos_linpred 融合核心（符合條件才用，否則照舊；TE124、TE125）。
+      # options(jaba.torch.linpred = FALSE) 關掉
+      linpred = if (isTRUE(getOption("jaba.torch.louis", TRUE))) q_inner$linpred)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
     if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
     return(lq_attach_unit_ll(o_mix, q_inner))
