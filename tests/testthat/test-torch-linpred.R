@@ -57,3 +57,30 @@ test_that("a model outside the kernel's scope (psi x psi) falls back to torch wi
   expect_equal(r$on$fn, r$off$fn, tolerance = 1e-9)
   expect_equal(r$on$gr, r$off$gr, tolerance = 1e-7)
 })
+
+test_that("report() through the kernel (H, sd and the TMC mean) matches the torch path (TE134)", {
+  dat <- lp_data(seed = 13L)
+  m <- jaba({
+    sd_d ~ lognormal(0, 0.5)
+    a ~ normal(1, 0.5, dim = J) |> laplace()
+    d ~ normal(0, sd_d, dim = J) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+  })
+  old <- options(jaba.torch.linpred = TRUE, jaba.torch.jit = "tape")
+  on.exit(options(old), add = TRUE)
+  fit0 <- suppressWarnings(jaba_fit(m, dat, method = "map"))
+  mu <- unname(fit0$par)
+  o <- suppressWarnings(suppressMessages(as_objective(m, dat, inits = list(), bayes = TRUE,
+    points = NULL, adaptive = TRUE, he_mode = "none")))
+  invisible(o$refresh_centers(mu))
+  for (s in c(-0.2, 0.15)) {
+    options(jaba.torch.linpred_report = TRUE)
+    rk <- o$report(mu + s)
+    options(jaba.torch.linpred_report = FALSE)
+    rq <- o$report(mu + s)
+    for (f in c("mode", "sd", "tmc_mean")) expect_equal(unlist(rk[[f]]), unlist(rq[[f]]), tolerance = 1e-9)
+    # the TMC correction is not zero here, so the comparison checks it
+    expect_gt(max(abs(unlist(rq$tmc_mean) - unlist(rq$mode))), 1e-6)
+  }
+})

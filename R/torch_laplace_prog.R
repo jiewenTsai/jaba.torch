@@ -644,6 +644,21 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     p_num <- unname(as.numeric(p))
     p_t <- tt(p_num)
     u_hat <- find_mode(p_t)
+    # linpred 開、外層對 ψ 為二次：H、sd 與三階 TMC 修正都由 lumos 核心算（∇½logdet H = −tr/2），不跑 torch
+    lp_rep <- if (!is.null(linpred) && !is_block && !is_schur &&
+      isTRUE(getOption("jaba.torch.linpred_report", TRUE)) &&
+      isTRUE(tryCatch(linpred$prep(p_t$detach(), u_hat$detach(), split_u, rnd_specs, K, ul_info), error = function(e) FALSE))) {
+      tryCatch(linpred$tmc(p_t, u_hat), error = function(e) NULL)
+    }
+    if (!is.null(lp_rep)) {
+      tmc_flat <- u_hat$detach() - tt(as.numeric(lp_rep$Ainv %*% (-0.5 * lp_rep$tr)))$reshape(u_hat$shape)
+      sd_flat <- tt(sqrt(pmax(diag(lp_rep$Ainv), 1e-24)))$reshape(u_hat$shape)
+      u_flat <- u_hat$detach()
+      mode_list <- lapply(split_u(u_flat), \(t) as.numeric(t$to(device = "cpu")))
+      sd_list <- lapply(split_u(sd_flat), \(t) as.numeric(t$to(device = "cpu")))
+      tmc_list <- lapply(split_u(tmc_flat), \(t) as.numeric(t$to(device = "cpu")))
+      return(c(prog$par_list(p), list(mode = mode_list, sd = sd_list, tmc_mean = tmc_list)))
+    }
     u_req <- u_hat$detach()$requires_grad_(TRUE)
     fgh <- torch::with_enable_grad(compute_fgh(p_t, u_req, create_graph = TRUE))
     H_det <- det_H(fgh$H)
