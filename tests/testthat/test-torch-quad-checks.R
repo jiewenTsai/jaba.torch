@@ -216,3 +216,37 @@ test_that("jaba_fit warns about control elements it does not use", {
   # inv_hessian (the BFGS starting inverse Hessian) is read by lumos_outer_optimize, so no warning
   expect_no_warning(jaba_fit(m, list(y = y), method = "ml", control = list(inv_hessian = matrix(1))))
 })
+
+# F5（12-15 科學組）：ELGM 的外層格點上，integrate() 的中心凍結在眾數。點數比預設少時警告，預設點數不警告
+test_that("ELGM warns when integrate() points are below the default, not at the default", {
+  skip_if_no_torch()
+  skip_if_not_installed("mirt")
+  skip_if_not_installed("aghq")
+  skip_if_not_installed("mvQuad")
+  torch::torch_set_num_threads(1L)
+  Y <- mirt::expand.table(mirt::LSAT7)
+  N <- nrow(Y)
+  J <- ncol(Y)
+  d <- expand.grid(person = seq_len(N), item = seq_len(J))
+  dat <- list(N = N, J = J, person = d$person, item = d$item, y = as.vector(as.matrix(Y)))
+  mk <- function(P) eval(bquote(jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    d ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> integrate(points = .(P))
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+  })))
+  warns <- function(expr) {
+    w <- character()
+    withCallingHandlers(suppressMessages(expr), warning = function(e) {
+      w <<- c(w, conditionMessage(e))
+      invokeRestart("muffleWarning")
+    })
+    w
+  }
+  w5 <- warns(jaba_fit(mk(5), dat, method = "elgm"))
+  expect_true(any(grepl("uses 5 points per dimension, fewer than the default 10", w5)))
+  w10 <- warns(jaba_fit(mk(10), dat, method = "elgm"))
+  expect_false(any(grepl("fewer than the default", w10)))
+  # 相消比只警告、不設旗標：外層 10 維 k = 3 的相消比約 14，這裡 ELGM 和 IS 參照差在 0.1 SD 內（test-torch-elgm-level.R）
+  expect_true(any(grepl("cancellation ratio", w10)))
+})

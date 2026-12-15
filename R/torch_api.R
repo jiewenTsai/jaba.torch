@@ -620,6 +620,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   d <- length(obj$par)
   ir <- obj$env$program$meta$ir
   tr_plan <- ir$layer$transform %||% list()
+  if (method == "ml") fixed_prior_laplace_notice(ir)
   par_nms <- names(obj$par)
   is_tr <- vapply(par_nms, \(nm) {
     k_tr <- tr_plan[[nm]]$kind %||% "identity"
@@ -870,6 +871,16 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     # k = 4 低 0.044；N 1000 時 0.041 對 0.044。第九輪曾改成 6 維以下 k = 4，以前 d = 3 稀疏格點是 k = 4
     grid_eff <- if (d <= 2L) "product" else grid
     k_eff <- if (is.null(k)) 3L else as.integer(k)
+    # 格點上的 integrate() 用在眾數凍結的 θ 中心（F5，12-15 科學組）：d = 2、10 點時凍結與重找中心差 <= 3e-4，
+    # 點數少時離眾數遠的格點誤差變大。點數比預設少（且少於 10）時警告；預設本身（d >= 3 時 7 或 4 點）不警告
+    qi_el <- obj$env$quad_info
+    if (!is.null(qi_el) && identical(qi_el$rule, "product") &&
+        as.integer(qi_el$points) < min(10L, as.integer(default_quad_points(qi_el$d_u)))) {
+      warning(sprintf(paste0("jaba_fit(method = \"elgm\"): |> integrate() uses %d points per dimension, fewer than the ",
+        "default %d. At the outer grid nodes the integrate() centres stay where they were at the mode, which is ",
+        "accurate with the default points (within 3e-4 at 10 points) but less so with fewer; raise the points or ",
+        "leave them at the default"), as.integer(qi_el$points), as.integer(default_quad_points(qi_el$d_u))), call. = FALSE)
+    }
     if (k_eff < 2L) {
       stop("jaba_fit(method = \"elgm\"): `k` must be >= 2 (use `method = \"map\"` for Gaussian Laplace at the mode)",
         call. = FALSE)
@@ -958,6 +969,9 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
 
     w_post <- nw$weights * exp(nw$logpost - raw_lnc)
     weight_cancel <- sum(abs(w_post)) / max(1e-300, abs(sum(w_post)))
+    # 相消比 > 10 只警告、不設 boundary_flag（12-15 查證）：它幾乎只由外層維度與 k 決定。LSAT7 外層 10 維、
+    # 相消比 14.1，ELGM 和可靠的 IS 參照（Pareto k 0.37）差在 0.1 SD 內；型 c 外層 11 維同樣 14.1，那裡 IS 參照自己
+    # 也失敗（k 1.00、ESS 17）。要判 ELGM 準不準，用外層 IS 的 k̂（待做的 outer_is），不用相消比
     if (is.finite(weight_cancel) && weight_cancel > 10) {
       warning(sprintf(paste0("jaba_fit(method = \"elgm\"): sparse-grid weight cancellation ratio is %.1f (> 10): the grid ",
         "has large negative weights. The ratio describes the grid; it is not a measure of the error in log_ml or ",
@@ -1188,6 +1202,39 @@ coef.jaba_torch_fit <- function(object, ...) {
 #' @export
 logLik.jaba_torch_fit <- function(object, ...) {
   structure(-object$nll, df = length(object$par), class = "logLik")
+}
+
+# method = "ml" 時，laplace() 變數的分配沒有任何外層參數（例如 b ~ normal(0, 3, dim = J) |> laplace()）：
+# 那個先驗照原樣進概似，結果是對 b 積分後的 integrated likelihood，不是把 b 當固定效果的 ML（工程組 F1 交叉審查，
+# 12-15）。標準化的 normal(0, 1) 不提示：非中心化的隨機效果（sd * z）在別處乘上外層 SD，是一般的 ML
+fixed_prior_laplace_notice <- function(ir) {
+  lap <- ir$layer$vars$random %||% character()
+  if (length(lap) == 0L || is.null(ir$decls)) return(invisible(NULL))
+  stoch <- unique(unlist(lapply(ir$decls, function(dd) if (identical(dd$type, "stoch")) dd$target)))
+  is_std_normal <- function(rhs) {
+    if (!is.call(rhs) || !identical(as.character(rhs[[1]]), "dnorm")) return(FALSE)
+    a <- as.list(rhs)[-1]
+    nm <- names(a) %||% rep("", length(a))
+    mu <- if ("mean" %in% nm) a[["mean"]] else a[[1]]
+    sg <- if ("sd" %in% nm) a[["sd"]] else if (length(a) >= 2L) a[[2]] else NULL
+    is.numeric(mu) && is.numeric(sg) && isTRUE(mu == 0) && isTRUE(sg == 1)
+  }
+  hits <- character()
+  for (dd in ir$decls) {
+    if (!identical(dd$type, "stoch") || !dd$target %in% lap || is.null(dd$rhs)) next
+    if (length(intersect(all.vars(dd$rhs), setdiff(stoch, dd$target))) > 0L) next
+    if (is_std_normal(dd$rhs)) next
+    hits <- c(hits, dd$target)
+  }
+  hits <- unique(hits)
+  if (length(hits) > 0L) {
+    pr <- if (length(hits) > 1L) "them" else "it"
+    message(sprintf(paste0("jaba_fit(method = \"ml\"): the distribution of %s (|> laplace()) has no estimated parameters, so ",
+      "it enters the likelihood as given and the result is an integrated likelihood over %s, not ML with %s as fixed ",
+      "effects. To estimate %s as fixed effects drop |> laplace(); to treat that distribution as a prior use ",
+      "method = \"map\""), paste0("`", hits, "`", collapse = ", "), pr, pr, pr))
+  }
+  invisible(hits)
 }
 
 # q 點對 2q 點的求積檢查（2026-12-13，探測 D 格；F1 改判準，12-15 科學組與工程組）。只對乘積 Gauss-Hermite
