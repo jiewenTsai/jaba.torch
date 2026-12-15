@@ -1,4 +1,4 @@
-test_that("M3 torch_laplace_obj matches RTMB and lme4 on Gaussian LMM (sleepstudy, d_u = 2)", {
+test_that("M3 generic Laplace (as_objective) matches RTMB and lme4 on Gaussian LMM (sleepstudy, d_u = 2)", {
   skip_if_no_torch()
   skip_if_not_installed("lme4")
   torch::torch_set_num_threads(1L)
@@ -23,7 +23,7 @@ test_that("M3 torch_laplace_obj matches RTMB and lme4 on Gaussian LMM (sleepstud
   })
   inits <- list(b0 = 250, b1 = 10, sd_0 = 25, sd_1 = 6, sd_e = 25)
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = FALSE)
+  m_rtmb <- rtmb_proxy("laplace_lmm", jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = FALSE))
   obj_t <- as_objective(dsl, data = dat, inits = inits, bayes = FALSE)
 
   p0 <- m_rtmb$obj$par
@@ -43,7 +43,7 @@ test_that("M3 torch_laplace_obj matches RTMB and lme4 on Gaussian LMM (sleepstud
   expect_equal(fit_elgm$convergence, 0L)
 })
 
-test_that("M3 torch_laplace_obj matches RTMB on Poisson GLMM (non-Gaussian IFT 3rd-order term)", {
+test_that("M3 generic Laplace (as_objective) matches RTMB on Poisson GLMM (non-Gaussian IFT 3rd-order term)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -66,7 +66,7 @@ test_that("M3 torch_laplace_obj matches RTMB on Poisson GLMM (non-Gaussian IFT 3
   inits <- list(b0 = 0.4, b1 = 0.7, sd_u = 0.6)
 
   for (bayes_flag in c(FALSE, TRUE)) {
-    m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = bayes_flag)
+    m_rtmb <- rtmb_proxy(paste0("laplace_pois_b", bayes_flag), jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = bayes_flag))
     obj_t <- as_objective(dsl, data = dat, inits = inits, bayes = bayes_flag)
     p0 <- m_rtmb$obj$par
     p1 <- p0 + c(0.2, -0.15, 0.25)
@@ -77,14 +77,17 @@ test_that("M3 torch_laplace_obj matches RTMB on Poisson GLMM (non-Gaussian IFT 3
     expect_lt(max(abs(obj_t$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-6)
   }
 
-  m_pois_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = FALSE)
-  opt_rtmb <- stats::nlminb(m_pois_rtmb$obj$par, m_pois_rtmb$obj$fn, m_pois_rtmb$obj$gr)
+  opt_rtmb <- rtmb_ref("laplace_pois_ml", local({
+    m <- jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = FALSE)
+    o <- stats::nlminb(m$obj$par, m$obj$fn, m$obj$gr)
+    list(objective = o$objective, par = o$par)
+  }))
   fit_t <- suppressWarnings(jaba_fit(dsl, data = dat, method = "ml", inits = inits))
   expect_lt(abs(as.numeric(logLik(fit_t)) - (-opt_rtmb$objective)), 1e-5)
   expect_lt(max(abs(coef(fit_t) - opt_rtmb$par)), 1e-4)
 })
 
-test_that("M3 torch_laplace_obj matches RTMB on Bernoulli Rasch GLMM (d_u = 1)", {
+test_that("M3 generic Laplace (as_objective) matches RTMB on Bernoulli Rasch GLMM (d_u = 1)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -105,7 +108,7 @@ test_that("M3 torch_laplace_obj matches RTMB on Bernoulli Rasch GLMM (d_u = 1)",
   })
   inits <- list(b = rep(0, J), sd_th = 1)
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = FALSE)
+  m_rtmb <- rtmb_proxy("laplace_rasch", jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = FALSE))
   obj_t <- suppressWarnings(as_objective(dsl, data = dat, inits = inits, bayes = FALSE))
   p0 <- m_rtmb$obj$par
   p1 <- p0 + rnorm(length(p0), 0, 0.1)
@@ -120,7 +123,7 @@ test_that("M3 torch_laplace_obj matches RTMB on Bernoulli Rasch GLMM (d_u = 1)",
   expect_true(all(rep_t$sd$theta > 0))
 })
 
-test_that("M3 torch_laplace_obj matches RTMB on Crossed Random Effects (dense K x K path)", {
+test_that("M3 generic Laplace (as_objective) matches RTMB on Crossed Random Effects (dense K x K path)", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
 
@@ -144,7 +147,7 @@ test_that("M3 torch_laplace_obj matches RTMB on Crossed Random Effects (dense K 
   })
   inits <- list(mu = 0.8, sd_p = 0.5, sd_i = 0.4, sd_e = 0.7)
 
-  m_rtmb <- jaba(dsl, data = dat, inits = inits, bayes = TRUE)
+  m_rtmb <- rtmb_proxy("laplace_crossed", jaba_rtmb_build(dsl, data = dat, inits = inits, bayes = TRUE))
   obj_t <- as_objective(dsl, data = dat, inits = inits, bayes = TRUE)
   p0 <- m_rtmb$obj$par
   p1 <- p0 + c(0.2, -0.1, 0.15, -0.12)
