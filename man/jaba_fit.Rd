@@ -17,6 +17,7 @@ jaba_fit(
   upper = NULL,
   control = list(iter.max = 1000L, eval.max = 2000L),
   se = TRUE,
+  cores = getOption("jaba.torch.cores", 1L),
   ...
 )
 }
@@ -69,6 +70,12 @@ threshold (the check cannot judge ELGM) or when ELGM is off by more than 0.1 SD 
 
 \item{se}{Logical; compute the outer Hessian for standard errors? Default \code{TRUE}. With \code{FALSE} the Hessian is
 skipped (faster) and \code{sd}, \code{q025} and \code{q975} are \code{NA}; \code{method = "elgm"} always computes it, since the grid needs it.}
+
+\item{cores}{Number of processes for the ELGM grid (\code{method = "elgm"}). With \code{cores > 1} the grid points are
+evaluated in that many background R sessions (PSOCK; forked processes hang in torch's autograd), each building
+the same objective with the \code{integrate()} centres frozen at the same point as the main session. Starting them
+costs one model build each, so it pays off when one evaluation of the objective is slow. Default
+\code{getOption("jaba.torch.cores", 1)}. Not used with \code{control$laplace_is}.}
 
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_gva]{jaba_gva()}} when \code{method = "gva"}.}
 }
