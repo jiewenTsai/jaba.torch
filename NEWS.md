@@ -33,6 +33,14 @@
   The old test warned on fits whose estimates moved 0.02 SE. When only `-logLik` moves by more than 0.1, a
   message says so (relevant for likelihood-ratio tests and AIC) and no flag is set. Without a Hessian
   (`se = FALSE`) the old test is kept.
+* `method = "elgm"`: a warning when `|> integrate()` uses fewer points than the default (and fewer than 10). At the
+  outer grid nodes the integrate() centres stay at the mode, which is accurate to 3e-4 with the default points.
+  The sparse-grid cancellation ratio still only warns and does not set `boundary_flag`: it is set almost entirely
+  by the outer dimension and `k` (14.1 at 10 outer parameters, where ELGM matches an importance-sampling
+  reference to within 0.1 SD), so it cannot tell a good fit from a bad one.
+* `method = "ml"`: a message when a `laplace()` variable has a distribution with no estimated parameters (for
+  example `b ~ normal(0, 3, dim = J) |> laplace()`): the result is an integrated likelihood over it, not ML with
+  it as a fixed effect. A standard `normal(0, 1)` (non-centred random effects) gives no message.
 
 ## Documentation
 
