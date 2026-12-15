@@ -7,8 +7,8 @@
 jaba_post(fit, include_latent = FALSE, tmc = FALSE, eta = NULL)
 }
 \arguments{
-\item{fit}{A \code{jaba_torch_fit} (\code{method = "elgm"}), \code{jaba_torch_cut} (\code{cut(mode = "deterministic")}),
-\code{jaba_smi}, \code{jaba_bayes}, or \code{jaba_cut_bayes} object.}
+\item{fit}{A \code{jaba_torch_fit} (\code{method = "elgm"}), \code{jaba_torch_cut} (\code{cut(mode = "deterministic")}), or
+\code{jaba_smi} object.}
 
 \item{include_latent}{Logical; include latent/random factors in the posterior object? Default \code{FALSE}.}
 

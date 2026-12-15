@@ -7,8 +7,9 @@ test_that("M4: DESCRIPTION does not import RTMB or TMB, and M0-M3 run with zero 
   imp <- trimws(unlist(strsplit(dcf[1, "Imports"], ",")))
   sug <- trimws(unlist(strsplit(dcf[1, "Suggests"], ",")))
   expect_false(any(grepl("^RTMB$|^TMB$", imp)))
+  # P4b：RTMB 只留在 Suggests，給重凍測試參考值用（helper-rtmb-ref.R）；TMB 不再列
   expect_true("RTMB" %in% sug)
-  expect_true("TMB" %in% sug)
+  expect_false("TMB" %in% sug)
 
   # 在乾淨子行程跑完 M0 (outer)、M1 (enumerate)、M2 (integrate)、M3 (laplace)，驗證全程未載入 RTMB / TMB
   pkg_root <- normalizePath(testthat::test_path("..", ".."))

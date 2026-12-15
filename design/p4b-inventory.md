@@ -118,3 +118,20 @@ torch_fast_laplace_obj 還在呼叫 `jaba_build(tape = FALSE)` 時，要再加 4
 - 舊入口本身（api.R、mcmc.R、rtmb_front.R、blavaan2bugs.R）：跟著入口一起處理
 
 可以重現的腳本：/tmp/claude-1000/s/429508689046/scratchpad/eng/deps2.R（從 worktree 根目錄執行）。
+
+## 完成（2026-12-15）
+
+- A（e848943）：拿 RTMB 當參考值的 9 個測試檔改讀凍結值（`helper-rtmb-ref.R`、`fixtures/rtmb_ref.rds`）；t2a2 與
+  ir-layer1 的模式改成 `test-torch-generic-vs-rtmb.R`（通用引擎對 TMB）。順手修 `jaba_post(include_latent = TRUE)`
+  在 torch ELGM 上失敗。
+- B–D：e848943 的 R、tests、man、NAMESPACE、DESCRIPTION、inst 整棵複製到
+  jaba-golden/archive/jaba.torch-p4b-e848943/。從這裡刪 35 個 R 檔與 9 個測試檔（control、dispatch、elgm、schur、
+  t2a2、ir-layer1、l1-follow-jaba、l1-dsl-partly-data、layer1-contract），再加三個測舊 Louis 物件或 RTMB
+  `aghq_summary` 的（torch-newton、torch-louis-fixed、l2-aghq-quantiles）；bc-int 去掉前兩項，l1-cut-from 去掉
+  `se = "auto"` 那項，helper 去掉 `dispatch_obj`。torch-cut 第一項的 RTMB cut 值、smi-tempering、fork、l1-cut-from
+  其餘改走 `jaba_fit()` / `as_objective()`。還要用的 helper 逐字搬到 `R/torch_shared.R`（bayes、build、casewise、codegen、jaba、mcmc、
+  torch_elgm、torch_louis 的 17 個）與 `R/dsl_cut.R`（cut.R 的 19 個加 `cut_args`）；frontend、priors、torch_core、
+  torch_smi 刪掉沒人呼叫的定義（呼叫圖從保留的匯出與 S3 方法走，codetools）。`jaba()` 只寫模式（`R/jaba_dsl.R`）。
+- 沒有 torch 替代、跟著封存的功能：`surrogate_from_cg`（Neural-GLMM 接口，只在舊 Schur 物件裡）、`map` 的共用因子、
+  cut 的 `se = "auto"` 等 RTMB 選項，以及第 3 節列的 RTMB 才有的事後工具。要的話從封存搬回來改寫成 torch 版。
+- 重凍參考值：裝 e848943（或封存快照）後設 `JABA_TORCH_FREEZE_RTMB=1` 跑。

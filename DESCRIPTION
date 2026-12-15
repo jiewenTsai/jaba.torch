@@ -7,8 +7,8 @@ Description: Pure R torch hierarchical latent-variable modeling engine built on
     as_objective()), supporting exact outer ELGM, adaptive quadrature, discrete
     enumeration, closed-form/bipartite-Schur/IFT Laplace (CCREM), Gaussian
     variational approximation (LRVB/sandwich SE), and deterministic Cut /
-    Semi-Modular Inference (jaba_smi()). Optionally supports RTMB/TMB for
-    cross-backend verification.
+    Semi-Modular Inference (jaba_smi()). The RTMB engine lives in the jaba
+    package.
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends:
@@ -25,31 +25,18 @@ Imports:
     utils
 Suggests:
     RTMB,
-    TMB,
     aghq,
     coda,
     loo,
     mvQuad,
     posterior,
     strucchange,
-    tmbstan,
-    rstan,
-    blavaan,
     lavaan,
     mirt,
     numDeriv,
     statmod,
-    GPArotation,
-    gamlss.dist,
-    mnlfa,
-    quantreg,
-    survival,
     CDM,
-    GDINA,
-    glmmTMB,
     lme4,
-    MASS,
-    ordinal,
     poLCA,
     testthat (>= 3.0.0),
     withr
@@ -60,4 +47,3 @@ Config/testthat/edition: 3
 Config/testthat/parallel: true
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.0
-RoxygenNote: 7.3.2

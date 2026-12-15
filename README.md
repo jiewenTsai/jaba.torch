@@ -24,14 +24,14 @@ Layer 3: jaba.torch  — Pure R torch Inference Engines, Modular Inference & Dia
   - `jaba_fit(..., method = "elgm")` — Extended Latent Gaussian Models (outer AGHQ / exact grid marginalization over hyperparameters with 3rd-order TMC latent shift)
 
 ### 2. Signature Inference Engines
-- **ELGM (`jaba_elgm()`, `torch_draws(source = "sir")`)**: Exact outer posterior integration with SIR importance sampling, ESS, Zhang–Stephens Pareto-$\hat{k}$ diagnostics, Bayes factors (`jaba_bf()`), and PIT calibration (`jaba_pit()`).
+- **ELGM (`jaba_fit(method = "elgm")`, `torch_draws(source = "sir")`)**: Exact outer posterior integration with SIR importance sampling, ESS, Zhang–Stephens Pareto-$\hat{k}$ diagnostics, Bayes factors (`jaba_bf()`), and PIT calibration (`jaba_pit()`).
 - **Cross-Classified & Random-Factor Suite (`jaba_ranef()`, `jaba_icc()`, `jaba_boundary_lrt()`)**: Bipartite Schur-arrow Laplace solver for CCREM / crossed item-person designs with dual-side conditional SDs, empirical Bayes random-effect summaries, ICCs, and boundary likelihood-ratio tests for variance components.
 - **Modular Inference (`jaba_torch_cut()`, `jaba_smi()`)**: Deterministic ELGM Cut with single-compile Stage 2, Mancl–DeRouen (`"md"`) small-sample sandwich SE, and zero-refit Semi-Modular Inference across power weights $\eta \in [0, 1]$.
 
 ### 3. Fail-Fast Diagnostics & Post-Estimation
 - **Pre-fit validation (`jaba_check()`)**: PyMC-style fail-fast checks for graph structure, missing data, initial log-probability finiteness, gradient health, and engine routing before optimization.
 - **Convergence & Inference Diagnostics**: 4-part convergence checks, score tests (`jaba_scores()`, `jaba_score_test()`), Wald tests (`jaba_wald()`), delta-method transforms (`jaba_delta()`), pointwise log-likelihoods (`jaba_log_lik()`), CPO (`jaba_cpo()`), PIT (`jaba_pit()`), and factor rotation (`jaba_rotate()`).
-- **Optional Cross-Backend Verification**: `RTMB`, `TMB`, `tmbstan`, and `aghq` are optional (`Suggests`) for cross-checking against C++/TapeAD or HMC baselines.
+- **Cross-Backend Verification**: the RTMB engine (`jaba_ml()`, `jaba_elgm()`, `jaba_mcmc()` with tmbstan NUTS) is in the `jaba` package. The tests compare against RTMB values frozen in `tests/testthat/fixtures/rtmb_ref.rds`; the full-Bayes gold standard (jaba.ir → jaba → tmbstan) is kept in the jaba-golden repository.
 
 ## Installation
 

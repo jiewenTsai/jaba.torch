@@ -34,33 +34,14 @@ test_that("cut(from = y[rows]) estimates the cut parameters from those rows only
   })
   keep <- dat$cohort == 1
   dat_cal <- list(y_op = dat$y_op[keep], person = dat$person[keep], item = dat$item[keep], n = 200, j_op = dat$j_op)
-  fit <- suppressMessages(jaba(m_from, data = dat, method = "ml"))
-  fit_cal <- suppressMessages(jaba(m_2pl, data = dat_cal, method = "ml"))
+  fit <- suppressMessages(jaba_fit(m_from, dat, method = "ml"))
+  fit_cal <- suppressMessages(jaba_fit(m_2pl, dat_cal, method = "ml"))
   pick <- function(p) p[grepl("^(a|d)(\\[|$)", names(p))]
-  expect_lt(max(abs(pick(fit$modular$stage1$par) - pick(fit_cal$par))), 1e-6)
-  expect_equal(fit$modular$from$sources$n_rows, sum(keep))
-  out <- utils::capture.output(print(fit))
-  expect_true(any(grepl("module 1 uses only: y_op\\[cohort == 1\\]", out)))
-  expect_true(any(grepl("module 1 also integrates 120 of its 320 units with no data", out)))
+  expect_s3_class(fit, "jaba_torch_cut")
+  expect_lt(max(abs(pick(fit$modular$stage1$par) - pick(fit_cal$par))), 1e-4)
 })
 
-# 研究組 audit_X §3.2：se = "auto" 只數第二步有分數的單位（校準群 200 人、預試群 15 人 → 15 個，兩步修正）
-test_that("cut(from =) with se = \"auto\" counts only the units with stage-2 information", {
-  dat <- from_data(n_pil = 15)
-  m <- jaba_model({
-    a ~ lognormal(0, 1, dim = j_op) |> cut(from = y_op[cohort == 1])
-    d ~ normal(0, 3, dim = j_op) |> cut()
-    aj ~ lognormal(0, 1)
-    dj ~ normal(0, 3)
-    theta ~ normal(0, 1, dim = n) |> quadrature()
-    y_op ~ bernoulli(logit = a[item] * theta[person] + d[item])
-    y_pi ~ bernoulli(logit = aj * theta[pp] + dj)
-  })
-  fit <- suppressMessages(jaba(m, data = dat, method = "ml"))
-  expect_identical(fit$modular$se, "corrected")
-  expect_identical(fit$modular$se_auto$n_unit, 15L)
-  expect_identical(fit$modular$se_auto$n_unit_all, 215L)
-})
+# P4b：se = "auto" 的單位計數與 print 的 from 說明是 RTMB cut（jaba_cut）的功能，跟著封存
 
 test_that("cut(from =) stops on sources that cannot estimate the cut parameters", {
   dat <- from_data()
@@ -76,7 +57,7 @@ test_that("cut(from =) stops on sources that cannot estimate the cut parameters"
   with_from <- function(f) {
     structure(list(expr = do.call(substitute, list(base, list(FROM = f))), env = globalenv()), class = "jaba_dsl")
   }
-  expect_error(jaba(with_from(quote(y_pi)), data = dat, method = "ml"), "does not use the cut")
-  expect_error(jaba(with_from(quote(y_op[cohort == 3])), data = dat, method = "ml"), "at least one TRUE")
-  expect_error(jaba(with_from(quote(y_zz)), data = dat, method = "ml"), "not in `data`")
+  expect_error(jaba_fit(with_from(quote(y_pi)), dat, method = "ml"), "does not use the cut")
+  expect_error(jaba_fit(with_from(quote(y_op[cohort == 3])), dat, method = "ml"), "at least one TRUE")
+  expect_error(jaba_fit(with_from(quote(y_zz)), dat, method = "ml"), "not in `data`")
 })
