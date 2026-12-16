@@ -1,5 +1,29 @@
 # jaba.torch 0.3.0.9000
 
+## Faster inner layer: the lumos kernel and taped forward passes
+
+* The inner Newton solve for `laplace()` effects runs in a fused C++ kernel (`lumos::lumos_linpred_fgh()`, lumos
+  >= 0.5.5) when the likelihood is `dbern_logit` and the linear predictor is linear in the `laplace()` effects with at
+  most one `integrate()` factor per term (for example `a[item] * theta[person] + d[item]`, or the flagship type c
+  model). Each outer point first records eta and its coefficients once, checks the decomposition against the torch
+  forward pass, and then evaluates f, the gradient and the Louis Hessian in one pass over the data. Models outside
+  this scope fall back to torch with the same result. `options(jaba.torch.linpred = FALSE)` turns it off.
+* `report()` (the mixture summaries of the `laplace()` effects) takes H, the SDs and the third-order mean correction
+  from the same kernel when the outer prior of those effects is Gaussian (`options(jaba.torch.linpred_report =
+  FALSE)` turns this off). Against the torch path: SDs within 5e-13, corrected means within 4e-15.
+* After the first full check at each set of frozen `integrate()` centres, later outer points reuse the term
+  decomposition, and a full check runs every `jaba.torch.linpred_check_every` (16) points. With a converged warm
+  start the inner Newton starts there directly (`jaba.torch.linpred_warm_direct`). Both give the same `fn` and
+  gradient (within 2e-12).
+* `options(jaba.torch.jit =)` now defaults to `"tape"`: the forward pass is recorded once with `lumos::lumos_tape()`
+  and replayed in C++, and checked against the interpreted pass when the centres change. `FALSE` restores the
+  interpreted pass. The quadrature stability check after a fit always evaluates its two fresh objectives
+  interpreted, since it calls them only a few times.
+* Flagship type c (N = 300, 5 points per dimension), one outer evaluation: about 100 ms before, 63 ms now. Outer
+  importance sampling with AMIS (1024 draws, 4 workers) plus the mixture summaries: 85.9 s before, 58.7 s now, with
+  the same estimates (within 1e-13). With 7 points per dimension, which the flagship type c now uses because 5
+  points bias `sd_eta` (7 and 9 points agree), the same run takes 90.6 s.
+
 ## Checks of the two Bayesian-approximation knobs
 
 * `jaba_fit(method = "elgm", control = list(outer_is = M))` checks ELGM with importance sampling of the outer
