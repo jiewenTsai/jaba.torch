@@ -157,3 +157,32 @@ test_that("M3 generic Laplace (as_objective) matches RTMB on Crossed Random Effe
   expect_lt(abs(obj_t$fn(p1) - m_rtmb$obj$fn(p1)), 1e-5)
   expect_lt(max(abs(obj_t$gr(p1) - as.numeric(m_rtmb$obj$gr(p1)))), 1e-6)
 })
+
+# TE141：內層從模式的起始值出發。ordered_logistic 的 cut 進 ψ 時，全 0 的 cut 讓 f 不是有限值；
+# 給了有序 inits 就能配適，沒給時錯誤訊息要說清楚
+test_that("the inner Newton starts at the inits of |> laplace() variables (ordered_logistic cutpoints in psi)", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(1L)
+  set.seed(141)
+  N <- 120L; J <- 4L
+  th <- rnorm(N)
+  g <- expand.grid(person = seq_len(N), item = seq_len(J))
+  cum <- cbind(1, plogis(th[g$person] - matrix(c(-1, 0, 1), nrow(g), 3, byrow = TRUE)))
+  pr <- cbind(cum[, 1:3] - cum[, 2:4], cum[, 4])
+  y <- apply(pr, 1, \(p) sample.int(4L, 1L, prob = p))
+  dat <- list(y = y, person = g$person, item = g$item, N = N, J = J)
+  m <- jaba({
+    a ~ lognormal(0, 0.5, dim = J)
+    cut ~ normal(0, 3, dim = c(J, 3)) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate(points = 10)
+    y ~ ordered_logistic(a[item] * theta[person], cutpoints = cut[item, ])
+  })
+  expect_error(suppressWarnings(as_objective(m, dat, bayes = TRUE))$fn(rep(0, J)), "give inits")
+  ini <- list(cut = matrix(c(-1, 0, 1), J, 3, byrow = TRUE))
+  o <- as_objective(m, dat, bayes = TRUE, inits = ini)
+  expect_true(is.finite(o$fn(o$par)))
+  g_ad <- o$gr(o$par)
+  eps <- 1e-5
+  g_fd <- vapply(seq_along(o$par), \(j) { d <- numeric(length(o$par)); d[j] <- eps; (o$fn(o$par + d) - o$fn(o$par - d)) / (2 * eps) }, numeric(1))
+  expect_lt(max(abs(g_ad - g_fd)), 1e-4)
+})

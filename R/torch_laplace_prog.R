@@ -24,10 +24,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   # 整理所有 random 變數的扁平化配置與散射資訊
   rnd_specs <- list()
   off <- 0L
+  u_start <- numeric()
   for (v in rnd_vars) {
     idx_v <- as.integer(ir$layer$idx[[v]])
     n_v <- length(idx_v)
     val0 <- as.numeric(ir$values[[v]])
+    u_start <- c(u_start, val0[idx_v])
     n_tot <- length(val0)
     dims <- ir$vars[[v]]$dims %||% n_tot
     sl_pos <- off + seq_len(n_v)
@@ -351,7 +353,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
 
   # ---- 內層阻尼牛頓 + 回溯線搜尋（熱啟動快取 + 弦牛頓沿用 H + fn/gr 同點 memo 快取） ----
   cache <- new.env(parent = emptyenv())
+  # 內層起點用模式的起始值（inits 給了就是 inits，否則是 0）。ordered_logistic 的 cut 進 ψ 時，全 0 的 cut 讓中間類別
+  # 機率為 0、f 不是有限值，Newton 第一步就壞（TE141）
   cache$u <- torch::torch_zeros(u_shape, dtype = dt64())
+  if (!is_block && !is_schur && length(u_start) == K && any(u_start != 0) && all(is.finite(u_start))) {
+    cache$u <- torch::torch_tensor(u_start, dtype = dt64())$reshape(u_shape)
+  }
   cache$last_p <- NULL
   cache$last_max_g <- 0
   cache$f_hat <- NULL
@@ -431,7 +438,16 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         f_val <- as.numeric(f_cur_t$item())
         g_det <- fgh$g$detach()
         H_cur <- det_H(fgh$H)
-        fac <- factor_hessian(H_cur)
+        # 起點的 f 不是有限值時，Hessian 分解失敗多半是起點本身的問題（例如 ordered_logistic 的 cut 全 0）：錯誤訊息補上提示。
+        # 起點不是有限值但能分解時照舊（外層試探到極端 φ 時要回 Inf，不能報錯）
+        fac <- if (it == 1L && !is.finite(f_val)) {
+          tryCatch(factor_hessian(H_cur), error = function(e) stop(paste0(conditionMessage(e),
+            "; the joint log density is not finite at the inner start value of the |> laplace() variables (",
+            paste(rnd_vars, collapse = ", "), "): give inits for them (for ordered_logistic cutpoints, increasing values such as -1, 0, 1)"),
+            call. = FALSE))
+        } else {
+          factor_hessian(H_cur)
+        }
         H_fresh <- TRUE
       } else {
         fg <- torch::with_enable_grad(compute_fg(p_det, u_req))
