@@ -55,10 +55,10 @@ tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
 #     所以追蹤完立刻存檔再 jit_load，載入的 script_module 自己擁有圖與常數，之後不受 R 的 gc 影響；
 # (2) 追蹤途中若觸發 gc，錄下的圖偶爾就是錯的（推測是中間張量被回收、位址被重用）。所以追蹤前先 gc 一次，
 #     並用 check 驗證，不通過就重新追蹤，最多 tries 次
-# 追蹤後端。options(jaba.torch.jit =) FALSE（預設）不追蹤；"tape" 用 lumos_tape（P5：錄下一次直譯求值呼叫的 aten
-# 運算，之後在 C++ 經 dispatcher 重播，自動微分照常）；TRUE 或 "torchscript" 用 torch::jit_trace（TE85，已 deprecated）
+# 追蹤後端。options(jaba.torch.jit =) "tape"（預設，TE138 起；之前是 FALSE）用 lumos_tape（P5：錄下一次直譯求值呼叫的 aten
+# 運算，之後在 C++ 經 dispatcher 重播，自動微分照常）；FALSE 不追蹤；TRUE 或 "torchscript" 用 torch::jit_trace（TE85，已 deprecated）
 jit_mode <- function() {
-  o <- getOption("jaba.torch.jit", FALSE)
+  o <- getOption("jaba.torch.jit", "tape")
   if (identical(o, "tape")) return("tape")
   if (isTRUE(o) || identical(o, "torchscript")) return("torchscript")
   "off"

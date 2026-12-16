@@ -1379,6 +1379,10 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   while (q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
   at <- function(pts, grad = FALSE) {
+    # 檢查物件只在 par_hat 求值幾次，錄 tape 的成本收不回來，一律直譯（TE137：型 c 11.2 → 8.5 s，數值相同；
+    # 不走 linpred 時兩者一樣快，TE136）
+    old_jit <- options(jaba.torch.jit = FALSE)
+    on.exit(options(old_jit), add = TRUE)
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
       adaptive = adaptive, he_mode = "none"))
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
