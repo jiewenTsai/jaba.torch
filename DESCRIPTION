@@ -19,7 +19,6 @@ Imports:
     torch,
     lumos (>= 0.5.5),
     Matrix,
-    methods,
     parallel,
     stats,
     utils
