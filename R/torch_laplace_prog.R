@@ -384,6 +384,11 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
     # lumos_linpred 融合核心（TE124、TE125）：這個 φ 點可用時，f、(f, g)、(f, g, H) 改由 C++ 核心算，
     # H 便宜，所以和塊對角一樣每步重算 H（完整 Newton）。不可用時照舊走 torch
+    # 核心只差自適應中心還沒凍結時，先在 ψ 起點凍結中心（TE145），這次求眾數就能整個走核心
+    if (!is.null(linpred) && !is_block && !is_schur && !is.null(refresh_inner_fn) &&
+        is.function(linpred$needs_centres) && isTRUE(linpred$needs_centres())) {
+      refresh_inner_fn(p_det, split_u(cache$u$detach()))
+    }
     lp_on <- !is.null(linpred) && !is_block && !is_schur &&
       isTRUE(linpred$prep(p_det, cache$u$detach(), split_u, rnd_specs, K, ul_info))
     if (lp_on) {
