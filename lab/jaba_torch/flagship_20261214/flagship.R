@@ -56,7 +56,7 @@ if (type == "a") {
     b ~ normal(0, 3, dim = J)
     sd_t ~ pc_sd(2, 0.01)
     tau ~ normal(0, sd_t, dim = Tt) |> laplace()
-    eta ~ multi_normal(zero, cov = S, dim = N) |> integrate(points = 5)
+    eta ~ multi_normal(zero, cov = S, dim = N) |> integrate(points = 7)   # 5 → 7（TE135：5 點時 sd_eta 偏，7 到 9 點已收斂；TD95）
     y ~ bernoulli(logit = sd_eta[1] * eta[person, 1] + sd_eta[2] * eta[person, 2] * tt[occ] + gam * tt[occ] + tau[occ] - b[item])
   })
   truth <- c(gam = 0.5, sd_t = 0.4, sd_eta1 = 1, sd_eta2 = 0.5, r12 = 0.3)
