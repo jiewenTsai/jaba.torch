@@ -1744,6 +1744,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         out
       }
       obj$linpred <- list(
+        # 自適應求積的中心還沒凍結（核心因此不能用）時回傳 TRUE。內層 find_mode 會先在 ψ 起點凍結中心再求眾數，
+        # 和 torch 路徑第一次求值時凍結的位置相同，但整個 Newton 都能走核心（TE145：不然第一次求眾數走 torch 的
+        # Louis，記憶體約是列數 × 節點 × ψ 維度）
+        needs_centres = function() {
+          isTRUE(getOption("jaba.torch.linpred", TRUE)) && !isTRUE(lp_state$off) &&
+            isTRUE(adaptive) && is.null(mode_cache$frozen)
+        },
         # 每個 φ 點（與每組凍結中心）準備一次。回傳 TRUE 表示這個 φ 點可以用 linpred_eval
         prep = function(p_t, u_t, split_u, rnd_specs, K, ul_info = NULL) {
           if (!isTRUE(getOption("jaba.torch.linpred", TRUE)) || isTRUE(lp_state$off)) return(FALSE)
