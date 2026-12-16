@@ -387,11 +387,25 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     u_cur <- cache$u$detach()
     used_warm <- TRUE
     u_zero <- torch::torch_zeros(u_shape, dtype = dt64())
-    f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, u_zero)$item()))
-    fc <- tryCatch(as.numeric(torch::with_no_grad(eval_joint(p_det, u_cur)$item())), error = function(e) Inf)
-    if (!is.finite(fc) || (is.finite(f0) && f0 < fc)) {
-      u_cur <- u_zero
-      used_warm <- FALSE
+    pre <- NULL
+    # 融合核心且上一次已收斂時（TE137）：不另外比零點與暖啟動點的 f，直接在暖啟動點算 (f, g, H)，
+    # 當 Newton 第一步用；不是有限值才退回零點。省下兩次只算 f 的核心呼叫
+    warm_direct <- lp_on && !is.null(cache$last_max_g) && is.finite(cache$last_max_g) && cache$last_max_g < sqrt(tol) &&
+      isTRUE(getOption("jaba.torch.linpred_warm_direct", TRUE))
+    if (warm_direct) {
+      pre <- tryCatch(linpred$eval(p_det, u_cur, split_u, 2L, ul_info), error = function(e) NULL)
+      if (is.null(pre) || !is.finite(as.numeric(pre$f$item())) || !all(is.finite(as.numeric(pre$g)))) {
+        pre <- NULL
+        u_cur <- u_zero
+        used_warm <- FALSE
+      }
+    } else {
+      f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, u_zero)$item()))
+      fc <- tryCatch(as.numeric(torch::with_no_grad(eval_joint(p_det, u_cur)$item())), error = function(e) Inf)
+      if (!is.finite(fc) || (is.finite(f0) && f0 < fc)) {
+        u_cur <- u_zero
+        used_warm <- FALSE
+      }
     }
 
     fac <- if (used_warm) cache$last_fac else NULL
@@ -404,7 +418,6 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     # H 便宜（塊對角、Schur：一次批次反傳）時每步都重算 H（完整 Newton，二次收斂），線搜尋的第一次試步直接算
     # (f, g, H)，被接受時下一步沿用，不再重算同一點（TE94）
     cheap_H <- is_block || is_schur || lp_on
-    pre <- NULL
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
       if (cheap_H) fac <- NULL
