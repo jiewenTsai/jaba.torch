@@ -1604,36 +1604,69 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         E <- mat_t(et_t)
         psi_t <- u_t$detach()$reshape(c(-1L))
         R <- E
-        coef_t <- vector("list", n_t)
-        term_theta <- rep(NA_integer_, n_t)
-        tol_ok <- function(res, scl) as.numeric(res$abs()$max()$item()) <= 1e-10 * scl
-        for (j in seq_len(n_t)) {
-          C <- mat_t(cs_t[[j]])
-          R <- R - C * psi_t$index_select(1L, sc$kj_t[[j]])$unsqueeze(2L)
-          scl <- 1 + as.numeric(C$abs()$max()$item())
-          if (tol_ok(C - C[, 1:1], scl)) {
-            coef_t[[j]] <- C[, 1L]
-            next
-          }
-          for (k in seq_len(d_u)) {
-            Th <- sc$Th[[k]]
-            ck <- (C * Th)$sum(dim = 2L) / (Th * Th)$sum(dim = 2L)
-            if (tol_ok(C - ck$unsqueeze(2L) * Th, scl)) {
-              coef_t[[j]] <- ck
-              term_theta[j] <- k
-              break
+        # 快路徑（TE137）：同一組中心下，拆解方式（各項是常數或 c θ_k）與 offset + A θ 的投影只依節點，
+        # 第一次完整拆解並檢查殘差後存起來；之後的 φ 點直接套用，每 check_every 個 φ 點再完整檢查一次
+        fz <- sc$fast
+        n_chk <- as.integer(getOption("jaba.torch.linpred_check_every", 16L))
+        lp_state$n_build <- (lp_state$n_build %||% 0L) + 1L
+        use_fast <- !is.null(fz) && length(fz$term_theta) == n_t && n_chk > 0L && (lp_state$n_build %% n_chk) != 0L
+        lp_state$last_fast <- use_fast
+        if (use_fast) {
+          term_theta <- fz$term_theta
+          coef_t <- vector("list", n_t)
+          for (j in seq_len(n_t)) {
+            k <- term_theta[j]
+            if (is.na(k)) {
+              cj <- cs_t[[j]]$reshape(c(-1L))
+              cj <- if (cj$numel() == 1L) cj$expand(n_r) else cj$index_select(1L, fz$perm1)
+              coef_t[[j]] <- cj
+              R <- R - cj$unsqueeze(2L) * psi_t$index_select(1L, sc$kj_t[[j]])$unsqueeze(2L)
+            } else {
+              C <- mat_t(cs_t[[j]])
+              coef_t[[j]] <- (C * fz$W[[k]])$sum(dim = 2L)
+              R <- R - C * psi_t$index_select(1L, sc$kj_t[[j]])$unsqueeze(2L)
             }
           }
-          if (is.null(coef_t[[j]])) return(NULL)
+          sol_r <- rv(torch::torch_matmul(fz$Pm, R$unsqueeze(3L))$squeeze(3L))
+        } else {
+          coef_t <- vector("list", n_t)
+          term_theta <- rep(NA_integer_, n_t)
+          tol_ok <- function(res, scl) as.numeric(res$abs()$max()$item()) <= 1e-10 * scl
+          for (j in seq_len(n_t)) {
+            C <- mat_t(cs_t[[j]])
+            R <- R - C * psi_t$index_select(1L, sc$kj_t[[j]])$unsqueeze(2L)
+            scl <- 1 + as.numeric(C$abs()$max()$item())
+            if (tol_ok(C - C[, 1:1], scl)) {
+              coef_t[[j]] <- C[, 1L]
+              next
+            }
+            for (k in seq_len(d_u)) {
+              Th <- sc$Th[[k]]
+              ck <- (C * Th)$sum(dim = 2L) / (Th * Th)$sum(dim = 2L)
+              if (tol_ok(C - ck$unsqueeze(2L) * Th, scl)) {
+                coef_t[[j]] <- ck
+                term_theta[j] <- k
+                break
+              }
+            }
+            if (is.null(coef_t[[j]])) return(NULL)
+          }
+          # 其餘部分：逐列在 Q 個節點上配 offset + A θ（正規方程，批次解）
+          X <- torch::torch_stack(c(list(torch::torch_ones(c(n_r, Q), dtype = dt64())), sc$Th), dim = 3L)
+          XtX <- torch::torch_matmul(X$transpose(2L, 3L), X)
+          XtR <- torch::torch_matmul(X$transpose(2L, 3L), R$unsqueeze(3L))
+          sol <- torch::linalg_solve(XtX, XtR)
+          fit <- torch::torch_matmul(X, sol)$squeeze(3L)
+          if (as.numeric((R - fit)$abs()$max()$item()) > 1e-9 * (1 + as.numeric(R$abs()$max()$item()))) return(NULL)
+          sol_r <- rv(sol$squeeze(3L))
+          if (!is.null(fz) && !identical(fz$term_theta, term_theta)) return(NULL)
+          if (is.null(fz)) {
+            sc$fast <- list(term_theta = term_theta, perm1 = sc$perm_t[seq_len(n_r)],
+              W = lapply(sc$Th, \(Th) Th / (Th * Th)$sum(dim = 2L, keepdim = TRUE)),
+              Pm = torch::linalg_solve(XtX, X$transpose(2L, 3L)))
+            lp_state$struct <- sc
+          }
         }
-        # 其餘部分：逐列在 Q 個節點上配 offset + A θ（正規方程，批次解）
-        X <- torch::torch_stack(c(list(torch::torch_ones(c(n_r, Q), dtype = dt64())), sc$Th), dim = 3L)
-        XtX <- torch::torch_matmul(X$transpose(2L, 3L), X)
-        XtR <- torch::torch_matmul(X$transpose(2L, 3L), R$unsqueeze(3L))
-        sol <- torch::linalg_solve(XtX, XtR)
-        fit <- torch::torch_matmul(X, sol)$squeeze(3L)
-        if (as.numeric((R - fit)$abs()$max()$item()) > 1e-9 * (1 + as.numeric(R$abs()$max()$item()))) return(NULL)
-        sol_r <- rv(sol$squeeze(3L))
         # θ 的 log 權重：log_post_q 扣掉這一步在 ψ_ref 的概似（含 θ 先驗、求積權重、適應性尺度與其他不含 ψ 的步驟）
         ll <- sc$x_t$unsqueeze(2L) * E - torch::nnf_softplus(E, threshold = 1e6)
         LL <- torch::torch_zeros(c(n_unit, Q), dtype = dt64())$index_add(1L, sc$unit_t, ll)
@@ -1740,9 +1773,12 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
                 ok <- max(abs(o1$H - o0$H)) <= 1e-12 * (1 + max(abs(o0$H))) &&
                   max(abs(o1$g - (o0$g + o0$H %*% d1))) <= 1e-10 * (1 + max(abs(o0$g)))
               }
-              d2 <- -0.07 * sin(2 * seq_along(psi0))
-              f2 <- as.numeric(torch::with_no_grad(louis_outer(p_t$detach(), split_u(u_d + tt(d2)$reshape(u_d$shape)), cur$u_steps))$outer_ll$item())
-              ok <- ok && abs(f2 - (o0$f + sum(o0$g * d2) + 0.5 * sum(d2 * (o0$H %*% d2)))) <= 1e-10 * (1 + abs(o0$f))
+              # 第三點的 f 檢查跟著 linpred_build 的抽查走：快路徑的 φ 點不做
+              if (!(isTRUE(lp_state$quad_ok) && isTRUE(lp_state$last_fast))) {
+                d2 <- -0.07 * sin(2 * seq_along(psi0))
+                f2 <- as.numeric(torch::with_no_grad(louis_outer(p_t$detach(), split_u(u_d + tt(d2)$reshape(u_d$shape)), cur$u_steps))$outer_ll$item())
+                ok <- ok && abs(f2 - (o0$f + sum(o0$g * d2) + 0.5 * sum(d2 * (o0$H %*% d2)))) <= 1e-10 * (1 + abs(o0$f))
+              }
               lp_state$quad_ok <- ok
               if (ok) list(psi0 = psi0, f0 = o0$f, g0 = o0$g, H0 = o0$H)
             }, error = function(e) NULL)
