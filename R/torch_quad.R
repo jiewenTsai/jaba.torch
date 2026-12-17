@@ -42,6 +42,18 @@ theta_rqmc_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
   list(Z = Z, logw = -log(K) - lt)
 }
 
+# 每列在「節點 × 單位」攤平後的位置，第一次用到才建
+node_unit_idx <- function(ru, Q_chunk, n_unit) {
+  force(ru)
+  force(Q_chunk)
+  force(n_unit)
+  t <- NULL
+  function() {
+    if (is.null(t)) t <<- tl(rep(ru, times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = length(ru)))
+    t
+  }
+}
+
 # 把 1..Q 平均切成每塊約 size 個（大小最多差 1）。size > 1 時不留只有 1 個的塊：有這種塊時整批計算會被關掉
 even_chunks <- function(Q, size) {
   n <- ceiling(Q / size)
@@ -411,7 +423,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       unlist(lapply(exprs, find_nonsr_idx_syms), use.names = FALSE)
     }), use.names = FALSE))
 
-    q_overrides <- list()
+    # 複製到每個節點的索引與資料很大（列 × 節點），所以第一次被讀到才建（promise）。列的部分交給 C++ 核心時
+    # 用不到它們：5 維、N 1000、512 點每個物件省約 1 GB（TE190）
+    q_parent <- new.env(parent = static_parent)
+    lazy_rep <- function(nm, val, shift = FALSE, index = FALSE) {
+      force(val)
+      len_v <- length(val)
+      delayedAssign(nm, {
+        v <- rep(if (index) as.integer(val) else as.numeric(val), times = Q_chunk)
+        if (shift) v <- v + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
+        if (index) jtp_arr(tt(as.numeric(v)), Q_chunk * len_v, t_long = tl(v)) else jtp_arr(tt(v), Q_chunk * len_v)
+      }, assign.env = q_parent)
+    }
     for (nm in ext_syms) {
       is_param <- nm %in% names(ir$vars) && !isTRUE(ir$vars[[nm]]$data)
       if (is_param) {
@@ -434,13 +457,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         if (nm %in% nonsr_idx_syms) return(NULL)
         # 平移的前提：索引值就是單位在 u_all 裡的位置（元素 i 屬於單位 i）。只平移 sr 變數第一個索引位置的符號
         stopifnot(all(val >= 1 & val <= n_unit), all(ul$elem_unit[as.integer(val)] == as.integer(val)))
-        shifted <- rep(as.integer(val), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
-        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(shifted)), Q_chunk * len_v, t_long = tl(shifted))
+        lazy_rep(nm, val, shift = TRUE, index = TRUE)
       } else if (nm %in% any_idx_syms) {
-        rep_i <- rep(as.integer(val), times = Q_chunk)
-        q_overrides[[nm]] <- jtp_arr(tt(as.numeric(rep_i)), Q_chunk * len_v, t_long = tl(rep_i))
+        lazy_rep(nm, val, index = TRUE)
       } else {
-        q_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = Q_chunk)), Q_chunk * len_v)
+        lazy_rep(nm, val)
       }
     }
 
@@ -499,7 +520,6 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         rows_k <- ir_decl_rows(ir, k)
         active_k <- which(in_sr[rows_k])
         ru <- row_unit[rows_k[active_k]]
-        u_q <- rep(ru, times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = length(ru))
         args_v <- lapply(ir_dist_args(d), prep_q)
         dist_name <- d$dist
         if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
@@ -546,7 +566,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           type = "stoch", target = d$target, dist = dist_name,
           lhs = prep_q(d$lhs, is_lhs = TRUE), args = args_v,
           trunc = trunc_spec, trunc_add = 0, n_active = n_q_rows,
-          u_idx_q_t = tl(u_q)
+          u_idx_q = node_unit_idx(ru, Q_chunk, n_unit)
         )
       }
     }
@@ -554,7 +574,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     list(
       Q_chunk = Q_chunk,
       lat_dims_q = if (d_u == 1L) Q_chunk * n_unit else c(Q_chunk * n_unit, d_u),
-      q_static_parent = list2env(q_overrides, parent = static_parent),
+      q_static_parent = q_parent,
       steps = q_steps
     )
   }
@@ -819,13 +839,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       if (!is.null(rec)) {
         rec$cur_step <- rec$cur_step + 1L
         rec$cur_sp <- sp
-        rec$step_qu[[rec$cur_step]] <- sp$u_idx_q_t + tl(q_off)
+        rec$step_qu[[rec$cur_step]] <- sp$u_idx_q() + tl(q_off)
         rec$cur_env <- q_env
       }
       lp_rows <- torch_prog_eval_step(sp, q_env, eval_dists, ir)
       if (!is.null(lp_rows)) {
         if (!is.null(rec)) rec$step_lp[[rec$cur_step]] <- lp_rows
-        lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
+        lp_all <- lp_all$index_add(1L, sp$u_idx_q(), lp_rows)
       }
     }
     lp_all$view(c(Qc, n_unit))$t()
@@ -945,13 +965,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   eval_nll <- function(p_t) eval_core(p_t)$nll
 
+  # 有 C++ 核心時由它給節點的後驗權重（下面設定），不必在「列 × 節點」上重算
+  kernel_post <- NULL
   report_fn <- function(p) {
     p_num <- unname(as.numeric(p))
     out_lat <- torch::with_no_grad({
-      ev <- eval_core(tt(p_num))
-      if (is.null(mz)) {
+      rq <- if (is.null(kernel_post)) NULL else kernel_post(p_num)
+      if (is.null(rq)) {
+        ev <- eval_core(tt(p_num))
         rq <- ev$res_q
-        w_post <- torch::nnf_softmax(rq$log_post_q, dim = 2L)
+      }
+      if (is.null(mz)) {
+        w_post <- rq$w %||% torch::nnf_softmax(rq$log_post_q, dim = 2L)
         # rq$u_all: (Q, n_unit, d_u) -> permute to (n_unit, Q, d_u)
         u_nqd <- rq$u_all$permute(c(2L, 1L, 3L))
         w_nq1 <- w_post$unsqueeze(3L)
@@ -1185,6 +1210,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       obj$env$theta_linpred <- FALSE
     }
     obj$env$theta_linpred <- TRUE
+    kernel_post <- function(p_num) {
+      v <- if (tl_st$ok) tl_pass(p_num, 1L) else NULL
+      if (is.null(v)) return(NULL)
+      list(w = tt(as.numeric(v$r$w))$view(c(n_unit, Q)), u_all = v$u_all)
+    }
     obj$fn <- function(p = prog$par) {
       p_num <- unname(as.numeric(p))
       # 一次就算到矩，接著在同一點的 gr 直接用
@@ -1269,7 +1299,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       } else {
         NULL
       }
-      torch::with_no_grad(eval_core(p_det, u_list = u_det))
+      torch::with_no_grad({
+        if (is.null(mz)) {
+          # 只要重找眾數。以前在這裡算完整個積分再丟掉（列 × 節點，TE190）
+          env0 <- outer_env(prog$unpack(p_det), u_det)
+          outer_loglik(env0)
+          find_mode_nd(env0, dists)
+        } else {
+          eval_core(p_det, u_list = u_det)
+        }
+      })
       if (!is.null(old_u) && !is.null(mode_cache$frozen)) {
         return(as.numeric(torch::torch_max(torch::torch_abs(mode_cache$frozen$u_hat - old_u))$item()))
       }

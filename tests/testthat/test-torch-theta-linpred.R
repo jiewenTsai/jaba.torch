@@ -32,6 +32,9 @@ tl_compare <- function(m, dat, ini, points = NULL, tol_f = 1e-11, tol_g = 1e-8) 
       expect_equal(b$gr(p), a$gr(p), tolerance = tol_g) # gr first, without fn
     }
   }
+  ra <- a$report(p)
+  rb <- b$report(p)
+  expect_equal(rb[c("eap", "post_sd")], ra[c("eap", "post_sd")], tolerance = 1e-7)
   b$env$theta_linpred
 }
 
