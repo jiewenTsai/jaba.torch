@@ -103,3 +103,40 @@ test_that("jaba_fit(method = 'elgm') defaults to k = 3 (19 nodes) for a d = 3 sp
   expect_identical(f2$elgm_diag$k, 3L)
   expect_identical(f2$elgm_diag$n_nodes, 9L)
 })
+
+test_that("jaba_ranef() sigma-point Kass-Steffey matches the law of total variance over outer draws", {
+  skip_if_not_installed("torch")
+  set.seed(2027)
+  m <- jaba({
+    mu ~ normal(0, 5)
+    sigma_p ~ pc_sd(1, 0.01)
+    sigma_i ~ pc_sd(1, 0.01)
+    u_p ~ normal(0, sigma_p, dim = P) |> laplace()
+    u_i ~ normal(0, sigma_i, dim = I) |> laplace()
+    y ~ bernoulli(logit = mu + u_p[person] + u_i[item])
+  })
+  P <- 100L
+  I <- 6L
+  g <- expand.grid(person = seq_len(P), item = seq_len(I))
+  y <- rbinom(nrow(g), 1L, plogis(0.25 + rnorm(P)[g$person] + rnorm(I, 0, 0.6)[g$item]))
+  fit <- suppressWarnings(jaba_fit(m, list(P = P, I = I, person = g$person, item = g$item, y = y), method = "map"))
+  rk <- jaba_ranef(fit)
+  ui <- rk[rk$factor == "u_i", ]
+
+  # 參照：外層從 N(psi_hat, vcov) 抽 400 點，Var = 平均條件變異 + 條件中心的變異
+  V <- 0.5 * (fit$vcov + t(fit$vcov))
+  Z <- matrix(rnorm(200L * length(fit$par)), 200L)
+  Z <- rbind(Z, -Z)
+  X <- sweep(Z %*% chol(V), 2L, fit$par, "+")
+  mom <- t(apply(X, 1L, function(x) {
+    r <- fit$objective$report(x)
+    ctr <- if (!is.null(r$tmc_mean$u_i)) r$tmc_mean$u_i else r$mode$u_i
+    c(ctr, ctr^2 + r$sd$u_i^2)
+  }))
+  invisible(fit$objective$report(fit$par))
+  Em <- colMeans(mom[, seq_len(I)])
+  sd_ref <- sqrt(colMeans(mom[, I + seq_len(I)]) - Em^2)
+  expect_equal(ui$sd, sd_ref, tolerance = 0.03)
+  # 只有 6 個題目時 sigma_i 很不確定，條件變異本身會隨它改變：修正要明顯大於 0
+  expect_true(all(ui$sd > ui$sd_cond * 1.02))
+})

@@ -27,7 +27,12 @@ Works seamlessly across nested GLMMs, crossed random-factor / CCREM models
 (\code{torch_schur} and \code{torch_laplace_prog}), quadrature (\verb{|> integrate()}), and GVA (\verb{|> vi()}).
 When \code{outer_uncertainty = TRUE} (default), applies the Kass-Steffey (1989)
 empirical-Bayes variance correction
-\eqn{\mathrm{Var}(u \mid y) \approx \mathrm{Var}(u \mid y, \hat\psi) + J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top}
-so that random-factor credible intervals account for outer-parameter uncertainty
-(such as the intercept \eqn{\hat\mu} and variance components in crossed designs).
+\eqn{\mathrm{Var}(u \mid y) = E_\psi[\mathrm{Var}(u \mid y, \psi)] + \mathrm{Var}_\psi[E(u \mid y, \psi)]}
+with \eqn{\psi \sim N(\hat\psi, \widehat{\mathrm{Cov}}(\hat\psi))}, so that random-factor credible intervals
+account for outer-parameter uncertainty (such as the intercept \eqn{\hat\mu} and variance components in crossed
+designs). Both terms are computed with \eqn{2d + 1} sigma points along the eigenvectors of the outer covariance
+(three-point Gauss-Hermite per direction), at the cost of \eqn{2d} calls to \code{fit$objective$report()}.
+The first-order form \eqn{J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top} keeps only the second term and
+understates the SD when the conditional variance itself changes with a poorly determined variance component.
+The added variance is floored at 0, so \code{sd >= sd_cond}.
 }

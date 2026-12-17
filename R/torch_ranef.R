@@ -28,9 +28,12 @@ ranef_prior_sds <- function(ir, rep_list) {
   out
 }
 
-# Kass–Steffey (1989) 外層參數不確定度變異數修正：
-#   Var(u | y) ~= Var(u | y, psi_hat) + J_u %*% Cov(psi_hat) %*% J_u^T
-# 透過熱啟動內層求解器 obj$report(psi_hat +/- h e_m) 以中央差分算出 J_u = du_hat / dpsi
+# Kass–Steffey (1989) 外層參數不確定度變異數修正，sigma 點版（TE161）：
+#   Var(u | y) = E_psi[Var(u | y, psi)] + Var_psi[E(u | y, psi)]，psi ~ N(psi_hat, Cov(psi_hat))
+# 一階版 J Cov J^T 只有第二項；外層變異成分很不確定時（例如時間點很少的 sd_t），第一項才是主要部分。
+# 沿 Cov 的特徵方向取 psi_hat +/- sqrt(3) sigma_k q_k 共 2d + 1 個點（每方向 3 點 Gauss-Hermite，權重 1/6、2/3、1/6），
+# 對 g = 中心 與 g = 中心^2 + 條件變異 取期望：E[g] ~= g0 + sum_k (g_k+ + g_k- - 2 g0) / 6，對二次的 g 準確。
+# 回傳要加到條件變異上的量 Var_total - Var(u | y, psi_hat)，下限 0（區間只會變寬）。成本是 2d 次 obj$report()，和一階版相同。
 ranef_ks_outer_var <- function(fit, factor_names, tmc = TRUE, kind = c("mode", "eap"), max_outer_d = 50L) {
   kind <- match.arg(kind)
   obj <- fit$objective
@@ -43,66 +46,58 @@ ranef_ks_outer_var <- function(fit, factor_names, tmc = TRUE, kind = c("mode", "
 
   V_sym <- 0.5 * (V_psi + t(V_psi))
   p_num <- unname(as.numeric(p_hat))
+  ev <- eigen(V_sym, symmetric = TRUE)
+  sg <- sqrt(pmax(ev$values, 0))
 
-  extract_center <- function(r_obj) {
+  # 每個因子的 (中心, 條件變異)
+  extract_moments <- function(r_obj) {
     if (kind == "mode") {
       out <- lapply(factor_names, \(v) {
-        if (isTRUE(tmc) && !is.null(r_obj$tmc_mean[[v]])) as.numeric(r_obj$tmc_mean[[v]]) else as.numeric(r_obj$mode[[v]])
+        ctr <- if (isTRUE(tmc) && !is.null(r_obj$tmc_mean[[v]])) as.numeric(r_obj$tmc_mean[[v]]) else as.numeric(r_obj$mode[[v]])
+        list(m = ctr, v = as.numeric(r_obj$sd[[v]])^2)
       })
-      names(out) <- factor_names
-      out
     } else {
       eap_m <- if (is.matrix(r_obj$eap)) r_obj$eap else matrix(as.numeric(r_obj$eap), ncol = 1L)
-      out <- lapply(seq_len(ncol(eap_m)), \(j) as.numeric(eap_m[, j]))
-      names(out) <- factor_names
-      out
+      psd_m <- if (is.matrix(r_obj$post_sd)) r_obj$post_sd else matrix(as.numeric(r_obj$post_sd), ncol = 1L)
+      out <- lapply(seq_len(ncol(eap_m)), \(j) list(m = as.numeric(eap_m[, j]), v = as.numeric(psd_m[, j])^2))
     }
+    names(out) <- factor_names
+    out
+  }
+  ok_mom <- function(g0, g) {
+    all(vapply(factor_names, \(v) length(g[[v]]$m) == length(g0[[v]]$m) && all(is.finite(g[[v]]$m)) &&
+      length(g[[v]]$v) == length(g0[[v]]$m) && all(is.finite(g[[v]]$v)), logical(1)))
   }
 
-  # 預配置每個隨機因子的 Jacobian 矩陣 (n_level x d)
-  base_c <- tryCatch(extract_center(fit$report), error = function(e) NULL)
-  if (is.null(base_c)) return(NULL)
-  J_list <- lapply(factor_names, \(v) matrix(0, nrow = length(base_c[[v]]), ncol = d))
-  names(J_list) <- factor_names
+  g0 <- tryCatch(extract_moments(obj$report(p_num)), error = function(e) NULL)
+  if (is.null(g0) || !ok_mom(g0, g0)) {
+    try(obj$report(p_num), silent = TRUE)
+    return(NULL)
+  }
+  Em <- lapply(g0, `[[`, "m")
+  Eq <- lapply(g0, \(g) g$m^2 + g$v)
 
   ok <- TRUE
-  for (m in seq_len(d)) {
-    h_m <- 1e-4 * max(1, abs(p_num[m]))
-    p_plus <- p_num
-    p_plus[m] <- p_plus[m] + h_m
-    p_minus <- p_num
-    p_minus[m] <- p_minus[m] - h_m
-    r_plus <- tryCatch(obj$report(p_plus), error = function(e) NULL)
-    r_minus <- tryCatch(obj$report(p_minus), error = function(e) NULL)
-    if (is.null(r_plus) || is.null(r_minus)) {
-      ok <- FALSE
-      break
-    }
-    c_plus <- tryCatch(extract_center(r_plus), error = function(e) NULL)
-    c_minus <- tryCatch(extract_center(r_minus), error = function(e) NULL)
-    if (is.null(c_plus) || is.null(c_minus)) {
+  for (k in seq_len(d)) {
+    if (sg[k] <= 0) next
+    step <- sqrt(3) * sg[k] * ev$vectors[, k]
+    gp <- tryCatch(extract_moments(obj$report(p_num + step)), error = function(e) NULL)
+    gm <- tryCatch(extract_moments(obj$report(p_num - step)), error = function(e) NULL)
+    if (is.null(gp) || is.null(gm) || !ok_mom(g0, gp) || !ok_mom(g0, gm)) {
       ok <- FALSE
       break
     }
     for (v in factor_names) {
-      dv <- (c_plus[[v]] - c_minus[[v]]) / (2 * h_m)
-      if (length(dv) != nrow(J_list[[v]]) || !all(is.finite(dv))) {
-        ok <- FALSE
-        break
-      }
-      J_list[[v]][, m] <- dv
+      Em[[v]] <- Em[[v]] + (gp[[v]]$m + gm[[v]]$m - 2 * g0[[v]]$m) / 6
+      Eq[[v]] <- Eq[[v]] + (gp[[v]]$m^2 + gp[[v]]$v + gm[[v]]$m^2 + gm[[v]]$v - 2 * (g0[[v]]$m^2 + g0[[v]]$v)) / 6
     }
-    if (!ok) break
   }
 
   # 還原 obj 內部快取至 p_hat
   try(obj$report(p_num), silent = TRUE)
   if (!ok) return(NULL)
 
-  out_var <- lapply(factor_names, \(v) {
-    Jv <- J_list[[v]]
-    pmax(0, rowSums((Jv %*% V_sym) * Jv))
-  })
+  out_var <- lapply(factor_names, \(v) pmax(0, Eq[[v]] - Em[[v]]^2 - g0[[v]]$v))
   names(out_var) <- factor_names
   out_var
 }
@@ -113,9 +108,14 @@ ranef_ks_outer_var <- function(fit, factor_names, tmc = TRUE, kind = c("mode", "
 #' (`torch_schur` and `torch_laplace_prog`), quadrature (`|> integrate()`), and GVA (`|> vi()`).
 #' When `outer_uncertainty = TRUE` (default), applies the Kass-Steffey (1989)
 #' empirical-Bayes variance correction
-#' \eqn{\mathrm{Var}(u \mid y) \approx \mathrm{Var}(u \mid y, \hat\psi) + J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top}
-#' so that random-factor credible intervals account for outer-parameter uncertainty
-#' (such as the intercept \eqn{\hat\mu} and variance components in crossed designs).
+#' \eqn{\mathrm{Var}(u \mid y) = E_\psi[\mathrm{Var}(u \mid y, \psi)] + \mathrm{Var}_\psi[E(u \mid y, \psi)]}
+#' with \eqn{\psi \sim N(\hat\psi, \widehat{\mathrm{Cov}}(\hat\psi))}, so that random-factor credible intervals
+#' account for outer-parameter uncertainty (such as the intercept \eqn{\hat\mu} and variance components in crossed
+#' designs). Both terms are computed with \eqn{2d + 1} sigma points along the eigenvectors of the outer covariance
+#' (three-point Gauss-Hermite per direction), at the cost of \eqn{2d} calls to `fit$objective$report()`.
+#' The first-order form \eqn{J_u \widehat{\mathrm{Cov}}(\hat\psi) J_u^\top} keeps only the second term and
+#' understates the SD when the conditional variance itself changes with a poorly determined variance component.
+#' The added variance is floored at 0, so `sd >= sd_cond`.
 #'
 #' @param fit A `jaba_torch_fit` object with random or latent factors.
 #' @param tmc Logical; prefer 3rd-order Tierney-Kadane / TMC bias-corrected posterior means
