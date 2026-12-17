@@ -1,32 +1,26 @@
 onestep_on <- function() isTRUE(getOption("jaba.torch.theta_onestep", FALSE))
 
 # θ 層的 RQMC 點數（TD191、design.md §5.1）。回傳 K 或 NULL（用 GH）。
-# options(jaba.torch.theta_rule = "gh" | "auto" | "rqmc")，預設 gh（d ≥ 5 的完整擬合驗證後再改 auto）。auto：d ≥ 5 且沒給點數用 RQMC，
+# options(jaba.torch.theta_rule = "auto" | "gh" | "rqmc")，預設 auto（TE179、TE183，使用者 2026-12-17 同意）。auto：d = 5、6 且沒給點數用 RQMC，
+# d > 6 沒有驗證過，照舊停下來報錯（整條向量讀法會把所有元素併成一個單位），要用就明講 "rqmc"。
 # K = 2^ceil(log2(10 √N))，限在 [256, 4096]（命題 7：K ≫ √N）。d ≥ 5 時給的點數 ≥ 32 當總點數 K，< 32 仍當每維 GH 點數
 theta_rqmc_K <- function(d, n_unit, points, adaptive, explicit_grid) {
   if (explicit_grid || !isTRUE(adaptive)) return(NULL)
-  rule <- getOption("jaba.torch.theta_rule", "gh")
+  rule <- getOption("jaba.torch.theta_rule", "auto")
   if (identical(rule, "gh")) return(NULL)
   auto_K <- as.integer(min(4096, max(256, 2^ceiling(log2(10 * sqrt(n_unit))))))
   given_K <- !is.null(points) && points >= 32
   if (identical(rule, "rqmc")) return(if (given_K) as.integer(2L * ceiling(points / 2)) else auto_K)
-  if (d < 5L) return(NULL)
-  if (is.null(points)) {
-    if (!requireNamespace("qrng", quietly = TRUE)) {
-      message("jaba.torch: a ", d, "-dimensional integrate() unit uses product Gauss-Hermite; install qrng for RQMC")
-      return(NULL)
-    }
-    return(auto_K)
-  }
+  if (d < 5L || d > 6L) return(NULL)
+  if (is.null(points)) return(auto_K)
   if (given_K) as.integer(2L * ceiling(points / 2)) else NULL
 }
 
 # 每單位的 RQMC 節點：K/2 點 Owen 打亂 Sobol（d + 1 維，最後一維給 t6 的半徑），每單位一組 XOR digital shift，
 # 再取 ±z（對稱）。回傳 Z：陣列 (n_unit, K, d)；logw：矩陣 (n_unit, K) = −log K − log t6(z)
 theta_rqmc_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
-  if (!requireNamespace("qrng", quietly = TRUE)) stop("jaba.torch: RQMC nodes need the qrng package", call. = FALSE)
   H <- K %/% 2L
-  U0 <- as.matrix(qrng::sobol(H, d + 1L, randomize = "Owen", seed = seed))
+  U0 <- lumos::lumos_sobol(H, d + 1L, seed = seed)
   bits <- 2^31
   Ui <- matrix(as.integer(floor(U0 * bits)), H)
   old_seed <- if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL

@@ -36,7 +36,10 @@ jaba_fit(
 \item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
 
 \item{points}{Optional inner quadrature points per dimension for \verb{|> integrate()}. Default: 10 for 1 and 2
-dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).}
+dimensions, 7 for 3 and 4 (product Gauss-Hermite rule, adaptive). For 5 and 6 dimensions the default is randomised
+quasi-Monte Carlo with 256 to 4096 points per unit in total, more for more units; there \code{points} below 32 selects
+the product rule with that many points per dimension, and 32 or more sets the total.
+\code{options(jaba.torch.theta_rule = "gh")} restores the product rule (4 points per dimension for 5 and 6).}
 
 \item{adaptive}{Logical; adaptive inner quadrature? Default \code{TRUE}.}
 
@@ -85,7 +88,7 @@ An object of class \code{jaba_torch_fit}. For models with adaptive \verb{|> inte
 gets one exact Newton correction for the quadrature centres moving with the parameters; \verb{$theta_correct} holds
 \code{applied}, \code{reason} (when not applied), the shift in SE units (\code{shift_se}) and the time.
 \code{options(jaba.torch.theta_correct = FALSE)} turns it off. For models with \verb{|> integrate()}, \verb{$quad_check} compares the objective
-at the estimate with fresh centres at q and 2q points per dimension. With a positive-definite Hessian the
+at the estimate with fresh centres at q and 2q points per dimension (randomised rule: 2q newly randomised points in total). With a positive-definite Hessian the
 criterion is the one-step Newton shift under the 2q objective, \code{shift_se} (largest shift in SE units, tolerance
 0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but \code{-logLik} moves by
 more than 0.1 (\code{loglik_ok = FALSE}), a message says so: raise the points before likelihood-ratio tests or AIC.
