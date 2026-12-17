@@ -42,7 +42,13 @@ test_that("a 5-dimensional fit uses RQMC by default and its quad_check uses a ne
   expect_lt(abs(f$quad_check$diff_q_fit), 1e-3) # same seed: the fitted value is reproduced
   expect_gt(abs(f$quad_check$diff_2q_q), 0)
   expect_true(f$quad_check$ok)
+  mc <- f$mc_error
+  expect_identical(names(mc$sd), names(f$par))
+  expect_true(all(mc$sd > 0) && mc$loglik_sd > 0)
+  expect_equal(mc$ratio, mc$sd / sqrt(diag(f$vcov)), tolerance = 1e-6, ignore_attr = TRUE)
+  expect_output(print(f), "Monte Carlo error")
   f_gh <- suppressMessages(jaba_fit(m, dat, method = "ml", inits = ini, points = 5L))
   expect_identical(f_gh$quad_check$rule, "product")
+  expect_null(f_gh$mc_error)
   expect_lt(max(abs(f$par - f_gh$par) / sqrt(diag(f_gh$vcov))), 0.1)
 })
