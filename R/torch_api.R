@@ -1613,8 +1613,8 @@ quad_exact_hessian <- function(obj, par, tol = 1e-4) {
   # 分塊累加時不建整張圖的二階圖（記憶體），改用梯度的中央差分
   if (isTRUE(obj$env$theta_chunked)) return(NULL)
   # 列由 C++ 核心算時梯度很便宜，而二階圖每個「列 × 節點」約要 2 KB（1 維 2PL、N 20000：1.7 → 10.5 GB，TE191）。
-  # 大到 5e5 格以上就用差分
-  if (isTRUE(obj$env$theta_linpred) && obj$env$quad_info$Q * sum(obj$env$unit_n_obs) >= 5e5) return(NULL)
+  # 大到 1e5 格以上就用差分（GRM、N 2000、20 題：整個擬合 28 → 14 s，SE 相對差 5e-7，TE193）
+  if (isTRUE(obj$env$theta_linpred) && obj$env$quad_info$Q * sum(obj$env$unit_n_obs) >= 1e5) return(NULL)
   ef <- obj$env$eval_fn
   if (!is.function(ef)) return(NULL)
   torch_state$used <- TRUE
