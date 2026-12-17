@@ -2,16 +2,24 @@
 
 ## Generic autograd path (off by default)
 
-* `options(jaba.torch.sead = TRUE)` evaluates adaptive `integrate()` models, with or without `laplace()` variables, in
-  chunks of units with automatic differentiation only: no C++ row pass, tape or closed-form Hessian, so it covers any
-  likelihood the batched quadrature supports. The quadrature centres move with the parameters during the fit (two
-  Newton steps kept in the graph), so there is no recentring loop and no correction afterwards.
-  Estimates and standard errors match the default path within 0.001 SE and 0.1%. It uses less memory and is slower.
-  Two-dimensional 2PL with random items, N = 500: 370 to 409 s and 2.1 to 2.7 GB (default 33 s and 4.0 GB); longitudinal model,
-  N = 300: 217 to 237 s and 3.0 to 3.5 GB (49 s and 12.9 GB). Two runs each under different load, one for the default.
-  `options(jaba.torch.theta_onestep = FALSE)` freezes the centres and corrects afterwards: 243 s and 154 s.
-  `options(jaba.torch.sead_cells = )` sets the chunk size in node-observation pairs (default 2e5). Models it does not
-  cover use the default path.
+* `options(jaba.torch.sead = TRUE)` evaluates models with a latent vector per unit by automatic differentiation only: no
+  row pass, closed-form Hessian or other hand-written derivative, so it covers any likelihood. The units are split into
+  chunks; each unit's mode is solved by Newton's method and moves with the parameters (the last Newton steps stay in
+  the graph), so there is no recentring loop and no correction afterwards.
+* The work is done by `lumos::lumos_unit_marginal()` (lumos >= 0.5.11): the log density of the units is recorded once and
+  replayed in C++, with chunks on several threads (`options(jaba.torch.sead_threads = )`, default the torch setting).
+  If it cannot be recorded, gives another value than the R version at the first evaluation, or fails at a point, the R
+  version of the same objective is used; `fit$objective$env$sead_state` has the engine and the reason.
+* It covers adaptive `integrate()` models with or without `laplace()` variables, including several `integrate()`
+  variables, and `laplace()` models with independent units (one node). Other models keep the default path. Of the 261 golden cases
+  with a latent vector per unit, 259 run in C++ and 2 fall back.
+* Estimates and standard errors match the default path within 0.001 SE and 0.1%. Two-dimensional 2PL with random items,
+  N = 500: 93 s and 2.4 GB on 6 threads, 248 s on one (default path, one thread: 33 s and 4.0 GB). Longitudinal model,
+  N = 300: 54 s and 3.5 GB on 6 threads, 155 s on one (49 s and 12.9 GB). One run each. The 2PL with 256 randomised
+  points per person takes 516 s and 7.1 GB; the default path does not finish within 16 GB.
+* `options(jaba.torch.sead_cells = )` sets the chunk size in node-observation pairs (default 2e5),
+  `options(jaba.torch.sead_cpp = FALSE)` uses the R version, and `options(jaba.torch.theta_onestep = FALSE)` freezes the
+  centres and corrects afterwards.
 
 ## C++ row pass for `integrate()`-only models
 

@@ -153,3 +153,99 @@ test_that("models the path does not cover keep the default path", {
   expect_null(o$env$sead_parts)
   expect_null(o$env$sead_moving)
 })
+
+# 同一個目標：lumos_unit_marginal()（C++）與 R 版
+sead_engines <- function(m, dat, ini, threads = 1L, tol = 1e-9) {
+  mk <- function(cpp) {
+    withr::local_options(jaba.torch.sead = TRUE, jaba.torch.sead_cells = 500, jaba.torch.sead_cpp = cpp, jaba.torch.sead_threads = threads)
+    o <- suppressMessages(as_objective(m, dat, inits = ini, he_mode = "none"))
+    x <- as.numeric(o$par) + 0.05
+    list(f = c(o$fn(x), o$fn(x - 0.1)), g = o$gr(x), engine = o$env$sead_state$engine)
+  }
+  a <- mk(FALSE)
+  b <- mk(TRUE)
+  expect_identical(c(a$engine, b$engine), c("r", "cpp"))
+  expect_equal(b$f, a$f, tolerance = tol)
+  expect_equal(b$g, a$g, tolerance = tol * 100)
+}
+
+test_that("the C++ engine and the R path agree on every kind of model it covers", {
+  skip_if_not(torch::torch_is_installed())
+  dat <- sead_data()
+  # theta only; theta + psi; two integrate() variables (no batched steps); laplace() only, one unit per person
+  sead_engines(jaba_model({
+    a ~ normal(1, 1, dim = J)
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = a[item] * theta[person])
+  }), dat, list(a = rep(1, 6)), threads = 2L)
+  sead_engines(jaba_model({
+    la ~ normal(0, 1)
+    ls ~ normal(0, 1)
+    d ~ normal(0, exp(ls), dim = J) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = exp(la) * theta[person] + d[item])
+  }), dat, list(la = 0, ls = 0), threads = 2L)
+  sead_engines(jaba_model({
+    la ~ normal(0, 1)
+    lb ~ normal(0, 1)
+    theta ~ normal(0, 1, dim = N) |> integrate(points = 5)
+    tau ~ normal(0, 1, dim = N) |> integrate(points = 5)
+    y ~ bernoulli(logit = exp(la) * theta[person])
+    x ~ normal(tau[person] + theta[person], exp(lb))
+  }), dat, list(la = 0, lb = 0))
+  sead_engines(jaba_model({
+    b ~ normal(0, 2, dim = J)
+    ls ~ normal(0, 1)
+    theta ~ normal(0, exp(ls), dim = N) |> laplace()
+    cnt ~ poisson(exp(theta[person] + b[item]))
+  }), dat, list(b = rep(0, 6), ls = 0))
+})
+
+test_that("group effects above the integrate() units go through the same path", {
+  skip_if_not(torch::torch_is_installed())
+  dat <- sead_data()
+  dat$S <- 8L
+  dat$school <- rep(1:8, each = 5)
+  m <- jaba_model({
+    ls ~ normal(0, 1)
+    u ~ normal(0, exp(ls), dim = S) |> laplace()
+    theta ~ normal(u[school], 1, dim = N) |> integrate()
+    b ~ normal(0, 2, dim = J)
+    y ~ bernoulli(logit = theta[person] - b[item])
+  })
+  sead_engines(m, dat, list(ls = 0, b = rep(0, 6)))
+})
+
+test_that("the R path takes over when C++ cannot be used, with the reason kept", {
+  skip_if_not(torch::torch_is_installed())
+  p <- tt(1)
+  # recording fails
+  st <- sead_cpp(make = \(p, psi) stop("cannot replay: value read in R"), ref = \(p, psi) 1)
+  expect_null(st$run("f", p))
+  expect_identical(st$engine, "r")
+  expect_match(st$why, "value read in R")
+  # a different value is not used
+  st <- sead_cpp(make = \(p, psi) \(mode, p, psi, M) list(tt(2)), ref = \(p, psi) 1)
+  expect_null(st$run("f", p))
+  expect_match(st$why, "differs from the R path")
+  # a point where the R path has no value decides nothing
+  ref_v <- NaN
+  st <- sead_cpp(make = \(p, psi) \(mode, p, psi, M) list(tt(1)), ref = \(p, psi) ref_v)
+  expect_null(st$run("f", p))
+  expect_null(st$why)
+  ref_v <- 1
+  expect_equal(as.numeric(st$run("f", p)[[1L]]), 1)
+  expect_identical(st$engine, "cpp")
+  # single failing points fall back one by one; five in a row end it
+  bad <- FALSE
+  st <- sead_cpp(make = \(p, psi) \(mode, p, psi, M) if (bad) stop("no mode found") else list(tt(1)), ref = \(p, psi) 1)
+  expect_length(st$run("f", p), 1L)
+  bad <- TRUE
+  for (k in 1:4) expect_null(st$run("f", p))
+  expect_identical(st$engine, "cpp")
+  bad <- FALSE
+  expect_length(st$run("f", p), 1L)
+  bad <- TRUE
+  for (k in 1:5) expect_null(st$run("f", p))
+  expect_identical(st$engine, "r")
+})
