@@ -1436,10 +1436,20 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   # 通用 AD 路徑（torch_sead.R）用的零件。build、eval 是整批節點的版本（條件同 build_quad_q_batch()，不合就回傳 NULL）；
   # eval_one 是一個節點、全部單位的一般版本，沒有結構限制
   obj$parts_api <- function() {
-    if (!isTRUE(adaptive) || !is.null(mz) || has_explicit_grid) return(NULL)
+    if (!isTRUE(adaptive) || has_explicit_grid) return(NULL)
     list(n_unit = n_unit, d_u = d_u, Q = Q, unit_rows = tabulate(row_unit[in_sr], nbins = n_unit),
       build = function(units, q) build_quad_q_batch(q, units = units),
-      eval_one = \(u, env) eval_unit_at_u(if (d_u == 1L) u$reshape(c(-1L)) else u, env, dists),
+      n_class = if (is.null(mz)) 1L else n_class,
+      # cls：混合模式的類別，含類別機率的對數
+      eval_one = function(u, env, cls = 1L) {
+        u <- if (d_u == 1L) u$reshape(c(-1L)) else u
+        if (is.null(mz)) return(eval_unit_at_u(u, env, dists))
+        c_env <- new.env(parent = env)
+        c_env[[mz$z]] <- state_z[[cls]]
+        lp_z <- torch_prog_eval_step(z_step, c_env, dists, ir)
+        if (isTRUE(mz$multi)) lp_z <- torch::torch_zeros(n_unit, dtype = dt64())$index_add(1L, z_u_idx_t, lp_z)
+        eval_unit_at_u(u, c_env, dists) + lp_z
+      },
       env = \(p_t, u_list = NULL) { up <- prog$unpack(p_t); e <- outer_env(up, u_list); list(env = e, outer = outer_loglik(e), jac = up$jac_t) },
       eval = function(qb, u_c, env) {
         n_c <- u_c$shape[2L]
@@ -1458,8 +1468,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       # 節點 (n_c, d_u, Q) 與對數權重 (n_c 或 1, Q)
       nodes = \(ut) if (is.null(Zu_t)) Z_t$t()$unsqueeze(1L)$expand(c(ut$numel(), d_u, Q)) else Zu_t$index_select(1L, ut)$transpose(2L, 3L),
       logw = \(ut) if (is.null(logw_u_t)) log_w_t$unsqueeze(1L) else logw_u_t$index_select(1L, ut),
-      centre = function() {
-        fz <- mode_cache$frozen
+      centre = function(cls = 1L) {
+        fz <- if (is.null(mz)) mode_cache$frozen else mode_cache$frozen_cls[[cls]]
         if (is.null(fz)) return(NULL)
         list(u = fz$u_hat$reshape(c(n_unit, d_u)), L = fz$L_H %||% (1 / fz$sd_hat)$reshape(c(n_unit, 1L, 1L)))
       })

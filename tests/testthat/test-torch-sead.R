@@ -249,3 +249,26 @@ test_that("the R path takes over when C++ cannot be used, with the reason kept",
   for (k in 1:5) expect_null(st$run("f", p))
   expect_identical(st$engine, "r")
 })
+
+test_that("latent classes with an integrate() variable run in C++ and agree with the R path and the default path", {
+  skip_if_not(torch::torch_is_installed())
+  dat <- sead_data()
+  dat$alpha_p <- c(1, 1)
+  m <- jaba_model({
+    p ~ dirichlet(alpha_p)
+    d ~ normal(0, 2, dim = c(J, 2))
+    la ~ normal(0, 1)
+    cls ~ categorical(p, dim = N) |> enumerate()
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = exp(la) * theta[person] + d[item, cls[person]])
+  })
+  ini <- list(la = 0, d = cbind(seq(-1, 1, length.out = 6), seq(1, -1, length.out = 6)))
+  sead_engines(m, dat, ini)
+  o0 <- suppressMessages(as_objective(m, dat, inits = ini, he_mode = "none"))
+  withr::local_options(jaba.torch.sead = TRUE)
+  o1 <- suppressMessages(as_objective(m, dat, inits = ini, he_mode = "none"))
+  x <- as.numeric(o0$par) + 0.05
+  o0$refresh_centers(x)
+  expect_equal(o1$fn(x), o0$fn(x), tolerance = 1e-9)
+  expect_identical(o1$env$sead_state$engine, "cpp")
+})
