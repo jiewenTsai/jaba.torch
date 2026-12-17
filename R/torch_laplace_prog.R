@@ -8,7 +8,7 @@
 #' @noRd
 torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol = 1e-10,
                                    eval_joint_fn = NULL, refresh_inner_fn = NULL,
-                                   eval_louis_fn = NULL, linpred = NULL) {
+                                   eval_louis_fn = NULL, linpred = NULL, outer_grad = NULL) {
   ir <- prog$meta$ir
   rnd_vars <- ir$layer$vars$random
   if (length(rnd_vars) == 0L) {
@@ -402,7 +402,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     pre <- NULL
     # 融合核心且上一次已收斂時（TE137）：不另外比零點與暖啟動點的 f，直接在暖啟動點算 (f, g, H)，
     # 當 Newton 第一步用；不是有限值才退回零點。省下兩次只算 f 的核心呼叫
-    warm_direct <- lp_on && !is.null(cache$last_max_g) && is.finite(cache$last_max_g) && cache$last_max_g < sqrt(tol) &&
+    warm_direct <- lp_on && !isTRUE(linpred$costly_H) && !is.null(cache$last_max_g) && is.finite(cache$last_max_g) && cache$last_max_g < sqrt(tol) &&
       isTRUE(getOption("jaba.torch.linpred_warm_direct", TRUE))
     if (warm_direct) {
       pre <- tryCatch(linpred$eval(p_det, u_cur, split_u, 2L, ul_info), error = function(e) NULL)
@@ -429,7 +429,23 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
 
     # H 便宜（塊對角、Schur：一次批次反傳）時每步都重算 H（完整 Newton，二次收斂），線搜尋的第一次試步直接算
     # (f, g, H)，被接受時下一步沿用，不再重算同一點（TE94）
-    cheap_H <- is_block || is_schur || lp_on
+    # 通用 AD 路徑（torch_sead.R）的 H 一次約 10 個梯度，不算便宜：沿用舊的分解，收斂後才重算一次
+    # costly：線搜尋的第一次試步直接算 (f, g)，被接受時下一步沿用；沿用的舊 H 用 BFGS 兩迴圈遞迴補上曲率變化
+    costly <- lp_on && isTRUE(linpred$costly_H)
+    pre_fg <- NULL
+    pairs <- list()
+    last_ug <- NULL
+    bfgs_solve <- function(fac, r) {
+      al <- numeric(length(pairs))
+      for (i in rev(seq_along(pairs))) {
+        al[i] <- as.numeric((pairs[[i]]$s * r)$sum()$item()) / pairs[[i]]$sy
+        r <- r - pairs[[i]]$y * al[i]
+      }
+      r <- solve_hessian(fac, r)
+      for (i in seq_along(pairs)) r <- r + pairs[[i]]$s * (al[i] - as.numeric((pairs[[i]]$y * r)$sum()$item()) / pairs[[i]]$sy)
+      r
+    }
+    cheap_H <- is_block || is_schur || (lp_on && !isTRUE(linpred$costly_H))
     for (it in seq_len(max_iter)) {
       u_req <- u_cur$detach()$requires_grad_(TRUE)
       if (cheap_H) fac <- NULL
@@ -455,7 +471,8 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         }
         H_fresh <- TRUE
       } else {
-        fg <- torch::with_enable_grad(compute_fg(p_det, u_req))
+        fg <- pre_fg %||% torch::with_enable_grad(compute_fg(p_det, u_req))
+        pre_fg <- NULL
         f_cur_t <- fg$f$detach()
         f_val <- as.numeric(f_cur_t$item())
         g_det <- fg$g$detach()
@@ -471,7 +488,18 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         H_fresh <- TRUE
       }
 
-      step <- solve_hessian(fac, -g_det)
+      if (costly) {
+        if (H_fresh) {
+          pairs <- list()
+        } else if (!is.null(last_ug)) {
+          s_p <- u_req$detach() - last_ug$u
+          y_p <- g_det - last_ug$g
+          sy <- as.numeric((s_p * y_p)$sum()$item())
+          if (is.finite(sy) && sy > 0) pairs <- c(pairs, list(list(s = s_p, y = y_p, sy = sy)))
+        }
+        last_ug <- list(u = u_req$detach(), g = g_det)
+      }
+      step <- if (length(pairs) > 0L) bfgs_solve(fac, -g_det) else solve_hessian(fac, -g_det)
       slope <- as.numeric(torch::torch_sum(g_det * step)$item())
       if (!is.finite(slope) || slope >= 0) {
         if (!H_fresh) {
@@ -479,6 +507,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
           H_cur <- det_H(fgh$H)
           fac <- factor_hessian(H_cur)
           H_fresh <- TRUE
+          pairs <- list()
           step <- solve_hessian(fac, -g_det)
           slope <- as.numeric(torch::torch_sum(g_det * step)$item())
         }
@@ -498,8 +527,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
           f_try <- if (is.null(pre)) Inf else as.numeric(pre$f$detach()$item())
           if (!is.finite(f_try)) pre <- NULL
           u_try <- u_try$detach()
+        } else if (costly && ls == 1L) {
+          pre_fg <- tryCatch(compute_fg(p_det, u_try), error = function(e) NULL)
+          f_try <- if (is.null(pre_fg)) Inf else as.numeric(pre_fg$f$item())
         } else {
           pre <- NULL
+          pre_fg <- NULL
           f_try <- tryCatch(
             as.numeric(torch::with_no_grad(eval_joint(p_det, u_try)$item())),
             error = function(e) Inf
@@ -608,6 +641,8 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         cache$last_max_g), call. = FALSE)
     }
     u_t <- u_hat$detach()$requires_grad_(TRUE)
+    # 通用 AD 路徑：逐塊累加的外層梯度（torch_sead.R）
+    if (!is.null(outer_grad) && !is_block && !is.null(cache$H_hat)) return(outer_grad(p_t, u_t, cache$H_hat, split_u))
 
     # 優先使用 Louis 結構化 Hessian（僅需 1 + max_slot 次反傳，遠少於稠密 K 次且峰值記憶體極低）
     if (louis_ok) {

@@ -404,9 +404,12 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   # 編譯期偵測：單一分組 sr 變數（支援 1D 與多維 d_u >= 2，並自動做 Q-chunking 控制記憶體）
-  build_quad_q_batch <- function(Q_chunk, ks = block_k, steps_k = block_steps) {
+  # units：只取這些單位（遞增），等於拿一批人的小資料建同一組步驟（通用 AD 路徑沿單位切塊用，torch_sead.R）。
+  # 資料向量取對應的列，單位索引重新編號成 1..length(units)
+  build_quad_q_batch <- function(Q_chunk, ks = block_k, steps_k = block_steps, units = NULL) {
+    n_c <- if (is.null(units)) n_unit else length(units)
     if (length(sr_vars) != 1L || !isTRUE(sr_specs[[sr_v]]$full) || !sr_unit_first || !is.null(mz) ||
-        Q_chunk <= 1L || length(steps_k) == 0L) return(NULL)
+        (Q_chunk <= 1L && is.null(units)) || length(steps_k) == 0L) return(NULL)
     if (any(vapply(steps_k, \(sp) identical(sp$type, "censor"), logical(1)))) return(NULL)
     grids <- lapply(ks, \(k) ir$decls[[k]]$grid)
     # 獨立先驗 theta ~ normal(0, 1, dim = c(N, D)) 是兩個索引的格子 theta[i, j]。左邊正好是求積變數、引數不含單位索引時
@@ -429,6 +432,21 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     other_n <- setdiff(unique(n_rows_k), n_unit)
     if (length(other_n) > 1L) return(NULL)
     n_obs <- if (length(other_n) == 1L) other_n[1L] else n_unit
+
+    # 各宣告留下的列；同長度的宣告要有相同的「列 → 單位」，資料向量才能用同一組列去取
+    sel_k <- NULL
+    sel_len <- list()
+    if (!is.null(units)) {
+      ru_k <- lapply(ks, \(k) row_unit[ir_decl_rows(ir, k)])
+      sel_k <- lapply(ru_k, \(r) which(r %in% units))
+      for (i in which(!is_sr_mat)) {
+        key <- as.character(length(ru_k[[i]]))
+        if (length(ru_k[[i]]) == n_unit && !identical(as.integer(ru_k[[i]]), seq_len(n_unit))) return(NULL)
+        if (!is.null(sel_len[[key]]) && !identical(sel_len[[key]], sel_k[[i]])) return(NULL)
+        sel_len[[key]] <- sel_k[[i]]
+      }
+      sel_len[[as.character(n_unit)]] <- as.integer(units)
+    }
 
     collect_syms <- function(e) {
       if (is.symbol(e)) return(as.character(e))
@@ -526,11 +544,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     # 用不到它們：5 維、N 1000、512 點每個物件省約 1 GB（TE190）
     q_parent <- new.env(parent = static_parent)
     lazy_rep <- function(nm, val, shift = FALSE, index = FALSE) {
+      if (!is.null(units)) {
+        val <- val[sel_len[[as.character(length(val))]]]
+        if (shift) val <- match(val, units)
+      }
       force(val)
       len_v <- length(val)
       delayedAssign(nm, {
         v <- rep(if (index) as.integer(val) else as.numeric(val), times = Q_chunk)
-        if (shift) v <- v + rep((seq_len(Q_chunk) - 1L) * n_unit, each = len_v)
+        if (shift) v <- v + rep((seq_len(Q_chunk) - 1L) * n_c, each = len_v)
         if (index) jtp_arr(tt(as.numeric(v)), Q_chunk * len_v, t_long = tl(v)) else jtp_arr(tt(v), Q_chunk * len_v)
       }, assign.env = q_parent)
     }
@@ -569,11 +591,15 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     for (i in seq_along(ks)) {
       k <- ks[i]
       d <- ir$decls[[k]]
-      n_q_rows <- Q_chunk * d$n_rows
+      n_rows_i <- if (is.null(units)) d$n_rows else length(sel_k[[i]])
+      n_q_rows <- Q_chunk * n_rows_i
+      grid_i <- d$grid
+      if (!is.null(units)) grid_i <- grid_i[sel_k[[i]], , drop = FALSE]
+      g1 <- if (is.null(units)) as.integer(grid_i[, 1L]) else match(grid_i[, 1L], units)
       sub_q <- if (is_sr_mat[i]) {
         stats::setNames(list(
-          rep(as.integer(d$grid[, 1L]), times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_unit, each = d$n_rows),
-          rep(as.integer(d$grid[, 2L]), times = Q_chunk)
+          rep(g1, times = Q_chunk) + rep((seq_len(Q_chunk) - 1L) * n_c, each = n_rows_i),
+          rep(as.integer(grid_i[, 2L]), times = Q_chunk)
         ), colnames(d$grid))
       } else {
         stats::setNames(list(seq_len(n_q_rows)), colnames(d$grid)[1L])
@@ -619,6 +645,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         rows_k <- ir_decl_rows(ir, k)
         active_k <- which(in_sr[rows_k])
         ru <- row_unit[rows_k[active_k]]
+        if (!is.null(units)) ru <- match(ru[sel_k[[i]]], units)
         args_v <- lapply(ir_dist_args(d), prep_q)
         dist_name <- d$dist
         if (identical(dist_name, "dbern") && is.call(args_v$prob)) {
@@ -665,14 +692,14 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
           type = "stoch", target = d$target, dist = dist_name,
           lhs = prep_q(d$lhs, is_lhs = TRUE), args = args_v,
           trunc = trunc_spec, trunc_add = 0, n_active = n_q_rows,
-          u_idx_q = node_unit_idx(ru, Q_chunk, n_unit)
+          u_idx_q = node_unit_idx(ru, Q_chunk, n_c)
         )
       }
     }
 
     list(
       Q_chunk = Q_chunk,
-      lat_dims_q = if (d_u == 1L) Q_chunk * n_unit else c(Q_chunk * n_unit, d_u),
+      lat_dims_q = if (d_u == 1L) Q_chunk * n_c else c(Q_chunk * n_c, d_u),
       q_static_parent = q_parent,
       steps = q_steps
     )
@@ -1406,6 +1433,35 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
+  # 通用 AD 路徑（torch_sead.R）用的零件。合用的條件同整批計算：單一 integrate() 變數、沒有混合類別
+  obj$parts_api <- function() {
+    if (!isTRUE(adaptive) || !is.null(mz) || has_explicit_grid) return(NULL)
+    list(n_unit = n_unit, d_u = d_u, Q = Q, unit_rows = tabulate(row_unit[in_sr], nbins = n_unit),
+      build = function(units, q) build_quad_q_batch(q, units = units),
+      env = \(p_t, u_list = NULL) { up <- prog$unpack(p_t); e <- outer_env(up, u_list); list(env = e, outer = outer_loglik(e), jac = up$jac_t) },
+      eval = function(qb, u_c, env) {
+        n_c <- u_c$shape[2L]
+        qc <- u_c$shape[1L]
+        u_s <- u_c$reshape(c(qc * n_c, d_u))
+        e <- new.env(parent = qb$q_static_parent)
+        for (nm in ls(env, all.names = TRUE)) e[[nm]] <- env[[nm]]
+        e[[sr_v]] <- jtp_arr(if (d_u == 1L) u_s$reshape(c(-1L)) else u_s$t()$reshape(c(-1L)), qb$lat_dims_q)
+        lp <- torch::torch_zeros(qc * n_c, dtype = dt64())
+        for (sp in qb$steps) {
+          r <- torch_prog_eval_step(sp, e, dists, ir)
+          if (!is.null(r)) lp <- lp$index_add(1L, sp$u_idx_q(), r)
+        }
+        lp$view(c(qc, n_c))$t()
+      },
+      # 節點 (n_c, d_u, Q) 與對數權重 (n_c 或 1, Q)
+      nodes = \(ut) if (is.null(Zu_t)) Z_t$t()$unsqueeze(1L)$expand(c(ut$numel(), d_u, Q)) else Zu_t$index_select(1L, ut)$transpose(2L, 3L),
+      logw = \(ut) if (is.null(logw_u_t)) log_w_t$unsqueeze(1L) else logw_u_t$index_select(1L, ut),
+      centre = function() {
+        fz <- mode_cache$frozen
+        if (is.null(fz)) return(NULL)
+        list(u = fz$u_hat$reshape(c(n_unit, d_u)), L = fz$L_H %||% (1 / fz$sd_hat)$reshape(c(n_unit, 1L, 1L)))
+      })
+  }
   # 不屬於任何求積單位、卻進目標函數的觀測列數。> 0 時逐單位對數概似加起來少了這些列，jaba_log_lik() 要拒絕
   obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_sr)
   # 每個單位的觀測列數（jaba_log_lik() 拿掉沒有觀測的單位）
