@@ -1433,11 +1433,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
   obj$env$unit_ll_t <- function(p_t) eval_core(p_t)$ll_unit
-  # 通用 AD 路徑（torch_sead.R）用的零件。合用的條件同整批計算：單一 integrate() 變數、沒有混合類別
+  # 通用 AD 路徑（torch_sead.R）用的零件。build、eval 是整批節點的版本（條件同 build_quad_q_batch()，不合就回傳 NULL）；
+  # eval_one 是一個節點、全部單位的一般版本，沒有結構限制
   obj$parts_api <- function() {
     if (!isTRUE(adaptive) || !is.null(mz) || has_explicit_grid) return(NULL)
     list(n_unit = n_unit, d_u = d_u, Q = Q, unit_rows = tabulate(row_unit[in_sr], nbins = n_unit),
       build = function(units, q) build_quad_q_batch(q, units = units),
+      eval_one = \(u, env) eval_unit_at_u(if (d_u == 1L) u$reshape(c(-1L)) else u, env, dists),
       env = \(p_t, u_list = NULL) { up <- prog$unpack(p_t); e <- outer_env(up, u_list); list(env = e, outer = outer_loglik(e), jac = up$jac_t) },
       eval = function(qb, u_c, env) {
         n_c <- u_c$shape[2L]

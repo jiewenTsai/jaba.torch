@@ -521,6 +521,7 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
     if (!is.null(sead) && !isTRUE(o_mix$laplace_inner$is_block)) {
       o_mix$env$sead_parts <- sead$n_parts
       o_mix$env$sead_moving <- sead$moving
+      o_mix$env$sead_state <- sead$state
     }
     # R 的 gc 看不到 torch 張量的大小，大模型時用過的張量會一直累積（型 a、256 節點：每輪真正在用的固定 1.9 GB，
     # RSS 卻從 5 長到 9.5 GB，TE178）。節點 × 觀測列夠大時，每次梯度後主動回收
@@ -549,7 +550,8 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
     return(set_backend(torch_enum_obj(prog, he_mode = he_mode), "torch_enum"))
   }
   if (length(lay$random) > 0L) {
-    return(torch_laplace_backend(torch_laplace_prog_obj(prog, he_mode = "none")))
+    o_l <- torch_laplace_prog_obj(prog, he_mode = "none")
+    return(torch_laplace_backend(if (sead_on()) sead_attach_laplace(o_l) else o_l))
   }
   set_backend(torch_outer_obj(prog, he_mode = he_mode), "torch_outer")
 }

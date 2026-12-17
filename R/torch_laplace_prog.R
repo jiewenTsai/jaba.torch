@@ -77,6 +77,8 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     all_lat <- c(rnd_vars, ir$layer$vars$sr)
     ul_all <- unit_labels(ir, all_lat, character(), ir$layer$idx[all_lat])
     is_block <- identical(ul_all$n_unit, ul$n_unit)
+    # 通用 AD 路徑逐塊累加稠密的 H，每一欄一次反傳：ψ 不多時（例如學校效果）用它，多的時候留給塊對角的算法
+    if (!is.null(outer_grad) && K <= getOption("jaba.torch.sead_max_psi", 100L)) is_block <- FALSE
   }
 
   # 交叉結構（TE94，P2）：沒有塊對角、也沒有 θ 求積時，在 ψ 變數的子集裡找 p 側（自成小塊，例如每人的 θ）
@@ -400,6 +402,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     used_warm <- TRUE
     u_zero <- torch::torch_zeros(u_shape, dtype = dt64())
     pre <- NULL
+    pre_fg <- NULL
     # 融合核心且上一次已收斂時（TE137）：不另外比零點與暖啟動點的 f，直接在暖啟動點算 (f, g, H)，
     # 當 Newton 第一步用；不是有限值才退回零點。省下兩次只算 f 的核心呼叫
     warm_direct <- lp_on && !isTRUE(linpred$costly_H) && !is.null(cache$last_max_g) && is.finite(cache$last_max_g) && cache$last_max_g < sqrt(tol) &&
@@ -411,6 +414,12 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
         u_cur <- u_zero
         used_warm <- FALSE
       }
+    } else if (lp_on && isTRUE(linpred$costly_H) && !is.null(cache$last_fac) && isTRUE(cache$last_max_g < sqrt(tol)) &&
+      !is.null(pre_fg <- tryCatch({
+        r <- compute_fg(p_det, u_cur)
+        if (is.finite(as.numeric(r$f$item())) && all(is.finite(as.numeric(r$g)))) r
+      }, error = function(e) NULL))) {
+      # 上次已收斂：直接從上次的眾數開始，(f, g) 留給第一步用，不比零點
     } else {
       f0 <- as.numeric(torch::with_no_grad(eval_joint(p_det, u_zero)$item()))
       fc <- tryCatch(as.numeric(torch::with_no_grad(eval_joint(p_det, u_cur)$item())), error = function(e) Inf)
@@ -432,7 +441,6 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     # 通用 AD 路徑（torch_sead.R）的 H 一次約 10 個梯度，不算便宜：沿用舊的分解，收斂後才重算一次
     # costly：線搜尋的第一次試步直接算 (f, g)，被接受時下一步沿用；沿用的舊 H 用 BFGS 兩迴圈遞迴補上曲率變化
     costly <- lp_on && isTRUE(linpred$costly_H)
-    pre_fg <- NULL
     pairs <- list()
     last_ug <- NULL
     bfgs_solve <- function(fac, r) {
@@ -885,6 +893,24 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }
 
     const_u_2pi <- tt(0.5 * as.numeric(counts) * log(2 * pi))
+    # 通用 AD 路徑（torch_sead.R）用的零件：Laplace 是只有 1 個節點的求積
+    obj$unit_api <- function() {
+      outer_steps <- Filter(Negate(is.null), lapply(outer_lap_k, \(k) {
+        torch_prog_compile_decl(ir$decls[[k]], ir, k, ir$layer$row_in_obj, need_det_lap)
+      }))
+      list(n_unit = n_unit, d_u = d_u, logw = const_u_2pi, eval_one = \(p_t, u_t) -eval_unit_joint_lap(p_t, u_t$reshape(u_shape)),
+        outer = function(p_t) {
+          up <- prog$unpack(p_t)
+          ve <- new.env(parent = prog$meta$static_parent)
+          for (v in names(up$ph)) ve[[v]] <- jtp_arr(up$ph[[v]], ir$vars[[v]]$dims %||% length(ir$values[[v]]))
+          ll <- up$jac_t %||% tt(0)
+          for (sp in outer_steps) {
+            lp <- torch_prog_eval_step(sp, ve, prog$meta$dists, ir)
+            if (!is.null(lp)) ll <- ll + torch::torch_sum(lp) + ts(sp$trunc_add)
+          }
+          -ll
+        })
+    }
 
     # 內層 Laplace 的逐單位重要性抽樣檢查（從 elgm 樣板移過來，P4）。在外層值 p、每個單位 u：
     #   z_s = ẑ_u + L_u⁻ᵀ ε_s，ε_s 來自提案（"defensive_t6"：N(0, I) 與 t_6 各半；"gaussian"：N(0, I)），各單位獨立抽，
