@@ -78,7 +78,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     stop("torch_quad_obj: combined |> laplace() + |> integrate() is not routed here yet", call. = FALSE)
   }
 
-  ul <- unit_labels(ir, sr_vars, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_vars])
+  uc <- prog$meta$unit_cache %||% new.env(parent = emptyenv())
+  if (is.null(uc$ul)) uc$ul <- unit_labels(ir, sr_vars, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_vars])
+  ul <- uc$ul
   n_unit <- ul$n_unit
   sr_elem_counts <- tabulate(ul$elem_unit, nbins = n_unit)
   if (length(unique(sr_elem_counts)) != 1L) {
@@ -237,7 +239,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
 
   # 從 sr_vars 列沿計算圖向下傳播 row_unit（每列對應哪一個 latent unit）
-  ru_init <- ir_lat_row_units(ir, sr_vars, ul)
+  if (is.null(uc$ru_init)) uc$ru_init <- ir_lat_row_units(ir, sr_vars, ul)
+  ru_init <- uc$ru_init
   sr_rows <- ru_init$lat_rows
   row_unit <- ru_init$row_unit
   child <- ir_adjacency(ir, "down")

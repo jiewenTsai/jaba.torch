@@ -489,6 +489,14 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
     }
   }
   prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
+  # 單位標記只依模式與資料：同一個 prog 建的物件共用（torch_quad_obj）
+  prog$meta$unit_cache <- new.env(parent = emptyenv())
+  objective_from_prog(prog, points = points, adaptive = adaptive, he_mode = he_mode)
+}
+
+# 由編譯好的模式建目標函數。擬合後的修正與 2q 檢查要同一個模式、不同點數的新物件，直接用擬合物件的 prog，
+# 不必重新檢查、編譯與標記單位（1 維、N 20000、20 題：每次約 4 秒，TE192）
+objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = "none") {
   lay <- prog$meta$ir$layer$vars
   if (length(lay$random) > 0L && length(lay$sr) > 0L) {
     q_inner <- torch_quad_obj(prog, points = points, adaptive = adaptive,
@@ -778,7 +786,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   theta_correct <- NULL
   if (isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
       !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "rqmc")) {
-    theta_correct <- theta_exact_correction(model, data, inits, bayes, points, par_hat, H_sym, lower, upper,
+    theta_correct <- theta_exact_correction(obj$env$program, points, par_hat, H_sym, lower, upper,
       u_start = inner_mode_get(obj))
     if (isTRUE(theta_correct$applied)) {
       par_hat <- stats::setNames(theta_correct$par, names(obj$par))
@@ -792,7 +800,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   }
   # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數，有 H 時用 2q 的一步 Newton
   # 位移 ÷ SE 當判準（門檻與理由見 quad_stability_check()）
-  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info,
+  quad_chk <- quad_stability_check(obj$env$program, adaptive, par_hat, opt$objective, obj$env$quad_info,
     H = if (isTRUE(pd_hess)) H_sym else NULL,
     # 補過精確修正後，par_hat 是自適應目標的駐點，基準梯度是 0；g_hat 是凍結中心版的梯度，拿來減會帶進它的偏差
     g_hat = if (isTRUE(theta_correct$applied)) rep(0, d) else g_hat)
@@ -1422,7 +1430,7 @@ inner_mode_set <- function(ob, u) {
 # 和自適應目標的最大值差一個求積誤差同階的量。這裡另建一個中心隨參數可微的物件（擬合用的物件裡 tape、Louis、linpred
 # 都假設中心固定），算一次精確梯度 g，走一步 par - H^{-1} g。H 用凍結版的，差別只影響二階項。
 # 不套用的情況：有參數在界限上或修正後會超出界限、位移超過 max_shift 個 SE（一步不可靠）、目標函數沒有變好
-theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H, lower, upper, max_shift = 0.5,
+theta_exact_correction <- function(prog, points, par_hat, H, lower, upper, max_shift = 0.5,
                                    u_start = NULL) {
   t0 <- proc.time()[["elapsed"]]
   done <- function(applied, reason = NULL, shift_se = NA_real_, par = NULL) {
@@ -1435,8 +1443,7 @@ theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H
   old <- options(jaba.torch.theta_onestep = TRUE, jaba.torch.jit = FALSE)
   on.exit(options(old), add = TRUE)
   ev <- tryCatch({
-    ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = points, adaptive = TRUE,
-      he_mode = "none"))
+    ob <- suppressMessages(objective_from_prog(prog, points = points, adaptive = TRUE))
     inner_mode_set(ob, u_start)
     f0 <- as.numeric(ob$fn(p0))
     list(ob = ob, f0 = f0, g = as.numeric(ob$gr(p0)))
@@ -1466,7 +1473,7 @@ theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H
 # RQMC（d ≥ 5）：q 是總點數 K，換成另一組打亂的 2K 點，所以位移與 logLik 的差都含 MC 誤差。logLik 的 MC 誤差在
 # K = 512 時約 0.4 到 0.7（TE183），沒有 H 時不拿它當不穩定的判準，只發訊息
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
-quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, H = NULL, g_hat = NULL,
+quad_stability_check <- function(prog, adaptive, par_hat, nll_fit, qi, H = NULL, g_hat = NULL,
                                  tol = 0.1, shift_tol = 0.1) {
   if (is.null(qi) || !qi$rule %in% c("product", "stroud7", "rqmc") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
@@ -1485,8 +1492,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
       old_seed <- options(jaba.torch.rqmc_seed = getOption("jaba.torch.rqmc_seed", 20261217L) + 7919L)
       on.exit(options(old_seed), add = TRUE)
     }
-    ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
-      adaptive = adaptive, he_mode = "none"))
+    ob <- suppressMessages(objective_from_prog(prog, points = pts, adaptive = adaptive))
     inner_mode_set(ob, u_start)
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
     # 檢查會誤報（第十輪 M_B：擬合值 46481.1979，換新中心 10 點 46483.1674，20 點 46481.2022）。
