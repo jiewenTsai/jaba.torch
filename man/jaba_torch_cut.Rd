@@ -7,7 +7,7 @@
 jaba_torch_cut(
   model,
   data,
-  method = c("elgm", "map", "ml", "gva", "gvem"),
+  method = c("map", "elgm", "ml", "gva", "gvem"),
   inits = list(),
   k = NULL,
   grid = c("sparse", "product"),
@@ -27,7 +27,8 @@ jaba_torch_cut(
 
 \item{data}{Named list or data.frame of data.}
 
-\item{method}{One of \code{"elgm"} (Bayesian cut posterior), \code{"map"}, \code{"ml"}, or \code{"gva"} (\code{"gvem"}).}
+\item{method}{One of \code{"map"} (default; two-step MAP with sandwich SE), \code{"elgm"} (Bayesian cut posterior), \code{"ml"}, or
+\code{"gva"} (\code{"gvem"}).}
 
 \item{inits}{Optional named list of starting values.}
 
