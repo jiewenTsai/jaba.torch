@@ -608,6 +608,11 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
 #'   0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but `-logLik` moves by
 #'   more than 0.1 (`loglik_ok = FALSE`), a message says so: raise the points before likelihood-ratio tests or AIC.
 #'   Without a Hessian (`se = FALSE`) the criterion is the change in `-logLik` itself.
+#'   With the randomised rule and a positive-definite Hessian, `$mc_error` holds the Monte Carlo standard deviation of
+#'   each estimate over new randomisations of the points with the data fixed (`sd`), its ratio to the SE (`ratio`,
+#'   `max_ratio`) and that of `-logLik` (`loglik_sd`). It comes from one gradient at the estimate for each of
+#'   `getOption("jaba.torch.mc_reps", 8)` randomisations; 0 turns it off. The SEs do not include it. In one check against refits with
+#'   8 seeds (5 dimensions, N = 500) it was about right overall and 2 to 3 times too large for the least precise items.
 #' @export
 jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
@@ -804,6 +809,9 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     H = if (isTRUE(pd_hess)) H_sym else NULL,
     # 補過精確修正後，par_hat 是自適應目標的駐點，基準梯度是 0；g_hat 是凍結中心版的梯度，拿來減會帶進它的偏差
     g_hat = if (isTRUE(theta_correct$applied)) rep(0, d) else g_hat)
+
+  mc_err <- rqmc_mc_error(obj$env$program, obj$env$quad_info, par_hat, if (isTRUE(pd_hess)) H_sym else NULL,
+    onestep = isTRUE(theta_correct$applied), u_start = inner_mode_get(obj))
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
@@ -1266,6 +1274,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     structure_class = jt_classify_safe(ir),
     quad_check = quad_chk,
     theta_correct = theta_correct,
+    mc_error = mc_err,
     optimizer = opt$optimizer %||% "nlminb",
     iterations = opt$iterations,
     evaluations = opt$evaluations,
@@ -1352,6 +1361,11 @@ print.jaba_torch_fit <- function(x, ...) {
   }
   if (isTRUE(x$boundary_flag) && nzchar(x$boundary_reason %||% "")) {
     cat(sprintf("  [flag] %s\n", x$boundary_reason))
+  }
+  if (!is.null(x$mc_error)) {
+    mc <- x$mc_error
+    cat(sprintf(paste0("  Monte Carlo error of the estimates (%d points per unit, %d randomisations): largest %.3f SE; ",
+      "of logLik: %.2f.\n"), mc$K, mc$reps, mc$max_ratio, mc$loglik_sd))
   }
   if (length(x$auto_psi) > 0L) {
     cat(sprintf(paste0("  Moved into the Laplace layer for ELGM (no hyperparameter in their prior, linear in the predictor): %s. ",
@@ -1459,6 +1473,42 @@ theta_exact_correction <- function(prog, points, par_hat, H, lower, upper, max_s
   # 1e-9 × |f|：目標函數的捨入誤差
   if (!is.finite(f1) || f1 > ev$f0 + 1e-9 * max(1, abs(ev$f0))) return(done(FALSE, "the objective did not improve", shift_se))
   done(TRUE, NULL, shift_se, p1)
+}
+
+# RQMC 的蒙地卡羅誤差（A3，TE194）。擬合只用一組固定的隨機節點，換一組節點估計值會變。在 par_hat 上換 reps 組新的
+# 節點（點數不變），各算一次梯度 g_r，一步 Newton 的位移 −H⁻¹ g_r 就是第 r 組會得到的估計值減 par_hat。位移的標準差是
+# par_hat 的 MC 標準差（對節點，資料固定），和 SE（對資料）是兩回事。reps = 8 時這個標準差自己的相對誤差約 1/√14 = 27%。
+# 對照（5 維、N 500、K 256、8 個種子各重新擬合）：實際 ÷ 預測的均方根 0.93，各參數中位數 0.81；最難估的參數高估到
+# 2 至 3 倍，所以 max_ratio 偏保守
+# onestep：par_hat 補過精確修正時，估計值是中心隨參數移動的目標的駐點，梯度要用同一個目標算
+rqmc_mc_error <- function(prog, qi, par_hat, H, onestep, reps = getOption("jaba.torch.mc_reps", 8L), u_start = NULL) {
+  reps <- as.integer(reps)
+  if (!identical(qi$rule, "rqmc") || is.null(H) || length(par_hat) == 0L || reps < 2L) return(NULL)
+  t0 <- proc.time()[["elapsed"]]
+  V <- tryCatch(solve(H), error = function(e) NULL)
+  if (is.null(V) || any(!is.finite(diag(V))) || any(diag(V) <= 0)) return(NULL)
+  seed0 <- getOption("jaba.torch.rqmc_seed", 20261217L)
+  old <- options(jaba.torch.jit = FALSE, jaba.torch.theta_onestep = onestep)
+  on.exit(options(old), add = TRUE)
+  p0 <- as.numeric(par_hat)
+  one <- function(r) {
+    # 種子離擬合（seed0）和 quad_check（seed0 + 7919）都遠
+    old_seed <- options(jaba.torch.rqmc_seed = seed0 + 104729L * r)
+    on.exit(options(old_seed))
+    tryCatch({
+      ob <- suppressMessages(objective_from_prog(prog, points = qi$points, adaptive = TRUE))
+      inner_mode_set(ob, u_start)
+      nll <- as.numeric(ob$fn(p0))
+      c(nll, as.numeric(ob$gr(p0)))
+    }, error = function(e) NULL)
+  }
+  ev <- do.call(cbind, lapply(seq_len(reps), one))
+  if (is.null(ev) || ncol(ev) < reps || any(!is.finite(ev))) return(NULL)
+  mc_sd <- apply(V %*% ev[-1L, , drop = FALSE], 1L, stats::sd)
+  ratio <- mc_sd / sqrt(diag(V))
+  nm <- names(par_hat)
+  list(sd = stats::setNames(mc_sd, nm), ratio = stats::setNames(ratio, nm), max_ratio = max(ratio),
+    loglik_sd = stats::sd(ev[1L, ]), K = qi$points, reps = reps, time = proc.time()[["elapsed"]] - t0)
 }
 
 # q 點對 2q 點的求積檢查（2026-12-13，探測 D 格；F1 改判準，12-15 科學組與工程組）。只對乘積 Gauss-Hermite

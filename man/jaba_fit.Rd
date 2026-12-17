@@ -93,6 +93,11 @@ criterion is the one-step Newton shift under the 2q objective, \code{shift_se} (
 0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but \code{-logLik} moves by
 more than 0.1 (\code{loglik_ok = FALSE}), a message says so: raise the points before likelihood-ratio tests or AIC.
 Without a Hessian (\code{se = FALSE}) the criterion is the change in \code{-logLik} itself.
+With the randomised rule and a positive-definite Hessian, \verb{$mc_error} holds the Monte Carlo standard deviation of
+each estimate over new randomisations of the points with the data fixed (\code{sd}), its ratio to the SE (\code{ratio},
+\code{max_ratio}) and that of \code{-logLik} (\code{loglik_sd}). It comes from one gradient at the estimate for each of
+\code{getOption("jaba.torch.mc_reps", 8)} randomisations; 0 turns it off. The SEs do not include it. In one check against refits with
+8 seeds (5 dimensions, N = 500) it was about right overall and 2 to 3 times too large for the least precise items.
 }
 \description{
 Fit a jaba_model() using pure torch (ELGM by default, or MAP / ML)

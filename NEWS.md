@@ -3,11 +3,23 @@
 ## C++ row pass for `integrate()`-only models
 
 * Models whose random effects are all under `integrate()` now evaluate the rows in C++
-  (`lumos::lumos_linpred_theta()`, lumos >= 0.5.9) when the likelihood is Bernoulli with a logit link and the linear
-  predictor is affine in the `integrate()` variables. Other likelihoods on the same variables, and their prior, stay in
+  (`lumos::lumos_linpred_theta()`, lumos >= 0.5.10) when the likelihood is Bernoulli with a logit link, ordered logistic
+  (graded response), partial credit or categorical with a logit link, and the linear predictor is affine in the
+  `integrate()` variables. Other likelihoods on the same variables, and their prior, stay in
   torch. Bifactor 2PL, N = 1000: 48 s in 5 dimensions (617 s before) and 69 s in 6, with the same estimates. Affinity
   is checked at every evaluation, and a model that fails it falls back to torch.
   `options(jaba.torch.linpred = FALSE)` turns this off.
+
+* Graded response model, N = 2000, 20 items with 4 categories: 14 s and 0.9 GB (37 s and 9.7 GB before). Generalised partial credit:
+  15 s and 0.7 GB (28 s and 7.1 GB). `mirt` needs 4 to 5 s and 0.3 GB; estimates agree within 0.001 SE.
+* For these models the Hessian now comes from differences of the gradient from 1e5 node-observation pairs up.
+* The correction and the quadrature check reuse the compiled model of the fit. 2PL, N = 20000, 20 items: 26 s and
+  1.8 GB (39 s and 3.1 GB before).
+
+## Monte Carlo error of the estimates
+
+* Fits with the randomised rule report `$mc_error`: the Monte Carlo SD of each estimate, from the gradient at the
+  estimate under 8 new randomisations. `options(jaba.torch.mc_reps = 0)` turns it off.
 
 ## Randomised quasi-Monte Carlo for 5 and 6 dimensions
 

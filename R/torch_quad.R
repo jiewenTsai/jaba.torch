@@ -37,7 +37,8 @@ theta_rqmc_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
   Z <- array(0, c(n_unit, K, d))
   Z[, seq_len(H), ] <- Zh
   Z[, H + seq_len(H), ] <- -Zh
-  q2 <- apply(Z^2, c(1L, 2L), sum)
+  q2 <- rowSums(Zh^2, dims = 2L)
+  q2 <- cbind(q2, q2)
   lt <- lgamma(0.5 * (nu + d)) - lgamma(0.5 * nu) - 0.5 * d * log(nu * pi) - 0.5 * (nu + d) * log1p(q2 / nu)
   list(Z = Z, logw = -log(K) - lt)
 }
