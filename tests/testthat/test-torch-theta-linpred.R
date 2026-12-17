@@ -117,3 +117,50 @@ test_that("even_chunks() covers all nodes and leaves no single-node chunk", {
     }
   }
 })
+
+test_that("graded, partial credit and mixed-format responses use the C++ path", {
+  set.seed(12)
+  N <- 70L
+  J <- 6L
+  g <- expand.grid(person = seq_len(N), item = seq_len(J))
+  dat <- list(N = N, J = J, H = 3L, person = g$person, item = g$item, y = sample(4L, N * J, TRUE),
+    J2 = 4L, p2 = rep(seq_len(N), 4L), i2 = rep(1:4, each = N), v = rbinom(4L * N, 1L, 0.5))
+  steps0 <- matrix(rep(c(-1, 0, 1), each = J), J)
+  grm <- jaba_model({
+    a ~ normal(1, 1, dim = J)
+    b ~ normal(0, 3, dim = c(J, H))
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ ordered_logistic(a[item] * theta[person], b[item, ])
+  })
+  expect_true(tl_compare(grm, dat, list(a = rep(1, J), b = steps0)))
+  pcm <- jaba_model({
+    a ~ normal(1, 1, dim = J)
+    b ~ normal(0, 3, dim = c(J, H))
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ partial_credit(theta[person], b[item, ], disc = a[item])
+  })
+  expect_true(tl_compare(pcm, dat, list(a = rep(1, J), b = steps0)))
+  mix <- jaba_model({
+    a ~ normal(1, 1, dim = J)
+    b ~ normal(0, 3, dim = c(J, H))
+    d ~ normal(0, 2, dim = J2)
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ partial_credit(theta[person], b[item, ], disc = a[item])
+    v ~ bernoulli(logit = theta[p2] + d[i2])
+  })
+  expect_true(tl_compare(mix, dat, list(a = rep(1, J), b = steps0, d = rep(0, 4L))))
+  withr::local_options(jaba.torch.theta_onestep = TRUE)
+  expect_true(tl_compare(grm, dat, list(a = rep(1, J), b = steps0), tol_g = 1e-6))
+})
+
+test_that("simple structure: every (person, dimension) is its own unit", {
+  dat <- tl_data()
+  dat$dm <- rep(1:2, each = dat$J / 2)[dat$item]
+  m <- jaba_model({
+    a ~ normal(1, 1, dim = J)
+    d ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = c(N, D)) |> integrate()
+    y ~ bernoulli(logit = a[item] * theta[person, dm] + d[item])
+  })
+  expect_true(tl_compare(m, dat, list(a = rep(1, dat$J), d = rep(0, dat$J))))
+})
