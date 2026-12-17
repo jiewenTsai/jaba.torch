@@ -1,5 +1,16 @@
 # jaba.torch 0.3.0.9000
 
+## Randomised quasi-Monte Carlo for 5 and 6 dimensions
+
+* `integrate()` units with 5 or 6 latent dimensions and no `points` now use randomised quasi-Monte Carlo (Owen-scrambled
+  Sobol points, a t proposal with 6 df at each unit's mode, antithetic pairs) instead of 4 Gauss-Hermite points per
+  dimension. On one bifactor 2PL data set per dimension (N = 1000) the fit took 843 s instead of 1824 s in 5
+  dimensions, with estimates within 0.02 SE of `mirt::bfactor()` in 5 and 6. Up to 4 dimensions nothing changes.
+  `options(jaba.torch.theta_rule = "gh")` restores the old rule.
+* `-logLik` from this rule has Monte Carlo error (0.04 to 1.1 from the `mirt` value at 512 points in those fits). `$quad_check`
+  now covers the rule and a message says so; raise `points` before likelihood-ratio tests or AIC.
+* The points come from `lumos::lumos_sobol()` (lumos >= 0.5.7); qrng and spacefillr are no longer needed.
+
 ## Exact correction for moving quadrature centres
 
 * `jaba_fit()` now ends an adaptive `integrate()` fit with one exact Newton correction. During the fit the quadrature

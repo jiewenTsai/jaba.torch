@@ -551,7 +551,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`. Default: 10 for 1 and 2
-#'   dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
+#'   dimensions, 7 for 3 and 4 (product Gauss-Hermite rule, adaptive). For 5 and 6 dimensions the default is randomised
+#'   quasi-Monte Carlo with 256 to 4096 points per unit in total, more for more units; there `points` below 32 selects
+#'   the product rule with that many points per dimension, and 32 or more sets the total.
+#'   `options(jaba.torch.theta_rule = "gh")` restores the product rule (4 points per dimension for 5 and 6).
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds on the optimizer scale (full-length vectors). Defaults to `[-Inf, Inf]` for
 #'   `identity` parameters and `[-15, 15]` for transformed (`log`, `logit`, `simplex`, `pd`) parameters. With
@@ -592,7 +595,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   gets one exact Newton correction for the quadrature centres moving with the parameters; `$theta_correct` holds
 #'   `applied`, `reason` (when not applied), the shift in SE units (`shift_se`) and the time.
 #'   `options(jaba.torch.theta_correct = FALSE)` turns it off. For models with `|> integrate()`, `$quad_check` compares the objective
-#'   at the estimate with fresh centres at q and 2q points per dimension. With a positive-definite Hessian the
+#'   at the estimate with fresh centres at q and 2q points per dimension (randomised rule: 2q newly randomised points in total). With a positive-definite Hessian the
 #'   criterion is the one-step Newton shift under the 2q objective, `shift_se` (largest shift in SE units, tolerance
 #'   0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but `-logLik` moves by
 #'   more than 0.1 (`loglik_ok = FALSE`), a message says so: raise the points before likelihood-ratio tests or AIC.
@@ -858,10 +861,17 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
         quad_chk$q2, quad_chk$shift_se, quad_chk$shift_tol)
     } else ""
     warning(sprintf(paste0("jaba_fit: the integrate() objective is not stable at the estimate: %.4f as fitted, ",
-      "%.4f with fresh centres and %d points per dimension, %.4f with %d points (tolerance %.2g)%s. ",
+      "%.4f with fresh centres and %d points%s, %.4f with %d points (tolerance %.2g)%s. ",
       "The estimates may exploit quadrature error; raise the points, e.g. |> integrate(points = %d)"),
-      quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, shift_txt, quad_chk$q2),
+      quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q,
+      if (identical(quad_chk$rule, "rqmc")) " per unit" else " per dimension", quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, shift_txt, quad_chk$q2),
       call. = FALSE)
+  } else if (!is.null(quad_chk) && !isTRUE(quad_chk$loglik_ok) && identical(quad_chk$rule, "rqmc")) {
+    message(sprintf(paste0("jaba_fit: -logLik has Monte Carlo error: %.4f with %d randomised points per unit, %.4f with ",
+      "%d new ones%s. For likelihood-ratio tests or AIC raise |> integrate(points =) until it changes by less than %.2g"),
+      quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2,
+      if (is.finite(quad_chk$shift_se)) sprintf(" (the estimates would move by %.3f SE)", quad_chk$shift_se) else "",
+      quad_chk$tol))
   } else if (!is.null(quad_chk) && !isTRUE(quad_chk$loglik_ok)) {
     # 估計值穩定（位移 ÷ SE 小），只有對數概似的水準隨點數移動：LRT、AIC 用的 logLik 差了這麼多
     message(sprintf(paste0("jaba_fit: the estimates are stable in the integrate() points (shift %.3f SE with %d points), ",
@@ -1435,21 +1445,28 @@ theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H
 # 以前直接拿 |nll_q - nll_q2| 當判準：旗艦型 c（d = 2，5 點）差 0.3 而估計值只移 0.024 SE，誤報。
 # 沒有 H（se = FALSE）或 H 不正定時退回舊判準。tol = 0.1（對數概似單位）：LRT 1 個自由度臨界值 1.92 的零頭；
 # shift_tol = 0.1 SE：區間端點移動不到 SE 的十分之一，不改變推論
+# RQMC（d ≥ 5）：q 是總點數 K，換成另一組打亂的 2K 點，所以位移與 logLik 的差都含 MC 誤差。logLik 的 MC 誤差在
+# K = 512 時約 0.4 到 0.7（TE183），沒有 H 時不拿它當不穩定的判準，只發訊息
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
 quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, H = NULL, g_hat = NULL,
                                  tol = 0.1, shift_tol = 0.1) {
-  if (is.null(qi) || !qi$rule %in% c("product", "stroud7") || !is.finite(nll_fit)) return(NULL)
+  if (is.null(qi) || !qi$rule %in% c("product", "stroud7", "rqmc") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
   # 非乘積的規則（只有測試用的 Stroud）拿預設點數的乘積規則來比
-  q <- if (identical(qi$rule, "product")) as.integer(qi$points) else as.integer(default_quad_points(d))
+  is_rq <- identical(qi$rule, "rqmc")
+  q <- if (qi$rule %in% c("product", "rqmc")) as.integer(qi$points) else as.integer(default_quad_points(d))
   q2 <- 2L * q
-  while (q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
+  while (!is_rq && q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
-  at <- function(pts, grad = FALSE) {
+  at <- function(pts, grad = FALSE, new_seed = FALSE) {
     # 檢查物件只在 par_hat 求值幾次，錄 tape 的成本收不回來，一律直譯（TE137：型 c 11.2 → 8.5 s，數值相同；
     # 不走 linpred 時兩者一樣快，TE136）
     old_jit <- options(jaba.torch.jit = FALSE)
     on.exit(options(old_jit), add = TRUE)
+    if (new_seed) {
+      old_seed <- options(jaba.torch.rqmc_seed = getOption("jaba.torch.rqmc_seed", 20261217L) + 7919L)
+      on.exit(options(old_seed), add = TRUE)
+    }
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
       adaptive = adaptive, he_mode = "none"))
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
@@ -1467,7 +1484,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   }
   use_shift <- !is.null(H) && length(par_hat) > 0L && all(is.finite(H))
   r_q <- at(q)
-  r_q2 <- at(q2, grad = use_shift)
+  r_q2 <- at(q2, grad = use_shift, new_seed = is_rq)
   nll_q <- r_q$nll
   nll_q2 <- r_q2$nll
   shift_se <- NA_real_
@@ -1483,8 +1500,8 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   fresh_ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_fit - nll_q) <= tol
   loglik_ok <- is.finite(nll_q) && is.finite(nll_q2) && abs(nll_q - nll_q2) <= tol
   criterion <- if (is.finite(shift_se)) "shift" else "nll"
-  ok <- fresh_ok && (if (criterion == "shift") shift_se <= shift_tol else loglik_ok)
-  list(ok = ok, criterion = criterion, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
+  ok <- fresh_ok && (if (criterion == "shift") shift_se <= shift_tol else loglik_ok || (is_rq && is.finite(nll_q2)))
+  list(ok = ok, criterion = criterion, rule = qi$rule, q = q, q2 = q2, nll_fit = nll_fit, nll_q = nll_q, nll_2q = nll_q2,
     diff_q_fit = nll_q - nll_fit, diff_2q_q = nll_q2 - nll_q, shift = shift, shift_se = shift_se,
     loglik_ok = loglik_ok, tol = tol, shift_tol = shift_tol)
 }
