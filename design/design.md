@@ -154,6 +154,15 @@ Claude 的建議是 A。理由：jaba 已經有 `control$laplace_engine`（"auto
 
 torch 放在 jaba.torch 的 Imports。jaba 本身不依賴 torch。
 
+### 5.1 θ 層節點數的介面（使用者授權 Claude 決定名稱，要求預設自動選；2026-12-17，TD191；尚未實作）
+
+- 不新增參數。沿用既有的 `points`：`jaba_fit()`、`jaba_torch_cut()`、`as_objective()` 的 `points` 管估計；`jaba_ranef()`、`jaba_scores()`、`jaba_log_lik()` 等計分函數本來就有自己的 `points`，就當計分用的 K。這樣不用 `K`、`K_score` 兩個新名字，也不動匯出。
+- `points = NULL`（預設）依 θ 維度 d 與單位數 N 自動選：
+  - d ≤ 4：乘積 GH，每維 points 點（1、2 維 10，3、4 維 7，照現行）。
+  - d ≥ 5：每單位 RQMC，t6 提議。估計用 K = 2^ceil(log2(10√N))，下限 256、上限 4096；計分用估計 K 的 4 倍，下限 1024。依據是命題 7（K ≫ √N）與 TE170。
+- 使用者給整數時：d ≤ 4 解讀為每維 GH 點數，d ≥ 5 解讀為每單位 RQMC 總點數 K。文件要寫清楚這個雙重意義。
+- 現行 5、6 維用乘積 GH 4 點的預設，會被 RQMC 取代（TE170：6 維 GH 5 點誤差 −0.24，比 RQMC 1024 差）。這是預設行為的改變，實作時要再跑 golden 對照。
+
 ## 6. 測試
 
 - golden 雙後端：同一個模式、同一個點，fn 相對差 1e-10、gr 絕對差 1e-8 以內。jaba 的 `bench/golden/` 有凍結值可以直接用。
