@@ -6,13 +6,14 @@
   row pass, closed-form Hessian or other hand-written derivative, so it covers any likelihood. The units are split into
   chunks; each unit's mode is solved by Newton's method and moves with the parameters (the last Newton steps stay in
   the graph), so there is no recentring loop and no correction afterwards.
-* The work is done by `lumos::lumos_unit_marginal()` (lumos >= 0.5.11): the log density of the units is recorded once and
+* The work is done by `lumos::lumos_unit_marginal()` (lumos >= 0.5.12): the log density of the units is recorded once and
   replayed in C++, with chunks on several threads (`options(jaba.torch.sead_threads = )`, default the torch setting).
   If it cannot be recorded, gives another value than the R version at the first evaluation, or fails at a point, the R
   version of the same objective is used; `fit$objective$env$sead_state` has the engine and the reason.
 * It covers adaptive `integrate()` models with or without `laplace()` variables, including several `integrate()`
-  variables, and `laplace()` models with independent units (one node). Other models keep the default path. Of the 261 golden cases
-  with a latent vector per unit, 259 run in C++ and 2 fall back.
+  variables, `integrate()` with `enumerate()` (each class has its own centre), and `laplace()` models with independent
+  units (one node). Other models keep the default path. Of the 263 golden cases
+  with a latent vector per unit, 261 run in C++ and 2 fall back.
 * Estimates and standard errors match the default path within 0.001 SE and 0.1%. Two-dimensional 2PL with random items,
   N = 500: 93 s and 2.4 GB on 6 threads, 248 s on one (default path, one thread: 33 s and 4.0 GB). Longitudinal model,
   N = 300: 54 s and 3.5 GB on 6 threads, 155 s on one (49 s and 12.9 GB). One run each. The 2PL with 256 randomised

@@ -86,16 +86,16 @@ sead_parts <- function(q) {
   batched <- !any(vapply(parts, \(b) is.null(b$all) || is.null(b$one), logical(1)))
   if (!batched) parts <- list(list(units = tl(seq_len(api$n_unit)), n = api$n_unit))
   # u：[節點, 單位, 維]，回傳 [單位, 節點]
-  at_nodes <- function(steps, u, env) {
+  at_nodes <- function(steps, u, env, cls = 1L) {
     if (batched) return(api$eval(steps, u, env))
-    torch::torch_stack(lapply(seq_len(u$shape[1L]), \(k) api$eval_one(u[k, , , drop = FALSE]$squeeze(1L), env)), dim = 2L)
+    torch::torch_stack(lapply(seq_len(u$shape[1L]), \(k) api$eval_one(u[k, , , drop = FALSE]$squeeze(1L), env, cls)), dim = 2L)
   }
 
   # 兩步帶圖 Newton：從眾數出發，H 也帶圖
   # k 步後 embedding 對參數的前 2^k − 1 階導數正確：只要值用 0 步，一階梯度 1 步，Hessian 與外層梯度 2 步
-  embed <- function(pt, env, u, k) {
+  embed <- function(pt, env, u, k, cls) {
     gh <- function(u) {
-      g <- sead_grad(at_nodes(pt$one, u$unsqueeze(1L), env)$sum(), u)[[1L]]
+      g <- sead_grad(at_nodes(pt$one, u$unsqueeze(1L), env, cls)$sum(), u)[[1L]]
       list(g = g, H = torch::torch_stack(lapply(seq_len(d), \(j) sead_grad(g[, j]$sum(), u)[[1L]]), dim = 3L))
     }
     u <- u$detach()$requires_grad_(TRUE)
@@ -108,16 +108,21 @@ sead_parts <- function(q) {
   # 一塊單位的 −Σ log 邊際概似
   marg <- function(pt, p_t, u_list = NULL, k = 2L) {
     env <- api$env(p_t, u_list)$env
-    ce <- api$centre()
+    ll <- lapply(seq_len(api$n_class), \(cls) marg_class(pt, env, k, cls))
+    -(if (length(ll) == 1L) ll[[1L]] else torch::torch_logsumexp(torch::torch_stack(ll, dim = 2L), dim = 2L))$sum()
+  }
+  # 每個單位在一個類別下的對數積分（沒有混合時只有一類）
+  marg_class <- function(pt, env, k, cls) {
+    ce <- api$centre(cls)
     e <- list(u = ce$u$index_select(1L, pt$units), L = ce$L$index_select(1L, pt$units))
     if (moving) {
-      e <- torch::with_enable_grad(embed(pt, env, e$u, k))
+      e <- torch::with_enable_grad(embed(pt, env, e$u, k, cls))
       if (k == 0L) e <- lapply(e, \(t) t$detach())
     }
     delta <- torch::linalg_solve_triangular(e$L$transpose(2L, 3L), api$nodes(pt$units), upper = TRUE)
-    lj <- at_nodes(pt$all, e$u$unsqueeze(1L) + delta$permute(c(3L, 1L, 2L)), env)
+    lj <- at_nodes(pt$all, e$u$unsqueeze(1L) + delta$permute(c(3L, 1L, 2L)), env, cls)
     logdet <- torch::torch_diagonal(e$L, dim1 = 2L, dim2 = 3L)$log()$sum(dim = 2L)
-    -(torch::torch_logsumexp(lj + api$logw(pt$units), dim = 2L) - logdet)$sum()
+    torch::torch_logsumexp(lj + api$logw(pt$units), dim = 2L) - logdet
   }
   # 不屬於單位的項（先驗、Jacobian）當成另一塊
   prior <- function(p_t, u_list = NULL, k = 2L) {
@@ -150,7 +155,7 @@ sead_parts <- function(q) {
     sead_cpp(
       make = function(p, psi) {
         chunk <- function(pt) {
-          lj <- \(steps) \(p, psi, u) at_nodes(steps, u, api$env(p, split_fn(psi))$env)
+          lj <- \(steps) lapply(seq_len(api$n_class), \(cls) \(p, psi, u) at_nodes(steps, u, api$env(p, split_fn(psi))$env, cls))
           list(one = lj(pt$one), all = if (batched) lj(pt$all), nodes = api$nodes(pt$units), logw = api$logw(pt$units))
         }
         lumos::lumos_unit_marginal(lapply(parts, chunk), p, psi, extra = \(p, psi) prior(p, split_fn(psi)), threads = sead_threads())
