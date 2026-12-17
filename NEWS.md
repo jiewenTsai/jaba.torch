@@ -1,5 +1,13 @@
 # jaba.torch 0.3.0.9000
 
+## Exact correction for moving quadrature centres
+
+* `jaba_fit()` now ends an adaptive `integrate()` fit with one exact Newton correction. During the fit the quadrature
+  centres are held fixed and refreshed between rounds; the correction uses the gradient of the objective whose centres
+  move with the parameters. `fit$theta_correct` reports whether it was applied and the shift in SE units. It is skipped
+  with `se = FALSE`, when a parameter is at its bound, when the shift is above 0.5 SE, or when the objective does not
+  improve. `options(jaba.torch.theta_correct = FALSE)` turns it off.
+
 ## Faster inner layer: the lumos kernel and taped forward passes
 
 * The inner Newton solve for `laplace()` effects runs in a fused C++ kernel (`lumos::lumos_linpred_fgh()`, lumos

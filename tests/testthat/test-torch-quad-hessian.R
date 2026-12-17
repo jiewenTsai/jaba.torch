@@ -15,6 +15,8 @@ test_that("the exact Hessian of an integrate() objective matches central differe
     th ~ normal(0, 1, dim = N) |> integrate()
     y ~ bernoulli(logit = a[item] * th[person] + d[item])
   })
+  # 這裡比的是同一點的 H，關掉擬合後的一步修正（它會移動估計值，vcov 留在修正前的點）
+  withr::local_options(jaba.torch.theta_correct = FALSE)
   f <- jaba_fit(m, dat, method = "ml")
   o <- f$objective
   expect_identical(o$env$backend, "torch_quad")
