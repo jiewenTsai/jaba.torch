@@ -778,7 +778,8 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   theta_correct <- NULL
   if (isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
       !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "rqmc")) {
-    theta_correct <- theta_exact_correction(model, data, inits, bayes, points, par_hat, H_sym, lower, upper)
+    theta_correct <- theta_exact_correction(model, data, inits, bayes, points, par_hat, H_sym, lower, upper,
+      u_start = inner_mode_get(obj))
     if (isTRUE(theta_correct$applied)) {
       par_hat <- stats::setNames(theta_correct$par, names(obj$par))
       theta_correct$par <- NULL
@@ -1402,11 +1403,27 @@ fixed_prior_laplace_notice <- function(ir) {
   invisible(hits)
 }
 
+# 內層 laplace() 眾數的讀取與設定起點。修正和 2q 檢查都另建物件，眾數從 0 重找很貴（型 c、10 點：整個擬合的 41%，TE187），
+# 所以從已經收斂的眾數出發；收斂標準不變。沒有內層眾數、或形狀不同時不動作
+inner_mode_get <- function(ob) {
+  if (!is.list(ob$inner_u) || !is.function(ob$inner_u$get)) return(NULL)
+  tryCatch(ob$inner_u$get(), error = function(e) NULL)
+}
+
+inner_mode_set <- function(ob, u) {
+  u0 <- inner_mode_get(ob)
+  if (is.null(u) || is.null(u0) || !identical(dim(u), dim(u0))) return(invisible(FALSE))
+  if (!isTRUE(all(is.finite(as.numeric(u$cpu()))))) return(invisible(FALSE))
+  ob$inner_u$set(u)
+  invisible(TRUE)
+}
+
 # 凍結中心收斂後的一步精確修正（TD198、TE175、TE176）。擬合時 integrate() 的中心在一輪最佳化裡固定，所以 par_hat
 # 和自適應目標的最大值差一個求積誤差同階的量。這裡另建一個中心隨參數可微的物件（擬合用的物件裡 tape、Louis、linpred
 # 都假設中心固定），算一次精確梯度 g，走一步 par - H^{-1} g。H 用凍結版的，差別只影響二階項。
 # 不套用的情況：有參數在界限上或修正後會超出界限、位移超過 max_shift 個 SE（一步不可靠）、目標函數沒有變好
-theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H, lower, upper, max_shift = 0.5) {
+theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H, lower, upper, max_shift = 0.5,
+                                   u_start = NULL) {
   t0 <- proc.time()[["elapsed"]]
   done <- function(applied, reason = NULL, shift_se = NA_real_, par = NULL) {
     list(applied = applied, reason = reason, shift_se = shift_se, par = par, time = proc.time()[["elapsed"]] - t0)
@@ -1420,6 +1437,7 @@ theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H
   ev <- tryCatch({
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = points, adaptive = TRUE,
       he_mode = "none"))
+    inner_mode_set(ob, u_start)
     f0 <- as.numeric(ob$fn(p0))
     list(ob = ob, f0 = f0, g = as.numeric(ob$gr(p0)))
   }, error = function(e) conditionMessage(e))
@@ -1458,7 +1476,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   q2 <- 2L * q
   while (!is_rq && q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
-  at <- function(pts, grad = FALSE, new_seed = FALSE) {
+  at <- function(pts, grad = FALSE, new_seed = FALSE, u_start = NULL) {
     # 檢查物件只在 par_hat 求值幾次，錄 tape 的成本收不回來，一律直譯（TE137：型 c 11.2 → 8.5 s，數值相同；
     # 不走 linpred 時兩者一樣快，TE136）
     old_jit <- options(jaba.torch.jit = FALSE)
@@ -1469,6 +1487,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
     }
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
       adaptive = adaptive, he_mode = "none"))
+    inner_mode_set(ob, u_start)
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
     # 檢查會誤報（第十輪 M_B：擬合值 46481.1979，換新中心 10 點 46483.1674，20 點 46481.2022）。
     # 先像擬合一樣把中心換到 par_hat 的眾數上，換到不再移動（同 lq_attach_unit_ll 的迴圈）
@@ -1480,11 +1499,12 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
     }
     nll <- tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
     gr <- if (grad) tryCatch(as.numeric(ob$gr(par_hat)), error = function(e) NULL) else NULL
-    list(nll = nll, gr = gr)
+    list(nll = nll, gr = gr, u = inner_mode_get(ob))
   }
   use_shift <- !is.null(H) && length(par_hat) > 0L && all(is.finite(H))
   r_q <- at(q)
-  r_q2 <- at(q2, grad = use_shift, new_seed = is_rq)
+  # q 點那次從 0 找 ψ 的眾數，擬合停在別的眾數時 nll_q 會不同；2q 點接著從那個眾數出發
+  r_q2 <- at(q2, grad = use_shift, new_seed = is_rq, u_start = r_q$u)
   nll_q <- r_q$nll
   nll_q2 <- r_q2$nll
   shift_se <- NA_real_
