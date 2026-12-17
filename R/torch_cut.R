@@ -3,6 +3,9 @@
 
 # 建立單次預編譯的階段二快速求解器：避免在確定性節點或蒙地卡羅抽樣迴圈中重複執行 jaba_check / dsl_translate / ir_compile！
 build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes, points, adaptive, lower, upper, control) {
+  nlminb_known <- c("eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
+    "step.max", "sing.tol", "scale.init", "diff.g")
+  control <- (control %||% list())[intersect(names(control %||% list()), nlminb_known)]
   chk2 <- jaba_check(m2_dsl, c(data_base, psi_vals0), inits = inits2)
   comp_base <- chk2$compiled
   psi_nms <- names(psi_vals0)
@@ -178,13 +181,17 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #' @param ... Extra arguments forwarded to [jaba_fit()].
 #' @return An object of class `c("jaba_torch_cut", "jaba_torch_fit")`.
 #' @export
-jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"),
-                           inits = list(), k = NULL, grid = c("sparse", "product"),
+jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva", "gvem"),
+                           inits = list(), k = NULL, grid = c("sparse", "product", "mala"),
                            points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
                            control = list(iter.max = 1000L, eval.max = 2000L),
                            n_draws = 20L, seed = 1L,
                            mode = c("auto", "deterministic", "mc", "draws"), ...) {
   method <- match.arg(method)
+  if (identical(method, "mala")) {
+    method <- "elgm"
+    grid <- "mala"
+  }
   grid <- match.arg(grid)
   n_draws_missing <- missing(n_draws)
   seed_missing <- missing(seed)
@@ -229,7 +236,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
 
   # 若為 method == "elgm" 且可能採確定性 ELGM Cut，先在階段一檢查維度並直接執行真實 ELGM！
   use_det_elgm <- FALSE
-  if (method == "elgm") {
+  if (method == "elgm" && !identical(grid, "mala")) {
     if (cut_mode == "deterministic") {
       use_det_elgm <- TRUE
     } else if (cut_mode == "auto") {
@@ -241,7 +248,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     }
   }
 
-  m1_method <- if (method == "elgm") (if (use_det_elgm) "elgm" else "map") else method
+  m1_method <- if (method == "elgm") (if (use_det_elgm || identical(grid, "mala")) "elgm" else "map") else method
   fit1 <- jaba_fit(mods$m1, cut_data1(mods, data), method = m1_method,
     inits = start_of(mods$m1), k = k, grid = grid, points = points,
     adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
@@ -590,8 +597,17 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "
     ok_r <- logical(n_draws)
     st2_r_list <- vector("list", n_draws)
 
+    st1_mcmc_draws <- if (!is.null(fit1$mcmc) && !is.null(fit1$mcmc$draws_mat)) {
+      torch_draws(fit1, S = n_draws, source = "mcmc")
+    } else {
+      NULL
+    }
     for (r in seq_len(n_draws)) {
-      draw_r <- as.numeric(fit1$par + L1 %*% stats::rnorm(d1))
+      draw_r <- if (!is.null(st1_mcmc_draws)) {
+        as.numeric(st1_mcmc_draws[r, ])
+      } else {
+        as.numeric(fit1$par + L1 %*% stats::rnorm(d1))
+      }
       names(draw_r) <- names(fit1$par)
       v1_r <- fit1$objective$env$program$par_list(draw_r)[psi]
       res_r <- tryCatch(solve_st2(v1_r, warm_par = warm_p), error = function(e) list(ok = FALSE))

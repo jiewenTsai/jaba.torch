@@ -76,24 +76,35 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
     return(jaba_post_from_smi(fit, eta = eta %||% fit$eta[1L]))
   }
   if (inherits(fit, "jaba_torch_fit") && !inherits(fit, "jaba_bayes")) {
-    if (!identical(fit$method, "elgm") || is.null(fit$quad$nodesandweights)) {
-      stop("jaba_post: pure-torch `jaba_torch_fit` requires `method = \"elgm\"` (or deterministic `cut()` / `jaba_smi()`)",
+    has_quad_nw <- identical(fit$method, "elgm") && !is.null(fit$quad$nodesandweights)
+    has_mcmc_dm <- identical(fit$method, "elgm") && !is.null(fit$mcmc$draws_mat)
+    if (!has_quad_nw && !has_mcmc_dm) {
+      stop("jaba_post: pure-torch `jaba_torch_fit` requires `method = \"elgm\"` / `\"mala\"` (or deterministic `cut()` / `jaba_smi()`)",
         call. = FALSE)
     }
-    nw <- fit$quad$nodesandweights
     d_phi <- length(fit$par)
-    raw_lnc <- fit$quad$lognormconst %||% fit$log_normconst
-    w_norm <- nw$weights * exp(nw$logpost - raw_lnc)
-    w_norm <- w_norm / sum(w_norm)
-    u_mat <- as.matrix(nw[, paste0("theta", seq_len(d_phi)), drop = FALSE])
-    id_lo <- fit$objective$lower %||% rep(-Inf, d_phi)
-    id_hi <- fit$objective$upper %||% rep(Inf, d_phi)
-    phi_mat <- if (any(is.finite(id_lo) | is.finite(id_hi))) {
-      tr_u <- outer_transform(id_lo, id_hi)
-      xm <- t(apply(u_mat, 1L, tr_u$to_x))
-      if (d_phi == 1L) matrix(xm, ncol = 1L) else xm
+    if (has_mcmc_dm) {
+      phi_mat <- fit$mcmc$draws_mat
+      if (isTRUE(include_latent) && nrow(phi_mat) > 250L) {
+        idx_sub <- unique(round(seq(1, nrow(phi_mat), length.out = 250L)))
+        phi_mat <- phi_mat[idx_sub, , drop = FALSE]
+      }
+      w_norm <- rep(1 / nrow(phi_mat), nrow(phi_mat))
     } else {
-      u_mat
+      nw <- fit$quad$nodesandweights
+      raw_lnc <- fit$quad$lognormconst %||% fit$log_normconst
+      w_norm <- nw$weights * exp(nw$logpost - raw_lnc)
+      w_norm <- w_norm / sum(w_norm)
+      u_mat <- as.matrix(nw[, paste0("theta", seq_len(d_phi)), drop = FALSE])
+      id_lo <- fit$objective$lower %||% rep(-Inf, d_phi)
+      id_hi <- fit$objective$upper %||% rep(Inf, d_phi)
+      phi_mat <- if (any(is.finite(id_lo) | is.finite(id_hi))) {
+        tr_u <- outer_transform(id_lo, id_hi)
+        xm <- t(apply(u_mat, 1L, tr_u$to_x))
+        if (d_phi == 1L) matrix(xm, ncol = 1L) else xm
+      } else {
+        u_mat
+      }
     }
     phi_names <- make.unique(names(fit$par), sep = "_")
     psi_names <- character(0)

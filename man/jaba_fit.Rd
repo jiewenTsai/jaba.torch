@@ -7,10 +7,10 @@
 jaba_fit(
   model,
   data,
-  method = c("elgm", "map", "ml", "gva", "gvem"),
+  method = c("elgm", "mala", "map", "ml", "gva", "gvem"),
   inits = list(),
   k = NULL,
-  grid = c("sparse", "product"),
+  grid = c("sparse", "product", "mala"),
   points = NULL,
   adaptive = TRUE,
   lower = NULL,
@@ -25,13 +25,13 @@ jaba_fit(
 
 \item{data}{Named list or data.frame of data.}
 
-\item{method}{One of \code{"elgm"} (default), \code{"map"}, \code{"ml"}, or \code{"gva"} (\code{"gvem"} is accepted as an alias).}
+\item{method}{One of \code{"elgm"} (default), \code{"mala"} (alias for \verb{method = "elgm", grid = "mala"}), \code{"map"}, \code{"ml"}, or \code{"gva"} (\code{"gvem"} is accepted as an alias).}
 
 \item{inits}{Optional named list of starting values.}
 
 \item{k}{Quadrature order per dimension for outer ELGM (\code{method = "elgm"}). Default \code{NULL} selects \code{k = 3L}.}
 
-\item{grid}{Outer quadrature grid type: \code{"sparse"} (default) or \code{"product"}.}
+\item{grid}{Outer integration/sampling mode: \code{"sparse"} (default), \code{"product"}, or \code{"mala"} (Full-Covariance Preconditioned Batched MALA via \code{\link[lumos:lumos_batched_mala]{lumos::lumos_batched_mala()}}).}
 
 \item{points}{Optional inner quadrature points per dimension for \verb{|> integrate()}. Default: 10 for 1 and 2
 dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).}

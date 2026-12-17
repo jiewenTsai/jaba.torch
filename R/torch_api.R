@@ -697,10 +697,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
+#' @param method One of `"elgm"` (default), `"mala"` (alias for `method = "elgm", grid = "mala"`), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
-#' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
+#' @param grid Outer integration/sampling mode: `"sparse"` (default), `"product"`, or `"mala"` (Full-Covariance Preconditioned Batched MALA via [lumos::lumos_batched_mala()]).
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`. Default: 10 for 1 and 2
 #'   dimensions, 7 for 3 and 4, 4 for 5 and 6 (product Gauss-Hermite rule, adaptive).
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
@@ -726,12 +726,17 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
-                     k = NULL, grid = c("sparse", "product"), points = NULL,
+jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva", "gvem"), inits = list(),
+                     k = NULL, grid = c("sparse", "product", "mala"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE, ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
+  if (identical(method, "mala")) {
+    method <- "elgm"
+    grid <- "mala"
+  }
+  grid <- match.arg(grid)
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
     return(jaba_torch_cut(model, data = data, method = method, inits = inits,
       k = k %||% 3L, grid = grid, points = points, adaptive = adaptive,
@@ -756,7 +761,6 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     return(do.call(jaba_gva, c(list(model = model, data = data, inits = inits,
       lower = lower, upper = upper), dots)))
   }
-  grid <- match.arg(grid)
   bayes <- method != "ml"
   # 使用者只給部分 control（例如 optimizer）時，保留 iter.max / eval.max 的預設，不整個換掉
   control <- utils::modifyList(list(iter.max = 1000L, eval.max = 2000L), control %||% list())
@@ -765,6 +769,12 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   control$laplace_is <- NULL
   elgm_check <- control$elgm_check
   control$elgm_check <- NULL
+  mala_chains <- control$mala_chains; control$mala_chains <- NULL
+  mala_warmup <- control$mala_warmup; control$mala_warmup <- NULL
+  mala_samples <- control$mala_samples; control$mala_samples <- NULL
+  mala_seed <- control$mala_seed; control$mala_seed <- NULL
+  mala_step_size <- control$mala_step_size; control$mala_step_size <- NULL
+  mala_device <- control$mala_device; control$mala_device <- NULL
   # 其餘只認最佳化器的設定。認不得的名字（例如 control$torch，那是 jaba() 的 casewise 引擎用的）以前被默默忽略
   # inv_hessian：BFGS 的起始逆 Hessian（lumos_outer_optimize 讀它）
   ctl_known <- c("optimizer", "inv_hessian", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
@@ -946,6 +956,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   se <- se_vec
 
   quad <- NULL
+  mcmc_info <- NULL
   log_normconst <- NA_real_
   weight_cancel <- NA_real_
   elgm_diag <- NULL
@@ -994,19 +1005,20 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
   )
 
   if (method == "elgm") {
-    if (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE)) {
-      stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages", call. = FALSE)
+    grid_is_mala <- identical(grid, "mala")
+    if (!grid_is_mala && (!requireNamespace("aghq", quietly = TRUE) || !requireNamespace("mvQuad", quietly = TRUE))) {
+      stop("jaba_fit(method = \"elgm\"): requires `aghq` and `mvQuad` packages (or use `grid = \"mala\"`)", call. = FALSE)
     }
-    # 小維度 (d <= 2) 自動升為無負權重的乘積格點。預設 k = 3，不分維度（第十輪使用者決定）：科學組 D2 加做
+    # 小維度 (d <= 2) 自動升為無負權重的乘積格點（除非使用者顯式指定 grid = "mala"）。預設 k = 3，不分維度（第十輪使用者決定）：科學組 D2 加做
     # （plans/science/results_D2_k3.md，3 題偏易的 2PL，外層 6 維）k = 4 沒有比較準：N 300 時 k = 3 平均低 0.022、
     # k = 4 低 0.044；N 1000 時 0.041 對 0.044。第九輪曾改成 6 維以下 k = 4，以前 d = 3 稀疏格點是 k = 4
-    grid_eff <- if (d <= 2L) "product" else grid
+    grid_eff <- if (grid_is_mala) "mala" else if (d <= 2L) "product" else grid
     k_eff <- if (is.null(k)) 3L else as.integer(k)
-    if (k_eff < 2L) {
+    if (!grid_is_mala && k_eff < 2L) {
       stop("jaba_fit(method = \"elgm\"): `k` must be >= 2 (use `method = \"map\"` for Gaussian Laplace at the mode)",
         call. = FALSE)
     }
-    # 若 identity 參數有自然支撐界限（如 half_normal / uniform / T(L, U)），先映到無界 u 尺度再擺 AGHQ 格點
+    # 若 identity 參數有自然支撐界限（如 half_normal / uniform / T(L, U)），先映到無界 u 尺度再擺 AGHQ 格點或跑 MALA
     has_id_bounds <- any(is.finite(id_lower) | is.finite(id_upper))
     tr_u <- outer_transform(id_lower, id_upper)
     if (has_id_bounds) {
@@ -1024,13 +1036,143 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       u_hat <- unname(par_hat)
       H_u_sym <- H_sym
     }
-    # 確保格點曲率正定（若數值差分有微小負特徵值，在格點尺度做安全截斷並警告）
+    # 確保格點／預條件曲率正定（若數值差分有微小負特徵值，做安全截斷並警告）
     ev_u <- eigen(H_u_sym, symmetric = TRUE)
     if (any(!is.finite(ev_u$values)) || min(ev_u$values) <= 1e-8) {
       warning("jaba_fit(method = \"elgm\"): posterior Hessian at mode is not strictly positive definite; regularizing grid scale",
         call. = FALSE)
       H_u_sym <- ev_u$vectors %*% diag(pmax(ev_u$values, 1e-4), d) %*% t(ev_u$vectors)
     }
+
+    if (grid_is_mala) {
+      if (!is.null(lis_S)) {
+        stop("jaba_fit(grid = \"mala\"): `control$laplace_is` is only supported on quadrature grids", call. = FALSE)
+      }
+      Sigma_u <- lumos_pd_inverse(H_u_sym)
+      fast_ef <- if (!has_id_bounds &&
+          (obj$env$backend %||% "") %in% c("torch_outer", "torch_quad", "torch_enum", "torch_quad_enum") &&
+          is.function(obj$env$eval_fn)) {
+        obj$env$eval_fn
+      } else {
+        NULL
+      }
+      vg_mala <- function(u_mat_c) {
+        C_m <- nrow(u_mat_c)
+        lp_v <- rep(-Inf, C_m)
+        gr_m <- matrix(0.0, nrow = C_m, ncol = d)
+        for (cc in seq_len(C_m)) {
+          uc <- as.numeric(u_mat_c[cc, ])
+          if (any(!is.finite(uc)) || any(is_tr & abs(uc) > 15)) next
+          if (!is.null(fast_ef)) {
+            ev_c <- tryCatch({
+              p_tc <- tt(uc)$requires_grad_(TRUE)
+              val_c <- fast_ef(p_tc)
+              g_tc <- torch::autograd_grad(val_c, p_tc)[[1L]]
+              list(f = as.numeric(val_c$item()), g = as.numeric(g_tc$to(device = "cpu")))
+            }, error = function(e) NULL)
+          } else {
+            ev_c <- tryCatch({
+              fv <- as.numeric(fn_u(uc))
+              if (!is.finite(fv)) NULL else list(f = fv, g = as.numeric(gr_u(uc)))
+            }, error = function(e) NULL)
+          }
+          if (!is.null(ev_c) && is.finite(ev_c$f) && all(is.finite(ev_c$g))) {
+            lp_v[cc] <- -ev_c$f
+            gr_m[cc, ] <- -ev_c$g
+          }
+        }
+        list(lp = lp_v, grad = gr_m)
+      }
+      nc_m <- as.integer(mala_chains %||% 8L)
+      nw_m <- as.integer(mala_warmup %||% 100L)
+      ns_m <- as.integer(mala_samples %||% 150L)
+      ss_m <- as.numeric(mala_step_size %||% min(1.0, 1.4 / max(1, d^(1 / 6))))
+      sd_m <- as.integer(mala_seed %||% 1L)
+      res_mala <- lumos_batched_mala(
+        init = unname(u_hat),
+        n_chains = nc_m,
+        n_warmup = nw_m,
+        n_samples = ns_m,
+        step_size = ss_m,
+        precond = Sigma_u,
+        init_sd = 0.25,
+        par_names = make.unique(names(par_hat), sep = "_"),
+        seed = sd_m,
+        device = mala_device %||% "cpu",
+        val_grad_fn = vg_mala
+      )
+      # 攤平 [n_samples, n_chains, d] 為 [S_tot, d]
+      u_draws <- matrix(res_mala$draws, nrow = ns_m * nc_m, ncol = d)
+      x_draws <- if (has_id_bounds) t(apply(u_draws, 1L, tr_u$to_x)) else u_draws
+      if (d == 1L) x_draws <- matrix(x_draws, ncol = 1L)
+      colnames(x_draws) <- make.unique(names(par_hat), sep = "_")
+
+      q_mean <- colMeans(x_draws)
+      q_sd <- apply(x_draws, 2L, stats::sd)
+      qs_m <- apply(x_draws, 2L, stats::quantile, probs = c(0.025, 0.5, 0.975), names = FALSE)
+      if (!is.matrix(qs_m)) qs_m <- matrix(qs_m, nrow = 3L)
+
+      V_mala <- stats::cov(x_draws)
+      V_mala <- 0.5 * (V_mala + t(V_mala))
+      ev_m <- tryCatch(eigen(V_mala, symmetric = TRUE, only.values = TRUE)$values, error = function(e) -1)
+      if (all(is.finite(ev_m)) && min(ev_m) > 1e-10 * max(1, max(ev_m))) {
+        dimnames(V_mala) <- dimnames(vcov_mat)
+        vcov_mat <- V_mala
+      }
+      summary_tab$mean <- as.numeric(q_mean)
+      summary_tab$sd <- as.numeric(q_sd)
+      summary_tab$q025 <- as.numeric(qs_m[1L, ])
+      summary_tab$q500 <- as.numeric(qs_m[2L, ])
+      summary_tab$q975 <- as.numeric(qs_m[3L, ])
+      summary_tab$rhat <- as.numeric(res_mala$summary$rhat)
+      summary_tab$ess <- as.numeric(res_mala$summary$ess)
+
+      w_eq <- rep(1 / nrow(x_draws), nrow(x_draws))
+      summary_orig <- build_summary_orig(summary_tab, x_nodes = x_draws, w_nodes = w_eq)
+
+      u_mean <- colMeans(u_draws)
+      u_sd <- apply(u_draws, 2L, stats::sd)
+      u_skew <- vapply(seq_len(d), \(j) {
+        if (is.finite(u_sd[j]) && u_sd[j] > 0) mean((u_draws[, j] - u_mean[j])^3) / (u_sd[j]^3) else NA_real_
+      }, numeric(1))
+      names(u_skew) <- colnames(x_draws)
+      has_improper <- any(vapply(ir$decls, \(dd) dd$type == "stoch" && dd$dist %in% c("dflat", "dhalfflat"), logical(1)))
+      lml_lap <- if (has_improper) NA_real_ else {
+        -as.numeric(fn_u(u_hat)) + 0.5 * d * log(2 * pi) - 0.5 * as.numeric(determinant(H_u_sym, logarithm = TRUE)$modulus)
+      }
+      weight_cancel <- 1.0
+      elgm_diag <- list(
+        grid = "mala",
+        rule = "precond_batched_mala",
+        k = NA_integer_,
+        n_nodes = nrow(x_draws),
+        n_chains = nc_m,
+        n_warmup = nw_m,
+        n_samples = ns_m,
+        accept_rate = res_mala$accept_rate,
+        step_size = res_mala$step_size,
+        max_rhat = max(res_mala$summary$rhat, na.rm = TRUE),
+        min_ess = min(res_mala$summary$ess, na.rm = TRUE),
+        log_ml_laplace = lml_lap,
+        log_ml_check = NA_real_,
+        weight_cancel = 1.0,
+        neg_weight_mass = 0.0,
+        improper_prior = has_improper,
+        skewness = u_skew,
+        laplace_is = NULL
+      )
+      mcmc_info <- list(
+        draws = res_mala$draws,
+        draws_mat = x_draws,
+        summary = res_mala$summary,
+        accept_rate = res_mala$accept_rate,
+        step_size = res_mala$step_size,
+        n_chains = nc_m,
+        n_warmup = nw_m,
+        n_samples = ns_m,
+        elapsed = res_mala$elapsed
+      )
+    } else {
     lis <- NULL
     if (!is.null(lis_S)) {
       inner_obj <- obj$env$fast_laplace %||% obj
@@ -1186,6 +1328,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
       laplace_is = if (!is.null(lis)) list(S = lis_S, delta_mode = lis$delta_mode, delta_range = range(lis$delta),
         pareto_k_max = lis$k_max, n_high_k_max = lis$n_high)
     )
+    }
   } else {
     summary_orig <- build_summary_orig(summary_tab)
   }
@@ -1211,6 +1354,7 @@ jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem")
     summary_orig = summary_orig,
     vcov = vcov_mat,
     quad = quad,
+    mcmc = mcmc_info,
     log_normconst = log_normconst,
     log_ml = log_normconst,
     report = rep,
@@ -1233,10 +1377,10 @@ generics::fit
 #'
 #' @param object A model blueprint from [jaba()] or [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
+#' @param method One of `"elgm"` (default), `"mala"` (alias for `method = "elgm", grid = "mala"`), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
-#' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
+#' @param grid Outer integration/sampling mode: `"sparse"` (default), `"product"`, or `"mala"` (Full-Covariance Preconditioned Batched MALA via [lumos::lumos_batched_mala()]).
 #' @param points Optional inner quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds passed to [stats::nlminb()].
@@ -1244,8 +1388,8 @@ generics::fit
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
-                         k = 3L, grid = c("sparse", "product"), points = NULL,
+fit.jaba_dsl <- function(object, data, method = c("elgm", "mala", "map", "ml", "gva", "gvem"), inits = list(),
+                         k = 3L, grid = c("sparse", "product", "mala"), points = NULL,
                          adaptive = TRUE, lower = NULL, upper = NULL,
                          control = list(iter.max = 1000L, eval.max = 2000L), ...) {
   jaba_fit(object, data = data, method = method, inits = inits, k = k, grid = grid,
@@ -1254,8 +1398,8 @@ fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gva", "g
 
 #' @rdname fit.jaba_dsl
 #' @export
-fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gva", "gvem"),
-                                  k = 3L, grid = c("sparse", "product"), points = NULL,
+fit.jaba_check_result <- function(object, method = c("elgm", "mala", "map", "ml", "gva", "gvem"),
+                                  k = 3L, grid = c("sparse", "product", "mala"), points = NULL,
                                   adaptive = TRUE, lower = NULL, upper = NULL,
                                   control = list(iter.max = 1000L, eval.max = 2000L), ...) {
   jaba_fit(object$model, data = object$data, method = method, inits = object$inits,
@@ -1270,6 +1414,11 @@ print.jaba_torch_fit <- function(x, ...) {
       x$variational$cov_type %||% "full", x$variational$rule %||% "auto",
       x$variational$optimizer %||% "newton", x$variational$se_type %||% "schur",
       x$elbo, x$max_grad %||% NA_real_, x$convergence, x$elapsed))
+  } else if (identical(x$method, "elgm") && identical(x$elgm_diag$grid, "mala")) {
+    ed <- x$elgm_diag
+    cat(sprintf("jaba_torch_fit (elgm/mala, %d chains x %d samples = %d draws, acc = %.2f, max Rhat = %.3f, min ESS = %.0f): -logMode = %.4f, convergence = %d, %.2f s\n",
+      ed$n_chains, ed$n_samples, ed$n_nodes, ed$accept_rate, ed$max_rhat, ed$min_ess,
+      x$nll, x$convergence, x$elapsed))
   } else if (identical(x$method, "elgm") && is.finite(x$log_normconst %||% NA_real_)) {
     cat(sprintf("jaba_torch_fit (elgm): log_ml = %.4f, -logMode = %.4f, convergence = %d, %.2f s\n",
       x$log_normconst, x$nll, x$convergence, x$elapsed))

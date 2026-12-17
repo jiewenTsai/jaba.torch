@@ -9,7 +9,7 @@ torch_draws(
   S = 1000L,
   seed = NULL,
   format = c("matrix", "mcmc", "draws_matrix"),
-  source = c("auto", "vcov", "quad", "sir")
+  source = c("auto", "vcov", "quad", "sir", "mcmc")
 )
 }
 \arguments{
@@ -22,8 +22,9 @@ torch_draws(
 \item{format}{Output format: \code{"matrix"} (default), \code{"mcmc"} (via \code{coda::as.mcmc}),
 or \code{"draws_matrix"} (via \code{posterior::as_draws_matrix}).}
 
-\item{source}{Sampling source: \code{"auto"} (Gaussian from \code{vcov}), \code{"vcov"}, \code{"quad"} (ELGM nodes),
-or \code{"sir"} (defensive 50/50 Gaussian + \eqn{t_6} importance resampling).}
+\item{source}{Sampling source: \code{"auto"} (real MCMC draws if \code{fit$mcmc} is present, otherwise Gaussian from \code{vcov}),
+\code{"mcmc"} (empirical posterior MALA draws from \code{grid = "mala"} / \code{method = "mala"}), \code{"vcov"},
+\code{"quad"} (ELGM nodes), or \code{"sir"} (defensive 50/50 Gaussian + \eqn{t_6} importance resampling).}
 }
 \value{
 An \verb{S x P} matrix, \code{coda::mcmc}, or \code{posterior::draws_matrix}. When \code{source = "sir"},

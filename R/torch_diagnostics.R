@@ -56,14 +56,15 @@ vcov.jaba_torch_fit <- function(object, ...) {
 #' @param seed Optional integer random seed.
 #' @param format Output format: `"matrix"` (default), `"mcmc"` (via `coda::as.mcmc`),
 #'   or `"draws_matrix"` (via `posterior::as_draws_matrix`).
-#' @param source Sampling source: `"auto"` (Gaussian from `vcov`), `"vcov"`, `"quad"` (ELGM nodes),
-#'   or `"sir"` (defensive 50/50 Gaussian + \eqn{t_6} importance resampling).
+#' @param source Sampling source: `"auto"` (real MCMC draws if `fit$mcmc` is present, otherwise Gaussian from `vcov`),
+#'   `"mcmc"` (empirical posterior MALA draws from `grid = "mala"` / `method = "mala"`), `"vcov"`,
+#'   `"quad"` (ELGM nodes), or `"sir"` (defensive 50/50 Gaussian + \eqn{t_6} importance resampling).
 #' @return An `S x P` matrix, `coda::mcmc`, or `posterior::draws_matrix`. When `source = "sir"`,
 #'   attaches attributes `"ess"` and `"pareto_k"`.
 #' @export
 torch_draws <- function(fit, S = 1000L, seed = NULL,
                         format = c("matrix", "mcmc", "draws_matrix"),
-                        source = c("auto", "vcov", "quad", "sir")) {
+                        source = c("auto", "vcov", "quad", "sir", "mcmc")) {
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("torch_draws: `fit` must be a `jaba_torch_fit` object", call. = FALSE)
   }
@@ -93,7 +94,22 @@ torch_draws <- function(fit, S = 1000L, seed = NULL,
 
   sir_ess <- NULL
   sir_k <- NULL
-  if (source == "quad" && !is.null(fit$quad) && !is.null(fit$quad$nodesandweights)) {
+  if (source == "mcmc" && (is.null(fit$mcmc) || is.null(fit$mcmc$draws_mat))) {
+    stop("torch_draws(source = \"mcmc\"): `fit` has no MCMC draws (fit with `method = \"mala\"` or `grid = \"mala\"`)",
+      call. = FALSE)
+  }
+  if (source %in% c("auto", "mcmc") && !is.null(fit$mcmc) && !is.null(fit$mcmc$draws_mat)) {
+    dm <- fit$mcmc$draws_mat
+    n_avail <- nrow(dm)
+    idx <- if (S == n_avail) {
+      seq_len(n_avail)
+    } else if (S < n_avail) {
+      sample.int(n_avail, size = S, replace = FALSE)
+    } else {
+      sample.int(n_avail, size = S, replace = TRUE)
+    }
+    mat <- dm[idx, , drop = FALSE]
+  } else if (source == "quad" && !is.null(fit$quad) && !is.null(fit$quad$nodesandweights)) {
     nw <- fit$quad$nodesandweights
     w <- pmax(0, nw$weights * exp(nw$logpost - (fit$quad$lognormconst %||% fit$log_normconst)))
     w <- w / sum(w)

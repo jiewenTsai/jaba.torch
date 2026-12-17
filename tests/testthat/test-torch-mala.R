@@ -1,0 +1,63 @@
+test_that("Preconditioned Batched MALA (method = 'mala' / grid = 'mala') recovers 10D LSAT7 2PL posterior SDs and integrates with torch_draws, jaba_post, and cut()", {
+  skip_if_no_torch()
+  skip_if_not_installed("mirt")
+  torch::torch_set_num_threads(2L)
+
+  Y <- mirt::expand.table(mirt::LSAT7)
+  N <- nrow(Y); J <- ncol(Y)
+  g <- expand.grid(person = seq_len(N), item = seq_len(J))
+  dat <- list(N = N, J = J, person = g$person, item = g$item, y = as.vector(as.matrix(Y)))
+  m <- jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    d ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> integrate()
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+  })
+
+  # Frozen 200k-draw IS gold standard from test-torch-elgm-level.R
+  is_mean <- c(1.00160, 1.06905, 1.60886, 0.79229, 0.75987)
+  is_sd <- c(0.17231, 0.16588, 0.28581, 0.13190, 0.14281)
+
+  f_mala <- jaba_fit(m, dat, method = "mala",
+    control = list(mala_chains = 8L, mala_warmup = 100L, mala_samples = 200L, mala_seed = 42L))
+
+  expect_s3_class(f_mala, "jaba_torch_fit")
+  expect_identical(f_mala$method, "elgm")
+  expect_identical(f_mala$elgm_diag$grid, "mala")
+  expect_equal(f_mala$elgm_diag$weight_cancel, 1.0)
+  expect_equal(f_mala$elgm_diag$neg_weight_mass, 0.0)
+  expect_lt(f_mala$elgm_diag$max_rhat, 1.08)
+  expect_gt(f_mala$elgm_diag$min_ess, 120)
+
+  a_orig <- f_mala$summary_orig[seq_len(J), ]
+  expect_lt(max(abs(a_orig$mean - is_mean) / is_sd), 0.15)
+  # Unlike k = 3 sparse grid (which systematically understates SDs at 0.93..0.97), MALA recovers full SD scale
+  sd_ratio <- a_orig$sd / is_sd
+  expect_true(all(sd_ratio > 0.90 & sd_ratio < 1.12))
+
+  # Downstream ecosystem: torch_draws(), jaba_post(), jaba_log_lik()
+  dr_auto <- torch_draws(f_mala, S = 200L, seed = 7L)
+  expect_equal(dim(dr_auto), c(200L, 10L))
+  p_post <- jaba_post(f_mala)
+  expect_s3_class(p_post, "jaba_posterior")
+  ll_mat <- jaba_log_lik(f_mala, S = 40L, seed = 7L)
+  expect_equal(dim(ll_mat), c(40L, N))
+
+  # Modular |> cut() with method = "mala" propagates real Stage-1 MALA posterior draws
+  set.seed(2410)
+  Nc <- 50L
+  xc <- rnorm(Nc)
+  z1 <- rnorm(Nc, 1.0, 0.4)
+  y2 <- rnorm(Nc, 1.8 + 0.6 * xc, 0.6)
+  m_cut <- jaba_model({
+    psi ~ normal(0, 3) |> cut(from = z1, draws = 15)
+    beta ~ normal(0, 3)
+    z1 ~ normal(psi, 0.4)
+    y2 ~ normal(psi + beta * xc, 0.6)
+  })
+  fc <- jaba_fit(m_cut, list(z1 = z1, y2 = y2, xc = xc), method = "mala",
+    control = list(mala_chains = 4L, mala_warmup = 60L, mala_samples = 80L, mala_seed = 11L))
+  expect_s3_class(fc, "jaba_torch_cut")
+  expect_identical(fc$modular$stage1$elgm_diag$grid, "mala")
+  expect_lt(abs(fc$modular$stage1$summary$mean[1L] - mean(z1)), 0.15)
+})

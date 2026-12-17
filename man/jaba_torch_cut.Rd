@@ -7,10 +7,10 @@
 jaba_torch_cut(
   model,
   data,
-  method = c("elgm", "map", "ml", "gva", "gvem"),
+  method = c("elgm", "mala", "map", "ml", "gva", "gvem"),
   inits = list(),
   k = NULL,
-  grid = c("sparse", "product"),
+  grid = c("sparse", "product", "mala"),
   points = NULL,
   adaptive = TRUE,
   lower = NULL,
