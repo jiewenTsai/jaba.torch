@@ -76,6 +76,9 @@
 | E6 | OSA 殘差（TMB oneStepPredict） | 待做 | 跟 TMB 差 ≤ 1e-6（提案） |
 | F1 | 查 lavaan sam() 對類別指標的支援，決定 jaba.torch 的 SAM 範圍 | 待做 | — |
 | F2 | torch_elgm 加單位分批，壓記憶體 | 待做 | ≤ 1.5 倍 TMB（TD38） |
+| G1 | 列舉 + laplace() ψ：離散潛變項（LCA、DINA）配交叉共用效果（評分者、隨機題目）。每人的列舉對數概似交給現有 Laplace 層；拿掉 torch_api.R:390 的擋板與 torch_enum.R:189 的限制（2026-12-17 加入） | 待做，排序未定 | LCA + 評分者、DINA + 隨機題目兩例，對 NUTS 過 TD97；同一點的對數概似和 RTMB 或高階參照差 ≤ 1e-8（提案）（TE154、TD134） |
+| H1 | 每人 q 用學的（IWAE 目標，梯度用 DReG 或 STL），當 Newton 解 q 的替代選項。用在 Newton 不穩的情況（每人後驗多峰或不平滑）（2026-12-17 加入，使用者列為候補） | 候補 | 同一模式對 Newton 解的版本：準確度不差、時間 ≤ 3 倍；TE153 的學出來版本（73/87、312 s）要先改善（TD161、TD162） |
+| H2 | encoder 攤銷 q：一個網路給所有人的提議分配，或當 Newton 的暖啟動。用在 N 極大或線上計分（2026-12-17 加入，使用者列為候補） | 候補 | N ≥ 10 萬時總時間低於每人 Newton，而且最後的估計值和 SE 仍由 IWAE 目標加 Newton 或 IS 給出（TD155、TD161） |
 
 建議順序：B0 → B3 → B1 → B2 → D1 → D2 → D3 → E1 → E2 → C1 → E3 → F2 → E4 → E5 → E6。F1 隨時可做。
 

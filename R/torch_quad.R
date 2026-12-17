@@ -1,3 +1,5 @@
+onestep_on <- function() isTRUE(getOption("jaba.torch.theta_onestep", FALSE))
+
 # M2: 純 torch 批次求積引擎（|> integrate() / |> quadrature() / |> grid()，含混合 enumerate() + integrate()）
 # 直接建構在 M0 torch_program 之上，完全不經過 RTMB。
 
@@ -535,6 +537,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   find_mode_nd <- function(class_env, dists, cls_idx = NULL) {
+    if (onestep_on() && is.null(cls_idx)) mode_cache$frozen <- NULL
+    if (onestep_on() && !is.null(cls_idx)) mode_cache$frozen_cls[[cls_idx]] <- NULL
     if (is.null(cls_idx) && !is.null(mode_cache$frozen)) {
       return(mode_cache$frozen)
     }
@@ -671,6 +675,47 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     res_md
   }
 
+  # TD198 原型：θ 層一步帶圖 Newton（options(jaba.torch.theta_onestep = TRUE)）。û 為已解出的眾數（常數），
+  # u1 = û + H(û, φ)^{-1} g(û, φ)：值等於 û（g ≈ 0），對 φ 的導數等於 IFT 的 dû/dφ。尺度用 u1 處帶圖的 Hessian，
+  # 所以 dL/dφ 含 ∂H/∂φ 與 ∂H/∂u · dû/dφ（三階項由 AD 自動給）。只在梯度開啟時有效；無梯度時值與凍結版相同
+  onestep_center <- function(md, class_env, dists) {
+    torch::with_enable_grad({
+      u0 <- md$u_hat$detach()$requires_grad_(TRUE)
+      hess_at <- function(u_in, wrt) {
+        lp <- eval_unit_at_u(u_in, class_env, dists)
+        g <- torch::autograd_grad(torch::torch_sum(lp), wrt, create_graph = TRUE)[[1L]]
+        if (d_u == 1L) {
+          h <- torch::autograd_grad(torch::torch_sum(g), wrt, create_graph = TRUE)[[1L]]
+          list(g = g, H = h)
+        } else {
+          cols <- lapply(seq_len(d_u), \(j) torch::autograd_grad(torch::torch_sum(g[, j]), wrt, create_graph = TRUE, retain_graph = TRUE)[[1L]])
+          H <- torch::torch_stack(cols, dim = 3L)
+          list(g = g, H = (H + H$transpose(2L, 3L)) * ts(0.5))
+        }
+      }
+      a0 <- hess_at(u0, u0)
+      if (d_u == 1L) {
+        u1 <- u0 - a0$g / a0$H
+        u1v <- u1$detach()$requires_grad_(TRUE)
+        # 在 u1 處的 Hessian：對 u1 的值求導，再以鏈鎖補上 u1 對 φ 的依賴（u1 = u1v + (u1 − u1v)，差為 0 但帶圖）
+        uu <- u1v + (u1 - u1$detach())
+        h1 <- hess_at(uu, u1v)$H
+        sd1 <- (-torch::torch_clamp(h1, max = -1e-8))^(-0.5)
+        list(u_hat = u1, sd_hat = sd1, L_H = NULL, log_scale = torch::torch_log(sd1))
+      } else {
+        Hn <- -a0$H
+        step <- torch::linalg_solve(Hn, a0$g$unsqueeze(3L))$squeeze(3L)
+        u1 <- u0 + step
+        u1v <- u1$detach()$requires_grad_(TRUE)
+        uu <- u1v + (u1 - u1$detach())
+        H1n <- -hess_at(uu, u1v)$H
+        L1 <- torch::linalg_cholesky(H1n)
+        log_sc <- -torch::torch_sum(torch::torch_log(torch::torch_diagonal(L1, dim1 = 2L, dim2 = 3L)), dim = 2L)
+        list(u_hat = u1, sd_hat = NULL, L_H = L1, log_scale = log_sc)
+      }
+    })
+  }
+
   # u_all shape: (Q, n_unit, d_u) -> 回傳 (n_unit, Q)（選擇性記錄 rec 供 Louis Hessian）
   eval_q_chunks <- function(u_all, class_env, rec = NULL, eval_dists = dists) {
     part_list <- vector("list", length(q_chunks))
@@ -707,6 +752,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     use_adapt <- isTRUE(adaptive)
     if (use_adapt) {
       md <- find_mode_nd(class_env, dists, cls_idx = cls_idx)
+      if (onestep_on()) md <- onestep_center(md, class_env, dists)
       u_hat <- md$u_hat
       if (d_u == 1L) {
         sd_hat <- md$sd_hat
