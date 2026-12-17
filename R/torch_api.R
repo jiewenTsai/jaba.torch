@@ -501,7 +501,11 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
   if (length(lay$random) > 0L && length(lay$sr) > 0L) {
     q_inner <- torch_quad_obj(prog, points = points, adaptive = adaptive,
       he_mode = "none", allow_random = TRUE)
-    o_mix <- torch_laplace_prog_obj(prog, he_mode = "none",
+    sead <- if (sead_on()) sead_parts(q_inner)
+    o_mix <- if (!is.null(sead)) {
+      torch_laplace_prog_obj(prog, he_mode = "none", eval_joint_fn = q_inner$eval_joint_fn,
+        refresh_inner_fn = q_inner$refresh_centers, linpred = sead$inner, outer_grad = sead$outer_grad)
+    } else torch_laplace_prog_obj(prog, he_mode = "none",
       eval_joint_fn = q_inner$eval_joint_fn,
       refresh_inner_fn = q_inner$refresh_centers,
       # 內層 ψ 的 Hessian：預設用 Louis 恆等式（加速器）；options(jaba.torch.louis = FALSE) 改用穿過 θ 求積的 AD 批次
@@ -513,6 +517,8 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
       linpred = if (isTRUE(getOption("jaba.torch.louis", TRUE)) && !isTRUE(q_inner$theta_onestep())) q_inner$linpred)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
     if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
+    # 塊對角的 ψ（和 θ 同單位）仍走原本的算法
+    if (!is.null(sead) && !isTRUE(o_mix$laplace_inner$is_block)) o_mix$env$sead_parts <- sead$n_parts
     # R 的 gc 看不到 torch 張量的大小，大模型時用過的張量會一直累積（型 a、256 節點：每輪真正在用的固定 1.9 GB，
     # RSS 卻從 5 長到 9.5 GB，TE178）。節點 × 觀測列夠大時，每次梯度後主動回收
     if (q_inner$env$quad_info$Q * sum(q_inner$env$unit_n_obs) >= 5e5) {
@@ -533,6 +539,7 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
   }
   if (length(lay$sr) > 0L) {
     o_q <- torch_quad_obj(prog, points = points, adaptive = adaptive, he_mode = he_mode)
+    if (sead_on()) o_q <- sead_attach(o_q)
     return(set_backend(o_q, if (length(lay$marginalize) > 0L) "torch_quad_enum" else "torch_quad"))
   }
   if (length(lay$marginalize) > 0L) {

@@ -1,5 +1,15 @@
 # jaba.torch 0.3.0.9000
 
+## Generic autograd path (off by default)
+
+* `options(jaba.torch.sead = TRUE)` evaluates adaptive `integrate()` models, with or without `laplace()` variables, in
+  chunks of units with automatic differentiation only: no C++ row pass, tape or closed-form Hessian, so it covers any
+  likelihood the batched quadrature supports. Estimates and standard errors match the default path. It uses less
+  memory and is slower. Two-dimensional 2PL with random items, N = 500: 237 s and 2.6 GB (default 33 s and 4.0 GB);
+  longitudinal model, N = 300: 157 s and 3.2 GB (49 s and 12.9 GB). One run each.
+  `options(jaba.torch.sead_cells = )` sets the chunk size in node-observation pairs (default 2e5). Models it does not
+  cover use the default path.
+
 ## C++ row pass for `integrate()`-only models
 
 * Models whose random effects are all under `integrate()` now evaluate the rows in C++
