@@ -87,7 +87,8 @@ costs one model build each, so it pays off when one evaluation of the objective 
 An object of class \code{jaba_torch_fit}. For models with adaptive \verb{|> integrate()} and \code{se = TRUE}, the estimate
 gets one exact Newton correction for the quadrature centres moving with the parameters; \verb{$theta_correct} holds
 \code{applied}, \code{reason} (when not applied), the shift in SE units (\code{shift_se}) and the time.
-\code{options(jaba.torch.theta_correct = FALSE)} turns it off. For models with \verb{|> integrate()}, \verb{$quad_check} compares the objective
+\code{options(jaba.torch.theta_correct = FALSE)} turns it off, and fits with \code{options(jaba.torch.sead = TRUE)} do not need it,
+because their centres move during the fit. For models with \verb{|> integrate()}, \verb{$quad_check} compares the objective
 at the estimate with fresh centres at q and 2q points per dimension (randomised rule: 2q newly randomised points in total). With a positive-definite Hessian the
 criterion is the one-step Newton shift under the 2q objective, \code{shift_se} (largest shift in SE units, tolerance
 0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but \code{-logLik} moves by
