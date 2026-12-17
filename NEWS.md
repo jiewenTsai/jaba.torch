@@ -1,5 +1,12 @@
 # jaba.torch 0.3.0.9000
 
+## Renamed options
+
+* `options(jaba.torch.theta_rule = "rqmc")` is now `"is"` (importance sampling with the Laplace approximation as the
+  proposal, so the objective is a K-sample IWAE bound), and `jaba.torch.rqmc_seed` is now `jaba.torch.is_seed`. The
+  points still come from a randomised Sobol sequence (RQMC); results do not change. Any other value of
+  `jaba.torch.theta_rule`, including the old name, is an error.
+
 ## Fixed: covariates with some values missing
 
 * When some elements of a variable are data and the missing ones are integrated out, `integrate()` and `method = "gva"`

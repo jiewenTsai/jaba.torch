@@ -101,7 +101,7 @@ test_that("two latent dimensions with a multi_normal prior and the randomised ru
     y ~ bernoulli(logit = theta[person, dm[item]] + d[item])
   })
   sead_both(m, dat, list())
-  withr::local_options(jaba.torch.theta_rule = "rqmc")
+  withr::local_options(jaba.torch.theta_rule = "is")
   sead_both(m, dat, list())
 })
 

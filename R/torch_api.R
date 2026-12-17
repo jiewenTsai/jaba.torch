@@ -807,7 +807,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   # 差分 Hessian 會把中心留在偏移後的參數上，移回估計值
   if (moving) invisible(refresh_rec(opt$par))
   if (!moving && isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
-      !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "rqmc")) {
+      !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "is")) {
     theta_correct <- theta_exact_correction(obj$env$program, points, par_hat, H_sym, lower, upper,
       u_start = inner_mode_get(obj))
     if (isTRUE(theta_correct$applied)) {
@@ -827,7 +827,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     # 補過精確修正後，par_hat 是自適應目標的駐點，基準梯度是 0；g_hat 是凍結中心版的梯度，拿來減會帶進它的偏差
     g_hat = if (isTRUE(theta_correct$applied)) rep(0, d) else g_hat)
 
-  mc_err <- rqmc_mc_error(obj$env$program, obj$env$quad_info, par_hat, if (isTRUE(pd_hess)) H_sym else NULL,
+  mc_err <- is_mc_error(obj$env$program, obj$env$quad_info, par_hat, if (isTRUE(pd_hess)) H_sym else NULL,
     onestep = moving || isTRUE(theta_correct$applied), u_start = inner_mode_get(obj))
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
@@ -898,9 +898,9 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
       "%.4f with fresh centres and %d points%s, %.4f with %d points (tolerance %.2g)%s. ",
       "The estimates may exploit quadrature error; raise the points, e.g. |> integrate(points = %d)"),
       quad_chk$nll_fit, quad_chk$nll_q, quad_chk$q,
-      if (identical(quad_chk$rule, "rqmc")) " per unit" else " per dimension", quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, shift_txt, quad_chk$q2),
+      if (identical(quad_chk$rule, "is")) " per unit" else " per dimension", quad_chk$nll_2q, quad_chk$q2, quad_chk$tol, shift_txt, quad_chk$q2),
       call. = FALSE)
-  } else if (!is.null(quad_chk) && !isTRUE(quad_chk$loglik_ok) && identical(quad_chk$rule, "rqmc")) {
+  } else if (!is.null(quad_chk) && !isTRUE(quad_chk$loglik_ok) && identical(quad_chk$rule, "is")) {
     message(sprintf(paste0("jaba_fit: -logLik has Monte Carlo error: %.4f with %d randomised points per unit, %.4f with ",
       "%d new ones%s. For likelihood-ratio tests or AIC raise |> integrate(points =) until it changes by less than %.2g"),
       quad_chk$nll_q, quad_chk$q, quad_chk$nll_2q, quad_chk$q2,
@@ -1498,19 +1498,19 @@ theta_exact_correction <- function(prog, points, par_hat, H, lower, upper, max_s
 # 對照（5 維、N 500、K 256、8 個種子各重新擬合）：實際 ÷ 預測的均方根 0.93，各參數中位數 0.81；最難估的參數高估到
 # 2 至 3 倍，所以 max_ratio 偏保守
 # onestep：par_hat 補過精確修正時，估計值是中心隨參數移動的目標的駐點，梯度要用同一個目標算
-rqmc_mc_error <- function(prog, qi, par_hat, H, onestep, reps = getOption("jaba.torch.mc_reps", 8L), u_start = NULL) {
+is_mc_error <- function(prog, qi, par_hat, H, onestep, reps = getOption("jaba.torch.mc_reps", 8L), u_start = NULL) {
   reps <- as.integer(reps)
-  if (!identical(qi$rule, "rqmc") || is.null(H) || length(par_hat) == 0L || reps < 2L) return(NULL)
+  if (!identical(qi$rule, "is") || is.null(H) || length(par_hat) == 0L || reps < 2L) return(NULL)
   t0 <- proc.time()[["elapsed"]]
   V <- tryCatch(solve(H), error = function(e) NULL)
   if (is.null(V) || any(!is.finite(diag(V))) || any(diag(V) <= 0)) return(NULL)
-  seed0 <- getOption("jaba.torch.rqmc_seed", 20261217L)
+  seed0 <- getOption("jaba.torch.is_seed", 20261217L)
   old <- options(jaba.torch.jit = FALSE, jaba.torch.theta_onestep = onestep)
   on.exit(options(old), add = TRUE)
   p0 <- as.numeric(par_hat)
   one <- function(r) {
     # 種子離擬合（seed0）和 quad_check（seed0 + 7919）都遠
-    old_seed <- options(jaba.torch.rqmc_seed = seed0 + 104729L * r)
+    old_seed <- options(jaba.torch.is_seed = seed0 + 104729L * r)
     on.exit(options(old_seed))
     tryCatch({
       ob <- suppressMessages(objective_from_prog(prog, points = qi$points, adaptive = TRUE))
@@ -1542,11 +1542,11 @@ rqmc_mc_error <- function(prog, qi, par_hat, H, onestep, reps = getOption("jaba.
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
 quad_stability_check <- function(prog, adaptive, par_hat, nll_fit, qi, H = NULL, g_hat = NULL,
                                  tol = 0.1, shift_tol = 0.1) {
-  if (is.null(qi) || !qi$rule %in% c("product", "stroud7", "rqmc") || !is.finite(nll_fit)) return(NULL)
+  if (is.null(qi) || !qi$rule %in% c("product", "stroud7", "is") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
   # 非乘積的規則（只有測試用的 Stroud）拿預設點數的乘積規則來比
-  is_rq <- identical(qi$rule, "rqmc")
-  q <- if (qi$rule %in% c("product", "rqmc")) as.integer(qi$points) else as.integer(default_quad_points(d))
+  is_rq <- identical(qi$rule, "is")
+  q <- if (qi$rule %in% c("product", "is")) as.integer(qi$points) else as.integer(default_quad_points(d))
   q2 <- 2L * q
   while (!is_rq && q2^d > 20000 && q2 > q + 1L) q2 <- q2 - 1L
   if (q2 <= q) return(NULL)
@@ -1556,7 +1556,7 @@ quad_stability_check <- function(prog, adaptive, par_hat, nll_fit, qi, H = NULL,
     old_jit <- options(jaba.torch.jit = FALSE)
     on.exit(options(old_jit), add = TRUE)
     if (new_seed) {
-      old_seed <- options(jaba.torch.rqmc_seed = getOption("jaba.torch.rqmc_seed", 20261217L) + 7919L)
+      old_seed <- options(jaba.torch.is_seed = getOption("jaba.torch.is_seed", 20261217L) + 7919L)
       on.exit(options(old_seed), add = TRUE)
     }
     ob <- suppressMessages(objective_from_prog(prog, points = pts, adaptive = adaptive))
