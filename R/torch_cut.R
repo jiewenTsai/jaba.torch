@@ -163,7 +163,8 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #'   stage-1 classification quality and a warning is given below 0.6.
 #' @param model A `jaba_dsl` blueprint with `|> cut()`.
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (Bayesian cut posterior), `"map"`, `"ml"`, or `"gva"` (`"gvem"`).
+#' @param method One of `"map"` (default; two-step MAP with sandwich SE), `"elgm"` (Bayesian cut posterior), `"ml"`, or
+#'   `"gva"` (`"gvem"`).
 #' @param inits Optional named list of starting values.
 #' @param k,grid,points,adaptive,lower,upper,control Forwarded to [jaba_fit()].
 #' @param n_draws Default number of Stage-1 posterior draws when `mode = "draws"`. Overridden by `cut(draws = ...)`. Default `20L`.
@@ -172,7 +173,7 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #' @param ... Extra arguments forwarded to [jaba_fit()].
 #' @return An object of class `c("jaba_torch_cut", "jaba_torch_fit")`.
 #' @export
-jaba_torch_cut <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"),
+jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem"),
                            inits = list(), k = NULL, grid = c("sparse", "product"),
                            points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
                            control = list(iter.max = 1000L, eval.max = 2000L),
