@@ -8,7 +8,7 @@
 \method{fit}{jaba_dsl}(
   object,
   data,
-  method = c("elgm", "map", "ml", "gva", "gvem"),
+  method = c("map", "elgm", "ml", "gva", "gvem"),
   inits = list(),
   k = 3L,
   grid = c("sparse", "product"),
@@ -22,7 +22,7 @@
 
 \method{fit}{jaba_check_result}(
   object,
-  method = c("elgm", "map", "ml", "gva", "gvem"),
+  method = c("map", "elgm", "ml", "gva", "gvem"),
   k = 3L,
   grid = c("sparse", "product"),
   points = NULL,
@@ -38,7 +38,7 @@
 
 \item{data}{Named list or data.frame of data.}
 
-\item{method}{One of \code{"elgm"} (default), \code{"map"}, \code{"ml"}, or \code{"gva"} (\code{"gvem"} is accepted as an alias).}
+\item{method}{One of \code{"map"} (default), \code{"elgm"}, \code{"ml"}, or \code{"gva"} (\code{"gvem"} is accepted as an alias).}
 
 \item{inits}{Optional named list of starting values.}
 

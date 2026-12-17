@@ -534,7 +534,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
+#' @param method One of `"map"` (default; outer mode with the model priors, SE from the Hessian), `"elgm"`, `"ml"`, or `"gva"`
+#'   (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -583,7 +584,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   more than 0.1 (`loglik_ok = FALSE`), a message says so: raise the points before likelihood-ratio tests or AIC.
 #'   Without a Hessian (`se = FALSE`) the criterion is the change in `-logLik` itself.
 #' @export
-jaba_fit <- function(model, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
+jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE,
@@ -1229,7 +1230,7 @@ generics::fit
 #'
 #' @param object A model blueprint from [jaba()] or [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"elgm"` (default), `"map"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
+#' @param method One of `"map"` (default), `"elgm"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -1240,7 +1241,7 @@ generics::fit
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gva", "gvem"), inits = list(),
+fit.jaba_dsl <- function(object, data, method = c("map", "elgm", "ml", "gva", "gvem"), inits = list(),
                          k = 3L, grid = c("sparse", "product"), points = NULL,
                          adaptive = TRUE, lower = NULL, upper = NULL,
                          control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -1250,7 +1251,7 @@ fit.jaba_dsl <- function(object, data, method = c("elgm", "map", "ml", "gva", "g
 
 #' @rdname fit.jaba_dsl
 #' @export
-fit.jaba_check_result <- function(object, method = c("elgm", "map", "ml", "gva", "gvem"),
+fit.jaba_check_result <- function(object, method = c("map", "elgm", "ml", "gva", "gvem"),
                                   k = 3L, grid = c("sparse", "product"), points = NULL,
                                   adaptive = TRUE, lower = NULL, upper = NULL,
                                   control = list(iter.max = 1000L, eval.max = 2000L), ...) {
