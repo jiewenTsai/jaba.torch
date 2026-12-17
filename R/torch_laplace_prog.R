@@ -854,11 +854,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     }))
     lap_unit_steps <- Filter(Negate(is.null), lapply(block_lap_k, \(k) {
       dk <- ir$decls[[k]]
-      in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
-        in_lap & ir$row_obs
-      } else {
-        in_lap
-      }
+      in_k <- unit_obj_rows(ir, dk, in_lap, ru_lap$lat_rows)
       sp <- torch_prog_compile_decl(dk, ir, k, in_k, need_det_lap)
       if (is.null(sp)) return(NULL)
       if (sp$type %in% c("stoch", "censor")) {
@@ -895,9 +891,7 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
     const_u_2pi <- tt(0.5 * as.numeric(counts) * log(2 * pi))
     # 通用 AD 路徑（torch_sead.R）用的零件：Laplace 是只有 1 個節點的求積
     obj$unit_api <- function() {
-      outer_steps <- Filter(Negate(is.null), lapply(outer_lap_k, \(k) {
-        torch_prog_compile_decl(ir$decls[[k]], ir, k, ir$layer$row_in_obj, need_det_lap)
-      }))
+      outer_steps <- outer_prog_steps(ir, block_lap_k, in_lap, need_det_lap)
       list(n_unit = n_unit, d_u = d_u, logw = const_u_2pi, eval_one = \(p_t, u_t) -eval_unit_joint_lap(p_t, u_t$reshape(u_shape)),
         outer = function(p_t) {
           up <- prog$unpack(p_t)
@@ -982,6 +976,8 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
       list(delta = sum(delta_u), delta_se = sqrt(sum(var_c)), delta_unit = delta_u, pareto_k = ps$pareto_k,
         n_eff = ps$n_eff, k_threshold = ps$k_threshold, S = S, proposal = proposal, engine = ps$engine)
     }
+    # 不屬於任何單位的觀測列數，jaba_log_lik() 用它拒絕漏算（和求積路徑相同）
+    obj$env$n_outer_obs <- sum(ir$row_obs & ir$layer$row_in_obj & !in_lap)
     obj$env$unit_ll_t <- function(p_t) {
       u_det <- find_mode(p_t$detach())
       need_g <- is_t(p_t) && isTRUE(p_t$requires_grad)

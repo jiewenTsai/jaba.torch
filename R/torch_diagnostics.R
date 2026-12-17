@@ -392,8 +392,9 @@ jaba_log_lik <- function(fit, S = 500L, seed = NULL, draws = NULL, points = NULL
   }
   n_out <- if (!is.null(fit$objective)) fit$objective$env$n_outer_obs %||% 0L else 0L
   if (is.null(ll_draw) && n_out > 0L) {
-    stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any integrate() unit, so a per-unit ",
-      "log-likelihood would leave them out"), n_out), call. = FALSE)
+    stop(sprintf(paste0("jaba_log_lik: %d observed values are not inside any %s unit, so a per-unit ",
+      "log-likelihood would leave them out"), n_out, if (is.null(fit$objective$env$quad_info)) "laplace()" else "integrate()"),
+      call. = FALSE)
   }
   if (is.null(draws)) {
     draws <- torch_draws(fit, S = S, seed = seed, format = "matrix")

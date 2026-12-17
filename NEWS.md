@@ -1,5 +1,14 @@
 # jaba.torch 0.3.0.9000
 
+## Fixed: covariates with some values missing
+
+* When some elements of a variable are data and the missing ones are integrated out, `integrate()` and `method = "gva"`
+  left out the rows whose covariate was observed and the density of the missing elements themselves. The log-likelihood
+  and the estimates were wrong, without a warning. They now agree with the closed form (linear normal model) and with
+  RTMB. Fits with `laplace()` were already right. Other models do not change.
+* `jaba_log_lik()` on a `laplace()` fit now stops, as it did for `integrate()`, when some observed values belong to no
+  unit. It used to leave them out silently.
+
 ## Generic autograd path (off by default)
 
 * `options(jaba.torch.sead = TRUE)` evaluates models with a latent vector per unit by automatic differentiation only: no
@@ -12,8 +21,8 @@
   version of the same objective is used; `fit$objective$env$sead_state` has the engine and the reason.
 * It covers adaptive `integrate()` models with or without `laplace()` variables, including several `integrate()`
   variables, `integrate()` with `enumerate()` (each class has its own centre), and `laplace()` models with independent
-  units (one node). Other models keep the default path. Of the 263 golden cases
-  with a latent vector per unit, 261 run in C++ and 2 fall back.
+  units (one node). Other models keep the default path. All 263 golden cases
+  with a latent vector per unit run in C++.
 * Estimates and standard errors match the default path within 0.001 SE and 0.1%. Two-dimensional 2PL with random items,
   N = 500: 93 s and 2.4 GB on 6 threads, 248 s on one (default path, one thread: 33 s and 4.0 GB). Longitudinal model,
   N = 300: 54 s and 3.5 GB on 6 threads, 155 s on one (49 s and 12.9 GB). One run each. The 2PL with 256 randomised
