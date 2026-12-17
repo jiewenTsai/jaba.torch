@@ -739,6 +739,31 @@ torch_eval_trunc_lp <- function(dist_name, x_val, arg_vals, lo_val, hi_val, dist
 }
 
 # 把單一宣告編譯成純 torch 向量化求值步驟（不經由 RTMB）
+# 有潛在變數的宣告 d 裡，哪些列算進單位的聯合密度。資料變數只算有觀測的列，加上缺失元素自己的先驗那一列
+# （部分缺失的共變量：缺失元素是潛在變數，lat_rows 是它們的列，不是觀測列）
+unit_obj_rows <- function(ir, d, in_lat, lat_rows) {
+  if (identical(d$type, "stoch") && isTRUE(ir$vars[[d$target]]$data) && !identical(d$dist, "dinterval")) {
+    in_lat & (ir$row_obs | seq_along(in_lat) %in% lat_rows)
+  } else {
+    in_lat
+  }
+}
+
+# 不屬於任何單位的步驟。宣告整個不碰潛在變數的照舊。宣告只有部分列碰潛在變數時（例如共變量有觀測到的人），
+# 其餘的列也放這裡，連同它們用到的決定性變數。block_k：有潛在變數的宣告
+outer_prog_steps <- function(ir, block_k, in_lat, need_det_outer = ir$layer$need_det, skip = integer(0)) {
+  rest <- ir$layer$row_in_obj & !in_lat & ir$row_stoch
+  has_rest <- any(rest[unlist(lapply(block_k, \(k) ir_decl_rows(ir, k)), use.names = FALSE)])
+  ks <- setdiff(if (has_rest) ir$order else ir$order[!ir$order %in% block_k], skip)
+  Filter(Negate(is.null), lapply(ks, \(k) {
+    if (k %in% block_k) {
+      torch_prog_compile_decl(ir$decls[[k]], ir, k, rest, ir$layer$need_det & !in_lat)
+    } else {
+      torch_prog_compile_decl(ir$decls[[k]], ir, k, ir$layer$row_in_obj, need_det_outer)
+    }
+  }))
+}
+
 torch_prog_compile_decl <- function(d, ir, k, row_in_obj, need_det) {
   rows <- ir_decl_rows(ir, k)
   if (d$type == "stoch") {

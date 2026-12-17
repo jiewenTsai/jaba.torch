@@ -358,22 +358,14 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   need_det_sr <- need_det | in_sr
 
   sr_decls <- unique(ir$row_decl[in_sr])
-  outer_k <- ir$order[!ir$order %in% sr_decls]
   block_k <- ir$order[ir$order %in% sr_decls]
   if (!is.null(mz)) block_k <- setdiff(block_k, mz$z_decl)
 
-  outer_steps <- Filter(Negate(is.null), lapply(outer_k, \(k) {
-    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
-  }))
+  outer_steps <- outer_prog_steps(ir, block_k, in_sr, skip = if (!is.null(mz)) mz$z_decl else integer(0))
 
   block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
     dk <- ir$decls[[k]]
-    in_sr_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) &&
-                   !identical(dk$dist, "dinterval")) {
-      in_sr & ir$row_obs
-    } else {
-      in_sr
-    }
+    in_sr_k <- unit_obj_rows(ir, dk, in_sr, sr_rows)
     sp <- torch_prog_compile_decl(dk, ir, k, in_sr_k, need_det_sr)
     if (is.null(sp)) return(NULL)
     if (sp$type %in% c("stoch", "censor")) {

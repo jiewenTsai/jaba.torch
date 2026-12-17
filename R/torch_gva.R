@@ -109,11 +109,7 @@ gvaq_build_plan <- function(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, bloc
   step_idx <- 0L
   for (k in block_k) {
     dk <- ir$decls[[k]]
-    in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
-      in_lat & ir$row_obs
-    } else {
-      in_lat
-    }
+    in_k <- unit_obj_rows(ir, dk, in_lat, lat_rows)
     if (!any(in_k[ir_decl_rows(ir, k)])) next
     step_idx <- step_idx + 1L
     if (step_idx > length(block_steps)) return(NULL)
@@ -333,19 +329,12 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   in_lat <- !is.na(row_unit)
   need_det_lat <- need_det | in_lat
   lat_decls <- unique(ir$row_decl[in_lat])
-  outer_k <- ir$order[!ir$order %in% lat_decls]
   block_k <- ir$order[ir$order %in% lat_decls]
 
-  outer_steps <- Filter(Negate(is.null), lapply(outer_k, \(k) {
-    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
-  }))
+  outer_steps <- outer_prog_steps(ir, block_k, in_lat)
   block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
     dk <- ir$decls[[k]]
-    in_k <- if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) && !identical(dk$dist, "dinterval")) {
-      in_lat & ir$row_obs
-    } else {
-      in_lat
-    }
+    in_k <- unit_obj_rows(ir, dk, in_lat, lat_rows)
     sp <- torch_prog_compile_decl(dk, ir, k, in_k, need_det_lat)
     if (is.null(sp)) return(NULL)
     if (sp$type %in% c("stoch", "censor")) {
