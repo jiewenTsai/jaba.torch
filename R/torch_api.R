@@ -1376,6 +1376,8 @@ print.jaba_torch_fit <- function(x, ...) {
     cat(sprintf("jaba_torch_fit (%s): -logObj = %.4f, convergence = %d, %.2f s\n",
       x$method, x$nll, x$convergence, x$elapsed))
   }
+  li <- tryCatch(jaba_lights(x, level = "quick"), error = function(e) NULL)
+  if (!is.null(li)) cat(sprintf("  Lights: %s\n", paste(li$part, ifelse(li$light == "grey", "not checked", li$light), collapse = " | ")))
   if (isTRUE(x$boundary_flag) && nzchar(x$boundary_reason %||% "")) {
     cat(sprintf("  [flag] %s\n", x$boundary_reason))
   }
