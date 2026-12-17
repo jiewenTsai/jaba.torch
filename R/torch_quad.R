@@ -42,6 +42,13 @@ theta_rqmc_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
   list(Z = Z, logw = -log(K) - lt)
 }
 
+# 把 1..Q 平均切成每塊約 size 個（大小最多差 1）。size > 1 時不留只有 1 個的塊：有這種塊時整批計算會被關掉
+even_chunks <- function(Q, size) {
+  n <- ceiling(Q / size)
+  if (size > 1L) n <- min(n, max(1, Q %/% 2))
+  unname(split(seq_len(Q), ((seq_len(Q) - 1) * n) %/% Q))
+}
+
 # M2: 純 torch 批次求積引擎（|> integrate() / |> quadrature() / |> grid()，含混合 enumerate() + integrate()）
 # 直接建構在 M0 torch_program 之上，完全不經過 RTMB。
 
@@ -554,7 +561,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
 
   n_rows_max <- if (length(block_k) > 0L) max(vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))) else 1L
   q_chunk_sz <- max(1L, min(Q, as.integer(floor(getOption("jaba.torch.chunk_rows", 4e6) / max(1L, n_rows_max)))))
-  q_chunks <- split(seq_len(Q), ceiling(seq_len(Q) / q_chunk_sz))
+  q_chunks <- even_chunks(Q, q_chunk_sz)
   q_batch_map <- list()
   can_q_batch <- TRUE
   for (qc_len in unique(lengths(q_chunks))) {
@@ -567,7 +574,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
   if (!can_q_batch) q_batch_map <- NULL
 
-  eval_unit_at_u <- function(u_t, class_env, dists) {
+  unit_env <- function(u_t, class_env) {
     child_env <- new.env(parent = class_env)
     if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
       child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
@@ -579,6 +586,11 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       u_split <- split_sr_u(u_flat_unit)
       for (v in sr_vars) child_env[[v]] <- jtp_arr(u_split[[v]], sr_specs[[v]]$dims)
     }
+    child_env
+  }
+
+  eval_unit_at_u <- function(u_t, class_env, dists) {
+    child_env <- unit_env(u_t, class_env)
     lp_u <- torch::torch_zeros(n_unit, dtype = dt64())
     for (sp in block_steps) {
       lp_rows <- torch_prog_eval_step(sp, child_env, dists, ir)
@@ -792,7 +804,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   }
 
   # 第 ci 塊節點的聯合對數密度。u_c：(Qc, n_unit, d_u)；回傳 (n_unit, Qc)
-  eval_q_chunk <- function(ci, u_c, class_env, rec = NULL, eval_dists = dists) {
+  eval_q_chunk <- function(ci, u_c, class_env, rec = NULL, eval_dists = dists, steps = NULL) {
     q_idx <- q_chunks[[ci]]
     Qc <- length(q_idx)
     qb <- q_batch_map[[as.character(Qc)]]
@@ -803,7 +815,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     for (nm in ls(class_env, all.names = TRUE)) q_env[[nm]] <- class_env[[nm]]
     q_env[[sr_v]] <- jtp_arr(u_flat, qb$lat_dims_q)
     lp_all <- torch::torch_zeros(Qc * n_unit, dtype = dt64())
-    for (sp in qb$steps) {
+    for (sp in steps %||% qb$steps) {
       if (!is.null(rec)) {
         rec$cur_step <- rec$cur_step + 1L
         rec$cur_sp <- sp
@@ -1036,6 +1048,201 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       if (isTRUE(rest$requires_grad)) {
         g_r <- torch::autograd_grad(rest, p_t, allow_unused = TRUE)[[1L]]
         if (is_t(g_r)) G <- G + g_r$detach()
+      }
+      -as.numeric(G$to(device = "cpu"))
+    }
+  }
+  # 只有 θ 層（沒有 laplace()、沒有混合類別）而且概似是 dbern_logit、eta 對 θ 仿射時，列的部分交給 lumos 的 C++ 核心（TE189）。
+  # eta_r(θ) = o_r + Σ_k A_rk θ_k：在 θ = 0 與 d 個單位向量各算一次 eta 就拆得出 o、A，不必在「列 × 節點」上跑 torch。
+  # 核心回傳 ∂f/∂o、∂f/∂A（每列的後驗矩）與節點的後驗權重；參數的梯度是
+  #   Σ go·o(φ) + Σ gA·A(φ) + Σ_uq w_uq log p(θ_uq | φ) + 其餘外層項
+  # 對 φ 反傳一次，圖的大小是 (d + 1) × 列。單位內其他的項（θ 的先驗、別種概似）仍用 torch 在節點上算。
+  # 每次求值都在另一組 θ 檢查仿射，不成立就永久退回原本的算法。options(jaba.torch.linpred = FALSE) 關掉
+  is_lin_step <- function(sp) {
+    identical(sp$type, "stoch") && identical(sp$dist, "dbern_logit") && !identical(sp$target, sr_v) &&
+      isTRUE(ir$vars[[sp$target]]$data) && is.null(sp$trunc) && (sp$trunc_add %||% 0) == 0
+  }
+  # 留下 sel 的 stoch 步驟，加上它們（遞移地）讀到的決定性步驟
+  steps_for <- function(steps, sel) {
+    vars_of <- \(sp) unique(unlist(lapply(c(list(sp$rhs, sp$lhs), sp$args, sp$rhs_list, unname(as.list(sp$trunc))), \(e) if (is.language(e)) all.vars(e))))
+    need <- unlist(lapply(steps[sel], vars_of))
+    keep <- sel
+    repeat {
+      add <- !keep & vapply(steps, \(sp) identical(sp$type, "determ") && sp$target %in% need, logical(1))
+      if (!any(add)) break
+      need <- c(need, unlist(lapply(steps[add], vars_of)))
+      keep <- keep | add
+    }
+    steps[keep]
+  }
+  lin_b <- vapply(block_steps, is_lin_step, logical(1))
+  if (any(lin_b) && !allow_random && is.null(mz) && isTRUE(adaptive) && !is.null(q_batch_map) && length(sr_vars) == 1L &&
+      isTRUE(getOption("jaba.torch.linpred", TRUE))) {
+    lin_steps <- steps_for(block_steps, lin_b)
+    lin_unit <- unlist(lapply(block_steps[lin_b], \(sp) as.integer(as.array(sp$u_idx_t$cpu()))))
+    rest_steps <- lapply(q_batch_map, \(qb) steps_for(qb$steps, vapply(qb$steps, \(sp) identical(sp$type, "stoch") && !is_lin_step(sp), logical(1))))
+    tl_st <- new.env(parent = emptyenv())
+    tl_st$ok <- TRUE
+    tl_st$obj <- NULL
+    tl_st$key <- NULL
+    old_fn <- obj$fn
+    old_gr <- obj$gr
+    u_at <- function(k) {
+      u <- torch::torch_zeros(c(n_unit, d_u), dtype = dt64())
+      if (k > 0L) u[, k] <- 1
+      if (d_u == 1L) u$reshape(c(-1L)) else u
+    }
+    u_cfg <- lapply(0:d_u, u_at)
+    # 檢查用的 θ：固定的不規則值，不動使用者的亂數
+    u_chk_m <- matrix(1.7 * sin(1.3 * seq_len(n_unit * d_u)), n_unit, d_u)
+    u_chk <- if (d_u == 1L) tt(as.numeric(u_chk_m)) else tt(as.numeric(t(u_chk_m)))$view(c(n_unit, d_u))
+    # 給定 θ 時所有列的 eta（帶圖與否看呼叫的環境）；size 不是 1 或形狀不符就回傳 NULL
+    eta_at <- function(u_t, env0) {
+      cap <- new.env(parent = emptyenv())
+      cap$eta <- list()
+      cap$x <- list()
+      cap$ok <- TRUE
+      d_cap <- dists
+      d_cap$dbern_logit <- function(x, size = 1, eta) {
+        sz <- if (is_t(size)) as.numeric(size$detach()$cpu()) else as.numeric(size)
+        if (!identical(sz, 1)) cap$ok <- FALSE
+        cap$eta[[length(cap$eta) + 1L]] <- if (is_t(eta)) eta else as_jtp_t(eta)
+        cap$x[[length(cap$x) + 1L]] <- x
+        torch::torch_zeros(max(x$numel(), cap$eta[[length(cap$eta)]]$numel()), dtype = dt64())
+      }
+      env_u <- unit_env(u_t, env0)
+      n_s <- integer()
+      for (sp in lin_steps) {
+        n0 <- length(cap$eta)
+        torch_prog_eval_step(sp, env_u, d_cap, ir)
+        if (length(cap$eta) > n0) n_s <- c(n_s, sp$u_idx_t$numel())
+      }
+      if (!cap$ok || length(cap$eta) != sum(lin_b)) return(NULL)
+      full <- function(v, n) {
+        v <- v$reshape(c(-1L))
+        if (v$numel() == 1L) v$expand(n) else v
+      }
+      et <- lapply(seq_along(n_s), \(i) full(cap$eta[[i]], n_s[i]))
+      if (any(vapply(et, \(v) v$numel(), numeric(1)) != n_s)) return(NULL)
+      list(eta = if (length(et) == 1L) et[[1L]] else torch::torch_cat(et),
+        x = \() unlist(lapply(seq_along(n_s), \(i) rep_len(as.numeric(if (is_t(cap$x[[i]])) as.array(cap$x[[i]]$cpu()) else cap$x[[i]]), n_s[i]))))
+    }
+    num <- \(t) as.numeric(t$detach()$to(device = "cpu"))
+    # 無圖的一次求值：值、權重、每列的矩。不適用時回傳 NULL
+    tl_pass <- function(p_num, need) {
+      key <- list(p_num, mode_cache$frozen_ver, onestep_on())
+      if (!is.null(tl_st$key) && !onestep_on() && tl_st$need >= need && identical(tl_st$key, key)) return(tl_st$val)
+      val <- torch::with_no_grad({
+        up <- prog$unpack(tt(p_num))
+        env0 <- outer_env(up)
+        outer_ll <- outer_loglik(env0)
+        ec <- lapply(u_cfg, eta_at, env0 = env0)
+        ek <- eta_at(u_chk, env0)
+        if (is.null(ek) || any(vapply(ec, is.null, logical(1)))) return(NULL)
+        o <- num(ec[[1L]]$eta)
+        A <- vapply(ec[-1L], \(e) num(e$eta) - o, numeric(length(o)))
+        dim(A) <- c(length(o), d_u)
+        et_k <- num(ek$eta)
+        if (length(o) != length(lin_unit)) return(NULL)
+        if (all(is.finite(o)) && all(is.finite(A)) &&
+            max(abs(et_k - o - rowSums(A * u_chk_m[lin_unit, , drop = FALSE]))) > 1e-9 * (1 + max(abs(et_k)))) return(NULL)
+        if (is.null(tl_st$obj)) {
+          tl_st$obj <- lumos::lumos_linpred(ec[[1L]]$x(), lin_unit, "bernoulli_logit", n_psi = 0L, K = d_u, Q = Q)
+        }
+        # 中心凍結時節點不變；其他的項（θ 的先驗）不含參數時（第一次算梯度時認定）它在節點上的值也不變
+        md <- find_mode_nd(env0, dists)
+        nc <- tl_st$nodes
+        if (is.null(nc) || onestep_on() || !identical(nc$ver, mode_cache$frozen_ver)) {
+          u_new <- adapt_nodes(md)
+          nc <- list(ver = mode_cache$frozen_ver, u_all = u_new, lw = NULL,
+            # R 的陣列以第一軸最快：(Q, d, U) 對應 torch 的 (U, d, Q) 攤平
+            num = num(u_new$permute(c(2L, 3L, 1L))$reshape(c(-1L))))
+        }
+        u_all <- nc$u_all
+        if (is.null(nc$lw) || !isTRUE(tl_st$rest_const)) {
+          lw <- (if (!is.null(logw_u_t)) logw_u_t else log_w_t$unsqueeze(1L)) + md$log_scale$unsqueeze(2L)
+          rest_lp <- lapply(seq_along(q_chunks), \(ci) {
+            eval_q_chunk(ci, u_all[q_chunks[[ci]], , , drop = FALSE], env0, steps = rest_steps[[as.character(length(q_chunks[[ci]]))]])
+          })
+          lw <- lw + (if (length(rest_lp) == 1L) rest_lp[[1L]] else torch::torch_cat(rest_lp, dim = 2L))
+          nc$lw <- num(lw$expand(c(n_unit, Q))$reshape(c(-1L)))
+        }
+        tl_st$nodes <- nc
+        r <- lumos::lumos_linpred_theta(tl_st$obj, nc$num, nc$lw, o, A, need = need)
+        ll <- outer_ll$item() + sum(r$ll) + (if (is.null(up$jac_t)) 0 else as.numeric(up$jac_t$item()))
+        list(nll = -as.numeric(ll), r = r, md = md, u_all = u_all)
+      })
+      if (is.null(val)) return(NULL)
+      # find_mode_nd 第一次會寫入凍結中心、版本加一，所以 key 要在之後取
+      tl_st$key <- list(p_num, mode_cache$frozen_ver, onestep_on())
+      tl_st$need <- need
+      tl_st$val <- val
+      val
+    }
+    tl_off <- function() {
+      tl_st$ok <- FALSE
+      tl_st$val <- NULL
+      obj$env$theta_linpred <- FALSE
+    }
+    obj$env$theta_linpred <- TRUE
+    obj$fn <- function(p = prog$par) {
+      p_num <- unname(as.numeric(p))
+      # 一次就算到矩，接著在同一點的 gr 直接用
+      v <- if (tl_st$ok) tl_pass(p_num, if (onestep_on()) 0L else 1L) else NULL
+      if (is.null(v)) {
+        if (tl_st$ok) tl_off()
+        return(old_fn(p))
+      }
+      obj$env$last.par <- stats::setNames(p_num, names(prog$par))
+      v$nll
+    }
+    obj$gr <- function(p = prog$par) {
+      p_num <- unname(as.numeric(p))
+      one <- onestep_on()
+      v <- if (tl_st$ok) tl_pass(p_num, if (one) 2L else 1L) else NULL
+      if (is.null(v)) {
+        if (tl_st$ok) tl_off()
+        return(old_gr(p))
+      }
+      torch_state$used <- TRUE
+      obj$env$last.par <- stats::setNames(p_num, names(prog$par))
+      r <- v$r
+      p_t <- tt(p_num)$requires_grad_(TRUE)
+      up <- prog$unpack(p_t)
+      env0 <- outer_env(up)
+      val <- outer_loglik(env0)
+      if (!is.null(up$jac_t)) val <- val + up$jac_t
+      # Σ go·o + Σ_k gA_k·(eta_k − o)
+      val <- val + torch::torch_sum(tt(r$go - rowSums(r$gA)) * eta_at(u_cfg[[1L]], env0)$eta)
+      for (k in seq_len(d_u)) val <- val + torch::torch_sum(tt(r$gA[, k]) * eta_at(u_cfg[[k + 1L]], env0)$eta)
+      w_t <- tt(as.numeric(r$w))$view(c(n_unit, Q))
+      Gu <- if (one) tt(r$gn)$view(c(n_unit, d_u, Q))$permute(c(3L, 1L, 2L))
+      G <- torch::torch_zeros_like(p_t)
+      rest_par <- FALSE
+      for (ci in if (one || !isTRUE(tl_st$rest_const)) seq_along(q_chunks)) {
+        qi <- q_chunks[[ci]]
+        st <- rest_steps[[as.character(length(qi))]]
+        if (length(st) == 0L) next
+        u_c <- v$u_all[qi, , , drop = FALSE]$detach()
+        if (one) u_c$requires_grad_(TRUE)
+        # 先驗的參數可能由外層的決定性節點算出來，所以每塊用自己的圖
+        env_c <- outer_env(prog$unpack(p_t))
+        outer_loglik(env_c)
+        v_c <- torch::torch_sum(w_t[, qi, drop = FALSE] * eval_q_chunk(ci, u_c, env_c, steps = st))
+        if (!isTRUE(v_c$requires_grad)) next
+        rest_par <- TRUE
+        g_c <- torch::autograd_grad(v_c, if (one) list(p_t, u_c) else list(p_t), allow_unused = TRUE)
+        if (is_t(g_c[[1L]]) && !is_undefined_tensor(g_c[[1L]])) G <- G + g_c[[1L]]$detach()
+        if (one && !is_undefined_tensor(g_c[[2L]])) Gu[qi, , ] <- Gu[qi, , , drop = FALSE] + g_c[[2L]]$detach()
+      }
+      if (!one) tl_st$rest_const <- !rest_par
+      if (one) {
+        md1 <- onestep_center(v$md, env0, dists)
+        val <- val + torch::torch_sum(md1$log_scale) + torch::torch_sum(adapt_nodes(md1) * Gu)
+      }
+      if (isTRUE(val$requires_grad)) {
+        g_r <- torch::autograd_grad(val, p_t, allow_unused = TRUE)[[1L]]
+        if (is_t(g_r) && !is_undefined_tensor(g_r)) G <- G + g_r$detach()
       }
       -as.numeric(G$to(device = "cpu"))
     }

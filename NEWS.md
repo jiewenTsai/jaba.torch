@@ -1,5 +1,14 @@
 # jaba.torch 0.3.0.9000
 
+## C++ row pass for `integrate()`-only models
+
+* Models whose random effects are all under `integrate()` now evaluate the rows in C++
+  (`lumos::lumos_linpred_theta()`, lumos >= 0.5.9) when the likelihood is Bernoulli with a logit link and the linear
+  predictor is affine in the `integrate()` variables. Other likelihoods on the same variables, and their prior, stay in
+  torch. Bifactor 2PL, N = 1000: 48 s in 5 dimensions (617 s before) and 69 s in 6, with the same estimates. Affinity
+  is checked at every evaluation, and a model that fails it falls back to torch.
+  `options(jaba.torch.linpred = FALSE)` turns this off.
+
 ## Randomised quasi-Monte Carlo for 5 and 6 dimensions
 
 * `integrate()` units with 5 or 6 latent dimensions and no `points` now use randomised quasi-Monte Carlo (Owen-scrambled
