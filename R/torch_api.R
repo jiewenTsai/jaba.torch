@@ -498,12 +498,23 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       refresh_inner_fn = q_inner$refresh_centers,
       # 內層 ψ 的 Hessian：預設用 Louis 恆等式（加速器）；options(jaba.torch.louis = FALSE) 改用穿過 θ 求積的 AD 批次
       # Hessian（參照答案）。兩者一致到 1e-12，但旗艦 CCREM 完整估計時 AD 慢 1.2–1.6 倍（TE94，P3）
-      eval_louis_fn = if (isTRUE(getOption("jaba.torch.louis", TRUE))) q_inner$eval_louis_fn,
+      # θ 層一步帶圖（RQMC 或選項）時中心隨 ψ 移動，Louis 與 linpred 假設中心固定，所以不用
+      eval_louis_fn = if (isTRUE(getOption("jaba.torch.louis", TRUE)) && !isTRUE(q_inner$theta_onestep())) q_inner$eval_louis_fn,
       # 內層 Newton 的 f、g、H 用 lumos_linpred 融合核心（符合條件才用，否則照舊；TE124、TE125）。
       # options(jaba.torch.linpred = FALSE) 關掉
-      linpred = if (isTRUE(getOption("jaba.torch.louis", TRUE))) q_inner$linpred)
+      linpred = if (isTRUE(getOption("jaba.torch.louis", TRUE)) && !isTRUE(q_inner$theta_onestep())) q_inner$linpred)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
     if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
+    # R 的 gc 看不到 torch 張量的大小，大模型時用過的張量會一直累積（型 a、256 節點：每輪真正在用的固定 1.9 GB，
+    # RSS 卻從 5 長到 9.5 GB，TE178）。節點 × 觀測列夠大時，每次梯度後主動回收
+    if (q_inner$env$quad_info$Q * sum(q_inner$env$unit_n_obs) >= 5e5) {
+      gr_mix <- o_mix$gr
+      o_mix$gr <- function(p = o_mix$par) {
+        g <- gr_mix(p)
+        gc(full = FALSE)
+        g
+      }
+    }
     return(lq_attach_unit_ll(o_mix, q_inner))
   }
   # backend 標籤：只用 integrate() 是 torch_quad，integrate() 加 enumerate()（混合模型）是 torch_quad_enum，
@@ -577,7 +588,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
-#' @return An object of class `jaba_torch_fit`. For models with `|> integrate()`, `$quad_check` compares the objective
+#' @return An object of class `jaba_torch_fit`. For models with adaptive `|> integrate()` and `se = TRUE`, the estimate
+#'   gets one exact Newton correction for the quadrature centres moving with the parameters; `$theta_correct` holds
+#'   `applied`, `reason` (when not applied), the shift in SE units (`shift_se`) and the time.
+#'   `options(jaba.torch.theta_correct = FALSE)` turns it off. For models with `|> integrate()`, `$quad_check` compares the objective
 #'   at the estimate with fresh centres at q and 2q points per dimension. With a positive-definite Hessian the
 #'   criterion is the one-step Newton shift under the 2q objective, `shift_se` (largest shift in SE units, tolerance
 #'   0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but `-logLik` moves by
@@ -757,10 +771,27 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     pd_hess <- NA
     cond_number <- NA_real_
   }
+  # 凍結中心收斂後補一步精確修正（見 theta_exact_correction()）。預設開（使用者 2026-12-17 決定）
+  theta_correct <- NULL
+  if (isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
+      !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "rqmc")) {
+    theta_correct <- theta_exact_correction(model, data, inits, bayes, points, par_hat, H_sym, lower, upper)
+    if (isTRUE(theta_correct$applied)) {
+      par_hat <- stats::setNames(theta_correct$par, names(obj$par))
+      theta_correct$par <- NULL
+      opt$par <- as.numeric(par_hat)
+      invisible(refresh_rec(opt$par))
+      opt$objective <- as.numeric(obj$fn(opt$par))
+      g_hat <- tryCatch(as.numeric(obj$gr(opt$par)), error = function(e) g_hat)
+      max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
+    }
+  }
   # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數，有 H 時用 2q 的一步 Newton
   # 位移 ÷ SE 當判準（門檻與理由見 quad_stability_check()）
   quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info,
-    H = if (isTRUE(pd_hess)) H_sym else NULL, g_hat = g_hat)
+    H = if (isTRUE(pd_hess)) H_sym else NULL,
+    # 補過精確修正後，par_hat 是自適應目標的駐點，基準梯度是 0；g_hat 是凍結中心版的梯度，拿來減會帶進它的偏差
+    g_hat = if (isTRUE(theta_correct$applied)) rep(0, d) else g_hat)
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
@@ -1215,6 +1246,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     backend = obj$env$backend %||% attr(obj, "backend") %||% NA_character_,
     structure_class = jt_classify_safe(ir),
     quad_check = quad_chk,
+    theta_correct = theta_correct,
     optimizer = opt$optimizer %||% "nlminb",
     iterations = opt$iterations,
     evaluations = opt$evaluations,
@@ -1360,6 +1392,40 @@ fixed_prior_laplace_notice <- function(ir) {
   invisible(hits)
 }
 
+# 凍結中心收斂後的一步精確修正（TD198、TE175、TE176）。擬合時 integrate() 的中心在一輪最佳化裡固定，所以 par_hat
+# 和自適應目標的最大值差一個求積誤差同階的量。這裡另建一個中心隨參數可微的物件（擬合用的物件裡 tape、Louis、linpred
+# 都假設中心固定），算一次精確梯度 g，走一步 par - H^{-1} g。H 用凍結版的，差別只影響二階項。
+# 不套用的情況：有參數在界限上或修正後會超出界限、位移超過 max_shift 個 SE（一步不可靠）、目標函數沒有變好
+theta_exact_correction <- function(model, data, inits, bayes, points, par_hat, H, lower, upper, max_shift = 0.5) {
+  t0 <- proc.time()[["elapsed"]]
+  done <- function(applied, reason = NULL, shift_se = NA_real_, par = NULL) {
+    list(applied = applied, reason = reason, shift_se = shift_se, par = par, time = proc.time()[["elapsed"]] - t0)
+  }
+  p0 <- as.numeric(par_hat)
+  if (any(p0 - lower <= 1e-4 | upper - p0 <= 1e-4)) return(done(FALSE, "a parameter is at its bound"))
+  V <- tryCatch(solve(H), error = function(e) NULL)
+  if (is.null(V) || any(!is.finite(diag(V))) || any(diag(V) <= 0)) return(done(FALSE, "Hessian not invertible"))
+  old <- options(jaba.torch.theta_onestep = TRUE, jaba.torch.jit = FALSE)
+  on.exit(options(old), add = TRUE)
+  ev <- tryCatch({
+    ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = points, adaptive = TRUE,
+      he_mode = "none"))
+    f0 <- as.numeric(ob$fn(p0))
+    list(ob = ob, f0 = f0, g = as.numeric(ob$gr(p0)))
+  }, error = function(e) conditionMessage(e))
+  if (is.character(ev)) return(done(FALSE, ev))
+  if (length(ev$g) != length(p0) || any(!is.finite(ev$g))) return(done(FALSE, "exact gradient not finite"))
+  step <- as.numeric(V %*% ev$g)
+  shift_se <- max(abs(step) / sqrt(diag(V)))
+  p1 <- p0 - step
+  if (shift_se > max_shift) return(done(FALSE, sprintf("shift above %g SE", max_shift), shift_se))
+  if (any(p1 <= lower | p1 >= upper)) return(done(FALSE, "the corrected value crosses a bound", shift_se))
+  f1 <- tryCatch(as.numeric(ev$ob$fn(p1)), error = function(e) NA_real_)
+  # 1e-9 × |f|：目標函數的捨入誤差
+  if (!is.finite(f1) || f1 > ev$f0 + 1e-9 * max(1, abs(ev$f0))) return(done(FALSE, "the objective did not improve", shift_se))
+  done(TRUE, NULL, shift_se, p1)
+}
+
 # q 點對 2q 點的求積檢查（2026-12-13，探測 D 格；F1 改判準，12-15 科學組與工程組）。只對乘積 Gauss-Hermite
 # （沒給固定格點時）做。在估計值上重建目標函數（新的自適應中心），各用 q 與 q2 點算一次：
 #   |nll_fit - nll_q| > tol：擬合時凍結的中心過時，回報的 nll 不是真的
@@ -1501,6 +1567,8 @@ discrimination_bounds <- function(model, ir, par_nms, tr_plan, bound = 10) {
 # 不能直接反傳）。先用一個隨機方向的中央差分 H v 驗證（2 次梯度），差太多就改用差分並說明原因，不靜靜地換
 quad_exact_hessian <- function(obj, par, tol = 1e-4) {
   if (!(obj$env$backend %||% "") %in% c("torch_quad", "torch_quad_enum")) return(NULL)
+  # 分塊累加時不建整張圖的二階圖（記憶體），改用梯度的中央差分
+  if (isTRUE(obj$env$theta_chunked)) return(NULL)
   ef <- obj$env$eval_fn
   if (!is.function(ef)) return(NULL)
   torch_state$used <- TRUE

@@ -109,6 +109,8 @@ test_that("quad check judges the 2q shift in SE units; a logLik-only change give
     theta ~ normal(0, 1, dim = N) |> integrate(points = .(P))
     y ~ bernoulli(logit = a[item] * theta[person] + d[item])
   })))
+  # 關掉一步修正：開著時 5 點的位移是 0.1003 SE（實際重配 0.1088），剛好跨過 0.1，測不到「只發 logLik 訊息」這條路
+  withr::local_options(jaba.torch.theta_correct = FALSE)
   expect_message(f5 <- jaba_fit(mk(5), dat, method = "ml"), "estimates are stable")
   qc <- f5$quad_check
   expect_true(qc$ok)
