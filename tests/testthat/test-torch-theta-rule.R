@@ -1,6 +1,6 @@
 test_that("the default theta rule is RQMC only for 5 and 6 dimensions without points", {
   withr::local_options(jaba.torch.theta_rule = NULL)
-  K <- function(d, points = NULL, n = 1000L, adaptive = TRUE, grid = FALSE) theta_rqmc_K(d, n, points, adaptive, grid)
+  K <- function(d, points = NULL, n = 1000L, adaptive = TRUE, grid = FALSE) theta_is_K(d, n, points, adaptive, grid)
   expect_null(K(4L))
   expect_identical(K(5L), 512L)
   expect_identical(K(6L), 512L)
@@ -36,7 +36,7 @@ test_that("a 5-dimensional fit uses RQMC by default and its quad_check uses a ne
   })
   ini <- list(a = 1, b = 0)
   f <- suppressMessages(jaba_fit(m, dat, method = "ml", inits = ini))
-  expect_identical(f$quad_check$rule, "rqmc")
+  expect_identical(f$quad_check$rule, "is")
   expect_identical(f$quad_check$q, 256L)
   expect_identical(f$quad_check$q2, 512L)
   expect_lt(abs(f$quad_check$diff_q_fit), 1e-3) # same seed: the fitted value is reproduced
@@ -51,4 +51,9 @@ test_that("a 5-dimensional fit uses RQMC by default and its quad_check uses a ne
   expect_identical(f_gh$quad_check$rule, "product")
   expect_null(f_gh$mc_error)
   expect_lt(max(abs(f$par - f_gh$par) / sqrt(diag(f_gh$vcov))), 0.1)
+})
+
+test_that("an unknown theta rule is an error, not a silent fallback to auto", {
+  withr::local_options(jaba.torch.theta_rule = "rqmc")
+  expect_error(theta_is_K(5, 1000L, NULL, TRUE, FALSE), '"auto", "gh" or "is"', fixed = TRUE)
 })

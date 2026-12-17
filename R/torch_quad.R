@@ -1,16 +1,20 @@
 onestep_on <- function() isTRUE(getOption("jaba.torch.theta_onestep", FALSE))
 
-# θ 層的 RQMC 點數（TD191、design.md §5.1）。回傳 K 或 NULL（用 GH）。
-# options(jaba.torch.theta_rule = "auto" | "gh" | "rqmc")，預設 auto（TE179、TE183，使用者 2026-12-17 同意）。auto：d = 5、6 且沒給點數用 RQMC，
-# d > 6 沒有驗證過，照舊停下來報錯（整條向量讀法會把所有元素併成一個單位），要用就明講 "rqmc"。
+# θ 層重要性抽樣的點數（TD191、design.md §5.1）。回傳 K 或 NULL（用 GH）。
+# "is" = 以 Laplace 近似為提議的重要性抽樣，目標是 K 點的 IWAE bound；點由隨機化 Sobol 序列（RQMC）產生（TD207 改名，原 "rqmc"）
+# options(jaba.torch.theta_rule = "auto" | "gh" | "is")，預設 auto（TE179、TE183，使用者 2026-12-17 同意）。auto：d = 5、6 且沒給點數用 RQMC，
+# d > 6 沒有驗證過，照舊停下來報錯（整條向量讀法會把所有元素併成一個單位），要用就明講 "is"。
 # K = 2^ceil(log2(10 √N))，限在 [256, 4096]（命題 7：K ≫ √N）。d ≥ 5 時給的點數 ≥ 32 當總點數 K，< 32 仍當每維 GH 點數
-theta_rqmc_K <- function(d, n_unit, points, adaptive, explicit_grid) {
+theta_is_K <- function(d, n_unit, points, adaptive, explicit_grid) {
   if (explicit_grid || !isTRUE(adaptive)) return(NULL)
   rule <- getOption("jaba.torch.theta_rule", "auto")
+  if (!rule %in% c("auto", "gh", "is")) {
+    stop(sprintf('options(jaba.torch.theta_rule = "%s"): use "auto", "gh" or "is"', rule), call. = FALSE)
+  }
   if (identical(rule, "gh")) return(NULL)
   auto_K <- as.integer(min(4096, max(256, 2^ceiling(log2(10 * sqrt(n_unit))))))
   given_K <- !is.null(points) && points >= 32
-  if (identical(rule, "rqmc")) return(if (given_K) as.integer(2L * ceiling(points / 2)) else auto_K)
+  if (identical(rule, "is")) return(if (given_K) as.integer(2L * ceiling(points / 2)) else auto_K)
   if (d < 5L || d > 6L) return(NULL)
   if (is.null(points)) return(auto_K)
   if (given_K) as.integer(2L * ceiling(points / 2)) else NULL
@@ -18,7 +22,7 @@ theta_rqmc_K <- function(d, n_unit, points, adaptive, explicit_grid) {
 
 # 每單位的 RQMC 節點：K/2 點 Owen 打亂 Sobol（d + 1 維，最後一維給 t6 的半徑），每單位一組 XOR digital shift，
 # 再取 ±z（對稱）。回傳 Z：陣列 (n_unit, K, d)；logw：矩陣 (n_unit, K) = −log K − log t6(z)
-theta_rqmc_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
+theta_is_nodes <- function(K, d, n_unit, seed = 20261217L, nu = 6) {
   H <- K %/% 2L
   U0 <- lumos::lumos_sobol(H, d + 1L, seed = seed)
   bits <- 2^31
@@ -183,7 +187,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     stop("torch_quad_obj: all units must have the same latent dimension", call. = FALSE)
   }
   d_u <- as.integer(sr_elem_counts[1L])
-  rq_K <- theta_rqmc_K(d_u, n_unit, points %||% prog$meta$sr_adaptive, adaptive, !is.null(prog$meta$sr_grid))
+  rq_K <- theta_is_K(d_u, n_unit, points %||% prog$meta$sr_adaptive, adaptive, !is.null(prog$meta$sr_grid))
   if (d_u > 6L && is.null(rq_K)) {
     stop(sprintf(paste0("torch_quad_obj: an integrate() unit has %d latent elements, but quadrature supports at most 6. ",
       "A whole-vector read such as sum(u) or mean(u) joins all elements into one unit; for higher dimensions use ",
@@ -318,13 +322,13 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   Zu_t <- NULL
   logw_u_t <- NULL
   if (!is.null(rq_K)) {
-    rq <- theta_rqmc_nodes(rq_K, d_u, n_unit, seed = getOption("jaba.torch.rqmc_seed", 20261217L))
+    rq <- theta_is_nodes(rq_K, d_u, n_unit, seed = getOption("jaba.torch.is_seed", 20261217L))
     Q <- rq_K
     Zu_t <- tt(as.numeric(rq$Z))$view(c(d_u, Q, n_unit))$permute(c(3L, 2L, 1L))$contiguous()
     logw_u_t <- tt(as.numeric(rq$logw))$view(c(Q, n_unit))$t()$contiguous()
     Z_t <- Zu_t[1L, , ]$reshape(c(Q, d_u))
     log_w_t <- logw_u_t[1L, ]
-    quad_rule <- "rqmc"
+    quad_rule <- "is"
     points <- rq_K
   }
 
@@ -1473,7 +1477,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
   obj$env$unit_n_obs <- tabulate(row_unit[obs_r], nbins = ul$n_unit)
   # 實際用的求積規則（jaba_fit 的 q 對 2q 檢查用）
   obj$theta_onestep <- onestep_on
-  obj$env$quad_info <- list(rule = quad_rule, points = if (quad_rule %in% c("product", "rqmc")) points else NA_integer_,
+  obj$env$quad_info <- list(rule = quad_rule, points = if (quad_rule %in% c("product", "is")) points else NA_integer_,
     Q = Q, d_u = d_u, n_unit = n_unit, adaptive = isTRUE(adaptive))
   if (isTRUE(adaptive)) {
     obj$refresh_centers <- function(p_num = obj$par, u_list = NULL) {
