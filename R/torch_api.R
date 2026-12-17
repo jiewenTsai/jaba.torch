@@ -518,7 +518,10 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
     if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
     # 塊對角的 ψ（和 θ 同單位）仍走原本的算法
-    if (!is.null(sead) && !isTRUE(o_mix$laplace_inner$is_block)) o_mix$env$sead_parts <- sead$n_parts
+    if (!is.null(sead) && !isTRUE(o_mix$laplace_inner$is_block)) {
+      o_mix$env$sead_parts <- sead$n_parts
+      o_mix$env$sead_moving <- sead$moving
+    }
     # R 的 gc 看不到 torch 張量的大小，大模型時用過的張量會一直累積（型 a、256 節點：每輪真正在用的固定 1.9 GB，
     # RSS 卻從 5 長到 9.5 GB，TE178）。節點 × 觀測列夠大時，每次梯度後主動回收
     if (q_inner$env$quad_info$Q * sum(q_inner$env$unit_n_obs) >= 5e5) {
@@ -609,7 +612,8 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
 #' @return An object of class `jaba_torch_fit`. For models with adaptive `|> integrate()` and `se = TRUE`, the estimate
 #'   gets one exact Newton correction for the quadrature centres moving with the parameters; `$theta_correct` holds
 #'   `applied`, `reason` (when not applied), the shift in SE units (`shift_se`) and the time.
-#'   `options(jaba.torch.theta_correct = FALSE)` turns it off. For models with `|> integrate()`, `$quad_check` compares the objective
+#'   `options(jaba.torch.theta_correct = FALSE)` turns it off, and fits with `options(jaba.torch.sead = TRUE)` do not need it,
+#'   because their centres move during the fit. For models with `|> integrate()`, `$quad_check` compares the objective
 #'   at the estimate with fresh centres at q and 2q points per dimension (randomised rule: 2q newly randomised points in total). With a positive-definite Hessian the
 #'   criterion is the one-step Newton shift under the 2q objective, `shift_se` (largest shift in SE units, tolerance
 #'   0.1); a shift above it gives a warning and a boundary flag. When the estimates are stable but `-logLik` moves by
@@ -749,7 +753,9 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     invisible(refresh_rec(obj$par))
   }
   opt <- lumos_outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_opt)
-  if (isTRUE(adaptive) && !is.null(obj$refresh_centers)) {
+  # 中心隨參數移動的通用 AD 路徑（torch_sead.R）：目標本身就是自適應目標，不用換中心的迴圈，也不用事後修正
+  moving <- isTRUE(obj$env$sead_moving)
+  if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && !moving) {
     opt <- lumos_recentre_loop(opt, refresh_rec,
       function(p, prev) {
         ctl <- ctl_opt
@@ -796,7 +802,9 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   }
   # 凍結中心收斂後補一步精確修正（見 theta_exact_correction()）。預設開（使用者 2026-12-17 決定）
   theta_correct <- NULL
-  if (isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
+  # 差分 Hessian 會把中心留在偏移後的參數上，移回估計值
+  if (moving) invisible(refresh_rec(opt$par))
+  if (!moving && isTRUE(getOption("jaba.torch.theta_correct", TRUE)) && isTRUE(adaptive) && isTRUE(pd_hess) && d > 0L &&
       !is.null(obj$refresh_centers) && (obj$env$quad_info$rule %||% "") %in% c("product", "rqmc")) {
     theta_correct <- theta_exact_correction(obj$env$program, points, par_hat, H_sym, lower, upper,
       u_start = inner_mode_get(obj))
@@ -818,7 +826,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     g_hat = if (isTRUE(theta_correct$applied)) rep(0, d) else g_hat)
 
   mc_err <- rqmc_mc_error(obj$env$program, obj$env$quad_info, par_hat, if (isTRUE(pd_hess)) H_sym else NULL,
-    onestep = isTRUE(theta_correct$applied), u_start = inner_mode_get(obj))
+    onestep = moving || isTRUE(theta_correct$applied), u_start = inner_mode_get(obj))
 
   hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
   hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)

@@ -4,9 +4,12 @@
 
 * `options(jaba.torch.sead = TRUE)` evaluates adaptive `integrate()` models, with or without `laplace()` variables, in
   chunks of units with automatic differentiation only: no C++ row pass, tape or closed-form Hessian, so it covers any
-  likelihood the batched quadrature supports. Estimates and standard errors match the default path. It uses less
-  memory and is slower. Two-dimensional 2PL with random items, N = 500: 237 s and 2.6 GB (default 33 s and 4.0 GB);
-  longitudinal model, N = 300: 157 s and 3.2 GB (49 s and 12.9 GB). One run each.
+  likelihood the batched quadrature supports. The quadrature centres move with the parameters during the fit (two
+  Newton steps kept in the graph), so there is no recentring loop and no correction afterwards.
+  Estimates and standard errors match the default path within 0.001 SE and 0.1%. It uses less memory and is slower.
+  Two-dimensional 2PL with random items, N = 500: 370 to 409 s and 2.1 to 2.7 GB (default 33 s and 4.0 GB); longitudinal model,
+  N = 300: 217 to 237 s and 3.0 to 3.5 GB (49 s and 12.9 GB). Two runs each under different load, one for the default.
+  `options(jaba.torch.theta_onestep = FALSE)` freezes the centres and corrects afterwards: 243 s and 154 s.
   `options(jaba.torch.sead_cells = )` sets the chunk size in node-observation pairs (default 2e5). Models it does not
   cover use the default path.
 

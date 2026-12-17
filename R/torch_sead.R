@@ -2,8 +2,9 @@
 #
 # 每個單位的邊際對數概似 = 解出的 embedding（Newton 眾數 u、Hessian 的 Cholesky L）+ 節點表 + logsumexp。
 # 全部單位相加才是對數概似，而和的導數等於導數的和，所以沿單位切塊，逐塊用 autograd 算完就放掉，記憶體只跟一塊有關。
-# 任何概似都能用，沒有手推的導數。擬合時 embedding 凍結（不帶圖）；options(jaba.torch.theta_onestep = TRUE) 時
-# embedding 走兩步帶圖 Newton，隨參數移動（兩步後誤差是四階，ψ 層要的三階導數都對，TE197）
+# 任何概似都能用，沒有手推的導數。預設全程帶圖：先不帶圖解到眾數，再走
+# 兩步帶圖 Newton，embedding 隨參數移動（兩步後誤差是四階，ψ 層要的三階導數都對，TE197），所以不用換中心的迴圈，
+# 也不用事後修正（TE203）。options(jaba.torch.theta_onestep = FALSE) 改回凍結中心，較快，擬合後再修正一步
 
 sead_on <- function() isTRUE(getOption("jaba.torch.sead", FALSE))
 sead_grad <- function(y, x, graph = TRUE) {
@@ -15,6 +16,8 @@ sead_parts <- function(q) {
   api <- q$parts_api()
   if (is.null(api)) return(NULL)
   d <- api$d_u
+  # 記在物件上，不改全域的 onestep_on()：這條路徑不涵蓋的模式要照舊走預設路徑
+  moving <- isTRUE(getOption("jaba.torch.theta_onestep", TRUE))
   # 每塊「列 × 節點」的上限
   cells <- getOption("jaba.torch.sead_cells", 2e5)
   rows_u <- max(api$unit_rows)
@@ -41,7 +44,7 @@ sead_parts <- function(q) {
     env <- api$env(p_t, u_list)$env
     ce <- api$centre()
     e <- list(u = ce$u$index_select(1L, pt$units), L = ce$L$index_select(1L, pt$units))
-    if (onestep_on()) e <- torch::with_enable_grad(embed(pt, env, e$u))
+    if (moving) e <- torch::with_enable_grad(embed(pt, env, e$u))
     delta <- torch::linalg_solve_triangular(e$L$transpose(2L, 3L), api$nodes(pt$units), upper = TRUE)
     lj <- api$eval(pt$all, e$u$unsqueeze(1L) + delta$permute(c(3L, 1L, 2L)), env)
     logdet <- torch::torch_diagonal(e$L, dim1 = 2L, dim2 = 3L)$log()$sum(dim = 2L)
@@ -55,7 +58,7 @@ sead_parts <- function(q) {
   terms <- c(list(prior), lapply(parts, \(pt) \(p_t, u_list = NULL) marg(pt, p_t, u_list)))
   # 中心跟著參數移動時，每次求值都重解眾數
   recentre <- function(p_t, u_list = NULL) {
-    if (onestep_on() || is.null(api$centre())) q$refresh_centers(p_t$detach(), lapply(u_list, \(t) t$detach()))
+    if (moving || is.null(api$centre())) q$refresh_centers(p_t$detach(), lapply(u_list, \(t) t$detach()))
   }
   # 逐塊算 f(term) 並加總；f 回傳張量的 list
   add_up <- function(f) {
@@ -115,7 +118,7 @@ sead_parts <- function(q) {
     })
     as.numeric((d1[[1L]] - d2[[1L]])$cpu())
   })
-  list(inner = inner, outer_grad = outer_grad, recentre = recentre, add_up = add_up, n_parts = length(parts))
+  list(inner = inner, outer_grad = outer_grad, recentre = recentre, add_up = add_up, n_parts = length(parts), moving = moving)
 }
 
 # 只有 θ 層：同一組塊，直接加總
@@ -141,5 +144,6 @@ sead_attach <- function(o) {
   }
   o$env$theta_chunked <- TRUE
   o$env$sead_parts <- s$n_parts
+  o$env$sead_moving <- s$moving
   o
 }
