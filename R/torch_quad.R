@@ -872,6 +872,25 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     }
   }
   if (allow_random) {
+    obj$quad_state <- list(
+      mode_cache = mode_cache,
+      Z_t = Z_t,
+      log_w_t = log_w_t,
+      Q = Q,
+      n_unit = n_unit,
+      d_u = d_u,
+      adaptive = isTRUE(adaptive),
+      sr_v = sr_v,
+      sr_vars = sr_vars,
+      sr_specs = sr_specs,
+      sr_unit_first = sr_unit_first,
+      outer_k = outer_k,
+      block_k = block_k,
+      outer_steps = outer_steps,
+      block_steps = block_steps,
+      row_unit = row_unit,
+      in_sr = in_sr
+    )
     obj$eval_joint_fn <- function(p_t, u_list = NULL) eval_core(p_t, u_list = u_list)$nll
     # 給定外層參數與 Laplace 變數的值，逐求積單位的對數概似（torch_laplace_quad 的 jaba_log_lik() 用）
     # fresh = TRUE：這次評估重新找每單位的眾數當求積中心，用完放回原本凍結的中心（不改動擬合的狀態）

@@ -61,3 +61,37 @@ test_that("Preconditioned Batched MALA (method = 'mala' / grid = 'mala') recover
   expect_identical(fc$modular$stage1$elgm_diag$grid, "mala")
   expect_lt(abs(fc$modular$stage1$summary$mean[1L] - mean(z1)), 0.15)
 })
+
+test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batched tensor MALA", {
+  skip_if_no_torch()
+  torch::torch_set_num_threads(2L)
+
+  set.seed(2411)
+  N <- 40L; J <- 4L; Tt <- 5L
+  tt <- (seq_len(Tt) - 1) / (Tt - 1)
+  eta <- rnorm(N, 0, 0.9)
+  tau <- rnorm(Tt, 0, 0.45)
+  b <- seq(-0.8, 0.8, length.out = J)
+  g <- expand.grid(person = seq_len(N), item = seq_len(J), occ = seq_len(Tt))
+  y <- rbinom(nrow(g), 1L, plogis(eta[g$person] + 0.6 * tt[g$occ] + tau[g$occ] - b[g$item]))
+  dat <- list(y = y, person = g$person, item = g$item, occ = g$occ, tt = tt, N = N, J = J, Tt = Tt)
+
+  m2 <- jaba_model({
+    sd_e ~ lognormal(0, 0.5)
+    gam ~ normal(0, 3)
+    b ~ normal(0, 3, dim = J)
+    sd_t ~ pc_sd(1, 0.01)
+    tau ~ normal(0, sd_t, dim = Tt) |> laplace()
+    eta ~ normal(0, sd_e, dim = N) |> integrate(points = 7)
+    y ~ bernoulli(logit = eta[person] + gam * tt[occ] + tau[occ] - b[item])
+  })
+
+  f2 <- jaba_fit(m2, dat, method = "mala",
+    control = list(mala_chains = 8L, mala_warmup = 100L, mala_samples = 150L, mala_seed = 19L))
+  expect_s3_class(f2, "jaba_torch_fit")
+  expect_identical(f2$backend, "torch_laplace_quad")
+  expect_true(isTRUE(f2$elgm_diag$batched_tensor))
+  expect_identical(f2$elgm_diag$rule, "precond_batched_mala_tensor")
+  expect_lt(f2$elgm_diag$max_rhat, 1.08)
+  expect_gt(f2$elgm_diag$min_ess, 80)
+})

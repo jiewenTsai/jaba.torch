@@ -661,7 +661,10 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       refresh_inner_fn = q_inner$refresh_centers,
       eval_louis_fn = q_inner$eval_louis_fn)
     if (is.environment(o_mix$env) && is.null(o_mix$env$backend)) o_mix$env$backend <- "torch_laplace_quad"
-    if (is.environment(o_mix$env)) o_mix$env$quad_info <- q_inner$env$quad_info
+    if (is.environment(o_mix$env)) {
+      o_mix$env$quad_info <- q_inner$env$quad_info
+      o_mix$env$q_inner <- q_inner
+    }
     return(lq_attach_unit_ll(o_mix, q_inner))
   }
   # backend 標籤：只用 integrate() 是 torch_quad，integrate() 加 enumerate()（混合模型）是 torch_quad_enum，
@@ -775,6 +778,7 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   mala_seed <- control$mala_seed; control$mala_seed <- NULL
   mala_step_size <- control$mala_step_size; control$mala_step_size <- NULL
   mala_device <- control$mala_device; control$mala_device <- NULL
+  mala_trace <- isTRUE(control$mala_trace); control$mala_trace <- NULL
   # 其餘只認最佳化器的設定。認不得的名字（例如 control$torch，那是 jaba() 的 casewise 引擎用的）以前被默默忽略
   # inv_hessian：BFGS 的起始逆 Hessian（lumos_outer_optimize 讀它）
   ctl_known <- c("optimizer", "inv_hessian", "eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
@@ -850,10 +854,34 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
   max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
 
+  lq_batch_pre <- NULL
+  if (identical(method, "elgm") && identical(grid, "mala") &&
+      identical(obj$env$backend %||% "", "torch_laplace_quad") &&
+      !any(is.finite(id_lower) | is.finite(id_upper))) {
+    lq_batch_pre <- tryCatch(
+      lq_batch_build(obj, par_hat, has_id_bounds = FALSE, is_tr = is_tr, device = mala_device),
+      error = function(e) NULL
+    )
+  }
+
   compute_se <- isTRUE(se) || identical(method, "elgm")
   if (compute_se) {
     H <- if (!is.null(obj$he)) {
       obj$he(par_hat)
+    } else if (!is.null(lq_batch_pre) && d > 0L) {
+      # 單次 [2*d, d] 跨點批次中央差分梯度，省去 22-44 次單點 CPU 內層 Laplace 求解
+      h_fd <- 1e-4 * pmax(1.0, abs(as.numeric(par_hat)))
+      P_fd <- matrix(rep(as.numeric(par_hat), each = 2L * d), nrow = 2L * d, ncol = d)
+      for (jj in seq_len(d)) {
+        P_fd[2L * jj - 1L, jj] <- P_fd[2L * jj - 1L, jj] + h_fd[jj]
+        P_fd[2L * jj, jj]     <- P_fd[2L * jj, jj]     - h_fd[jj]
+      }
+      g_fd <- -lq_batch_pre$val_grad_fn(P_fd)$grad
+      H_b <- matrix(0.0, nrow = d, ncol = d)
+      for (jj in seq_len(d)) {
+        H_b[, jj] <- (g_fd[2L * jj - 1L, ] - g_fd[2L * jj, ]) / (2.0 * h_fd[jj])
+      }
+      H_b
     } else {
       quad_exact_hessian(obj, par_hat) %||% lumos_fd_hessian_central(obj$gr, par_hat)
     }
@@ -1083,24 +1111,42 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
         }
         list(lp = lp_v, grad = gr_m)
       }
-      nc_m <- as.integer(mala_chains %||% 8L)
+      nc_m <- as.integer(mala_chains %||% (if (!is.null(lq_batch_pre)) 16L else 8L))
       nw_m <- as.integer(mala_warmup %||% 100L)
       ns_m <- as.integer(mala_samples %||% 150L)
       ss_m <- as.numeric(mala_step_size %||% min(1.0, 1.4 / max(1, d^(1 / 6))))
       sd_m <- as.integer(mala_seed %||% 1L)
-      res_mala <- lumos_batched_mala(
-        init = unname(u_hat),
-        n_chains = nc_m,
-        n_warmup = nw_m,
-        n_samples = ns_m,
-        step_size = ss_m,
-        precond = Sigma_u,
-        init_sd = 0.25,
-        par_names = make.unique(names(par_hat), sep = "_"),
-        seed = sd_m,
-        device = mala_device %||% "cpu",
-        val_grad_fn = vg_mala
-      )
+      res_mala <- if (!is.null(lq_batch_pre)) {
+        lumos_batched_mala(
+          init = unname(u_hat),
+          n_chains = nc_m,
+          n_warmup = nw_m,
+          n_samples = ns_m,
+          step_size = ss_m,
+          precond = Sigma_u,
+          init_sd = 0.25,
+          par_names = make.unique(names(par_hat), sep = "_"),
+          seed = sd_m,
+          device = "cpu",
+          val_grad_fn = lq_batch_pre$val_grad_fn,
+          trace = mala_trace
+        )
+      } else {
+        lumos_batched_mala(
+          init = unname(u_hat),
+          n_chains = nc_m,
+          n_warmup = nw_m,
+          n_samples = ns_m,
+          step_size = ss_m,
+          precond = Sigma_u,
+          init_sd = 0.25,
+          par_names = make.unique(names(par_hat), sep = "_"),
+          seed = sd_m,
+          device = mala_device %||% "cpu",
+          val_grad_fn = vg_mala,
+          trace = mala_trace
+        )
+      }
       # 攤平 [n_samples, n_chains, d] 為 [S_tot, d]
       u_draws <- matrix(res_mala$draws, nrow = ns_m * nc_m, ncol = d)
       x_draws <- if (has_id_bounds) t(apply(u_draws, 1L, tr_u$to_x)) else u_draws
@@ -1143,7 +1189,8 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
       weight_cancel <- 1.0
       elgm_diag <- list(
         grid = "mala",
-        rule = "precond_batched_mala",
+        rule = if (!is.null(lq_batch_pre)) "precond_batched_mala_tensor" else "precond_batched_mala",
+        batched_tensor = !is.null(lq_batch_pre),
         k = NA_integer_,
         n_nodes = nrow(x_draws),
         n_chains = nc_m,
