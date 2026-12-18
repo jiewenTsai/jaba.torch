@@ -358,7 +358,10 @@ torch_laplace_prog_obj <- function(prog, he_mode = "none", max_iter = 60L, tol =
   # 內層起點用模式的起始值（inits 給了就是 inits，否則是 0）。ordered_logistic 的 cut 進 ψ 時，全 0 的 cut 讓中間類別
   # 機率為 0、f 不是有限值，Newton 第一步就壞（TE141）
   cache$u <- torch::torch_zeros(u_shape, dtype = dt64())
-  if (!is_block && !is_schur && length(u_start) == K && any(u_start != 0) && all(is.finite(u_start))) {
+  # Schur 結構的 u 也是同一個長度 K 的向量，一樣用起始值（TE227：grm 的 θ 與 cut 都 laplace() 時目標值是 Inf）
+  # 沒給起始值的變數（例如 θ）在 ir$values 是 NA：那些元素從 0 開始，其餘照起始值
+  u_start[!is.finite(u_start)] <- 0
+  if (!is_block && length(u_start) == K && any(u_start != 0)) {
     cache$u <- torch::torch_tensor(u_start, dtype = dt64())$reshape(u_shape)
   }
   cache$last_p <- NULL

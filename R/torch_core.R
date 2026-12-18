@@ -166,6 +166,24 @@ t_ordlogit_eval <- function(st, x, eta, cuts) {
   et <- if (is_t(eta)) eta else tt(eta)
   cuts <- lapply(cuts, \(ck) if (is_t(ck)) ck else tt(ck))
   k_max <- length(cuts) + 1L
+  # 只算觀察到的那一類（TE229）：先取出每列上下兩個切點，log(σ(a) − σ(b)) = a + log(1 − e^(b − a)) − sp(a) − sp(b)。
+  # 最低與最高類別用 ∓1000 當缺的那個切點，這時式子正好退化成 −sp(−a) 與 −sp(b)，在倍精度下沒有誤差。
+  # 原本的寫法把 k_max 類全部算出來再 gather，節點多時多做 k_max / 1 倍的工。切點帶節點維度時仍走原本的寫法
+  if (all(vapply(cuts, \(ck) ck$ndim <= 1L, logical(1)))) {
+    xi <- if (is_t(x)) x$to(dtype = torch_long()) else data_tensor(st, x, long = TRUE)
+    n_row <- xi$numel()
+    if (all(vapply(cuts, \(ck) ck$numel() %in% c(1L, n_row), logical(1)))) {
+      big <- torch::torch_full(c(n_row, 1L), 1000, dtype = et$dtype, device = et$device)
+      cp <- torch::torch_cat(c(list(-big), lapply(cuts, \(ck) ck$reshape(c(-1L, 1L))$expand(c(n_row, 1L))), list(big)), dim = 2L)
+      xr <- xi$reshape(c(n_row, 1L))
+      a <- torch_gather(cp, 2L, xr + 1L)$squeeze(2L) - et
+      b <- torch_gather(cp, 2L, xr)$squeeze(2L) - et
+      d_ba <- b - a
+      ok <- d_ba < ts(0)
+      lp <- a + lumos::td_log1mexp(torch::torch_where(ok, d_ba, ts(-1))) - nnf_softplus(a) - nnf_softplus(b)
+      return(torch::torch_where(ok, lp, ts(-Inf)))
+    }
+  }
   sp <- function(v) nnf_softplus(v)
   neg_inf <- ts(-Inf)
   neg_one <- ts(-1)

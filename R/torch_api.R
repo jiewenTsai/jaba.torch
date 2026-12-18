@@ -751,7 +751,9 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva"), inits 
     centre_at <<- as.numeric(p)
     obj$refresh_centers(p)
   }
-  if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && isTRUE(getOption("jaba.torch.freeze_start", TRUE))) {
+  # 通用 AD 路徑每次求值自己解眾數，起始的凍結用不到（grm、N 500：一次約 7 s，TE234）
+  if (isTRUE(adaptive) && !is.null(obj$refresh_centers) && isTRUE(getOption("jaba.torch.freeze_start", TRUE)) &&
+      !isTRUE(obj$env$sead_moving)) {
     invisible(refresh_rec(obj$par))
   }
   opt <- lumos_outer_optimize(obj$par, obj$fn, obj$gr, lower = lower, upper = upper, control = ctl_opt)
@@ -895,6 +897,12 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva"), inits 
     reasons <- c(reasons, sprintf("at box bound: %s", paste(hit_nms, collapse = ", ")))
     warning(sprintf("jaba_fit: estimate hit the box bound (lower/upper) on %s; Hessian-based SEs may be invalid",
       paste(hit_nms, collapse = ", ")), call. = FALSE)
+  }
+  # 目標值不是有限值時最佳化器沒有東西可比，回傳的收斂碼 0 沒有意義（TE227）
+  if (!is.finite(opt$objective)) {
+    reasons <- c(reasons, "objective not finite at the estimate")
+    warning(paste0("jaba_fit: the objective is not finite at the returned point, so nothing was optimised; the estimates are ",
+      "the starting values. Give other starting values (inits =)"), call. = FALSE)
   }
   if (compute_se) {
     if (!pd_hess) {
@@ -1579,8 +1587,12 @@ quad_stability_check <- function(prog, adaptive, par_hat, nll_fit, qi, H = NULL,
   at <- function(pts, grad = FALSE, new_seed = FALSE, u_start = NULL) {
     # 檢查物件只在 par_hat 求值幾次，錄 tape 的成本收不回來，一律直譯（TE137：型 c 11.2 → 8.5 s，數值相同；
     # 不走 linpred 時兩者一樣快，TE136）
-    old_jit <- options(jaba.torch.jit = FALSE)
-    on.exit(options(old_jit), add = TRUE)
+    # 通用 AD 路徑（jaba.torch.sead）不適用：直譯時它每次求值都在 R 裡重解眾數，grm、N 500 整個擬合 285 s 有 264 s
+    # 花在這個檢查（TE234）
+    if (!isTRUE(getOption("jaba.torch.sead"))) {
+      old_jit <- options(jaba.torch.jit = FALSE)
+      on.exit(options(old_jit), add = TRUE)
+    }
     if (new_seed) {
       old_seed <- options(jaba.torch.is_seed = getOption("jaba.torch.is_seed", 20261217L) + 7919L)
       on.exit(options(old_seed), add = TRUE)
@@ -1590,13 +1602,19 @@ quad_stability_check <- function(prog, adaptive, par_hat, nll_fit, qi, H = NULL,
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
     # 檢查會誤報（第十輪 M_B：擬合值 46481.1979，換新中心 10 點 46483.1674，20 點 46481.2022）。
     # 先像擬合一樣把中心換到 par_hat 的眾數上，換到不再移動（同 lq_attach_unit_ll 的迴圈）
-    if (is.function(ob$refresh_centers)) {
+    # 通用 AD 路徑由 C++ 引擎求值時，每次求值自己解眾數，不需要先換中心（換中心走的是 R 版的找眾數，很慢）
+    nll_cpp <- NULL
+    if (isTRUE(getOption("jaba.torch.sead"))) {
+      v <- tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
+      if (identical(ob$env$sead_state$engine, "cpp") && is.finite(v)) nll_cpp <- v
+    }
+    if (is.null(nll_cpp) && is.function(ob$refresh_centers)) {
       for (r in seq_len(20L)) {
         sh <- tryCatch(as.numeric(ob$refresh_centers(par_hat))[1], error = function(e) NA_real_)
         if (!is.finite(sh) || sh < 1e-8) break
       }
     }
-    nll <- tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
+    nll <- nll_cpp %||% tryCatch(as.numeric(ob$fn(par_hat)), error = function(e) NA_real_)
     gr <- if (grad) tryCatch(as.numeric(ob$gr(par_hat)), error = function(e) NULL) else NULL
     list(nll = nll, gr = gr, u = inner_mode_get(ob))
   }
@@ -1703,6 +1721,23 @@ discrimination_bounds <- function(model, ir, par_nms, tr_plan, bound = 10) {
 # 不能直接反傳）。先用一個隨機方向的中央差分 H v 驗證（2 次梯度），差太多就改用差分並說明原因，不靜靜地換
 quad_exact_hessian <- function(obj, par, tol = 1e-4) {
   if (!(obj$env$backend %||% "") %in% c("torch_quad", "torch_quad_enum")) return(NULL)
+  # 通用 AD 路徑、θ 是 1 維：C++ 的 "hess" 模式（對 p 再微分一次）比 2d 次梯度的中央差分快約 2 倍（TE229）。
+  # 多維時二階圖太大，反而慢（TE220），仍用差分。用一個方向的梯度差分抽查，不合就退回差分
+  st <- obj$env$sead_state
+  if (!is.null(st) && identical(st$engine, "cpp") && identical(obj$env$sead_d_u, 1L) && length(par) > 0L) {
+    H <- tryCatch({
+      y <- st$run("hess", tt(unname(as.numeric(par))))
+      if (is.null(y)) NULL else as.matrix(y[[1L]]$cpu())
+    }, error = function(e) NULL)
+    if (!is.null(H) && all(is.finite(H))) {
+      v <- rep(c(1, -1), length.out = length(par)) / sqrt(length(par))
+      h <- 1e-5 * max(1, max(abs(par)))
+      fd <- (obj$gr(par + h * v) - obj$gr(par - h * v)) / (2 * h)
+      hv <- as.numeric(H %*% v)
+      if (all(is.finite(fd)) && max(abs(hv - fd)) <= tol * max(1, max(abs(fd)))) return(H)
+    }
+    return(NULL)
+  }
   # 分塊累加時不建整張圖的二階圖（記憶體），改用梯度的中央差分
   if (isTRUE(obj$env$theta_chunked)) return(NULL)
   # 列由 C++ 核心算時梯度很便宜，而二階圖每個「列 × 節點」約要 2 KB（1 維 2PL、N 20000：1.7 → 10.5 GB，TE191）。
