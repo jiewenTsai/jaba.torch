@@ -103,7 +103,13 @@ sead_parts <- function(q) {
       s <- gh(u)
       u <- u - torch::linalg_solve(s$H, s$g$unsqueeze(3L))$squeeze(3L)
     }
-    list(u = u, L = torch::linalg_cholesky(-gh(u)$H))
+    ch <- torch::linalg_cholesky_ex(-gh(u)$H)
+    n_bad <- as.integer((ch$info != 0L)$sum()$item())
+    if (n_bad > 0L) {
+      stop(sprintf(paste0("unit marginal: for %d of %d units the point found is not a maximum of the log joint density ",
+        "(flat or with several modes)"), n_bad, u$shape[1L]), call. = FALSE)
+    }
+    list(u = u, L = ch$L)
   }
   # 一塊單位的 −Σ log 邊際概似
   marg <- function(pt, p_t, u_list = NULL, k = 2L) {

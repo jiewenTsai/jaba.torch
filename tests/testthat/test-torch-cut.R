@@ -27,8 +27,17 @@ test_that("cut(se = 'corrected') in pure torch matches RTMB estimates and correc
   expect_s3_class(fit_t, "jaba_torch_cut")
   expect_equal(fit_t$convergence, 0L)
   expect_lt(max(abs(coef(fit_t) - ref_r$par)), 1e-4)
-  expect_lt(max(abs(diag(fit_t$vcov) - ref_r$vdiag)), 1e-4)
-  expect_gt(fit_t$vcov["b", "b"], fit_t$modular$cov_naive["b", "b"])
+  # jaba（RTMB）的 corrected 是不含兩步交叉項的 V2 + A S11 A'。jaba.torch 補了交叉項（TE222、TE223，使用者 2026-12-18
+  # 同意和 jaba 不同），所以拿不含交叉項的部分對 RTMB，再確認差的就是交叉項
+  md <- fit_t$modular
+  A <- md$cov_naive %*% md$cross_hessian
+  ip <- match(c("mu", "s"), rownames(md$stage1$vcov))
+  v_base <- md$cov_naive + A %*% md$stage1$vcov[ip, ip] %*% t(A)
+  expect_lt(max(abs(diag(v_base) - ref_r$vdiag)), 1e-4)
+  expect_true(isTRUE(md$cross_term))
+  C21 <- crossprod(jaba_scores(fit_t), jaba_scores(md$stage1) %*% md$stage1$vcov[, ip])
+  v_full <- v_base - md$cov_naive %*% (C21 %*% t(md$cross_hessian) + md$cross_hessian %*% t(C21)) %*% md$cov_naive
+  expect_lt(max(abs(fit_t$vcov - v_full)), 1e-8)
 
   # 故意顛倒 Stage-2 與 Stage-1 宣告順序，確認 joint 與 m1/m2 拓撲順序不同時參數名稱仍精確對齊！
   m_cut_rev <- jaba({

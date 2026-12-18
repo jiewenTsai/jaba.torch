@@ -7,7 +7,7 @@
 jaba_fit(
   model,
   data,
-  method = c("map", "elgm", "ml", "gva", "gvem"),
+  method = c("map", "elgm", "ml", "gva"),
   inits = list(),
   k = NULL,
   grid = c("sparse", "product"),
@@ -26,8 +26,7 @@ jaba_fit(
 
 \item{data}{Named list or data.frame of data.}
 
-\item{method}{One of \code{"map"} (default; outer mode with the model priors, SE from the Hessian), \code{"elgm"}, \code{"ml"}, or \code{"gva"}
-(\code{"gvem"} is accepted as an alias).}
+\item{method}{One of \code{"map"} (default; outer mode with the model priors, SE from the Hessian), \code{"elgm"}, \code{"ml"}, or \code{"gva"}}
 
 \item{inits}{Optional named list of starting values.}
 

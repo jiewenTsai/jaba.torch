@@ -566,7 +566,6 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of data.
 #' @param method One of `"map"` (default; outer mode with the model priors, SE from the Hessian), `"elgm"`, `"ml"`, or `"gva"`
-#'   (`"gvem"` is accepted as an alias).
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -627,12 +626,13 @@ objective_from_prog <- function(prog, points = NULL, adaptive = TRUE, he_mode = 
 #'   `getOption("jaba.torch.mc_reps", 8)` randomisations; 0 turns it off. The SEs do not include it. In one check against refits with
 #'   8 seeds (5 dimensions, N = 500) it was about right overall and 2 to 3 times too large for the least precise items.
 #' @export
-jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem"), inits = list(),
+jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva"), inits = list(),
                      k = NULL, grid = c("sparse", "product"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
                      control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE,
                      cores = getOption("jaba.torch.cores", 1L), ...) {
   method_missing <- missing(method)
+  if (identical(method, "gvem")) gvem_stop()
   method <- match.arg(method)
   # |> outer()：先記下使用者明確留在外層的參數，再拿掉標記（jaba.ir 不認得它）
   outer_vars <- if (inherits(model, "jaba_dsl")) dsl_outer_vars(model) else character()
@@ -651,7 +651,7 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
       method <- "gva"
     }
   }
-  if (method %in% c("gva", "gvem")) {
+  if (method == "gva") {
     dots <- list(...)
     if (is.null(dots$gh_points) && !is.null(points)) dots$gh_points <- points
     if (!is.null(tr_peek) && !is.null(tr_peek$vi)) {
@@ -830,8 +830,13 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   mc_err <- is_mc_error(obj$env$program, obj$env$quad_info, par_hat, if (isTRUE(pd_hess)) H_sym else NULL,
     onestep = moving || isTRUE(theta_correct$applied), u_start = inner_mode_get(obj))
 
-  hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= 1e-4)
-  hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= 1e-4)
+  # 界限上的判斷：距離 ≤ 1e-4，或不到 SE 的 2%（half_flat 的 SD 在 ML 下常停在 1e-4 多一點，TE222）
+  se_b <- if (isTRUE(pd_hess) && d > 0L) {
+    tryCatch(suppressWarnings(sqrt(diag(solve(H_sym)))), error = function(e) rep(NA_real_, d))
+  } else rep(NA_real_, d)
+  tol_b <- pmax(1e-4, ifelse(is.finite(se_b), 0.02 * se_b, 0))
+  hit_lo <- is.finite(lower) & (abs(par_hat - lower) <= tol_b)
+  hit_hi <- is.finite(upper) & (abs(par_hat - upper) <= tol_b)
   reasons <- character()
   # 只算停在預設鑑別度界限本身的（使用者只給了一邊時，另一邊仍是預設界限）
   hit_disc <- integer()
@@ -855,6 +860,8 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
   # 兩種邊界分開報：轉換過的參數（SD、變異數、相關、機率）走到轉換尺度的盡頭 ±15，是參數空間的邊界
   # （例如變異數 → 0、相關 → ±1，檢定要用 Self & Liang 1987 的混合卡方）；沒轉換的參數碰到 lower、upper 是人為的盒子
   hit_any <- hit_lo | hit_hi
+  # 使用者沒給 lower、upper 時，剩下的有限界限是分配的支撐（half_flat、half_normal 的 0），也是參數空間的邊界
+  is_tr <- is_tr | (hit_lo & !user_lower) | (hit_hi & !user_upper)
   if (any(hit_any & is_tr)) {
     hit_nms <- unique(par_nms[hit_any & is_tr])
     reasons <- c(reasons, sprintf("at parameter-space boundary: %s", paste(hit_nms, collapse = ", ")))
@@ -870,6 +877,17 @@ jaba_fit <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem")
     reasons <- c(reasons, sprintf("near parameter-space boundary: %s", paste(near_nms, collapse = ", ")))
     warning(sprintf(paste0("jaba_fit: %s is near the boundary of its parameter space (a correlation near +-1, a ",
       "probability near 0 or 1, or an SD below 1e-3); Hessian-based SEs and Wald intervals are unreliable there"),
+      paste(near_nms, collapse = ", ")), call. = FALSE)
+  }
+  # 沒轉換的參數離界限不到 2 SE：Wald 區間會跨過界限，概似在那裡也不對稱（TE222）
+  near_w <- !hit_any & !near_b & kind_vec == "identity" & is.finite(se_b) &
+    ((is.finite(lower) & (par_hat - lower) <= 2 * se_b) | (is.finite(upper) & (upper - par_hat) <= 2 * se_b))
+  if (!is.null(disc_info)) near_w[disc_info$idx] <- FALSE
+  if (any(near_w)) {
+    near_nms <- unique(par_nms[near_w])
+    reasons <- c(reasons, sprintf("within 2 SE of a bound: %s", paste(near_nms, collapse = ", ")))
+    warning(sprintf(paste0("jaba_fit: %s is within 2 SE of a bound of its parameter space, so its Wald interval crosses ",
+      "the bound and is unreliable. For a variance component compare with the model without it (jaba_boundary_lrt())"),
       paste(near_nms, collapse = ", ")), call. = FALSE)
   }
   if (any(hit_any & !is_tr)) {
@@ -1307,7 +1325,7 @@ generics::fit
 #'
 #' @param object A model blueprint from [jaba()] or [jaba_model()].
 #' @param data Named list or data.frame of data.
-#' @param method One of `"map"` (default), `"elgm"`, `"ml"`, or `"gva"` (`"gvem"` is accepted as an alias).
+#' @param method One of `"map"` (default), `"elgm"`, `"ml"`, or `"gva"`.
 #' @param inits Optional named list of starting values.
 #' @param k Quadrature order per dimension for outer ELGM (`method = "elgm"`). Default `NULL` selects `k = 3L`.
 #' @param grid Outer quadrature grid type: `"sparse"` (default) or `"product"`.
@@ -1318,7 +1336,7 @@ generics::fit
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
-fit.jaba_dsl <- function(object, data, method = c("map", "elgm", "ml", "gva", "gvem"), inits = list(),
+fit.jaba_dsl <- function(object, data, method = c("map", "elgm", "ml", "gva"), inits = list(),
                          k = 3L, grid = c("sparse", "product"), points = NULL,
                          adaptive = TRUE, lower = NULL, upper = NULL,
                          control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -1328,7 +1346,7 @@ fit.jaba_dsl <- function(object, data, method = c("map", "elgm", "ml", "gva", "g
 
 #' @rdname fit.jaba_dsl
 #' @export
-fit.jaba_check_result <- function(object, method = c("map", "elgm", "ml", "gva", "gvem"),
+fit.jaba_check_result <- function(object, method = c("map", "elgm", "ml", "gva"),
                                   k = 3L, grid = c("sparse", "product"), points = NULL,
                                   adaptive = TRUE, lower = NULL, upper = NULL,
                                   control = list(iter.max = 1000L, eval.max = 2000L), ...) {
@@ -1339,7 +1357,7 @@ fit.jaba_check_result <- function(object, method = c("map", "elgm", "ml", "gva",
 
 #' @export
 print.jaba_torch_fit <- function(x, ...) {
-  if (identical(x$method, "gva") || identical(x$method, "gvem")) {
+  if (identical(x$method, "gva")) {
     cat(sprintf("jaba_torch_fit (gva, %s/%s/%s, se = %s): ELBO = %.4f, max_grad = %.2g, convergence = %d, %.2f s\n",
       x$variational$cov_type %||% "full", x$variational$rule %||% "auto",
       x$variational$optimizer %||% "newton", x$variational$se_type %||% "schur",
@@ -1408,6 +1426,12 @@ coef.jaba_torch_fit <- function(object, ...) {
 
 #' @export
 logLik.jaba_torch_fit <- function(object, ...) {
+  # ml 以外的目標含先驗的對數密度與轉換的 Jacobian，不是對數概似（TE222：−87.3 對 −120.4）
+  if (!identical(object$method, "ml")) {
+    warning(sprintf(paste0("logLik: this fit used method = \"%s\", so the value is the penalised objective (log-likelihood ",
+      "plus log priors and Jacobians), not the log-likelihood. For likelihood-ratio tests, AIC or BIC refit with ",
+      "method = \"ml\""), object$method %||% "?"), call. = FALSE)
+  }
   structure(-object$nll, df = length(object$par), class = "logLik")
 }
 

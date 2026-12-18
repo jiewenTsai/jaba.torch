@@ -14,6 +14,9 @@ theta_is_K <- function(d, n_unit, points, adaptive, explicit_grid) {
   if (identical(rule, "gh")) return(NULL)
   auto_K <- as.integer(min(4096, max(256, 2^ceiling(log2(10 * sqrt(n_unit))))))
   given_K <- !is.null(points) && points >= 32
+  if (identical(rule, "is") && !is.null(points) && !given_K) {
+    stop(sprintf('options(jaba.torch.theta_rule = "is") needs at least 32 points per unit in total, not %g', points), call. = FALSE)
+  }
   if (identical(rule, "is")) return(if (given_K) as.integer(2L * ceiling(points / 2)) else auto_K)
   if (d < 5L || d > 6L) return(NULL)
   if (is.null(points)) return(auto_K)
@@ -766,6 +769,45 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     ce
   }
 
+  # 起點是駐點但不是極大（模式對 u 對稱時的 u = 0，例如只有 θ² 項）：Newton 步長是 0，會停在那裡，之後的 Cholesky
+  # 也過不了。沿曲率為正的方向離開，符號固定。只看還在 0 的單位（冷起點），所以平常只在第一次求值多算一次曲率
+  leave_saddle <- function(u0, c_env_det, dists) {
+    flat <- if (d_u == 1L) u0$reshape(c(n_unit, 1L)) else u0
+    at_zero <- (flat$abs()$amax(dim = 2L) == 0)
+    if (!isTRUE(as.logical(at_zero$any()$item()))) return(u0)
+    r <- tryCatch({
+      u_req <- u0$detach()$requires_grad_(TRUE)
+      lp0 <- eval_unit_at_u(u_req, c_env_det, dists)
+      g <- torch::autograd_grad(torch::torch_sum(lp0), u_req, create_graph = TRUE)[[1L]]
+      if (d_u == 1L) {
+        h <- torch::autograd_grad(torch::torch_sum(g), u_req)[[1L]]$detach()
+        bad <- (g$detach()$abs() < 1e-8) & (h > 0)
+        v <- torch::torch_ones_like(h)
+      } else {
+        cols <- lapply(seq_len(d_u), \(j) torch::autograd_grad(torch::torch_sum(g[, j]), u_req, retain_graph = (j < d_u))[[1L]]$detach())
+        H <- torch::torch_stack(cols, dim = 3L)
+        e <- torch::linalg_eigh((H + H$transpose(2L, 3L)) * ts(0.5))
+        bad <- (g$detach()$abs()$amax(dim = 2L) < 1e-8) & (e[[1L]][, d_u] > 0)
+        v <- e[[2L]][, , d_u]
+        v <- v * torch::torch_sign(v$gather(2L, v$abs()$argmax(dim = 2L, keepdim = TRUE)))
+      }
+      bad <- bad & at_zero$reshape(bad$shape)
+      if (!isTRUE(as.logical(bad$any()$item()))) return(u0)
+      u_out <- u0$detach()
+      lp_old <- lp0$detach()
+      moved <- torch::torch_zeros_like(bad)
+      for (h_k in 0.5^(1:12)) {
+        u_try <- u0$detach() + v * ts(h_k)
+        lp_try <- torch::with_no_grad(eval_unit_at_u(u_try, c_env_det, dists))
+        ok <- bad & !moved & torch::torch_isfinite(lp_try) & (lp_try > lp_old)
+        u_out <- torch::torch_where(if (d_u == 1L) ok else ok$unsqueeze(2L), u_try, u_out)
+        moved <- moved | ok
+      }
+      u_out
+    }, error = function(e) u0)
+    r
+  }
+
   find_mode_nd <- function(class_env, dists, cls_idx = NULL) {
     if (onestep_on() && is.null(cls_idx)) mode_cache$frozen <- NULL
     if (onestep_on() && !is.null(cls_idx)) mode_cache$frozen_cls[cls_idx] <- list(NULL)
@@ -792,6 +834,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       } else {
         u_zero
       }
+      u_cur <- leave_saddle(u_cur, c_env_det, dists)
 
       if (d_u == 1L) {
         for (it in seq_len(16L)) {

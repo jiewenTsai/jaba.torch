@@ -1,5 +1,23 @@
 # jaba.torch 0.3.0.9000
 
+## Fixes after a review of the estimation framework (2026-12-18)
+
+* `cut(se = "corrected")` now includes the covariance between the scores of the two steps (the full Murphy and Topel
+  formula) when unit scores are available. Without it the SE was wrong when both steps use the same units (0.104
+  against a sampling SD of 0.065 in one test). jaba's `"corrected"` leaves that term out, so the two can differ.
+  Without unit scores (crossed `laplace()` layers) the term cannot be computed and there is always a warning.
+* A parameter on its own scale that ends within `max(1e-4, 0.02 SE)` of a bound of its support (an SD from
+  `half_flat()` at 0 under `method = "ml"`) is flagged as at the boundary; within 2 SE of a bound there is a warning and
+  a yellow light.
+* `logLik()` warns for fits other than `method = "ml"`: the value is the penalised objective.
+* `jaba_lights()`: the `integrate()` light is grey, not green, when the Monte Carlo error of the importance sampling
+  rule could not be computed.
+* The mode search leaves a stationary point that is not a maximum (`u = 0` in a model with only `theta^2`).
+* `print()` of a cut fit says when the structural parameters are in the units that stage 1 set, and how many
+  parameters the feedback check could not compare.
+* `method = "gvem"` and `jaba_gvem()` are errors that point to `method = "gva"`; fewer than 32 points under
+  `options(jaba.torch.theta_rule = "is")` is an error.
+
 ## Renamed options
 
 * `options(jaba.torch.theta_rule = "rqmc")` is now `"is"` (importance sampling with the Laplace approximation as the

@@ -8,10 +8,12 @@ light_optimizer <- function(fit) {
   re <- strsplit(fit$boundary_reason %||% "", "; ", fixed = TRUE)[[1L]]
   re <- re[nzchar(re) & !grepl("quadrature", re, fixed = TRUE)]
   ill <- grepl("ill-conditioned", re, fixed = TRUE)
-  bad <- c(if (!identical(as.integer(fit$convergence), 0L)) sprintf("optimizer code %s", fit$convergence), re[!ill])
+  near <- grepl("within 2 SE of a bound", re, fixed = TRUE)
+  bad <- c(if (!identical(as.integer(fit$convergence), 0L)) sprintf("optimizer code %s", fit$convergence), re[!ill & !near])
   if (length(bad) > 0L) {
     return(light_row("optimizer", "red", paste(bad, collapse = "; "), "try other starting values, add a prior, or simplify the model"))
   }
+  if (any(near)) return(light_row("optimizer", "yellow", re[near][1L], "do not use its Wald interval; see jaba_boundary_lrt()"))
   if (any(ill)) return(light_row("optimizer", "yellow", re[ill][1L], "look for parameters the data hardly identify"))
   if (!isTRUE(fit$pd_hess) && !identical(fit$method, "gva")) {
     return(light_row("optimizer", "yellow", "converged; Hessian not checked", "refit with se = TRUE"))
@@ -37,6 +39,11 @@ light_integrate <- function(fit, tol) {
   }
   mc <- fit$mc_error$max_ratio %||% 0
   light <- light_of(max(q$shift_se, mc), tol)
+  # 重要性抽樣的 Monte Carlo 誤差算不出來時不能當成 0：位移過關也只給灰燈（TE222）
+  if (identical(fit$objective$env$quad_info$rule, "is") && is.null(fit$mc_error$max_ratio) && light == "green") {
+    return(light_row(part, "grey", sprintf("estimates move by up to %.3f SE with %d points; Monte Carlo error not available",
+      q$shift_se, q$q2), "refit with se = TRUE, or raise the points"))
+  }
   light_row(part, light, paste0(sprintf("estimates move by up to %.3f SE with %d points", q$shift_se, q$q2),
     if (mc > 0) sprintf("; Monte Carlo error up to %.3f SE", mc)), if (light == "green") "" else more)
 }

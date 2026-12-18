@@ -40,9 +40,10 @@ test_that("GVA (arrowhead Newton + Schur SE) on 1D 2PL IRT matches ML estimates 
   expect_gt(median(se_ratio), 0.93)
   expect_lt(median(se_ratio), 1.08)
 
-  # 向後相容別名 jaba_gvem()
-  fit_alias <- jaba_gvem(m_2pl, dat, inits = inits)
-  expect_lt(abs(fit_alias$elbo - fit_gva$elbo), 1e-6)
+  # GVEM 是另一個方法，不是 GVA 的別名
+  expect_error(jaba_gvem(m_2pl, dat), "not implemented")
+  expect_error(jaba_fit(m_2pl, dat, method = "gvem"), "not implemented")
+  expect_error(fit(m_2pl, dat, method = "gvem"), "not implemented")
 })
 
 test_that("GVA on 3D correlated MIRT (full cov + antithetic MC + Newton) recovers items and abilities", {

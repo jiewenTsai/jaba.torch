@@ -17,7 +17,7 @@ Imports:
     generics,
     jaba.ir,
     torch,
-    lumos (>= 0.5.12),
+    lumos (>= 0.5.13),
     Matrix,
     parallel,
     stats,
