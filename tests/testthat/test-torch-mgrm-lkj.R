@@ -98,7 +98,7 @@ test_that("2D & 3D MGRM with estimated lkj_corr() work cleanly in GVEM without w
   })
 
   gv2 <- expect_warning(
-    jaba_gvem(m_mgrm2, dat2, cov = "full", max_iter = 40L),
+    jaba_gva(m_mgrm2, dat2, cov = "full", max_iter = 40L),
     regexp = NA
   )
   expect_true(is.finite(gv2$elbo))
@@ -128,7 +128,7 @@ test_that("2D & 3D MGRM with estimated lkj_corr() work cleanly in GVEM without w
     y ~ ordered_logistic(a[item] * theta[person, dim_of[item]], cutpoints = cut[item, ])
   })
   gv3 <- expect_warning(
-    jaba_gvem(m_mgrm3, dat3, cov = "full", n_mc = 12L, max_iter = 35L),
+    jaba_gva(m_mgrm3, dat3, cov = "full", n_mc = 12L, max_iter = 35L),
     regexp = NA
   )
   expect_equal(gv3$variational$rule, "gvaq")

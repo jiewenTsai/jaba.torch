@@ -26,26 +26,7 @@ jaba_gva(
   upper = NULL
 )
 
-jaba_gvem(
-  model,
-  data,
-  inits = list(),
-  bayes = FALSE,
-  cov = c("full", "diag"),
-  rule = c("auto", "gvaq", "gh", "mc"),
-  optimizer = c("newton", "em"),
-  se = c("schur", "sandwich", "conditional"),
-  n_mc = 16L,
-  gh_points = NULL,
-  max_iter = 80L,
-  e_steps = 15L,
-  m_steps = 20L,
-  lr = 0.1,
-  tol = 1e-06,
-  seed = 1L,
-  lower = NULL,
-  upper = NULL
-)
+jaba_gvem(...)
 }
 \arguments{
 \item{model}{A model from \code{\link[=jaba]{jaba()}} or \code{\link[=jaba_model]{jaba_model()}}.}
@@ -81,6 +62,8 @@ jaba_gvem(
 \item{seed}{Random seed for Monte Carlo draws (\code{rule = "mc"}). Default \code{1L}.}
 
 \item{lower, upper}{Optional box bounds on outer parameters.}
+
+\item{...}{Ignored: \code{jaba_gvem()} stops, because GVEM (Cho et al., 2021) is a different method.}
 }
 \value{
 An object of class \code{jaba_torch_fit} with \verb{$elbo}, \verb{$elbo_trace}, \verb{$max_grad}, \verb{$vcov} (Schur-complement), and \verb{$variational}.

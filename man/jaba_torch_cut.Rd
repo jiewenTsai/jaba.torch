@@ -7,7 +7,7 @@
 jaba_torch_cut(
   model,
   data,
-  method = c("map", "elgm", "ml", "gva", "gvem"),
+  method = c("map", "elgm", "ml", "gva"),
   inits = list(),
   k = NULL,
   grid = c("sparse", "product"),
@@ -28,7 +28,7 @@ jaba_torch_cut(
 \item{data}{Named list or data.frame of data.}
 
 \item{method}{One of \code{"map"} (default; two-step MAP with sandwich SE), \code{"elgm"} (Bayesian cut posterior), \code{"ml"}, or
-\code{"gva"} (\code{"gvem"}).}
+\code{"gva"}.}
 
 \item{inits}{Optional named list of starting values.}
 
@@ -46,7 +46,7 @@ jaba_torch_cut(
 An object of class \code{c("jaba_torch_cut", "jaba_torch_fit")}.
 }
 \description{
-Supports two-step ML/MAP with Murphy-Topel (\code{"corrected"}), stacked M-estimator
+Supports two-step ML/MAP with Murphy-Topel (\code{"corrected"}; with the covariance between the two steps when unit scores are available, which jaba leaves out), stacked M-estimator
 (\code{"sandwich"}), and leverage-adjusted Mancl-DeRouen (\code{"md"}, plus \code{"auto"})
 standard errors, as well as Bayesian Cut posteriors via deterministic ELGM
 quadrature synthesis (\code{cut(mode = "deterministic")}, ready for zero-refit

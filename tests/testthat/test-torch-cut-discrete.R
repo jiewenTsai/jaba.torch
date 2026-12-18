@@ -45,8 +45,10 @@ lca_hand <- function(g, ll2_i, th2_start, nat = identity) {
   b <- o2$par
   V2 <- solve(numDeriv::hessian(f2, b, a = a_hat))
   H21 <- numDeriv::jacobian(function(av) numDeriv::grad(f2, b, a = matrix(av, J, K)), c(a_hat))
-  Vc <- V2 + V2 %*% H21 %*% S11[ia, ia] %*% t(H21) %*% V2
   S2 <- numDeriv::jacobian(function(bb) ll2_i(bb, a_hat), b)
+  # Murphy & Topel (1985) 含兩步分數的交叉項（兩步用同一批人）
+  C21 <- crossprod(S2, (S1 %*% S11)[, ia])
+  Vc <- V2 + V2 %*% (H21 %*% S11[ia, ia] %*% t(H21) - C21 %*% t(H21) - H21 %*% t(C21)) %*% V2
   IF <- (S2 - (S1 %*% S11)[, ia] %*% t(H21)) %*% V2
   list(a_hat = a_hat, b = b, naive = sqrt(diag(V2)), corrected = sqrt(diag(Vc)), sandwich = sqrt(diag(crossprod(IF))))
 }

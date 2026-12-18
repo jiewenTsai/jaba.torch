@@ -143,7 +143,7 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
     note = note,
     stringsAsFactors = FALSE
   )
-  attr(tab, "test") <- list(alpha = alpha, m = m, crit = crit,
+  attr(tab, "test") <- list(alpha = alpha, m = m, n_skipped = sum(!use), crit = crit,
     max_abs_z = if (m > 0L) max(abs(z[use])) else NA_real_,
     flag = m > 0L && max(abs(z[use])) > crit)
   tab
@@ -151,7 +151,7 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 
 #' Fit a jaba model containing `cut()` using pure torch
 #'
-#' Supports two-step ML/MAP with Murphy-Topel (`"corrected"`), stacked M-estimator
+#' Supports two-step ML/MAP with Murphy-Topel (`"corrected"`; with the covariance between the two steps when unit scores are available, which jaba leaves out), stacked M-estimator
 #' (`"sandwich"`), and leverage-adjusted Mancl-DeRouen (`"md"`, plus `"auto"`)
 #' standard errors, as well as Bayesian Cut posteriors via deterministic ELGM
 #' quadrature synthesis (`cut(mode = "deterministic")`, ready for zero-refit
@@ -164,7 +164,7 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #' @param model A `jaba_dsl` blueprint with `|> cut()`.
 #' @param data Named list or data.frame of data.
 #' @param method One of `"map"` (default; two-step MAP with sandwich SE), `"elgm"` (Bayesian cut posterior), `"ml"`, or
-#'   `"gva"` (`"gvem"`).
+#'   `"gva"`.
 #' @param inits Optional named list of starting values.
 #' @param k,grid,points,adaptive,lower,upper,control Forwarded to [jaba_fit()].
 #' @param n_draws Default number of Stage-1 posterior draws when `mode = "draws"`. Overridden by `cut(draws = ...)`. Default `20L`.
@@ -173,12 +173,13 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #' @param ... Extra arguments forwarded to [jaba_fit()].
 #' @return An object of class `c("jaba_torch_cut", "jaba_torch_fit")`.
 #' @export
-jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "gvem"),
+jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva"),
                            inits = list(), k = NULL, grid = c("sparse", "product"),
                            points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
                            control = list(iter.max = 1000L, eval.max = 2000L),
                            n_draws = 20L, seed = 1L,
                            mode = c("auto", "deterministic", "mc", "draws"), ...) {
+  if (identical(method, "gvem")) gvem_stop()
   method <- match.arg(method)
   grid <- match.arg(grid)
   n_draws_missing <- missing(n_draws)
@@ -312,6 +313,7 @@ jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "
       S11 <- fit1$vcov[idx_1, idx_1, drop = FALSE]
 
       did_sand <- FALSE
+      cross_term <- NA
       if (se_used %in% c("sandwich", "md", "auto") &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit1, for_score = TRUE), error = function(e) NULL)) &&
           !is.null(tryCatch(torch_fit_unit_ll_fn(fit2, for_score = TRUE), error = function(e) NULL))) {
@@ -352,13 +354,31 @@ jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "
         }
       }
       if (!did_sand) {
-        if (!se_req %in% c("naive", "corrected", "auto")) {
-          warning(sprintf("jaba_torch_cut: unit scores unavailable or misaligned for `se = \"%s\"`; using Murphy-Topel `\"corrected\"` SE",
-            se_req), call. = FALSE)
-        }
-        se_used <- "corrected"
+        # 兩步用同一批單位時，Murphy & Topel (1985) 的式子還有兩步分數的交叉項 −V2 (C H21' + H21 C') V2，
+        # C = Σ_i s2_i IF_ψ,i'。有單位分數就補上（TE222：少了它 SE 0.104，抽樣 SD 0.065）。沒有單位分數（交叉的
+        # laplace() 層）時算不出來，只能給不含交叉項的式子，並且一定要說
         A <- V2 %*% H21
         cov_corrected <- V2 + A %*% S11 %*% t(A)
+        S1_c <- tryCatch(jaba_scores(fit1), error = function(e) NULL)
+        S2_c <- tryCatch(jaba_scores(fit2), error = function(e) NULL)
+        cross_ok <- !is.null(S1_c) && !is.null(S2_c) && ncol(S1_c) == nrow(fit1$vcov) && nrow(S1_c) == nrow(S2_c) &&
+          ncol(S2_c) == nrow(V2) && all(is.finite(S1_c)) && all(is.finite(S2_c))
+        if (cross_ok) {
+          C21 <- crossprod(S2_c, S1_c %*% fit1$vcov[, idx_1, drop = FALSE])
+          cov_corrected <- cov_corrected - V2 %*% (C21 %*% t(H21) + H21 %*% t(C21)) %*% V2
+        } else {
+          warning(sprintf(paste0("jaba_torch_cut: unit scores are not available%s, so the two-step SE is ",
+            "`\"corrected\"` without the covariance between the two steps. When both steps use the same units it can be ",
+            "too large or too small"), if (se_req %in% c("naive", "corrected", "auto")) "" else sprintf(" for `se = \"%s\"`", se_req)),
+            call. = FALSE)
+        }
+        se_used <- "corrected"
+        cross_term <- cross_ok
+        if (cross_ok && any(!is.finite(diag(cov_corrected)) | diag(cov_corrected) <= 0)) {
+          # 模式式的兩項加上經驗的交叉項不保證正定：改用同一組分數的三明治
+          cov_corrected <- crossprod((S2_c - S1_c %*% fit1$vcov[, idx_1, drop = FALSE] %*% t(H21)) %*% V2)
+          se_used <- "sandwich"
+        }
       }
       dimnames(cov_corrected) <- dimnames(V2)
       if (any(!is.finite(diag(cov_corrected)))) {
@@ -378,7 +398,7 @@ jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "
         points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
       feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
-  } else if (method %in% c("gva", "gvem") && se_used != "naive") {
+  } else if (method == "gva" && se_used != "naive") {
     warning("jaba_torch_cut: two-step cross-Hessian correction is not computed for `method = \"gva\"`; reporting Stage-2 `se = \"naive\"`",
       call. = FALSE)
     se_used <- "naive"
@@ -696,6 +716,7 @@ jaba_torch_cut <- function(model, data, method = c("map", "elgm", "ml", "gva", "
     cov_naive = cov_naive,
     cov_corrected = cov_corrected,
     cross_hessian = H21,
+    cross_term = if (exists("cross_term", inherits = FALSE)) cross_term else NA,
     bayes_cut = bayes_cut_info,
     feedback = feedback_info
   )
@@ -723,6 +744,19 @@ print.jaba_torch_cut <- function(x, ...) {
     cat(sprintf(paste0("  Feedback check against the full model: max |z| = %.2f over %d parameter%s, critical value %.2f ",
       "(Bonferroni, alpha %.2g)%s; table in $modular$feedback$table\n"), ft$max_abs_z, ft$m, if (ft$m == 1L) "" else "s",
       ft$crit, ft$alpha, if (isTRUE(ft$flag)) ": the cut and full posteriors conflict" else ""))
+    if (isTRUE(ft$n_skipped > 0L)) {
+      cat(sprintf("    %d parameter%s not compared (z = NA in the table)\n", ft$n_skipped, if (ft$n_skipped == 1L) " was" else "s were"))
+    }
+  }
+  # 和 jaba 的 print.jaba_cut 同一個提示：第一步把潛在變數的 SD 固定為 1，第二步補了尺度參數時，結構參數的單位是
+  # 第一步定的（TE222：使用者寫 normal(bt * x, 1)、真值 0.8，cut 估的是 0.8 / SD(theta) = 0.625）
+  sc <- grep("^cut_scale_", names(x$par), value = TRUE)
+  if (length(sc) > 0L) {
+    cat(sprintf(paste0("  Note: stage 1 fixed the SD of %s at 1 and stage 2 added %s, so the structural parameters of %s are in ",
+      "the units stage 1 set (divide by %s for the units of the model as written); their full-model values differ by ",
+      "that scale. To keep the units of a marker indicator, fix its loading before cut() and give the latent variable a free SD\n"),
+      paste(sub("^cut_scale_", "", sc), collapse = ", "), paste(sc, collapse = ", "), paste(sub("^cut_scale_", "", sc), collapse = ", "),
+      paste(sc, collapse = ", ")))
   }
   NextMethod()
 }

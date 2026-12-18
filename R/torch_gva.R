@@ -194,6 +194,7 @@ gvaq_build_plan <- function(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, bloc
 #' @param tol Convergence tolerance (`max |grad|` for `"newton"`, relative ELBO for `"em"`). Default `1e-6`.
 #' @param seed Random seed for Monte Carlo draws (`rule = "mc"`). Default `1L`.
 #' @param lower,upper Optional box bounds on outer parameters.
+#' @param ... Ignored: `jaba_gvem()` stops, because GVEM (Cho et al., 2021) is a different method.
 #' @return An object of class `jaba_torch_fit` with `$elbo`, `$elbo_trace`, `$max_grad`, `$vcov` (Schur-complement), and `$variational`.
 #' @export
 jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
@@ -1420,6 +1421,12 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
   ), class = "jaba_torch_fit")
 }
 
+# GVEM（Cho 等 2021）另外用 local variational bound 換封閉解，和這裡直接最大化 ELBO 的估計值不同（TE219），所以不當別名
+gvem_stop <- function() {
+  stop("GVEM (Cho et al., 2021) is not implemented; it maximises a looser bound than the ELBO and gives other estimates. ",
+    "Use method = \"gva\" or jaba_gva(), which maximise the ELBO itself", call. = FALSE)
+}
+
 #' @rdname jaba_gva
 #' @export
-jaba_gvem <- jaba_gva
+jaba_gvem <- function(...) gvem_stop()

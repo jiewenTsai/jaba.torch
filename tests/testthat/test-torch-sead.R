@@ -272,3 +272,17 @@ test_that("latent classes with an integrate() variable run in C++ and agree with
   expect_equal(o1$fn(x), o0$fn(x), tolerance = 1e-9)
   expect_identical(o1$env$sead_state$engine, "cpp")
 })
+
+test_that("theta_rule = \"is\" refuses fewer than 32 points instead of replacing them", {
+  skip_if_not(torch::torch_is_installed())
+  m <- jaba_model({
+    d ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N) |> integrate(points = 16)
+    y ~ bernoulli(logit = theta[person] + d[item])
+  })
+  dat <- sead_data(N = 20L)
+  dat$y <- rep(0:1, length.out = length(dat$person))
+  withr::local_options(jaba.torch.theta_rule = "is")
+  expect_error(as_objective(m, dat), "at least 32 points")
+  expect_equal(as_objective(m, dat, points = 64)$env$quad_info$points, 64L)
+})
