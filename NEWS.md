@@ -1,5 +1,41 @@
 # jaba.torch 0.3.0.9000
 
+## Speed: `integrate()` with `laplace()` (path 1) and the flagship CCREM models
+
+* Fits that put `integrate()` on the persons and `laplace()` on another crossed factor (path 1) are 4.6 to 5.9
+  times faster. Measured alone with 4 threads, ML with SE, N = 300 (before -> after): CCREM type a (persons x
+  items, item difficulty regression) 137 -> 23.2 s, type b (persons x raters x items) 110 -> 21.3 s, type c
+  (growth x time-point shocks) 140 -> 30.4 s. At N = 1000: 60.6, 37.5 and 59.2 s. Estimates and logLik are
+  unchanged. Where the time went:
+  * The quadrature interpreter returns contiguous index ranges as views (`narrow`) instead of gathering
+    120 000 positions on each call (-40% per objective call).
+  * The Louis Hessian of the inner Newton is split into a forward part and an assembly part, and only the outer
+    steps that involve the random effects are recomputed for the prior Hessian.
+  * The closed-form local derivatives of `bernoulli(logit = )` and `dtppcm` never fired (the check counted the
+    recorded values after the arguments had already been evaluated, so the difference was always 0). Fixed;
+    a path-1 TPPCM fit went from 616 to 322 s with the same logLik.
+  * The first optimisation round now starts from AGHQ centres frozen at the starting values
+    (`options(jaba.torch.freeze_start = FALSE)` turns this off).
+  * The finite-difference Hessian for the SE warm-starts the inner Laplace mode at each step
+    (+h from u(x), -h from 2 u(x) - u(x + h)).
+* Moving the item parameters into the inner layer (`b ~ normal(0, 3, dim = J) |> laplace()`, a positive slope as
+  `exp(la)` with `la ~ normal()`) leaves only the hyperparameters outside. CCREM type b then fits in 8.2 s at
+  N = 300 and 20.2 s at N = 1000.
+* Requires lumos >= 0.5.2. lumos 0.5.0 and 0.5.1 loaded their compiled code before torch started, so with
+  `library(jaba.torch)` before `library(torch)` torch's thread pool spun and fits took about twice as long
+  (CCREM type b, N = 300: 49 s instead of 23 s, with 420 s of system time).
+* TorchScript tracing of the path-1 objective is available with `options(jaba.torch.jit = TRUE)` and is off by
+  default: TorchScript is deprecated from PyTorch 2.9 and R torch tracing conflicts with gc.
+
+## New features
+
+* The fast Laplace paths (block-diagonal ELGM template and Schur) accept parameters with a `logit` transform,
+  such as `lkj_corr()`'s `R_cpc` or a `beta()` prior. Before, any such model fell back to the generic Laplace.
+* The ELGM template takes a latent `multi_normal()` prior as a precision block: (1/2) r'Q r - (1/2) log|Q| is
+  added to the inner problem, with Q = solve(cov) or `prec = ` used directly. A 2PL with `lkj_corr()` (N = 300)
+  went from 22.4 to 4.0 s (ML) and from 14.0 to 2.8 s (MAP); fn, gradient, estimates and SE agree with the
+  generic Laplace to 3e-6 or better. Precision matrices that link units (ICAR, AR1) are not covered yet.
+
 ## Bug fixes
 
 * The q vs 2q integration check in `jaba_fit()` gave false warnings on models with both `laplace()` and
