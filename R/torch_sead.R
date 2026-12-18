@@ -9,7 +9,8 @@
 # 錄不起來（例如算式在 R 裡讀了張量的值）、第一次的值和 R 版不同、或某個點在 C++ 失敗時，退回這個檔案裡的 R 版，目標函數相同。
 # obj$env$sead_state 記錄實際用的是哪一個和原因。
 #
-# options：jaba.torch.sead_threads（執行緒數，預設同 torch）、jaba.torch.sead_cells（每塊「列 × 節點」上限）、
+# options：jaba.torch.sead_rows（預設 TRUE：ψ 層的 Hessian 逐列組出、節點固定，每塊先和逐維的結果比過才用，TD222）、
+# jaba.torch.sead_threads（執行緒數，預設同 torch）、jaba.torch.sead_cells（每塊「列 × 節點」上限）、
 # jaba.torch.sead_cpp = FALSE（只用 R 版）、jaba.torch.theta_onestep = FALSE（凍結中心的 R 版，擬合後再修正一步）
 
 sead_on <- function() isTRUE(getOption("jaba.torch.sead", FALSE))
@@ -164,7 +165,8 @@ sead_parts <- function(q) {
           lj <- \(steps) lapply(seq_len(api$n_class), \(cls) \(p, psi, u) at_nodes(steps, u, api$env(p, split_fn(psi))$env, cls))
           list(one = lj(pt$one), all = if (batched) lj(pt$all), nodes = api$nodes(pt$units), logw = api$logw(pt$units))
         }
-        lumos::lumos_unit_marginal(lapply(parts, chunk), p, psi, extra = \(p, psi) prior(p, split_fn(psi)), threads = sead_threads())
+        lumos::lumos_unit_marginal(lapply(parts, chunk), p, psi, extra = \(p, psi) prior(p, split_fn(psi)), threads = sead_threads(),
+          rows = isTRUE(getOption("jaba.torch.sead_rows", TRUE)))
       },
       ref = function(p, psi) {
         recentre(p, split_fn(psi))
