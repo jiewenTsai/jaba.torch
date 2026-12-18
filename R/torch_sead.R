@@ -231,7 +231,7 @@ sead_parts <- function(q) {
     })
     as.numeric((d1[[1L]] - d2[[1L]])$cpu())
   })
-  list(inner = inner, outer_grad = outer_grad, recentre = recentre, add_up = add_up, n_parts = length(parts), moving = moving, run = run,
+  list(inner = inner, outer_grad = outer_grad, recentre = recentre, add_up = add_up, n_parts = length(parts), moving = moving, run = run, d_u = d,
     state = cpp)
 }
 
@@ -262,6 +262,7 @@ sead_attach <- function(o) {
   }
   o$env$theta_chunked <- TRUE
   o$env$sead_parts <- s$n_parts
+  o$env$sead_d_u <- s$d_u
   o$env$sead_moving <- s$moving
   o$env$sead_state <- s$state
   o
