@@ -856,10 +856,9 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
 
   lq_batch_pre <- NULL
   if (identical(method, "elgm") && identical(grid, "mala") &&
-      identical(obj$env$backend %||% "", "torch_laplace_quad") &&
-      !any(is.finite(id_lower) | is.finite(id_upper))) {
+      identical(obj$env$backend %||% "", "torch_laplace_quad")) {
     lq_batch_pre <- tryCatch(
-      lq_batch_build(obj, par_hat, has_id_bounds = FALSE, is_tr = is_tr, device = mala_device),
+      lq_batch_build(obj, par_hat, is_tr = is_tr, device = mala_device),
       error = function(e) NULL
     )
   }
@@ -871,17 +870,29 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
     } else if (!is.null(lq_batch_pre) && d > 0L) {
       # 單次 [2*d, d] 跨點批次中央差分梯度，省去 22-44 次單點 CPU 內層 Laplace 求解
       h_fd <- 1e-4 * pmax(1.0, abs(as.numeric(par_hat)))
-      P_fd <- matrix(rep(as.numeric(par_hat), each = 2L * d), nrow = 2L * d, ncol = d)
-      for (jj in seq_len(d)) {
-        P_fd[2L * jj - 1L, jj] <- P_fd[2L * jj - 1L, jj] + h_fd[jj]
-        P_fd[2L * jj, jj]     <- P_fd[2L * jj, jj]     - h_fd[jj]
+      if (any(is.finite(id_lower))) {
+        fl <- is.finite(id_lower)
+        h_fd[fl] <- pmin(h_fd[fl], 0.4 * pmax(0.0, as.numeric(par_hat)[fl] - id_lower[fl]))
       }
-      g_fd <- -lq_batch_pre$val_grad_fn(P_fd)$grad
-      H_b <- matrix(0.0, nrow = d, ncol = d)
-      for (jj in seq_len(d)) {
-        H_b[, jj] <- (g_fd[2L * jj - 1L, ] - g_fd[2L * jj, ]) / (2.0 * h_fd[jj])
+      if (any(is.finite(id_upper))) {
+        fu <- is.finite(id_upper)
+        h_fd[fu] <- pmin(h_fd[fu], 0.4 * pmax(0.0, id_upper[fu] - as.numeric(par_hat)[fu]))
       }
-      H_b
+      if (all(h_fd > 1e-10)) {
+        P_fd <- matrix(rep(as.numeric(par_hat), each = 2L * d), nrow = 2L * d, ncol = d)
+        for (jj in seq_len(d)) {
+          P_fd[2L * jj - 1L, jj] <- P_fd[2L * jj - 1L, jj] + h_fd[jj]
+          P_fd[2L * jj, jj]     <- P_fd[2L * jj, jj]     - h_fd[jj]
+        }
+        g_fd <- -lq_batch_pre$val_grad_fn(P_fd)$grad
+        H_b <- matrix(0.0, nrow = d, ncol = d)
+        for (jj in seq_len(d)) {
+          H_b[, jj] <- (g_fd[2L * jj - 1L, ] - g_fd[2L * jj, ]) / (2.0 * h_fd[jj])
+        }
+        H_b
+      } else {
+        quad_exact_hessian(obj, par_hat) %||% lumos_fd_hessian_central(obj$gr, par_hat)
+      }
     } else {
       quad_exact_hessian(obj, par_hat) %||% lumos_fd_hessian_central(obj$gr, par_hat)
     }
@@ -1049,14 +1060,76 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
     # 若 identity 參數有自然支撐界限（如 half_normal / uniform / T(L, U)），先映到無界 u 尺度再擺 AGHQ 格點或跑 MALA
     has_id_bounds <- any(is.finite(id_lower) | is.finite(id_upper))
     tr_u <- outer_transform(id_lower, id_upper)
+    vg_lq_u <- NULL
+    if (!is.null(lq_batch_pre) && has_id_bounds) {
+      is_id_b <- is.finite(id_lower) | is.finite(id_upper)
+      vg_lq_u <- function(u_mat_c) {
+        if (!is.matrix(u_mat_c)) u_mat_c <- matrix(as.numeric(u_mat_c), nrow = 1L)
+        C_m <- nrow(u_mat_c)
+        lp_v <- rep(-Inf, C_m)
+        gr_m <- matrix(0.0, nrow = C_m, ncol = d)
+        ok_r <- apply(u_mat_c, 1L, \(r) {
+          all(is.finite(r)) &&
+            !any(is_tr & abs(r) > 15.0) &&
+            !any(is_id_b & (r < -25.0 | r > 20.0))
+        })
+        if (!any(ok_r)) return(list(lp = lp_v, grad = gr_m))
+        idx_ok <- which(ok_r)
+        u_sub <- u_mat_c[idx_ok, , drop = FALSE]
+        x_sub <- matrix(0.0, nrow = length(idx_ok), ncol = d)
+        for (ii in seq_along(idx_ok)) {
+          x_sub[ii, ] <- tr_u$to_x(as.numeric(u_sub[ii, ]))
+        }
+        rx <- lq_batch_pre$val_grad_fn(x_sub)
+        for (ii in seq_along(idx_ok)) {
+          if (is.finite(rx$lp[ii])) {
+            uc <- as.numeric(u_sub[ii, ])
+            cc <- idx_ok[ii]
+            lp_v[cc] <- rx$lp[ii] + tr_u$log_jac(uc)
+            gr_m[cc, ] <- rx$grad[ii, ] * tr_u$dx_du(uc) + tr_u$dlog_jac(uc)
+          }
+        }
+        list(lp = lp_v, grad = gr_m)
+      }
+    }
     if (has_id_bounds) {
-      fn_u <- function(u) obj$fn(tr_u$to_x(u)) - tr_u$log_jac(u)
-      gr_u <- function(u) as.vector(obj$gr(tr_u$to_x(u))) * tr_u$dx_du(u) - tr_u$dlog_jac(u)
+      if (!is.null(vg_lq_u)) {
+        last_ug <- new.env(parent = emptyenv())
+        eval_1u <- function(u) {
+          u_num <- as.numeric(u)
+          if (!is.null(last_ug$u) && identical(last_ug$u, u_num)) return(last_ug$res)
+          r1 <- vg_lq_u(matrix(u_num, nrow = 1L))
+          res <- list(f = if (is.finite(r1$lp[1L])) -r1$lp[1L] else Inf, g = -as.numeric(r1$grad[1L, ]))
+          last_ug$u <- u_num
+          last_ug$res <- res
+          res
+        }
+        fn_u <- function(u) eval_1u(u)$f
+        gr_u <- function(u) eval_1u(u)$g
+      } else {
+        fn_u <- function(u) obj$fn(tr_u$to_x(u)) - tr_u$log_jac(u)
+        gr_u <- function(u) as.vector(obj$gr(tr_u$to_x(u))) * tr_u$dx_du(u) - tr_u$dlog_jac(u)
+      }
       u_start <- tr_u$to_u(par_hat)
       opt_u <- stats::nlminb(u_start, fn_u, gr_u,
         lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control[names(control) != "optimizer"])
       u_hat <- opt_u$par
-      H_u <- lumos_fd_hessian_central(gr_u, u_hat)
+      H_u <- if (!is.null(vg_lq_u) && d > 0L) {
+        h_fdu <- 1e-4 * pmax(1.0, abs(as.numeric(u_hat)))
+        P_fdu <- matrix(rep(as.numeric(u_hat), each = 2L * d), nrow = 2L * d, ncol = d)
+        for (jj in seq_len(d)) {
+          P_fdu[2L * jj - 1L, jj] <- P_fdu[2L * jj - 1L, jj] + h_fdu[jj]
+          P_fdu[2L * jj, jj]     <- P_fdu[2L * jj, jj]     - h_fdu[jj]
+        }
+        g_fdu <- -vg_lq_u(P_fdu)$grad
+        H_bu <- matrix(0.0, nrow = d, ncol = d)
+        for (jj in seq_len(d)) {
+          H_bu[, jj] <- (g_fdu[2L * jj - 1L, ] - g_fdu[2L * jj, ]) / (2.0 * h_fdu[jj])
+        }
+        H_bu
+      } else {
+        lumos_fd_hessian_central(gr_u, u_hat)
+      }
       H_u_sym <- 0.5 * (H_u + t(H_u))
     } else {
       fn_u <- obj$fn
@@ -1128,7 +1201,7 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
           par_names = make.unique(names(par_hat), sep = "_"),
           seed = sd_m,
           device = "cpu",
-          val_grad_fn = lq_batch_pre$val_grad_fn,
+          val_grad_fn = if (has_id_bounds) vg_lq_u else lq_batch_pre$val_grad_fn,
           trace = mala_trace
         )
       } else {

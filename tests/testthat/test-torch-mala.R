@@ -94,4 +94,31 @@ test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batc
   expect_identical(f2$elgm_diag$rule, "precond_batched_mala_tensor")
   expect_lt(f2$elgm_diag$max_rhat, 1.08)
   expect_gt(f2$elgm_diag$min_ess, 80)
+
+  # Three-level hierarchical nested school IRT (u[school] inside integrate() prior mean, is_block = TRUE)
+  set.seed(2412)
+  n_school <- 12L; n_person <- 144L; J3 <- 5L
+  school <- rep(seq_len(n_school), each = n_person %/% n_school)
+  u_s <- rnorm(n_school, 0, 0.85)
+  th_p <- rnorm(n_person, u_s[school], 0.80)
+  b3 <- seq(-0.8, 0.8, length.out = J3)
+  g3 <- expand.grid(person = seq_len(n_person), item = seq_len(J3))
+  y3 <- rbinom(nrow(g3), 1L, plogis(th_p[g3$person] - b3[g3$item]))
+  dat3 <- list(y = y3, person = g3$person, item = g3$item, school = school,
+    n_school = n_school, n_person = n_person, J3 = J3)
+
+  m3 <- jaba_model({
+    b ~ normal(0, 3, dim = J3)
+    tau ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ normal(0, tau, dim = n_school) |> laplace()
+    theta ~ normal(u[school], sw, dim = n_person) |> integrate(points = 7)
+    y ~ bernoulli(logit = theta[person] - b[item])
+  })
+  f3 <- jaba_fit(m3, dat3, method = "mala",
+    control = list(mala_chains = 8L, mala_warmup = 100L, mala_samples = 150L, mala_seed = 23L))
+  expect_identical(f3$backend, "torch_laplace_quad")
+  expect_true(isTRUE(f3$elgm_diag$batched_tensor))
+  expect_lt(f3$elgm_diag$max_rhat, 1.08)
+  expect_gt(f3$elgm_diag$min_ess, 80)
 })

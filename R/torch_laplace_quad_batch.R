@@ -26,10 +26,10 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   n_unit <- qs$n_unit
   d_u <- qs$d_u
 
-  # 僅處理單一完整分組 sr 變數、無離散混合、稠密 K <= 64（C x Q x N x K 張量在合理記憶體內）
+  # 處理單一完整分組 sr 變數、無離散混合、K <= 128（同時涵蓋交叉雙層與 is_block = TRUE 三層巢狀學校 IRT！）
   if (length(sr_vars) != 1L || !isTRUE(qs$sr_specs[[sr_v]]$full) || !isTRUE(qs$sr_unit_first)) return(NULL)
-  if (!is.null(ir$layer$mz) || isTRUE(li$is_block) || K < 1L || K > 64L) return(NULL)
-  if ((Q * n_unit * K) > 2.5e6) return(NULL)
+  if (!is.null(ir$layer$mz) || K < 1L || K > 128L) return(NULL)
+  if ((Q * n_unit * K) > 3.5e6) return(NULL)
 
   # 決定運算裝置：預設走純 CPU（使用者顯式傳入 device = "cuda" 時才切上 GPU）
   dev <- if (!is.null(device)) {
@@ -75,7 +75,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   outer_non_rnd <- list()
   outer_rnd_priors <- list()
   for (sp in qs$outer_steps) {
-    if (identical(sp$type, "censor") || !is.null(sp$trunc)) return(NULL)
+    if (identical(sp$type, "censor")) return(NULL)
     if (identical(sp$type, "determ")) {
       if (sp$target %in% rnd_vars || any(all.vars(sp$rhs) %in% rnd_vars)) return(NULL)
       outer_non_rnd[[length(outer_non_rnd) + 1L]] <- sp
@@ -83,7 +83,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       lhs_vars <- all.vars(sp$lhs)
       arg_vars <- unique(unlist(lapply(sp$args, all.vars), use.names = FALSE))
       if (any(lhs_vars %in% rnd_vars)) {
-        if (!identical(sp$dist, "dnorm") || any(arg_vars %in% rnd_vars)) return(NULL)
+        if (!is.null(sp$trunc) || !identical(sp$dist, "dnorm") || any(arg_vars %in% rnd_vars)) return(NULL)
         outer_rnd_priors[[length(outer_rnd_priors) + 1L]] <- sp
       } else {
         if (any(arg_vars %in% rnd_vars)) return(NULL)
@@ -163,6 +163,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   # ---- 2. 拆解 block_steps：1 個 sr 先驗（dnorm 或 dmnorm）+ 觀測概似步驟 ----
   block_dets <- list()
   sr_prior_sp <- NULL
+  sr_has_tau <- FALSE
   obs_steps <- list()
   supported_obs <- c("dbern_logit", "dbin_logit", "dpois_log", "dnorm")
 
@@ -176,9 +177,15 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     } else if (identical(sp$target, sr_v)) {
       if (!is.null(sr_prior_sp)) return(NULL)
       if (!sp$dist %in% c("dnorm", "dmnorm", "dmnorm_rows")) return(NULL)
-      # sr 先驗不可依賴 random (tau)，以確保求積先驗僅隨外層參數變化
       arg_vars <- unique(unlist(lapply(sp$args, all.vars), use.names = FALSE))
-      if (any(arg_vars %in% rnd_vars) || (sr_v %in% arg_vars)) return(NULL)
+      if (sr_v %in% arg_vars) return(NULL)
+      if (any(arg_vars %in% rnd_vars)) {
+        # 支援三層巢狀階層模式（例如 theta ~ normal(mu + u[school], sw)）：僅 dnorm 的 mean 可仿射依賴 random (tau)
+        if (!identical(sp$dist, "dnorm")) return(NULL)
+        sd_vars <- all.vars(sp$args$sd)
+        if (any(sd_vars %in% rnd_vars)) return(NULL)
+        sr_has_tau <- TRUE
+      }
       sr_prior_sp <- sp
     } else {
       if (!isTRUE(ir$vars[[sp$target]]$data)) return(NULL)
@@ -197,9 +204,14 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   })
   names(rnd_dummy_arrs) <- rnd_vars
 
-  # 檢查 sr 先驗形狀（dmnorm: mu [d_u], cov [d_u, d_u]；dnorm: mean/sd 標量或長度 n_unit*d_u）
-  sr_kind <- if (sr_prior_sp$dist %in% c("dmnorm", "dmnorm_rows")) "mvn" else "norm"
+  # 檢查 sr 先驗形狀（dmnorm: mu [d_u], cov [d_u, d_u]；dnorm: mean/sd 標量或長度 n_unit*d_u；若 sr_has_tau 則併入偽觀測步驟）
+  sr_kind <- if (sr_has_tau) "norm_tau" else if (sr_prior_sp$dist %in% c("dmnorm", "dmnorm_rows")) "mvn" else "norm"
+  sr_zero_t <- tt(0)
+  sr_one_t <- tt(1)
   eval_sr_params_one <- function(ve) {
+    if (sr_has_tau) {
+      return(list(mean = sr_zero_t, sd = sr_one_t))
+    }
     if (length(block_dets) == 0L) {
       be <- ve
     } else {
@@ -304,7 +316,30 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
 
   zero_K <- numeric(K)
   zero_sr <- matrix(0, nrow = n_unit, ncol = d_u)
-  compiled_obs <- vector("list", length(obs_steps))
+
+  # 若 sr_has_tau（如三層巢狀 theta ~ normal(mu + u[school], sw)），把 sr 的 dnorm 先驗包裝為第 1 個高斯偽觀測步驟：
+  # 在凍結求積節點 u_all [Q, n_unit, d_u] 下，log dnorm(theta_q | mean(v, tau), sd(v)) 對 tau 的一二階導數與 Louis 共變異完全同構！
+  all_obs_steps <- obs_steps
+  if (sr_has_tau) {
+    pe_sr_idx <- make_probe_env(v0_num, zero_K, matrix(as.numeric(seq_len(n_unit * d_u)), nrow = n_unit, ncol = d_u))
+    sr_lhs_pos <- torch::with_no_grad(
+      as.integer(round(as.numeric(as_jtp_t(eval(sr_prior_sp$lhs, pe_sr_idx))$reshape(c(-1L))$to(device = "cpu"))))
+    )
+    if (length(sr_lhs_pos) != n_unit * d_u || any(is.na(sr_lhs_pos) | sr_lhs_pos < 1L | sr_lhs_pos > n_unit * d_u)) {
+      return(NULL)
+    }
+    if (anyDuplicated(sr_lhs_pos) > 0L) return(NULL)
+    sr_pseudo_sp <- list(
+      dist = "dnorm",
+      is_sr_pseudo = TRUE,
+      n_active = as.integer(n_unit * d_u),
+      u_map_r = ((sr_lhs_pos - 1L) %% n_unit) + 1L,
+      j_map_r = ((sr_lhs_pos - 1L) %/% n_unit) + 1L,
+      args = sr_prior_sp$args
+    )
+    all_obs_steps <- c(list(sr_pseudo_sp), obs_steps)
+  }
+  compiled_obs <- vector("list", length(all_obs_steps))
 
   old_seed <- if (exists(".Random.seed", globalenv(), inherits = FALSE)) get(".Random.seed", globalenv(), inherits = FALSE) else NULL
   on.exit({
@@ -316,10 +351,13 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   }, add = TRUE)
   set.seed(20261218L)
 
-  for (oi in seq_along(obs_steps)) {
-    sp <- obs_steps[[oi]]
+  u_all_cpu <- as.array(frozen_q$u_all$to(device = "cpu")) # [Q, n_unit, d_u]
+
+  for (oi in seq_along(all_obs_steps)) {
+    sp <- all_obs_steps[[oi]]
+    is_sr_p <- isTRUE(sp$is_sr_pseudo)
     n_r <- sp$n_active
-    u_map <- as.integer(sp$u_idx_t$to(device = "cpu"))
+    u_map <- if (is_sr_p) sp$u_map_r else as.integer(sp$u_idx_t$to(device = "cpu"))
     if (length(u_map) != n_r || any(u_map < 1L | u_map > n_unit)) return(NULL)
 
     eta_expr <- switch(sp$dist,
@@ -333,15 +371,19 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     eta_fn <- function(v_n, tau_n, u_m) {
       torch::with_no_grad({
         pe <- make_probe_env(v_n, tau_n, u_m)
-        as.numeric(as_jtp_t(eval(eta_expr, pe))$reshape(c(-1L))$to(device = "cpu"))
+        ev_r <- as.numeric(as_jtp_t(eval(eta_expr, pe))$reshape(c(-1L))$to(device = "cpu"))
+        if (length(ev_r) == 1L && n_r > 1L) rep(ev_r, n_r) else ev_r
       })
     }
 
-    # 觀測值 y（及 dbin_logit 的 size）必須為靜態資料
+    # 觀測值 y（及 dbin_logit 的 size）必須為靜態資料（偽觀測則在後面填入 u_all_cpu [1, Q, n_pad]）
     pe0 <- make_probe_env(v0_num, zero_K, zero_sr)
-    y_num <- torch::with_no_grad(as.numeric(as_jtp_t(eval(sp$lhs, pe0))$reshape(c(-1L))$to(device = "cpu")))
-    if (length(y_num) == 1L && n_r > 1L) y_num <- rep(y_num, n_r)
-    if (length(y_num) != n_r || any(!is.finite(y_num))) return(NULL)
+    y_num <- NULL
+    if (!is_sr_p) {
+      y_num <- torch::with_no_grad(as.numeric(as_jtp_t(eval(sp$lhs, pe0))$reshape(c(-1L))$to(device = "cpu")))
+      if (length(y_num) == 1L && n_r > 1L) y_num <- rep(y_num, n_r)
+      if (length(y_num) != n_r || any(!is.finite(y_num))) return(NULL)
+    }
     size_num <- NULL
     const_num <- NULL
     if (identical(sp$dist, "dbin_logit")) {
@@ -362,7 +404,6 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     # 3b. B_{r, j}(v) 對 u_sr 各維度 j = 1..d_u
     B_affs <- vector("list", d_u)
     u_qr_raw <- vector("list", d_u)
-    u_all_cpu <- as.array(frozen_q$u_all$to(device = "cpu")) # [Q, n_unit, d_u]
     for (j in seq_len(d_u)) {
       uj <- zero_sr; uj[, j] <- 1.0
       ba_j <- probe_affine_v(\(vn) eta_fn(vn, zero_K, uj) - eta_fn(vn, zero_K, zero_sr), n_r)
@@ -534,13 +575,25 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       }
     }
 
+    y_obs_t <- if (is_sr_p) {
+      y_qp_mat <- matrix(0.0, nrow = Q, ncol = n_pad)
+      for (pp in seq_len(n_pad)) {
+        r_pp <- src_idx[pp]
+        y_qp_mat[, pp] <- u_all_cpu[, sp$u_map_r[r_pp], sp$j_map_r[r_pp]]
+      }
+      own_t(y_qp_mat)$unsqueeze(1L) # [1, Q, n_pad]
+    } else {
+      own_t(y_num[src_idx])$view(c(1L, 1L, n_pad))
+    }
+
     compiled_obs[[oi]] <- list(
       dist = sp$dist,
+      is_sr_pseudo = is_sr_p,
       n_r = n_pad,
       L_u = L_u,
       all_valid = all_valid,
       obs_mask_t = obs_mask_t,
-      y_t = own_t(y_num[src_idx])$view(c(1L, 1L, n_pad)),
+      y_t = y_obs_t,
       ym1_or_size_t = if (identical(sp$dist, "dbin_logit")) {
         own_t(size_num[src_idx])$view(c(1L, 1L, n_pad))
       } else NULL,
@@ -686,6 +739,9 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
 
   eval_sr_prior_cqn <- function(pt) {
     C_b <- pt$v_mat$shape[1L]
+    if (sr_kind == "norm_tau") {
+      return(torch::torch_zeros(c(C_b, Q, n_unit), dtype = f64, device = dev))
+    }
     if (sr_kind == "mvn") {
       # pt$sr1: [C, 1 or n_unit, d_u], pt$sr2: [C, d_u, d_u]
       chk_s <- cpu_pd_check_and_inv(pt$sr2, want_inv = FALSE)
@@ -712,8 +768,25 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     }
   }
 
+  eval_obs_lp_only <- function(co, eta, sd_v) {
+    lp_r <- if (identical(co$dist, "dbern_logit")) {
+      co$y_t * eta - torch::nnf_softplus(eta)
+    } else if (identical(co$dist, "dbin_logit")) {
+      co$const_obs_t + co$y_t * eta - co$ym1_or_size_t * torch::nnf_softplus(eta)
+    } else if (identical(co$dist, "dpois_log")) {
+      mu_p <- torch::torch_exp(torch::torch_clamp(eta, max = 50))
+      co$const_obs_t + co$y_t * eta - mu_p
+    } else {
+      inv_s2 <- 1 / (sd_v * sd_v)
+      resid <- co$y_t - eta
+      -0.5 * log2pi - torch::torch_log(sd_v) - 0.5 * resid * resid * inv_s2
+    }
+    if (!co$all_valid) lp_r <- lp_r * co$obs_mask_t
+    lp_r
+  }
+
   # 預先展開觀測中不隨 τ 改變的線性部分 eta_no_tau [C, Q, n_r] 與槽位權重 w_list[[sl]] [C, n_r]，
-  # 讓同一輪無圖 Newton 的 3-5 步共用 eta_no_tau，省去重複計算！
+  # 若該觀測區塊完全不含 τ（M_tau == 0，如三層巢狀模型的題目作答層），直接折入 lp_sr，整個內層 Newton 迴圈零重複計算！
   prep_obs_for_phi <- function(pt) {
     C_b <- pt$v_mat$shape[1L]
     lp_sr <- eval_sr_prior_cqn(pt) + lw_qn_dev # [C, Q, n_unit]
@@ -721,18 +794,26 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     for (oi in seq_along(compiled_obs)) {
       co <- compiled_obs[[oi]]
       eta0 <- eval_aff_batch(co$a_aff, pt$v_mat)$unsqueeze(2L) # [C, 1, n_r]
-      for (j in seq_len(d_u)) {
-        Bj <- eval_aff_batch(co$B_affs[[j]], pt$v_mat)$unsqueeze(2L) # [C, 1, n_r]
-        eta0 <- eta0 + Bj * co$U_qr_list[[j]] # [C, Q, n_r]
+      if (!isTRUE(co$is_sr_pseudo)) {
+        for (j in seq_len(d_u)) {
+          Bj <- eval_aff_batch(co$B_affs[[j]], pt$v_mat)$unsqueeze(2L) # [C, 1, n_r]
+          eta0 <- eta0 + Bj * co$U_qr_list[[j]] # [C, Q, n_r]
+        }
       }
       if (eta0$shape[2L] == 1L && Q > 1L) eta0 <- eta0$expand(c(C_b, Q, co$n_r))
-      w_sl <- vector("list", co$M_tau)
-      for (sl in seq_len(co$M_tau)) {
-        tsl <- co$tau_slots[[sl]]
-        w_sl[[sl]] <- eval_aff_batch(tsl$w_aff, pt$v_mat) # [C, n_pad]（已含補齊遮罩）
-      }
       sd_v <- if (!is.null(co$sd_aff)) eval_aff_batch(co$sd_aff, pt$v_mat)$unsqueeze(2L) else NULL
-      obs_cache[[oi]] <- list(eta_no_tau = eta0, w_sl = w_sl, sd_v = sd_v)
+      if (co$M_tau == 0L) {
+        lp_r0 <- eval_obs_lp_only(co, eta0, sd_v)
+        lp_sr <- lp_sr + lp_r0$view(c(C_b, Q, n_unit, co$L_u))$sum(dim = 4L)
+        obs_cache[[oi]] <- list(skip = TRUE)
+      } else {
+        w_sl <- vector("list", co$M_tau)
+        for (sl in seq_len(co$M_tau)) {
+          tsl <- co$tau_slots[[sl]]
+          w_sl[[sl]] <- eval_aff_batch(tsl$w_aff, pt$v_mat) # [C, n_pad]（已含補齊遮罩）
+        }
+        obs_cache[[oi]] <- list(skip = FALSE, eta_no_tau = eta0, w_sl = w_sl, sd_v = sd_v)
+      }
     }
     list(lp_sr_lw = lp_sr, obs_cache = obs_cache)
   }
@@ -751,6 +832,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
 
     for (oi in seq_along(compiled_obs)) {
       co <- compiled_obs[[oi]]
+      if (co$M_tau == 0L) next
       oc <- pre$obs_cache[[oi]]
       eta <- oc$eta_no_tau
       for (sl in seq_len(co$M_tau)) {
@@ -951,8 +1033,9 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     list(tau = tau$detach(), H = ev_end$H$detach(), ok = ok_conv)
   }
 
-  if (isTRUE(has_id_bounds)) return(NULL)
   par_hat_num <- unname(as.numeric(par_hat))
+  lo_box <- as.numeric(obj$lower %||% rep(-Inf, length(par_hat_num)))
+  hi_box <- as.numeric(obj$upper %||% rep(Inf, length(par_hat_num)))
   n_pad_max <- max(vapply(compiled_obs, \(co) co$n_r, integer(1)))
   c_chunk_max <- max(1L, min(16L, as.integer(floor(9e6 / max(1.0, as.numeric(Q) * as.numeric(n_pad_max))))))
 
@@ -961,7 +1044,12 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   val_grad_chunk <- function(u_mat_num, slot_id = "c1") {
     C_b <- nrow(u_mat_num)
     d_col <- ncol(u_mat_num)
-    in_box_r <- apply(u_mat_num, 1L, \(r) all(is.finite(r)) && (is.null(is_tr) || !any(is_tr & abs(r) > 15.0)))
+    in_box_r <- apply(u_mat_num, 1L, \(r) {
+      all(is.finite(r)) &&
+        (is.null(is_tr) || !any(is_tr & abs(r) > 15.0)) &&
+        !any(is.finite(lo_box) & (r <= lo_box)) &&
+        !any(is.finite(hi_box) & (r >= hi_box))
+    })
     if (!any(in_box_r)) {
       return(list(lp = rep(-Inf, C_b), grad = matrix(0.0, nrow = C_b, ncol = d_col)))
     }
@@ -998,7 +1086,11 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     chk2 <- cpu_pd_check_and_inv(ev2$H, want_inv = FALSE)
     ok_c <- in_box_dev & sol$ok1 & own_t(chk2$ok, dtype = torch::torch_bool())
     H2_safe <- torch::torch_where(ok_c$view(c(C_b, 1L, 1L)), ev2$H, eye_K_dev$expand(c(C_b, K, K)))
-    hld <- pure_hld_and_inv(H2_safe, need_inv = FALSE)$hld
+    hld <- if (same_cpu) {
+      0.5 * torch::linalg_slogdet(H2_safe)[[2L]]
+    } else {
+      pure_hld_and_inv(H2_safe, need_inv = FALSE)$hld
+    }
 
     lp_all <- -(ev2$neg_f + hld - 0.5 * K * log2pi)
     ok_c <- ok_c & torch::torch_isfinite(lp_all)
@@ -1059,7 +1151,23 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   # ---- 5. 編譯期終極對帳：在 par_hat 與微擾點驗證 (fn, gr) 與原 obj 完全一致 ----
   p1 <- par_hat_num
   d_p <- length(p1)
-  p2 <- p1 + seq(-0.03, 0.03, length.out = d_p)
+  raw_step <- if (d_p == 1L) 0.02 else seq(-0.03, 0.03, length.out = d_p)
+  for (jj in seq_len(d_p)) {
+    if (raw_step[jj] == 0) raw_step[jj] <- 0.015
+    if (is.finite(lo_box[jj]) && (p1[jj] + raw_step[jj] <= lo_box[jj] + 1e-6)) {
+      raw_step[jj] <- abs(raw_step[jj])
+    }
+    if (is.finite(hi_box[jj]) && (p1[jj] + raw_step[jj] >= hi_box[jj] - 1e-6)) {
+      raw_step[jj] <- -abs(raw_step[jj])
+      if (is.finite(lo_box[jj]) && (p1[jj] + raw_step[jj] <= lo_box[jj] + 1e-6)) {
+        raw_step[jj] <- 0.5 * (hi_box[jj] - p1[jj])
+      }
+    }
+    if (!is.null(is_tr) && isTRUE(is_tr[jj]) && abs(p1[jj] + raw_step[jj]) > 14.9) {
+      raw_step[jj] <- -sign(p1[jj]) * abs(raw_step[jj])
+    }
+  }
+  p2 <- p1 + raw_step
   vg_test <- tryCatch(val_grad_fn(rbind(p1, p2)), error = function(e) {
     if (isTRUE(getOption("jaba.lq_trace"))) cat("\nlq_batch vg_test err:", conditionMessage(e), "\n")
     NULL
