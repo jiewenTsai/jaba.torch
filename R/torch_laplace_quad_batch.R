@@ -26,10 +26,9 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   n_unit <- qs$n_unit
   d_u <- qs$d_u
 
-  # 處理單一完整分組 sr 變數、無離散混合、K <= 128（同時涵蓋交叉雙層與 is_block = TRUE 三層巢狀學校 IRT！）
+  # 處理單一完整分組 sr 變數、無離散混合（交叉雙層上限 K <= 128；三層巢狀塊對角快路徑支援至 K <= 2000）
   if (length(sr_vars) != 1L || !isTRUE(qs$sr_specs[[sr_v]]$full) || !isTRUE(qs$sr_unit_first)) return(NULL)
-  if (!is.null(ir$layer$mz) || K < 1L || K > 128L) return(NULL)
-  if ((Q * n_unit * K) > 3.5e6) return(NULL)
+  if (!is.null(ir$layer$mz) || K < 1L || K > 2000L) return(NULL)
 
   # 決定運算裝置：預設走純 CPU（使用者顯式傳入 device = "cuda" 時才切上 GPU）
   dev <- if (!is.null(device)) {
@@ -528,51 +527,17 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       own_t(u_qr_raw[[j]][, src_idx, drop = FALSE])$unsqueeze(1L)
     })
 
-    # 每個槽位建立無原子爭用的 GEMM 投影矩陣：
-    #   E_k_t [K, n_pad]：tau_ck %*% E_k_t -> [C, n_pad]
-    #   M_uk_t [n_unit, L_u, K]：bmm -> [C, Q, n_unit, K]
+    # 先保存各槽位的 sk_pad 與仿射係數，待全部觀測組裝完畢判定是否為塊對角（is_diag_tau）再決定配置 O(N) 索引或稠密矩陣
     tau_slots <- vector("list", M_tau)
     for (sl in seq_len(M_tau)) {
       rs <- raw_slots[[sl]]
       sk_pad <- rs$sk[src_idx] * as.integer(obs_mask)
       has_pad <- sk_pad > 0L
-      E_k <- matrix(0.0, nrow = K, ncol = n_pad)
-      act_p <- which(has_pad)
-      if (length(act_p) > 0L) {
-        E_k[cbind(sk_pad[act_p], act_p)] <- 1.0
-      }
-      M_uk <- array(0.0, dim = c(n_unit, L_u, K))
-      for (pp in act_p) {
-        uu_p <- ((pp - 1L) %/% L_u) + 1L
-        ll_p <- ((pp - 1L) %% L_u) + 1L
-        M_uk[uu_p, ll_p, sk_pad[pp]] <- 1.0
-      }
       tau_slots[[sl]] <- list(
         w_aff = pad_affine_v(rs$w_aff, src_idx, mask_vec = as.numeric(has_pad)),
-        E_k_t = own_t(E_k),
-        M_uk_t = own_t(M_uk),
-        sk_pad = sk_pad
+        sk_pad = sk_pad,
+        has_pad = has_pad
       )
-    }
-
-    kk_pairs <- list()
-    if (M_tau > 0L) {
-      for (s1 in seq_len(M_tau)) {
-        for (s2 in seq_len(M_tau)) {
-          sk1 <- tau_slots[[s1]]$sk_pad
-          sk2 <- tau_slots[[s2]]$sk_pad
-          both_p <- which(sk1 > 0L & sk2 > 0L)
-          M_kk <- matrix(0.0, nrow = n_pad, ncol = K * K)
-          if (length(both_p) > 0L) {
-            kk_col <- (sk1[both_p] - 1L) * K + sk2[both_p]
-            M_kk[cbind(both_p, kk_col)] <- 1.0
-          }
-          kk_pairs[[length(kk_pairs) + 1L]] <- list(
-            s1 = s1, s2 = s2,
-            M_kk_t = own_t(M_kk)
-          )
-        }
-      }
     }
 
     y_obs_t <- if (is_sr_p) {
@@ -605,16 +570,119 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       U_qr_list = U_qr_pad,
       M_tau = M_tau,
       tau_slots = tau_slots,
-      kk_pairs = kk_pairs,
+      kk_pairs = list(),
       sd_aff = if (!is.null(sd_aff_raw)) pad_affine_v(sd_aff_raw, src_idx) else NULL
     )
+  }
+
+  # 3f. 判定每一個 sr 單位是否至多只觸及單一 tau[k]（如所有三層巢狀學校模型）：
+  #     若是，Louis Hessian 嚴格對角（is_diag_tau = TRUE），全程免配置 O(N*K^2) 與 [C, Q, N, K] 張量，記憶體與速度降至 O(C*Q*N)！
+  unit_k <- integer(n_unit)
+  is_diag_tau <- TRUE
+  for (oi in seq_along(compiled_obs)) {
+    co <- compiled_obs[[oi]]
+    if (co$M_tau == 0L) next
+    u_of_pos <- rep(seq_len(n_unit), each = co$L_u)
+    for (sl in seq_len(co$M_tau)) {
+      sk_p <- co$tau_slots[[sl]]$sk_pad
+      act <- which(sk_p > 0L)
+      if (length(act) == 0L) next
+      us <- u_of_pos[act]
+      ks <- sk_p[act]
+      for (ii in seq_along(act)) {
+        uu <- us[ii]; kk <- ks[ii]
+        if (unit_k[uu] == 0L) {
+          unit_k[uu] <- kk
+        } else if (unit_k[uu] != kk) {
+          is_diag_tau <- FALSE
+          break
+        }
+      }
+      if (!is_diag_tau) break
+    }
+    if (!is_diag_tau) break
+  }
+
+  same_cpu_flag <- identical(dev$type, "cpu")
+  if (is_diag_tau) {
+    if ((as.numeric(Q) * as.numeric(n_unit)) > 2e6) return(NULL)
+    for (oi in seq_along(compiled_obs)) {
+      co <- compiled_obs[[oi]]
+      if (co$M_tau == 0L) next
+      for (sl in seq_len(co$M_tau)) {
+        sk_p <- co$tau_slots[[sl]]$sk_pad
+        co$tau_slots[[sl]]$k_idx_t <- own_t(pmax(1L, sk_p), dtype = i64)
+      }
+      compiled_obs[[oi]] <- co
+    }
+    act_units <- which(unit_k > 0L)
+    act_u_idx_t <- if (length(act_units) > 0L) own_t(act_units, dtype = i64) else NULL
+    act_k_idx_t <- if (length(act_units) > 0L) own_t(unit_k[act_units], dtype = i64) else NULL
+    E_uk_dev <- if (!same_cpu_flag && length(act_units) > 0L) {
+      E_uk <- matrix(0.0, nrow = n_unit, ncol = K)
+      E_uk[cbind(act_units, unit_k[act_units])] <- 1.0
+      own_t(E_uk)
+    } else NULL
+    scatter_unit_to_k <- function(x_cn) {
+      C_x <- x_cn$shape[1L]
+      out <- torch::torch_zeros(c(C_x, K), dtype = f64, device = dev)
+      if (length(act_units) == 0L) return(out)
+      if (same_cpu_flag) {
+        src <- if (length(act_units) == n_unit) x_cn else x_cn$index_select(2L, act_u_idx_t)
+        out$index_add(2L, act_k_idx_t, src)
+      } else {
+        torch::torch_matmul(x_cn, E_uk_dev)
+      }
+    }
+  } else {
+    if (K > 128L || (as.numeric(Q) * as.numeric(n_unit) * as.numeric(K)) > 3.5e6) return(NULL)
+    for (oi in seq_along(compiled_obs)) {
+      co <- compiled_obs[[oi]]
+      if (co$M_tau == 0L) next
+      n_pad <- co$n_r
+      L_u <- co$L_u
+      for (sl in seq_len(co$M_tau)) {
+        sk_pad <- co$tau_slots[[sl]]$sk_pad
+        act_p <- which(sk_pad > 0L)
+        E_k <- matrix(0.0, nrow = K, ncol = n_pad)
+        if (length(act_p) > 0L) E_k[cbind(sk_pad[act_p], act_p)] <- 1.0
+        M_uk <- array(0.0, dim = c(n_unit, L_u, K))
+        for (pp in act_p) {
+          uu_p <- ((pp - 1L) %/% L_u) + 1L
+          ll_p <- ((pp - 1L) %% L_u) + 1L
+          M_uk[uu_p, ll_p, sk_pad[pp]] <- 1.0
+        }
+        co$tau_slots[[sl]]$E_k_t <- own_t(E_k)
+        co$tau_slots[[sl]]$M_uk_t <- own_t(M_uk)
+      }
+      kk_pairs <- list()
+      for (s1 in seq_len(co$M_tau)) {
+        for (s2 in seq_len(co$M_tau)) {
+          sk1 <- co$tau_slots[[s1]]$sk_pad
+          sk2 <- co$tau_slots[[s2]]$sk_pad
+          both_p <- which(sk1 > 0L & sk2 > 0L)
+          M_kk <- matrix(0.0, nrow = n_pad, ncol = K * K)
+          if (length(both_p) > 0L) {
+            kk_col <- (sk1[both_p] - 1L) * K + sk2[both_p]
+            M_kk[cbind(both_p, kk_col)] <- 1.0
+          }
+          kk_pairs[[length(kk_pairs) + 1L]] <- list(s1 = s1, s2 = s2, M_kk_t = own_t(M_kk))
+        }
+      }
+      co$kk_pairs <- kk_pairs
+      compiled_obs[[oi]] <- co
+    }
   }
 
   # ---- 4. 跨鏈 [C, ...] 裝置端核心求值器 ----
   u_all_dev <- frozen_q$u_all$to(dtype = f64, device = dev)$clone() # [Q, n_unit, d_u]
   lw_qn_dev <- frozen_q$lw_mat$t()$contiguous()$to(dtype = f64, device = dev)$clone()$unsqueeze(1L) # [1, Q, n_unit]
-  eye_K_dev <- torch::torch_eye(K, dtype = f64, device = dev)$unsqueeze(1L)$clone()
+  eye_K_dev <- if (is_diag_tau) NULL else torch::torch_eye(K, dtype = f64, device = dev)$unsqueeze(1L)$clone()
   log2pi <- log(2 * pi)
+  # 預先以 float64 標量張量常駐（避免 R torch 0.17 左側 R 標量減張量時轉成 float32 造成 1.56e-8 截斷誤差！）
+  neg_half_log2pi_t <- torch::torch_scalar_tensor(-0.5 * log2pi, dtype = f64, device = dev)
+  neg_half_du_log2pi_t <- torch::torch_scalar_tensor(-0.5 * d_u * log2pi, dtype = f64, device = dev)
+  half_K_log2pi_t <- torch::torch_scalar_tensor(0.5 * K * log2pi, dtype = f64, device = dev)
 
   # 從無界 MALA 座標 u_cpu [C, d]（CPU leaf）取出外層張量（純 CPU 圖，僅數百個標量，< 1 ms）
   unpack_chains_cpu <- function(u_cpu) {
@@ -753,17 +821,14 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       cov_inv <- hi_s$inv
       diff_u <- (u_all_dev$unsqueeze(1L) - pt$sr1$unsqueeze(2L))$reshape(c(C_b, Q * n_unit, d_u)) # [C, Q*n_unit, d_u]
       qf <- torch::torch_sum(torch::torch_matmul(diff_u, cov_inv) * diff_u, dim = 3L)$view(c(C_b, Q, n_unit))
-      lp <- -0.5 * d_u * log2pi - hld_s$view(c(C_b, 1L, 1L)) - 0.5 * qf
+      lp <- neg_half_du_log2pi_t - hld_s$view(c(C_b, 1L, 1L)) - 0.5 * qf
       torch::torch_where(bad_s, torch::torch_full_like(lp, -Inf), lp)
     } else {
-      # dnorm prior on sr_v: u_all_dev is [Q, n_unit, d_u]; column-major flatten of (n_unit, d_u) matches sr_specs
-      u_cm <- u_all_dev$reshape(c(Q, n_unit * d_u)) # wait: u_all_dev is (Q, n_unit, d_u) -> permute (2,3) not needed if column-major IS (n_unit, d_u)!
-      # Column-major of (n_unit, d_u) has unit fastest, d slowest -> reshape(c(Q, n_unit * d_u)) after permute?
-      # Wait: in R torch, reshape is ROW-MAJOR (d fastest)! Column-major of (n_unit, d_u) is u_mat$t()$reshape!
+      # dnorm prior on sr_v: column-major flatten of (n_unit, d_u) matches sr_specs
       u_cm <- u_all_dev$transpose(2L, 3L)$contiguous()$reshape(c(1L, Q, n_unit * d_u))
-      m_t <- if (pt$sr1$shape[2L] == 1L) pt$sr1$unsqueeze(2L) else pt$sr1$unsqueeze(2L)
-      s_t <- if (pt$sr2$shape[2L] == 1L) pt$sr2$unsqueeze(2L) else pt$sr2$unsqueeze(2L)
-      lp_elem <- -0.5 * log2pi - torch::torch_log(s_t) - 0.5 * ((u_cm - m_t) / s_t)^2 # [C, Q, d_u * n_unit]
+      m_t <- pt$sr1$unsqueeze(2L)
+      s_t <- pt$sr2$unsqueeze(2L)
+      lp_elem <- neg_half_log2pi_t - torch::torch_log(s_t) - 0.5 * ((u_cm - m_t) / s_t)^2 # [C, Q, d_u * n_unit]
       torch::torch_sum(lp_elem$view(c(C_b, Q, d_u, n_unit)), dim = 3L) # [C, Q, n_unit]
     }
   }
@@ -779,7 +844,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     } else {
       inv_s2 <- 1 / (sd_v * sd_v)
       resid <- co$y_t - eta
-      -0.5 * log2pi - torch::torch_log(sd_v) - 0.5 * resid * resid * inv_s2
+      neg_half_log2pi_t - torch::torch_log(sd_v) - 0.5 * resid * resid * inv_s2
     }
     if (!co$all_valid) lp_r <- lp_r * co$obs_mask_t
     lp_r
@@ -837,7 +902,11 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       eta <- oc$eta_no_tau
       for (sl in seq_len(co$M_tau)) {
         tsl <- co$tau_slots[[sl]]
-        tau_r <- torch::torch_matmul(tau_ck, tsl$E_k_t) # [C, n_pad]
+        tau_r <- if (is_diag_tau) {
+          tau_ck$index_select(2L, tsl$k_idx_t)
+        } else {
+          torch::torch_matmul(tau_ck, tsl$E_k_t)
+        } # [C, n_pad]
         eta <- eta + (oc$w_sl[[sl]] * tau_r)$unsqueeze(2L)
       }
 
@@ -865,7 +934,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       } else {
         inv_s2 <- 1 / (oc$sd_v * oc$sd_v)
         resid <- co$y_t - eta
-        lp_r <- -0.5 * log2pi - torch::torch_log(oc$sd_v) - 0.5 * resid * resid * inv_s2
+        lp_r <- neg_half_log2pi_t - torch::torch_log(oc$sd_v) - 0.5 * resid * resid * inv_s2
         if (need_g) {
           ell1 <- resid * inv_s2
           neg_ell2 <- if (need_h) inv_s2$expand(c(C_b, Q, co$n_r)) else NULL
@@ -886,7 +955,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     ll_cn <- torch::torch_logsumexp(ll_cqn, dim = 2L) # [C, n_unit]
     inv_tau_s2 <- 1 / (pt$sd_tau * pt$sd_tau) # [C, K]
     diff_tau <- tau_ck - pt$mu_tau
-    lp_tau_prior <- torch::torch_sum(-0.5 * log2pi - torch::torch_log(pt$sd_tau) - 0.5 * diff_tau * diff_tau * inv_tau_s2, dim = 2L)
+    lp_tau_prior <- torch::torch_sum(neg_half_log2pi_t - torch::torch_log(pt$sd_tau) - 0.5 * diff_tau * diff_tau * inv_tau_s2, dim = 2L)
     neg_f <- -(pt$ll_out + lp_tau_prior + torch::torch_sum(ll_cn, dim = 2L))
     if (!need_g) return(list(neg_f = neg_f))
 
@@ -894,22 +963,69 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     g_prior_neg <- diff_tau * inv_tau_s2
 
     if (!need_h) {
-      g_data_ck <- torch::torch_zeros(c(C_b, K), dtype = f64, device = dev)
+      if (is_diag_tau) {
+        g_u_cn <- torch::torch_zeros(c(C_b, n_unit), dtype = f64, device = dev)
+        for (oi in seq_along(compiled_obs)) {
+          co <- compiled_obs[[oi]]
+          if (co$M_tau == 0L) next
+          oc <- pre$obs_cache[[oi]]
+          od <- obs_derivs[[oi]]
+          e1_bar <- torch::torch_sum(
+            pi_cqn$unsqueeze(4L) * od$ell1$view(c(C_b, Q, n_unit, co$L_u)),
+            dim = 2L
+          )$reshape(c(C_b, co$n_r)) # [C, n_pad]
+          for (sl in seq_len(co$M_tau)) {
+            g_u_cn <- g_u_cn + (oc$w_sl[[sl]] * e1_bar)$view(c(C_b, n_unit, co$L_u))$sum(dim = 3L)
+          }
+        }
+        g_data_ck <- scatter_unit_to_k(g_u_cn)
+      } else {
+        g_data_ck <- torch::torch_zeros(c(C_b, K), dtype = f64, device = dev)
+        for (oi in seq_along(compiled_obs)) {
+          co <- compiled_obs[[oi]]
+          if (co$M_tau == 0L) next
+          oc <- pre$obs_cache[[oi]]
+          od <- obs_derivs[[oi]]
+          e1_bar <- torch::torch_sum(
+            pi_cqn$unsqueeze(4L) * od$ell1$view(c(C_b, Q, n_unit, co$L_u)),
+            dim = 2L
+          )$reshape(c(C_b, co$n_r)) # [C, n_pad]
+          for (sl in seq_len(co$M_tau)) {
+            tsl <- co$tau_slots[[sl]]
+            g_data_ck <- g_data_ck + torch::torch_matmul(oc$w_sl[[sl]] * e1_bar, tsl$E_k_t$t())
+          }
+        }
+      }
+      return(list(neg_f = neg_f, g = -g_data_ck + g_prior_neg))
+    }
+
+    if (is_diag_tau) {
+      d_cqn <- torch::torch_zeros(c(C_b, Q, n_unit), dtype = f64, device = dev)
+      negB_cn <- torch::torch_zeros(c(C_b, n_unit), dtype = f64, device = dev)
       for (oi in seq_along(compiled_obs)) {
         co <- compiled_obs[[oi]]
         if (co$M_tau == 0L) next
         oc <- pre$obs_cache[[oi]]
         od <- obs_derivs[[oi]]
-        e1_bar <- torch::torch_sum(
-          pi_cqn$unsqueeze(4L) * od$ell1$view(c(C_b, Q, n_unit, co$L_u)),
+        w_neg_e2 <- torch::torch_sum(
+          pi_cqn$unsqueeze(4L) * od$neg_ell2$view(c(C_b, Q, n_unit, co$L_u)),
           dim = 2L
         )$reshape(c(C_b, co$n_r)) # [C, n_pad]
-        for (sl in seq_len(co$M_tau)) {
-          tsl <- co$tau_slots[[sl]]
-          g_data_ck <- g_data_ck + torch::torch_matmul(oc$w_sl[[sl]] * e1_bar, tsl$E_k_t$t())
+        w_sum_r <- oc$w_sl[[1L]]
+        if (co$M_tau > 1L) {
+          for (sl in 2L:co$M_tau) w_sum_r <- w_sum_r + oc$w_sl[[sl]]
         }
+        d_cqn <- d_cqn + (w_sum_r$unsqueeze(2L) * od$ell1)$view(c(C_b, Q, n_unit, co$L_u))$sum(dim = 4L)
+        negB_cn <- negB_cn + (w_neg_e2 * w_sum_r * w_sum_r)$view(c(C_b, n_unit, co$L_u))$sum(dim = 3L)
       }
-      return(list(neg_f = neg_f, g = -g_data_ck + g_prior_neg))
+      g_bar_cn <- torch::torch_sum(pi_cqn * d_cqn, dim = 2L) # [C, n_unit]
+      var_cn <- torch::torch_sum(pi_cqn * (d_cqn - g_bar_cn$unsqueeze(2L))^2, dim = 2L) # [C, n_unit]
+      g_data_ck <- scatter_unit_to_k(g_bar_cn)
+      C_diag <- scatter_unit_to_k(var_cn)
+      negB_diag <- scatter_unit_to_k(negB_cn)
+      g_neg <- -g_data_ck + g_prior_neg
+      H_diag <- inv_tau_s2 + negB_diag - C_diag
+      return(list(neg_f = neg_f, g = g_neg, H = H_diag))
     }
 
     d_cqnk <- torch::torch_zeros(c(C_b, Q, n_unit, K), dtype = f64, device = dev)
@@ -953,29 +1069,20 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     list(neg_f = neg_f, g = g_neg, H = H_neg)
   }
 
-  # 以 MAP 處的 τ̂ 作為跨鏈穩健基準暖啟動，並快取上一輪各鏈收斂眾數
+  # 以 MAP 處的 τ̂ 作為純決定性起點（不跨輪快取，嚴格確保 (lp, grad) 為 φ 的純函數並維持 MCMC 詳細平衡！）
   st_map <- li$state(par_hat)
   tau_map_dev <- li$unpack(st_map$u)$to(dtype = f64, device = dev)$clone()$reshape(c(1L, K))
-  warm_env <- new.env(parent = emptyenv())
-  warm_env$last_tau <- NULL
 
-  batched_solve_tau <- function(pt_det, pre_det, slot_id = "main") {
+  batched_solve_tau <- function(pt_det, pre_det) {
     C_b <- pt_det$v_mat$shape[1L]
     tau <- tau_map_dev$expand(c(C_b, K))$clone()
-    prev_tau <- warm_env[[slot_id]]
-    if (!is.null(prev_tau) && prev_tau$shape[1L] == C_b) {
-      f_map <- inner_fgh(pt_det, pre_det, tau, mode = "f")$neg_f
-      f_lst <- inner_fgh(pt_det, pre_det, prev_tau, mode = "f")$neg_f
-      use_lst <- (torch::torch_isfinite(f_lst) & (f_lst < f_map))$unsqueeze(2L)
-      tau <- torch::torch_where(use_lst, prev_tau, tau)
-    }
 
-    # 後續 IFT 還會再走 1 步精確 Newton (tau_1 = tau - H^{-1} g)，二次收斂將 1e-6 直接壓至 1e-12！
-    tol_nw <- 1e-6
+    # 嚴格決定性求解：上限 18 步、tol_nw = 1e-8、收斂判準 < 1e-6，後續再走 1 步可微 IFT 壓至機器精度
+    tol_nw <- 1e-8
     max_g_chain <- torch::torch_full(c(C_b), Inf, dtype = f64, device = dev)
     all_conv <- FALSE
     ev <- NULL
-    for (it in seq_len(6L)) {
+    for (it in seq_len(18L)) {
       ev <- inner_fgh(pt_det, pre_det, tau, mode = "fgh")
       max_g_chain <- torch::torch_amax(torch::torch_abs(ev$g), dim = 2L)
       if (isTRUE(as.logical((max_g_chain < tol_nw)$all()$item()))) {
@@ -983,37 +1090,46 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
         break
       }
 
-      H_arr <- as.array(ev$H$detach()$to(device = "cpu"))
-      g_mat_c <- as.matrix(ev$g$detach()$to(device = "cpu"))
-      step_mat <- matrix(0.0, nrow = C_b, ncol = K)
-      for (cc in seq_len(C_b)) {
-        Hc <- matrix(H_arr[cc, , ], K, K)
-        gc <- g_mat_c[cc, ]
-        if (all(is.finite(Hc)) && all(is.finite(gc))) {
-          Hc <- 0.5 * (Hc + t(Hc))
-          solved <- FALSE
-          for (lam in c(0, 1e-6, 1e-4, 1e-2, 1.0, 100.0)) {
-            Hc_l <- if (lam == 0) Hc else (Hc + diag(lam, K))
-            R_ch <- tryCatch(chol(Hc_l), error = function(e) NULL)
-            if (!is.null(R_ch)) {
-              step_mat[cc, ] <- backsolve(R_ch, forwardsolve(t(R_ch), -gc))
-              solved <- TRUE
-              break
+      if (is_diag_tau) {
+        h_safe <- torch::torch_where(ev$H > 1e-6, ev$H, torch::torch_clamp(torch::torch_abs(ev$H), min = 1.0))
+        step <- torch::torch_where(
+          torch::torch_isfinite(ev$g) & torch::torch_isfinite(h_safe),
+          -ev$g / h_safe,
+          torch::torch_zeros_like(ev$g)
+        )
+      } else {
+        H_arr <- as.array(ev$H$detach()$to(device = "cpu"))
+        g_mat_c <- as.matrix(ev$g$detach()$to(device = "cpu"))
+        step_mat <- matrix(0.0, nrow = C_b, ncol = K)
+        for (cc in seq_len(C_b)) {
+          Hc <- matrix(H_arr[cc, , ], K, K)
+          gc <- g_mat_c[cc, ]
+          if (all(is.finite(Hc)) && all(is.finite(gc))) {
+            Hc <- 0.5 * (Hc + t(Hc))
+            solved <- FALSE
+            for (lam in c(0, 1e-6, 1e-4, 1e-2, 1.0, 100.0)) {
+              Hc_l <- if (lam == 0) Hc else (Hc + diag(lam, K))
+              R_ch <- tryCatch(chol(Hc_l), error = function(e) NULL)
+              if (!is.null(R_ch)) {
+                step_mat[cc, ] <- backsolve(R_ch, forwardsolve(t(R_ch), -gc))
+                solved <- TRUE
+                break
+              }
             }
+            if (!solved) step_mat[cc, ] <- -gc
           }
-          if (!solved) step_mat[cc, ] <- -gc
         }
+        step <- own_t(step_mat)
       }
-      step <- own_t(step_mat)
 
       tau_next <- tau
       f_cur <- ev$neg_f
       done_c <- max_g_chain < tol_nw
       alpha <- 1.0
-      for (ls in seq_len(5L)) {
+      for (ls in seq_len(8L)) {
         tau_cand <- tau + step * alpha
         f_cand <- inner_fgh(pt_det, pre_det, tau_cand, mode = "f")$neg_f
-        imp <- (!done_c) & torch::torch_isfinite(f_cand) & (f_cand <= f_cur + 1e-8)
+        imp <- (!done_c) & torch::torch_isfinite(f_cand) & (f_cand <= f_cur + 1e-10)
         tau_next <- torch::torch_where(imp$unsqueeze(2L), tau_cand, tau_next)
         f_cur <- torch::torch_where(imp, f_cand, f_cur)
         done_c <- done_c | imp
@@ -1022,14 +1138,11 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       }
       max_step <- as.numeric(torch::torch_max(torch::torch_abs(tau_next - tau))$item())
       tau <- tau_next
-      if (is.finite(max_step) && max_step < 1e-8) break
+      if (is.finite(max_step) && max_step < 1e-10) break
     }
     ev_end <- if (all_conv) ev else inner_fgh(pt_det, pre_det, tau, mode = "fgh")
     max_g_end <- torch::torch_amax(torch::torch_abs(ev_end$g), dim = 2L)
-    ok_conv <- torch::torch_isfinite(max_g_end) & (max_g_end < 1e-3)
-    if (isTRUE(as.logical(ok_conv$any()$item()))) {
-      warm_env[[slot_id]] <- torch::torch_where(ok_conv$unsqueeze(2L), tau$detach(), tau_map_dev$expand(c(C_b, K)))$clone()
-    }
+    ok_conv <- torch::torch_isfinite(max_g_end) & (max_g_end < 1e-6)
     list(tau = tau$detach(), H = ev_end$H$detach(), ok = ok_conv)
   }
 
@@ -1037,11 +1150,16 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   lo_box <- as.numeric(obj$lower %||% rep(-Inf, length(par_hat_num)))
   hi_box <- as.numeric(obj$upper %||% rep(Inf, length(par_hat_num)))
   n_pad_max <- max(vapply(compiled_obs, \(co) co$n_r, integer(1)))
-  c_chunk_max <- max(1L, min(16L, as.integer(floor(9e6 / max(1.0, as.numeric(Q) * as.numeric(n_pad_max))))))
+  elems_per_chain <- max(
+    as.numeric(Q) * as.numeric(n_pad_max),
+    if (is_diag_tau) as.numeric(Q) * as.numeric(n_unit) else as.numeric(Q) * as.numeric(n_unit) * as.numeric(K)
+  )
+  c_chunk_max <- max(1L, min(16L, as.integer(floor(6e6 / max(1.0, elems_per_chain)))))
+  gc_period <- if (elems_per_chain > 2e5) 2L else 8L
 
   # 單一裝置（預設純 CPU）單次反向傳播：u_req [C_b, d] -> unpack -> 1 步 IFT -> lp_all -> 單次 autograd_grad！
   # 既有 16 位精確梯度（確保外層預條件 Hessian P_fd 零差分雜訊放大），又省去 2*d 倍擾動重複展開。
-  val_grad_chunk <- function(u_mat_num, slot_id = "c1") {
+  val_grad_chunk <- function(u_mat_num) {
     C_b <- nrow(u_mat_num)
     d_col <- ncol(u_mat_num)
     in_box_r <- apply(u_mat_num, 1L, \(r) {
@@ -1070,29 +1188,45 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
     sol <- torch::with_no_grad({
       pt_d <- detach_parts(pt_dev)
       pre_d <- prep_obs_for_phi(pt_d)
-      s0 <- batched_solve_tau(pt_d, pre_d, slot_id = slot_id)
-      chk1 <- cpu_pd_check_and_inv(s0$H, want_inv = TRUE)
-      ok1 <- s0$ok & own_t(chk1$ok, dtype = torch::torch_bool())
-      list(tau = s0$tau, H1_inv = chk1$inv_dev, ok1 = ok1)
+      s0 <- batched_solve_tau(pt_d, pre_d)
+      if (is_diag_tau) {
+        ok1 <- s0$ok & (torch::torch_isfinite(s0$H) & (s0$H > 1e-12))$all(dim = 2L)
+        H1_safe <- torch::torch_where(ok1$unsqueeze(2L), s0$H, torch::torch_ones_like(s0$H))
+        list(tau = s0$tau, H1_inv = 1.0 / H1_safe, ok1 = ok1)
+      } else {
+        chk1 <- cpu_pd_check_and_inv(s0$H, want_inv = TRUE)
+        ok1 <- s0$ok & own_t(chk1$ok, dtype = torch::torch_bool())
+        list(tau = s0$tau, H1_inv = chk1$inv_dev, ok1 = ok1)
+      }
     })
 
     pre <- prep_obs_for_phi(pt_dev)
     ev1 <- inner_fgh(pt_dev, pre, sol$tau, mode = "fg")
     in_box_dev <- own_t(in_box_r, dtype = torch::torch_bool())
     g1_safe <- torch::torch_where(sol$ok1$unsqueeze(2L) & torch::torch_isfinite(ev1$g), ev1$g, torch::torch_zeros_like(ev1$g))
-    tau_1 <- sol$tau - torch::torch_matmul(sol$H1_inv, g1_safe$unsqueeze(3L))$squeeze(3L)
-
-    ev2 <- inner_fgh(pt_dev, pre, tau_1, mode = "fgh")
-    chk2 <- cpu_pd_check_and_inv(ev2$H, want_inv = FALSE)
-    ok_c <- in_box_dev & sol$ok1 & own_t(chk2$ok, dtype = torch::torch_bool())
-    H2_safe <- torch::torch_where(ok_c$view(c(C_b, 1L, 1L)), ev2$H, eye_K_dev$expand(c(C_b, K, K)))
-    hld <- if (same_cpu) {
-      0.5 * torch::linalg_slogdet(H2_safe)[[2L]]
+    tau_1 <- if (is_diag_tau) {
+      sol$tau - sol$H1_inv * g1_safe
     } else {
-      pure_hld_and_inv(H2_safe, need_inv = FALSE)$hld
+      sol$tau - torch::torch_matmul(sol$H1_inv, g1_safe$unsqueeze(3L))$squeeze(3L)
     }
 
-    lp_all <- -(ev2$neg_f + hld - 0.5 * K * log2pi)
+    ev2 <- inner_fgh(pt_dev, pre, tau_1, mode = "fgh")
+    if (is_diag_tau) {
+      ok_c <- in_box_dev & sol$ok1 & (torch::torch_isfinite(ev2$H) & (ev2$H > 1e-12))$all(dim = 2L)
+      H2_safe <- torch::torch_where(ok_c$unsqueeze(2L), ev2$H, torch::torch_ones_like(ev2$H))
+      hld <- 0.5 * torch::torch_sum(torch::torch_log(H2_safe), dim = 2L)
+    } else {
+      chk2 <- cpu_pd_check_and_inv(ev2$H, want_inv = FALSE)
+      ok_c <- in_box_dev & sol$ok1 & own_t(chk2$ok, dtype = torch::torch_bool())
+      H2_safe <- torch::torch_where(ok_c$view(c(C_b, 1L, 1L)), ev2$H, eye_K_dev$expand(c(C_b, K, K)))
+      hld <- if (same_cpu) {
+        0.5 * torch::linalg_slogdet(H2_safe)[[2L]]
+      } else {
+        pure_hld_and_inv(H2_safe, need_inv = FALSE)$hld
+      }
+    }
+
+    lp_all <- -(ev2$neg_f + hld - half_K_log2pi_t)
     ok_c <- ok_c & torch::torch_isfinite(lp_all)
     lp_for_grad <- torch::torch_where(ok_c, lp_all, torch::torch_zeros_like(lp_all))
 
@@ -1128,11 +1262,11 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   gc_cnt <- 0L
   val_grad_fn <- function(u_mat_num) {
     gc_cnt <<- gc_cnt + 1L
-    if (gc_cnt %% 8L == 0L) gc(FALSE)
+    if (gc_cnt %% gc_period == 0L) gc(FALSE)
     if (!is.matrix(u_mat_num)) u_mat_num <- matrix(as.numeric(u_mat_num), nrow = 1L)
     C_tot <- nrow(u_mat_num)
     if (C_tot <= c_chunk_max) {
-      return(val_grad_chunk(u_mat_num, slot_id = paste0("s_", C_tot)))
+      return(val_grad_chunk(u_mat_num))
     }
     n_ch <- ceiling(C_tot / c_chunk_max)
     lp_res <- numeric(C_tot)
@@ -1141,9 +1275,10 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       i1 <- (ci - 1L) * c_chunk_max + 1L
       i2 <- min(C_tot, ci * c_chunk_max)
       idx_c <- i1:i2
-      rc <- val_grad_chunk(u_mat_num[idx_c, , drop = FALSE], slot_id = sprintf("ch_%d_%d", ci, length(idx_c)))
+      rc <- val_grad_chunk(u_mat_num[idx_c, , drop = FALSE])
       lp_res[idx_c] <- rc$lp
       gr_res[idx_c, ] <- rc$grad
+      if (n_ch > 1L) gc(FALSE)
     }
     list(lp = lp_res, grad = gr_res)
   }
@@ -1184,6 +1319,5 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       return(NULL)
     }
   }
-  rm(list = ls(warm_env), envir = warm_env)
-  list(val_grad_fn = val_grad_fn, device = dev)
+  list(val_grad_fn = val_grad_fn, device = dev, is_diag_tau = is_diag_tau)
 }

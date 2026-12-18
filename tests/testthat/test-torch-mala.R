@@ -119,6 +119,26 @@ test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batc
     control = list(mala_chains = 8L, mala_warmup = 100L, mala_samples = 150L, mala_seed = 23L))
   expect_identical(f3$backend, "torch_laplace_quad")
   expect_true(isTRUE(f3$elgm_diag$batched_tensor))
+  expect_true(isTRUE(f3$elgm_diag$diag_tau))
+  expect_equal(as.numeric(f3$mcmc$draws), as.numeric(f3$mcmc$draws_mat))
   expect_lt(f3$elgm_diag$max_rhat, 1.08)
   expect_gt(f3$elgm_diag$min_ess, 80)
+
+  # Two-layer Gaussian outcome (tests float64 scalar log2pi parity and exact Markovian determinism)
+  set.seed(2415)
+  n_p4 <- 30L; J4 <- 4L
+  g4 <- expand.grid(person = seq_len(n_p4), item = seq_len(J4))
+  y4 <- 0.5 + rnorm(n_p4, 0, 0.7)[g4$person] + rnorm(J4, 0, 0.5)[g4$item] + rnorm(nrow(g4), 0, 0.6)
+  m4 <- jaba_model({
+    mu ~ normal(0, 3)
+    se_y ~ half_normal(2)
+    su ~ half_normal(2)
+    u ~ normal(0, su, dim = J4) |> laplace()
+    theta ~ normal(0, 1, dim = n_p4) |> integrate(points = 7)
+    y ~ normal(mu + theta[person] + u[item], se_y)
+  })
+  f4 <- jaba_fit(m4, list(y = y4, person = g4$person, item = g4$item, n_p4 = n_p4, J4 = J4),
+    method = "mala", control = list(mala_chains = 8L, mala_warmup = 60L, mala_samples = 80L, mala_seed = 29L))
+  expect_true(isTRUE(f4$elgm_diag$batched_tensor))
+  expect_lt(f4$elgm_diag$max_rhat, 1.08)
 })

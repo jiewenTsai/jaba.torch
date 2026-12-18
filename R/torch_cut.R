@@ -580,8 +580,17 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     set.seed(seed)
 
     d1 <- length(fit1$par)
-    V1_sym <- 0.5 * (fit1$vcov + t(fit1$vcov)) + 1e-10 * diag(d1)
-    L1 <- t(chol(V1_sym))
+    st1_mcmc_draws <- if (!is.null(fit1$mcmc) && !is.null(fit1$mcmc$draws_mat)) {
+      torch_draws(fit1, S = n_draws, source = "mcmc")
+    } else {
+      NULL
+    }
+    L1 <- if (is.null(st1_mcmc_draws)) {
+      V1_sym <- 0.5 * (fit1$vcov + t(fit1$vcov)) + 1e-10 * diag(d1)
+      t(chol(V1_sym))
+    } else {
+      NULL
+    }
     d2 <- length(fit2$par)
     beta_draws <- matrix(NA_real_, nrow = n_draws, ncol = d2)
     colnames(beta_draws) <- names(fit2$par)
@@ -597,11 +606,6 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     ok_r <- logical(n_draws)
     st2_r_list <- vector("list", n_draws)
 
-    st1_mcmc_draws <- if (!is.null(fit1$mcmc) && !is.null(fit1$mcmc$draws_mat)) {
-      torch_draws(fit1, S = n_draws, source = "mcmc")
-    } else {
-      NULL
-    }
     for (r in seq_len(n_draws)) {
       draw_r <- if (!is.null(st1_mcmc_draws)) {
         as.numeric(st1_mcmc_draws[r, ])
