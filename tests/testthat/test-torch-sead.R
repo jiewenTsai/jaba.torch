@@ -2,7 +2,8 @@
 
 sead_both <- function(m, dat, ini, p = NULL, tol = 1e-9, cells = 2000) {
   mk <- function(on) {
-    withr::local_options(jaba.torch.sead = on, jaba.torch.sead_cells = cells, jaba.torch.theta_onestep = FALSE, jaba.torch.linpred = FALSE, jaba.torch.jit = FALSE)
+    # sead_rows = FALSE: the same objective as the default path (row by row holds the nodes fixed in the Hessian of psi)
+    withr::local_options(jaba.torch.sead = on, jaba.torch.sead_cells = cells, jaba.torch.sead_rows = FALSE, jaba.torch.theta_onestep = FALSE, jaba.torch.linpred = FALSE, jaba.torch.jit = FALSE)
     o <- suppressMessages(as_objective(m, dat, inits = ini, he_mode = "none"))
     x <- if (is.null(p)) as.numeric(o$par) + 0.05 else p
     o$refresh_centers(x)
@@ -157,7 +158,7 @@ test_that("models the path does not cover keep the default path", {
 # 同一個目標：lumos_unit_marginal()（C++）與 R 版
 sead_engines <- function(m, dat, ini, threads = 1L, tol = 1e-9) {
   mk <- function(cpp) {
-    withr::local_options(jaba.torch.sead = TRUE, jaba.torch.sead_cells = 500, jaba.torch.sead_cpp = cpp, jaba.torch.sead_threads = threads)
+    withr::local_options(jaba.torch.sead = TRUE, jaba.torch.sead_cells = 500, jaba.torch.sead_rows = FALSE, jaba.torch.sead_cpp = cpp, jaba.torch.sead_threads = threads)
     o <- suppressMessages(as_objective(m, dat, inits = ini, he_mode = "none"))
     x <- as.numeric(o$par) + 0.05
     list(f = c(o$fn(x), o$fn(x - 0.1)), g = o$gr(x), engine = o$env$sead_state$engine)
@@ -285,4 +286,35 @@ test_that("theta_rule = \"is\" refuses fewer than 32 points instead of replacing
   withr::local_options(jaba.torch.theta_rule = "is")
   expect_error(as_objective(m, dat), "at least 32 points")
   expect_equal(as_objective(m, dat, points = 64)$env$quad_info$points, 64L)
+})
+
+test_that("the psi layer row by row (default) is close to the general way and its gradient is consistent", {
+  skip_if_not(torch::torch_is_installed())
+  m <- jaba_model({
+    la ~ normal(0, 1)
+    ls ~ normal(0, 1)
+    d ~ normal(0, exp(ls), dim = J) |> laplace()
+    theta ~ normal(0, 1, dim = N) |> integrate(points = 7)
+    y ~ bernoulli(logit = exp(la) * theta[person] + d[item])
+  })
+  p <- c(0.2, -0.3)
+  mk <- function(rows) {
+    withr::local_options(jaba.torch.sead = TRUE, jaba.torch.sead_cells = 500, jaba.torch.sead_rows = rows)
+    o <- suppressMessages(as_objective(m, sead_data(), inits = list(la = 0, ls = 0), he_mode = "none"))
+    h <- 1e-3
+    fd <- vapply(1:2, \(k) {
+      e <- replace(c(0, 0), k, h)
+      (o$fn(p - 2 * e) - 8 * o$fn(p - e) + 8 * o$fn(p + e) - o$fn(p + 2 * e)) / (12 * h)
+    }, numeric(1))
+    out <- list(f = o$fn(p), g = o$gr(p), fd = fd)
+    expect_identical(o$env$sead_state$engine, "cpp")
+    out
+  }
+  a <- mk(TRUE)
+  b <- mk(FALSE)
+  # nodes held fixed in the Hessian of psi only: the two objectives differ a little, each has its own exact gradient
+  expect_equal(a$f, b$f, tolerance = 1e-5)
+  expect_gt(abs(a$f - b$f), 0)
+  expect_equal(a$g, a$fd, tolerance = 1e-7)
+  expect_equal(b$g, b$fd, tolerance = 1e-7)
 })

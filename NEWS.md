@@ -9,9 +9,11 @@
   generic path (grm, N 500: whole fit 285.5 to 20.5 s).
 * `laplace()` on the latent trait of an ordered model starts the inner search at 0 where the start value is missing.
 * A fit whose objective is not finite at the estimate is flagged.
-* With lumos 0.5.14 and the environment variable `LUMOS_UM_ROWS` set, the `laplace()` layer above `integrate()` takes
-  its Hessian row by row. N 2000, item parameters in `laplace()`: rasch 12.3 s (default path 14.5), grm 67.2 (68.9),
-  b 106.1 (93.9), a 183.4 (132.5); estimates within 0.0001 SE. Not on by default.
+* The `laplace()` layer above `integrate()` takes its Hessian row by row, with the nodes held fixed (lumos 0.5.15,
+  `lumos_unit_marginal(rows = TRUE)`). Each chunk of units is checked once against the general Hessian and keeps the
+  general way when they differ by more than 1e-3 (always with one node, or few). `options(jaba.torch.sead_rows = FALSE)`
+  turns it off. N 2000, item parameters in `laplace()`, with a threshold of 1e-4: rasch 13.5 s (default path 14.5),
+  grm 75.7 (68.9), b 126.9 (93.9), a 212.0 (132.5); estimates within 0.0001 SE.
 
 ## Fixes after a review of the estimation framework (2026-12-18)
 
