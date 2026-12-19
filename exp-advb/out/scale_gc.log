@@ -1,0 +1,3 @@
+gc 0 | N 200000 | tape (lumos_tape) | chunk 2000 | fit 42.6 s (17 evals) | se 20.8 s | con0.932, peak 1.019
+gc 1 | N 200000 | tape (lumos_tape) | chunk 2000 | fit 107.2 s (17 evals) | se 26.4 s | co 0.560, peak 0.560
+gc 10 | N 200000 | tape (lumos_tape) | chunk 2000 | fit 47.2 s (17 evals) | se 23.6 s | co 0.610, peak 0.638

@@ -1,0 +1,10 @@
+rasch N 500 | objective new 4350.6558, ref 4350.6558, diff 0.0000 | outer: max |diff| 0.0000 SE, max rel SE diff 0.0000 | psi: max |diff| NA SE | fit time new 1.3 s, ref 3.6 s
+twopl N 500 | objective new 4442.5617, ref 4442.5617, diff 0.0000 | outer: max |diff| 0.0000 SE, max rel SE diff 0.0000 | psi: max |diff| NA SE | fit time new 1.1 s, ref 6.1 s
+grm   N 500 | objective new 6420.3830, ref 6420.3830, diff 0.0000 | outer: max |diff| 0.0000 SE, max rel SE diff 0.0000 | psi: max |diff| NA SE | fit time new 1.8 s, ref 24.1 s
+a     N 500 | objective new 5838.9158, ref 5838.9129, diff 0.0029 | outer: max |diff| 0.0020 SE, max rel SE diff 0.0007 | psi: max |diff| NA SE | fit time new 7.1 s, ref 46.1 s
+b     N 500 | objective new 4645.9945, ref 4645.9992, diff -0.0047 | outer: max |diff| 0.0016 SE, max rel SE diff 0.0003 | psi: max |diff| NA SE | fit time new 7.6 s, ref 34.2 s
+rasch N 2000 | objective new 17501.1118, ref 17501.1118, diff 0.0000 | outer: max |diff| 0.0004 SE, max rel SE diff 0.0001 | psi: max |diff| NA SE | fit time new 3.8 s, ref 12.5 s
+twopl N 2000 | objective new 18728.3502, ref 18728.3502, diff 0.0000 | outer: max |diff| 0.0001 SE, max rel SE diff 0.0000 | psi: max |diff| NA SE | fit time new 2.7 s, ref 22.1 s
+grm   N 2000 | objective new 25813.1770, ref 25813.1770, diff 0.0000 | outer: max |diff| 0.0004 SE, max rel SE diff 0.0000 | psi: max |diff| NA SE | fit time new 5.9 s, ref 74.0 s
+a     N 2000 | objective new 22785.4202, ref 22785.4205, diff -0.0002 | outer: max |diff| 0.0021 SE, max rel SE diff 0.0002 | psi: max |diff| NA SE | fit time new 32.7 s, ref 187.6 s
+b     N 2000 | objective new 18847.8791, ref 18847.8766, diff 0.0025 | outer: max |diff| 0.0010 SE, max rel SE diff 0.0002 | psi: max |diff| NA SE | fit time new 30.8 s, ref 127.8 s

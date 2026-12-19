@@ -5,3 +5,8 @@ checks/golden/capture/raw/
 .Rproj.user/
 tests/testthat/_problems/
 tests/testthat/testthat-problems.rds
+
+# 代理的 worktree 與設定（本機）
+.claude/
+# 文獻全文核對筆記，不放公開 repo（使用者 2026-12-20）
+exp-advb/notes/tl39_fulltext.md

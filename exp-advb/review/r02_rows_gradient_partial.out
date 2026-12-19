@@ -1,0 +1,5 @@
+      distance from the stop to the minimum of the reported objective: max 0.00005 SE (parameterwise), 0.00008 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00005 SE
+N 300 | points 9 | rows TRUE | START: max|g| 6.796 | max |g - FD(own objective)| 2.842e-06
+unit marginal rows: accurate (3.84e-05)
+      distance from the stop to the minimum of the reported objective: max 0.00005 SE (parameterwise), 0.00008 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00005 SE
+N 300 | points 9 | rows FALSE | START: max|g| 6.796 | max |g - FD(own objective)| 4.899e-10

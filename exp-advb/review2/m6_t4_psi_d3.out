@@ -1,0 +1,60 @@
+[psi d=1 balanced N=150 J=8] observed cells 1200 of 1200 | per item: 150 150 150 150 150 150 150 150 | all-missing units 0 
+[psi d=1 balanced N=150 J=8] R exact         value 706.1280815584 | max |g| 3.0361 | inner iterations 5 | max |g_psi| 6.2e-15 | 2.5 s 
+[psi d=1 balanced N=150 J=8] R fixed         value 706.1280815791 | max |g| 3.0361 | inner iterations 5 | max |g_psi| 4.2e-15 | 1.8 s 
+[psi d=1 balanced N=150 J=8] C++ rows=FALSE  value 706.1280815584 | max |g| 3.0361 | inner iterations 5 | max |g_psi| 4.0e-15 | 0.8 s 
+[psi d=1 balanced N=150 J=8] C++ rows=TRUE   value 706.1280815791 | max |g| 3.0361 | inner iterations 5 | max |g_psi| 4.6e-15 | 0.3 s 
+PASS [psi d=1 balanced N=150 J=8] T4a R exact vs C++ rows=FALSE | value rel 1.61e-16 | grad rel 7.15e-16 | psi-hat max diff 1.18e-16 
+PASS [psi d=1 balanced N=150 J=8] T4b R fixed vs C++ rows=TRUE | value rel 1.61e-16 | grad rel 5.50e-16 | psi-hat max diff 2.78e-16 
+[psi d=1 balanced N=150 J=8] T4c exact vs fixed: value diff 2.066e-08 | grad max diff 1.076e-07 | psi-hat max diff 2.22e-16 
+[psi d=1 balanced N=150 J=8] independent Laplace value 706.12808086 | g at psi-hat 701.08645834 | half log det 12.393131 | min eig of H 7.5398 
+PASS [psi d=1 balanced N=150 J=8] T4d R exact vs independent truth | value rel 9.93e-10 (abs 7.01e-07) | psi-hat max diff 3.30e-07 
+[psi d=1 balanced N=150 J=8] T4d R fixed vs independent truth (report only): value rel 1.02e-09 (abs 7.22e-07) | psi-hat max diff 3.30e-07 
+PASS [psi d=1 balanced N=150 J=8] T4d C++ rows=FALSE vs independent truth | value rel 9.93e-10 (abs 7.01e-07) | psi-hat max diff 3.30e-07 
+[psi d=1 balanced N=150 J=8] T4d C++ rows=TRUE vs independent truth (report only): value rel 1.02e-09 (abs 7.22e-07) | psi-hat max diff 3.30e-07 
+PASS [psi d=1 balanced N=150 J=8] T4e gradient of the Laplace objective vs finite differences, C++ rows=FALSE | max diff 9.14e-09 (scale 3.04) 
+PASS [psi d=1 balanced N=150 J=8] T4e gradient of the Laplace objective vs finite differences, C++ rows=TRUE | max diff 1.11e-08 (scale 3.04) 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] observed cells 617 of 1200 | per item: 82 93 84 85 88 84 95 6 | all-missing units 3 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] R exact         value 356.4846372498 | max |g| 6.9296 | inner iterations 6 | max |g_psi| 1.2e-15 | 2.6 s 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] R fixed         value 356.4846372072 | max |g| 6.9296 | inner iterations 6 | max |g_psi| 1.2e-15 | 2.1 s 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] C++ rows=FALSE  value 356.4846372498 | max |g| 6.9296 | inner iterations 6 | max |g_psi| 1.9e-15 | 0.7 s 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] C++ rows=TRUE   value 356.4846372072 | max |g| 6.9296 | inner iterations 6 | max |g_psi| 1.6e-15 | 0.3 s 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4a R exact vs C++ rows=FALSE | value rel 1.59e-16 | grad rel 2.24e-16 | psi-hat max diff 1.11e-16 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4b R fixed vs C++ rows=TRUE | value rel 0.00e+00 | grad rel 6.72e-16 | psi-hat max diff 4.44e-16 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4c exact vs fixed: value diff 4.259e-08 | grad max diff 2.314e-07 | psi-hat max diff 5.55e-17 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] independent Laplace value 356.48463671 | g at psi-hat 354.68556733 | half log det 9.150578 | min eig of H 2.1182 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4d R exact vs independent truth | value rel 1.53e-09 (abs 5.44e-07) | psi-hat max diff 2.41e-07 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4d R fixed vs independent truth (report only): value rel 1.41e-09 (abs 5.02e-07) | psi-hat max diff 2.41e-07 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4d C++ rows=FALSE vs independent truth | value rel 1.53e-09 (abs 5.44e-07) | psi-hat max diff 2.41e-07 
+[psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4d C++ rows=TRUE vs independent truth (report only): value rel 1.41e-09 (abs 5.02e-07) | psi-hat max diff 2.41e-07 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4e gradient of the Laplace objective vs finite differences, C++ rows=FALSE | max diff 5.78e-09 (scale 6.93) 
+PASS [psi d=1 40% missing + 3 all-missing units + item 8 seen by 6 persons] T4e gradient of the Laplace objective vs finite differences, C++ rows=TRUE | max diff 6.18e-09 (scale 6.93) 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] observed cells 570 of 960 | per item: 93 100 100 91 93 92 0 1 | all-missing units 0 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] R exact         value 354.4549240022 | max |g| 3.4214 | inner iterations 5 | max |g_psi| 1.3e-15 | 1.9 s 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] R fixed         value 354.4549239715 | max |g| 3.4214 | inner iterations 5 | max |g_psi| 1.8e-15 | 1.4 s 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] C++ rows=FALSE  value 354.4549240022 | max |g| 3.4214 | inner iterations 5 | max |g_psi| 2.0e-15 | 0.6 s 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] C++ rows=TRUE   value 354.4549239715 | max |g| 3.4214 | inner iterations 5 | max |g_psi| 1.2e-15 | 0.2 s 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4a R exact vs C++ rows=FALSE | value rel 1.60e-16 | grad rel 7.03e-16 | psi-hat max diff 1.11e-16 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4b R fixed vs C++ rows=TRUE | value rel 1.60e-16 | grad rel 2.51e-16 | psi-hat max diff 1.39e-16 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4c exact vs fixed: value diff 3.064e-08 | grad max diff 2.443e-07 | psi-hat max diff 5.55e-17 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] independent Laplace value 354.45492343 | g at psi-hat 353.37533941 | half log det 8.431092 | min eig of H 1.2214 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4d R exact vs independent truth | value rel 1.62e-09 (abs 5.74e-07) | psi-hat max diff 1.00e-06 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4d R fixed vs independent truth (report only): value rel 1.53e-09 (abs 5.43e-07) | psi-hat max diff 1.00e-06 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4d C++ rows=FALSE vs independent truth | value rel 1.62e-09 (abs 5.74e-07) | psi-hat max diff 1.00e-06 
+[psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4d C++ rows=TRUE vs independent truth (report only): value rel 1.53e-09 (abs 5.43e-07) | psi-hat max diff 1.00e-06 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4e gradient of the Laplace objective vs finite differences, C++ rows=FALSE | max diff 5.22e-09 (scale 3.42) 
+PASS [psi d=1 planned missing: item 7 never observed, item 8 by 1 person] T4e gradient of the Laplace objective vs finite differences, C++ rows=TRUE | max diff 3.71e-09 (scale 3.42) 
+[psi flow unbalanced, backend cpp] value 351.123824 | conv 0 | backend used cpp | sigma 0.750 | SE range 0.283 to 2.89 | all-missing units: max |mean| 5.10e-15, max |sd-1| 1.22e-15 | warnings: none | 7.6 s 
+[psi flow unbalanced, backend r] value 351.123549 | conv 0 | backend used r | sigma 0.750 | SE range 0.283 to 2.93 | all-missing units: max |mean| 5.10e-15, max |sd-1| 1.22e-15 | warnings: none | 63.2 s 
+PASS [psi flow unbalanced] R backend (exact H) vs C++ backend (rows H): estimates within 1e-2, SE within 5% (two different H definitions, report) | value 351.123824 vs 351.123549 | estimate max diff 6.31e-03 | SE max rel diff 1.55e-02 
+PASS [d=3] brute force self-check (81^3 vs 61^3) | truth 161.4236467195 | rel diff 7.04e-16 | 3 s 
+[d=3] points 3 (27 nodes) | R 161.6341541444 | C++ 161.6341541415 | engine value rel 1.80e-11 grad rel 4.11e-11 | vs brute rel 1.30e-03 
+PASS [d=3] T4f engine vs engine, points 3 | value rel 1.80e-11 | grad rel 4.11e-11 
+[d=3] points 5 (125 nodes) | R 161.4411712642 | C++ 161.4411712641 | engine value rel 7.16e-13 grad rel 1.61e-12 | vs brute rel 1.09e-04 
+PASS [d=3] T4f engine vs engine, points 5 | value rel 7.16e-13 | grad rel 1.61e-12 | Hessian rel 3.30e-16 
+PASS [d=3] T5 hess vs finite-difference Hessian, points 5 | rel 1.01e-10 | min eigenvalue -0.7858 
+[d=3] points 7 (343 nodes) | R 161.4248317769 | C++ 161.4248317770 | engine value rel 8.34e-13 grad rel 1.86e-12 | vs brute rel 7.34e-06 
+PASS [d=3] T4f engine vs engine, points 7 | value rel 8.34e-13 | grad rel 1.86e-12 
+[d=3] points 9 (729 nodes) | R 161.4237043465 | C++ 161.4237043466 | engine value rel 3.27e-13 grad rel 7.25e-13 | vs brute rel 3.57e-07 
+PASS [d=3] T4f engine vs engine, points 9 | value rel 3.27e-13 | grad rel 7.25e-13 
+PASS [d=3] T4f vs brute force at 9 points | R rel 3.57e-07 | C++ rel 3.57e-07 
+[d=3] unit 3 (all missing): mean 6.14e-16,6.38e-16,6.11e-16 sd 1,1,1 | unit 4 (dims 1-2 unobserved): mean -0.435,6.97e-16,0.0857 sd 0.93316,1,0.613212 

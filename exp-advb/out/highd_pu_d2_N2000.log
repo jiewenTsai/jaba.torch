@@ -1,0 +1,37 @@
+N 2000 d 2 | reference MML 15 points: value 11674.7454, 13.1 s
+failed fits: 0 
+ per_unit   kind   K  M    max     rms value   time
+    FALSE halton   1 64 2.2592 0.64945 11693  1.537
+     TRUE halton   1 64 2.2669 0.62572 11702  1.718
+    FALSE  rnorm   1 64 2.4225 0.72254 11700  1.625
+     TRUE  rnorm   1 64 2.2659 0.62596 11702  1.599
+    FALSE halton  16 16 0.7412 0.22474 11681  7.767
+     TRUE halton  16 16 0.6057 0.15277 11678  9.019
+    FALSE  rnorm  16 16 1.3430 0.44509 11669  7.433
+     TRUE  rnorm  16 16 0.6189 0.15533 11678  8.655
+    FALSE halton  64 16 0.3445 0.09710 11675 36.322
+     TRUE halton  64 16 0.2159 0.05422 11676 43.261
+    FALSE  rnorm  64 16 0.8725 0.26896 11673 36.927
+     TRUE  rnorm  64 16 0.2148 0.05452 11676 39.407
+    FALSE halton 256  1 0.4119 0.15187 11678  8.638
+     TRUE halton 256  1 0.1077 0.02777 11675  9.123
+    FALSE  rnorm 256  1 1.2252 0.46472 11666  7.294
+     TRUE  rnorm 256  1 0.1186 0.03352 11675  9.986
+worst single fit per cell (max over seeds):
+ per_unit   kind   K  M    max
+    FALSE halton   1 64 2.3531
+     TRUE halton   1 64 2.2732
+    FALSE  rnorm   1 64 2.5577
+     TRUE  rnorm   1 64 2.2741
+    FALSE halton  16 16 0.8593
+     TRUE halton  16 16 0.6381
+    FALSE  rnorm  16 16 1.7982
+     TRUE  rnorm  16 16 0.6630
+    FALSE halton  64 16 0.4463
+     TRUE halton  64 16 0.2351
+    FALSE  rnorm  64 16 1.3798
+     TRUE  rnorm  64 16 0.2458
+    FALSE halton 256  1 0.6753
+     TRUE halton 256  1 0.1671
+    FALSE  rnorm 256  1 1.7076
+     TRUE  rnorm 256  1 0.2019

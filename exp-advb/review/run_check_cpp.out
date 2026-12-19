@@ -1,0 +1,13 @@
+PASS 1 value and gradient equal the R engine | value diff 9.09e-13 | gradient diff 7.02e-14 
+PASS 2 Hessian in the parameters equals the R engine | max diff 7.11e-15 (scale 62.0) 
+PASS 3 chunk 37 on 4 threads gives the same result | value diff 2.27e-12 | gradient diff 2.24e-13 
+PASS 4 fit equals the R engine | value 2163.993761 vs 2163.993761 | estimate diff 2.82e-14 | R 1.95 s, C++ 0.43 s 
+PASS 5 psi layer, rows = FALSE: Laplace objective and gradient against the exact R version | value 2195.014664 vs 2195.014664 | gradient diff 1.07e-14 | psi diff 1.11e-16 | per evaluation: R 2.95 s, C++ 1.46 s (first 1.79 s) 
+FIT psi layer C++ rows = FALSE | obj 2187.4998 | conv 0 | calls 17 | 19.1 s | mu 0.492 | sigma 0.640
+unit marginal rows: in use
+unit marginal rows: accurate (3.84e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (4.63e-05)
+PASS 5 psi layer, rows = TRUE: Laplace objective and gradient against the exact R version | value 2195.014903 vs 2195.014664 | gradient diff 4.49e-04 | psi diff 2.09e-14 | per evaluation: R 2.95 s, C++ 0.22 s (first 0.47 s) 
+FIT psi layer C++ rows = TRUE | obj 2187.5006 | conv 0 | calls 17 | 3.1 s | mu 0.492 | sigma 0.640
+MEM | now 0.613 GB

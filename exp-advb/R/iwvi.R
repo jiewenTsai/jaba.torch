@@ -1,0 +1,93 @@
+# exp-advb IWVI（2026-12-19，實驗記錄 TE292、TE293）
+# 學的 embedding 配 K 大於 1：每個單位一個對角常態 q（中心 m、對數尺度 ls），K 個節點的重要性加權下界。
+# 每一步重抽節點、只看一小批單位。參數用下界的梯度，q 用 DReG 的梯度（權重平方，密度裡的 q 不帶圖）。Adam，學習率餘弦下降，最後四分之一步取平均。
+# 固定節點配學的尺度時 K 大於 1 的目標沒有上界，所以這裡一定重抽。
+# lj(par, u [n, K, d], dat) 回傳 [n, K]。prior(par) 是加在整個目標（負的對數概似）上的一項
+advb_iwvi <- function(lj, par, data, d, K = 16L, batch = 500L, steps = 1000L, lr = 0.05, lr_end = 0.003, seed = 1L, prior = NULL, m = NULL, on_step = NULL) {
+  n <- data[[1L]]$shape[1L]
+  batch <- min(as.integer(batch), n)
+  torch_manual_seed(seed)
+  th <- lapply(par, \(t) t$detach()$clone())
+  st <- lapply(th, \(t) list(m = torch_zeros_like(t), v = torch_zeros_like(t)))
+  avg <- lapply(th, torch_zeros_like)
+  n_avg <- 0L
+  m <- if (is.null(m)) torch_zeros(c(n, d), dtype = advb_dt) else m$detach()$clone()
+  ls <- torch_zeros(c(n, d), dtype = advb_dt)
+  pm <- list(m = torch_zeros(c(n, 2L * d), dtype = advb_dt), v = torch_zeros(c(n, 2L * d), dtype = advb_dt), cnt = torch_zeros(c(n, 1L), dtype = advb_dt))
+  perm <- integer(0)
+  rng <- 100003L * as.integer(seed)
+  for (it in seq_len(steps)) {
+    if (length(perm) < batch) perm <- withr_seed(rng + it, sample.int(n))
+    idx <- perm[seq_len(batch)]
+    perm <- perm[-seq_len(batch)]
+    ix <- torch_tensor(idx, dtype = torch_long())
+    dat <- lapply(data, \(x) x$index_select(1L, ix))
+    lr_t <- lr_end + 0.5 * (lr - lr_end) * (1 + cos(pi * it / steps))
+    p <- lapply(th, \(t) t$detach()$requires_grad_(TRUE))
+    mb <- m$index_select(1L, ix)$requires_grad_(TRUE)
+    lsb <- ls$index_select(1L, ix)$requires_grad_(TRUE)
+    lw <- advb_iwvi_logw(lj, p, mb, lsb, torch_randn(c(batch, K, d), dtype = advb_dt), dat)
+    wt <- nnf_softmax(lw$detach(), dim = 2L)
+    loss <- -(wt * lw)$sum() * (n / batch)
+    if (!is.null(prior)) loss <- loss + prior(p)
+    g_th <- autograd_grad(loss, unname(p), retain_graph = TRUE)
+    g_ph <- torch_cat(autograd_grad(-(wt$pow(2) * lw)$sum(), list(mb, lsb)), dim = 2L)
+    with_no_grad({
+      for (i in seq_along(th)) {
+        st[[i]]$m <- 0.9 * st[[i]]$m + 0.1 * g_th[[i]]
+        st[[i]]$v <- 0.999 * st[[i]]$v + 0.001 * g_th[[i]]$pow(2)
+        th[[i]] <- th[[i]] - lr_t * (st[[i]]$m / (1 - 0.9^it)) / ((st[[i]]$v / (1 - 0.999^it))$sqrt() + 1e-8)
+      }
+      cn <- pm$cnt$index_select(1L, ix) + 1
+      mm <- 0.9 * pm$m$index_select(1L, ix) + 0.1 * g_ph
+      vv <- 0.999 * pm$v$index_select(1L, ix) + 0.001 * g_ph$pow(2)
+      up <- 2 * lr_t * (mm / (1 - (cn * log(0.9))$exp())) / ((vv / (1 - (cn * log(0.999))$exp()))$sqrt() + 1e-8)
+      pm$cnt$index_copy_(1L, ix, cn)
+      pm$m$index_copy_(1L, ix, mm)
+      pm$v$index_copy_(1L, ix, vv)
+      m$index_copy_(1L, ix, mb$detach() - up$narrow(2L, 1L, d))
+      ls$index_copy_(1L, ix, lsb$detach() - up$narrow(2L, d + 1L, d))
+      if (it > 0.75 * steps) {
+        n_avg <- n_avg + 1L
+        for (i in seq_along(th)) avg[[i]] <- avg[[i]] + th[[i]]
+      }
+    })
+    if (is.function(on_step)) on_step(it, th)
+  }
+  list(par = lapply(avg, \(t) t / n_avg), last = th, emb = list(m = m, ls = ls), steps = steps, batch = batch, K = K)
+}
+withr_seed <- function(seed, expr) {
+  old <- if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv())
+  on.exit(if (is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
+  set.seed(seed)
+  expr
+}
+# 每個節點的對數權重 [n, K]。密度裡的 q 不帶圖（DReG 與 STL 的寫法），節點本身帶圖
+advb_iwvi_logw <- function(lj, par, mb, lsb, eps, dat) {
+  d <- mb$shape[2L]
+  s <- lsb$exp()$unsqueeze(2L)
+  z <- mb$unsqueeze(2L) + s * eps
+  lj(par, z, dat) - (-0.5 * ((z - mb$detach()$unsqueeze(2L)) / s$detach())$pow(2)$sum(dim = 3L) - lsb$detach()$sum(dim = 2L, keepdim = TRUE) - 0.5 * d * log(2 * pi))
+}
+# 往 MLE 走 Newton 步（Westling & McCormick 2019 的一步修正）。eng：解的 MML 引擎，給梯度。eng_h：算 Hessian 的引擎（節點可以較少）。
+# Hessian 只算一次。走完一步後再算一次梯度，估還會再走多遠（以標準誤為單位）。超過 tol 就用同一個 Hessian 再走，最多 max_steps 步
+advb_one_step <- function(eng, eng_h, par, tol = 0.05, max_steps = 3L) {
+  H <- as.matrix(eng_h$hess(par))
+  H <- 0.5 * (H + t(H))
+  ev <- eigen(H, symmetric = TRUE, only.values = TRUE)$values
+  if (min(ev) <= 1e-10 * max(abs(ev))) stop("advb: the Hessian at the IWVI estimate is not positive definite", call. = FALSE)
+  V <- solve(H)
+  x <- advb_pack(par)
+  r <- eng$eval(par)
+  path <- NULL
+  for (k in seq_len(max_steps)) {
+    dx <- -as.numeric(V %*% r$g)
+    path <- c(path, max(abs(dx) / sqrt(diag(V))))
+    x <- x + dx
+    par <- advb_unpack(x, par)
+    r <- eng$eval(par)
+    left <- max(abs(as.numeric(V %*% r$g)) / sqrt(diag(V)))
+    if (left < tol) break
+  }
+  list(par = par, value = r$f, vcov = V, moved = path, left = left, steps = k)
+}

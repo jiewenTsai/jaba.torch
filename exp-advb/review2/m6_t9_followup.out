@@ -1,0 +1,88 @@
+
+== A 兩個引擎在極端參數值（a 乘 1e4）給不同的數字。真值：暴力積分。門檻：引擎之間值相對差 < 1e-6；對真值 < 1e-5 ==
+[a x 10] brute force 392.00526129 | second grid 392.00526129 | rel diff 5.44e-13 
+FAIL [a x 10] points 15 engines agree and match brute force | R 392.120250 | C++ 392.120250 | engine rel diff 1.08e-11 | R vs brute rel 2.93e-04 | C++ vs brute rel 2.93e-04 
+FAIL [a x 10] points 61 engines agree and match brute force | R 392.010603 | C++ 392.010603 | engine rel diff 1.28e-12 | R vs brute rel 1.36e-05 | C++ vs brute rel 1.36e-05 
+[a x 100] brute force 519.73695724 | second grid 519.73695724 | rel diff 4.10e-13 
+FAIL [a x 100] points 15 engines agree and match brute force | R 519.580059 | C++ 519.580164 | engine rel diff 2.02e-07 | R vs brute rel 3.02e-04 | C++ vs brute rel 3.02e-04 
+PASS [a x 100] points 61 engines agree and match brute force | R 519.733957 | C++ 519.733979 | engine rel diff 4.21e-08 | R vs brute rel 5.77e-06 | C++ vs brute rel 5.73e-06 
+[a x 10000] brute force 777.55268683 | second grid 777.55268683 | rel diff 5.49e-12 
+FAIL [a x 10000] points 15 engines agree and match brute force | R 777.581725 | C++ 809.424283 | engine rel diff 3.93e-02 | R vs brute rel 3.73e-05 | C++ vs brute rel 4.10e-02 
+[a x 10000] R engine modes vs grid argmax: max abs diff 0.000 | units off by more than 0.01: 0 of 60 
+FAIL [a x 10000] points 61 engines agree and match brute force | R 777.410695 | C++ 806.358044 | engine rel diff 3.59e-02 | R vs brute rel 1.83e-04 | C++ vs brute rel 3.70e-02 
+
+== B Poisson 大計數：C++ 擬合之後 units = TRUE 走 R 的 advb_solve()。只報告行為 ==
+[Poisson large counts] backend cpp, se FALSE, units FALSE -> value 2038.585711 | conv 0 | backend cpp | 1.2 s 
+[Poisson large counts] backend cpp, se TRUE, units FALSE -> value 2038.585711 | conv 0 | backend cpp | max SE 0.5030 | 1.1 s 
+[Poisson large counts] backend cpp, se TRUE, units TRUE -> value 2038.585711 | conv 0 | backend cpp | max SE 0.5030 | 2.4 s 
+[Poisson large counts] backend r, se FALSE, units FALSE -> ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | 0.2 s 
+[Poisson large counts] advb_units at the true parameter values -> ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) 
+[Poisson large counts] curvature at the mode is about the sum of counts: median 1668, max 5685; the R solver stops when the step is below 1e-8 and then demands |gradient| < 1e-5 (absolute) 
+
+== C 資訊矩陣不是正定時使用者看到什麼（N = 7，seed 5，2 維 2PL，24 個參數）。只報告行為 ==
+advb_fit(se = TRUE): conv 0 | warnings: NaNs produced | eigenvalues of the information matrix: min -0.001734, negative ones 3 of 24 | NaN SE 2 | diag(vcov) < 0: 2 | largest finite SE 145 
+advb_report on this fit: WARNING: NaNs produced 
+advb_se() (engine.R) on the same estimate: ERROR: advb: the information matrix is not positive definite 
+
+== D NaN 的起始值：C++ 引擎的訊息從哪裡來 ==
+call stack at the error:
+[[1]]
+tryCatch(withCallingHandlers(ec$eval(pn), error = function(e) {
+    cat("call stack at the error:\n")
+    print(utils::head(sys.calls(), 12))
+}), error = function(e) conditionMessage(e))
+
+[[2]]
+tryCatchList(expr, classes, parentenv, handlers)
+
+[[3]]
+tryCatchOne(expr, names, parentenv, handlers[[1L]])
+
+[[4]]
+doTryCatch(return(expr), name, parentenv, handler)
+
+[[5]]
+withCallingHandlers(ec$eval(pn), error = function(e) {
+    cat("call stack at the error:\n")
+    print(utils::head(sys.calls(), 12))
+})
+
+[[6]]
+ec$eval(pn)
+
+[[7]]
+num(f("f", p)[[1L]])
+
+[[8]]
+f("f", p)
+
+[[9]]
+.handleSimpleError(function (e) 
+{
+    cat("call stack at the error:\n")
+    print(utils::head(sys.calls(), 12))
+}, "lumos: linalg.cholesky: (Batch element 0): The factorization could not be completed because the input is not positive-definite (the leading minor of order 1 is not positive-definite).", 
+    base::quote(f("f", p)))
+
+[[10]]
+h(simpleError(msg, call))
+
+C++ eval at a NaN parameter: lumos: linalg.cholesky: (Batch element 0): The factorization could not be completed because the input is not positive-definite (the leading minor of order 1 is not positive-definite). 
+R engine, deepest call:
+solved(p, r, dat, if (grad) 2L else 0L)
+R eval at a NaN parameter: missing value where TRUE/FALSE needed 
+
+== E 高鑑別度資料用預設的 9 點擬合：估計值偏多少、求積檢查的 callback 會不會指出來 ==
+   門檻：9 點的估計值與 61 點的估計值相差 < 0.1 SE 才算「預設點數夠用」；quad_check 的 shift_se 應該反映同一個量級
+[high a 3-6, N 500] points  9 | value 2026.911138 | conv 0 | max a-hat 7.06 | quad_check shift_se 0.1308 (points 9 -> 11) | 0.7 s 
+[high a 3-6, N 500] points 15 | value 2026.617051 | conv 0 | max a-hat 7.07 | quad_check shift_se 0.0062 (points 15 -> 17) | 0.8 s 
+[high a 3-6, N 500] points 61 | value 2026.624392 | conv 0 | max a-hat 7.07 | quad_check shift_se 0.0003 (points 61 -> 63) | 1.7 s 
+[high a 3-6, N 500] 61-point value vs brute force at the 61-point estimate: rel 4.91e-10 
+FAIL [high a 3-6, N 500] estimates at 9 points within 0.1 SE of the 61-point estimates | max |diff| / SE 0.173 | objective diff 0.2867 | SE max rel diff 0.067 | quad_check said 0.1308 
+PASS [high a 3-6, N 500] estimates at 15 points within 0.1 SE of the 61-point estimates | max |diff| / SE 0.014 | objective diff -0.0073 | SE max rel diff 0.006 | quad_check said 0.0062 
+
+== F 雙峰後驗下的單位後驗（advb_units），t 分配的結果。只報告 ==
+[bimodal] points 9 advb_units: ERROR: advb: the point found is not a maximum for some units 
+[bimodal] points 21 advb_units: ERROR: advb: the point found is not a maximum for some units 
+[bimodal] points 61 advb_units: ERROR: advb: the point found is not a maximum for some units 
+[bimodal] without the exactly symmetric unit, 21 points | mean: engine 0.000 -0.475 0.000 | truth 0.000 -0.488 0.000 || sd: engine 1.493 1.386 1.401 | truth 1.466 1.390 1.399 

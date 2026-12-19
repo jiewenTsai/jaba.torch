@@ -1,0 +1,7 @@
+eager R function             | objective 1995.1132 | conv 0 | sigma 0.8874 | max |b - b(eager R)| 0.0000 = 0.0 SE
+R/tape.R check: backend lumos_tape | why: 
+replayed engine, objective at the start: -35187.89882 | eager: 2360.00829 
+replayed fit: ERROR missing value where TRUE/FALSE needed 
+lumos_unit_marginal_data check: accepted 
+C++ engine, objective at the start: -35187.89882 
+C++ fit: ERROR lumos: unit marginal: no mode found in 50 Newton steps 
