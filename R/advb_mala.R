@@ -8,9 +8,11 @@
 
 advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L, n_samples = 100L,
                       step_size = 0.25, target_accept = NULL, precond = NULL, init_sd = 0.2,
-                      seed = 1L, threads = NULL, natural = TRUE, units = FALSE, unit_draws = 100L, trace = FALSE, ...) {
+                      seed = 1L, threads = NULL, natural = TRUE, units = FALSE, unit_draws = 100L, trace = FALSE,
+                      space = c("marginal", "joint"), ...) {
   if (!inherits(fit, "advb_fit")) stop("advb_mala: `fit` must be an advb_fit object from advb_fit()", call. = FALSE)
   sampler <- match.arg(sampler)
+  space <- match.arg(space)
   sampler_fn <- if (sampler == "mala") lumos::lumos_batched_mala else lumos::lumos_chees_hmc
   spec <- fit$spec
   psi <- spec$psi
@@ -80,7 +82,9 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
   n_chains <- as.integer(n_chains)
 
   # 每條鏈獨立引擎：各自持有 Comp::u 與 ψ 層暖啟動起點，互不干擾
+  # 僅在鏈數足夠填滿多核時啟用跨鏈平行，少鏈時改由單鏈內切塊平行
   use_batch <- spec$d > 0L && identical(fit$backend, "cpp") && n_chains > 1L && threads > 1L &&
+    n_chains >= max(2L, as.integer(ceiling(threads / 2))) &&
     exists("lumos_unit_marginal_batch", envir = asNamespace("lumos"), inherits = FALSE)
   make_one <- function() {
     if (spec$d == 0L) {
@@ -92,10 +96,17 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
       }))
     }
     if (identical(fit$backend, "cpp")) {
-      # 跨鏈平行時，每條鏈內部用單執行緒與連續大塊，避免內層反覆切執行緒
-      ck <- if (use_batch) min(max(fit$chunk %||% 2000L, 1L), n) else chunk
+      # 跨鏈平行時，每條鏈內部用單執行緒與連續大塊（用未被 threads 切碎的 chunk_orig），並對所有 d >= 1 套用單位×節點記憶體上限
+      ck <- if (use_batch) min(max(fit$chunk_orig %||% 2000L, 1L), n) else chunk
       thr_one <- if (use_batch) 1L else threads
-      if (isTRUE(nd$per_unit)) ck <- max(1L, min(ck, (if (thr_one > 1L) 32768L else 65536L) %/% as.integer(nd$K * nd$M)))
+      if (spec$d > 0L && !is.null(nd$K) && !is.null(nd$M)) {
+        cell_cap <- if (isTRUE(nd$per_unit)) {
+          if (thr_one > 1L) 32768L else 65536L
+        } else {
+          if (thr_one > 1L) 65536L else 131072L
+        }
+        ck <- max(1L, min(ck, as.integer(cell_cap %/% max(1L, as.integer(nd$K * nd$M)))))
+      }
       e <- tryCatch(advb_engine_cpp(lj, data, spec$d, nd, fit$par, psi = psi, chunk = ck, prior = prior, threads = thr_one), error = \(e) NULL)
       if (!is.null(e)) return(e)
     }
@@ -114,33 +125,196 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
   lo_v <- if (!is.null(lo) && length(lo) == n_full) as.numeric(lo)[i_free] else rep(-Inf, D)
   hi_v <- if (!is.null(hi) && length(hi) == n_full) as.numeric(hi)[i_free] else rep(Inf, D)
 
+  # 聯合空間 (phi, psi, u) 抽樣：無內層 Newton 與求積迴圈，直接透過 C++ mode "joint_fg" 跨鏈平行
+  if (identical(space, "joint")) {
+    if (spec$d == 0L) stop("advb_mala: space = \"joint\" requires unit-level integrate() variables (d >= 1)", call. = FALSE)
+    if (!is.function(lj)) stop("advb_mala: space = \"joint\" is not available with latent classes yet", call. = FALSE)
+    if (!identical(fit$backend, "cpp") || !exists("lumos_unit_marginal_batch", envir = asNamespace("lumos"), inherits = FALSE)) {
+      stop("advb_mala: space = \"joint\" requires the lumos C++ backend (lumos >= 0.6.3)", call. = FALSE)
+    }
+    nd_lap <- advb_nodes(spec$d, "laplace")
+    ck_u <- min(max(fit$chunk_orig %||% 2000L, 1L), n)
+    u_eb <- advb_units(lj, fit$par, data, spec$d, nd_lap, chunk = ck_u)
+    u0 <- as.numeric(u_eb$mean$reshape(-1L))
+    sd_u <- pmax(as.numeric(u_eb$sd$reshape(-1L)), 1e-3)
+    s0 <- if (length(psi)) advb_pack(fit$par[psi]) else numeric(0)
+    q_psi <- length(s0)
+    D_u <- as.integer(n * spec$d)
+    D_tot <- D + q_psi + D_u
+    z0_j <- c(x0, s0, u0)
+    sd_phi <- if (!is.null(fit$vcov)) sqrt(pmax(diag(fit$vcov)[i_free], 1e-8)) else rep(0.2, D)
+    sd_psi <- if (q_psi > 0L && !is.null(fit$vcov) && nrow(fit$vcov) >= n_full + q_psi) {
+      sqrt(pmax(diag(fit$vcov)[n_full + seq_len(q_psi)], 1e-8))
+    } else if (q_psi > 0L) {
+      rep(0.2, q_psi)
+    } else {
+      numeric(0)
+    }
+    pc_j <- if (!is.null(precond)) precond else c(sd_phi, sd_psi, sd_u)
+    eng_j <- lapply(seq_len(n_chains), \(i) advb_engine_cpp(lj, data, spec$d, nd_lap, fit$par, psi = psi, chunk = n, prior = prior, threads = 1L))
+    um_fns_j <- lapply(eng_j, `[[`, "um_fn")
+    psi_nm_j <- if (q_psi > 0L) unlist(lapply(psi, \(nm) {
+      k <- fit$par[[nm]]$numel()
+      if (k == 1L) nm else sprintf("%s[%d]", nm, seq_len(k))
+    })) else character(0)
+    par_names_j <- c(par_names, psi_nm_j, paste0("u[", seq_len(D_u), "]"))
+    idx_phi <- seq_len(D)
+    idx_psi <- if (q_psi > 0L) D + seq_len(q_psi) else integer(0)
+    idx_u <- D + q_psi + seq_len(D_u)
+    num_t <- function(t) as.numeric(t$detach())
+    val_grad_j <- function(z_mat) {
+      C <- nrow(z_mat)
+      lp <- rep(-Inf, C)
+      gr <- matrix(0, C, D_tot)
+      valid <- rep(FALSE, C)
+      for (c in seq_len(C)) {
+        zc <- z_mat[c, ]
+        zp <- zc[idx_phi]
+        if (any(!is.finite(zc)) || any(zp < lo_v) || any(zp > hi_v)) next
+        valid[c] <- TRUE
+      }
+      idx <- which(valid)
+      if (length(idx) == 0L) return(list(lp = lp, grad = gr))
+      z_t <- torch_tensor(z_mat, dtype = dt64())$clone()
+      p_list <- if (D == n_full) {
+        lapply(idx, \(c) z_t[c, idx_phi])
+      } else {
+        lapply(idx, \(c) torch_tensor(full_x(z_mat[c, idx_phi]), dtype = dt64())$clone())
+      }
+      psi_list <- if (q_psi > 0L) lapply(idx, \(c) z_t[c, idx_psi]) else NULL
+      u_list <- lapply(idx, \(c) z_t[c, idx_u]$reshape(c(n, spec$d)))
+      res_b <- lumos::lumos_unit_marginal_batch(um_fns_j[idx], "joint_fg", p_list, psi_list, M_list = u_list, threads = threads)
+      for (k in seq_along(idx)) {
+        c <- idx[k]
+        rk <- res_b[[k]]
+        if (is.null(rk) || length(rk) < 4L) next
+        fv <- num_t(rk[[1L]])
+        gp <- num_t(rk[[2L]])
+        gpsi <- if (q_psi > 0L) num_t(rk[[3L]]) else numeric(0)
+        gu <- num_t(rk[[4L]]$reshape(-1L))
+        if (!is.finite(fv) || any(!is.finite(gp[i_free])) || any(!is.finite(gpsi)) || any(!is.finite(gu))) next
+        lp[c] <- fv
+        gr[c, ] <- c(gp[i_free], gpsi, gu)
+      }
+      list(lp = lp, grad = gr)
+    }
+    old_rng <- torch::torch_get_rng_state()
+    on.exit(torch::torch_set_rng_state(old_rng), add = TRUE)
+    args_j <- list(
+      log_prob_fn = NULL,
+      init = z0_j,
+      n_chains = n_chains,
+      n_warmup = as.integer(n_warmup),
+      n_samples = as.integer(n_samples),
+      step_size = step_size,
+      precond = pc_j,
+      init_sd = init_sd,
+      par_names = par_names_j,
+      seed = as.integer(seed),
+      val_grad_fn = val_grad_j,
+      trace = trace
+    )
+    if (!is.null(target_accept)) args_j$target_accept <- target_accept
+    extra_dots <- list(...)
+    if (length(extra_dots) > 0L) args_j <- utils::modifyList(args_j, extra_dots)
+    res_j <- do.call(sampler_fn, args_j)
+    draws_out <- res_j$draws[, , idx_phi, drop = FALSE]
+    summ_out <- res_j$summary[idx_phi, , drop = FALSE]
+    nat_out <- NULL
+    if (isTRUE(natural) && advb_is_fun_model(spec$module) && is.function(spec$module$natural)) {
+      nat_fn <- spec$module$natural
+      S_j <- dim(draws_out)[1L]
+      C_j <- dim(draws_out)[2L]
+      first_p <- fit$par
+      first_p[th] <- advb_unpack(full_x(draws_out[1L, 1L, ]), fit$par[th])
+      y1 <- torch::with_no_grad(torch_cat(lapply(unname(nat_fn(first_p)), \(t) t$reshape(-1L))))
+      K_nat <- y1$numel()
+      nat_draws <- array(NA_real_, dim = c(S_j, C_j, K_nat))
+      torch::with_no_grad({
+        for (s_i in seq_len(S_j)) {
+          for (c_i in seq_len(C_j)) {
+            cur <- fit$par
+            cur[th] <- advb_unpack(full_x(draws_out[s_i, c_i, ]), fit$par[th])
+            y <- torch_cat(lapply(unname(nat_fn(cur)), \(t) t$reshape(-1L)))
+            nat_draws[s_i, c_i, ] <- as.numeric(y$cpu())
+          }
+        }
+      })
+      nm_nat <- if (length(spec$module$natural_names) == K_nat) spec$module$natural_names else paste0("nat", seq_len(K_nat))
+      flat <- matrix(nat_draws, nrow = S_j * C_j, ncol = K_nat)
+      nat_out <- list(
+        draws = nat_draws,
+        summary = data.frame(
+          par = nm_nat,
+          mean = colMeans(flat),
+          sd = apply(flat, 2L, stats::sd),
+          q025 = apply(flat, 2L, stats::quantile, probs = 0.025, names = FALSE),
+          q500 = apply(flat, 2L, stats::quantile, probs = 0.500, names = FALSE),
+          q975 = apply(flat, 2L, stats::quantile, probs = 0.975, names = FALSE)
+        )
+      )
+    }
+    unit_out <- NULL
+    if (isTRUE(units)) {
+      S_j <- dim(res_j$draws)[1L]
+      C_j <- dim(res_j$draws)[2L]
+      u_flat <- matrix(res_j$draws[, , idx_u, drop = FALSE], nrow = S_j * C_j, ncol = D_u)
+      u_arr <- array(u_flat, dim = c(S_j * C_j, n, spec$d))
+      unit_out <- list(
+        draws = u_arr,
+        mean = apply(u_arr, c(2L, 3L), mean),
+        sd = apply(u_arr, c(2L, 3L), stats::sd)
+      )
+    }
+    return(structure(list(
+      mcmc = res_j,
+      draws = draws_out,
+      summary = summ_out,
+      natural = nat_out,
+      units = unit_out,
+      accept_rate = res_j$accept_rate,
+      step_size = res_j$step_size,
+      elapsed = res_j$elapsed,
+      sampler = sampler,
+      space = "joint",
+      par_names = par_names
+    ), class = "advb_mala"))
+  }
+
   if (use_batch) {
     um_fns <- lapply(chain_eng, `[[`, "um_fn")
     vec_fn <- chain_eng[[1L]]$vec
     like_s <- chain_eng[[1L]]$like_s
     q_psi <- length(advb_pack(like_s))
+    # 零解包（zero-unpack）快路徑：直接在向量張量上操作，避免每步每鏈重複 advb_unpack + torch_cat
+    s_cache <- if (q_psi > 0L) {
+      s0_t <- vec_fn(fit$par[psi])$detach()
+      lapply(seq_len(n_chains), \(c) s0_t)
+    }
+    p_fixed_t <- if (D < n_full) torch_tensor(x0_full, dtype = dt64()) else NULL
     num_t <- function(t) as.numeric(t$detach())
     val_grad_fn <- function(z_mat) {
       C <- nrow(z_mat)
       lp <- rep(-Inf, C)
       gr <- matrix(0, C, D)
       valid <- rep(FALSE, C)
-      p_list <- vector("list", C)
-      cur_list <- vector("list", C)
       for (c in seq_len(C)) {
-        zc <- as.numeric(z_mat[c, ])
+        zc <- z_mat[c, ]
         if (any(!is.finite(zc)) || any(zc < lo_v) || any(zc > hi_v)) next
-        cur <- chain_par[[c]]
-        cur[th] <- advb_unpack(full_x(zc), fit$par[th])
-        cur_list[[c]] <- cur
-        p_list[[c]] <- vec_fn(cur[th])
         valid[c] <- TRUE
       }
       idx <- which(valid)
       if (length(idx) == 0L) return(list(lp = lp, grad = gr))
 
+      if (is.null(p_fixed_t)) {
+        z_t <- torch_tensor(z_mat, dtype = dt64())$clone()
+        p_list <- lapply(idx, \(c) z_t[c, ])
+      } else {
+        p_list <- lapply(idx, \(c) torch_tensor(full_x(z_mat[c, ]), dtype = dt64())$clone())
+      }
+
       if (q_psi == 0L) {
-        res_b <- lumos::lumos_unit_marginal_batch(um_fns[idx], "fgp", p_list[idx], threads = threads)
+        res_b <- lumos::lumos_unit_marginal_batch(um_fns[idx], "fgp", p_list, threads = threads)
         for (k in seq_along(idx)) {
           c <- idx[k]
           rk <- res_b[[k]]
@@ -150,14 +324,13 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
           if (!is.finite(fv) || any(!is.finite(gv[i_free]))) next
           lp[c] <- -fv
           gr[c, ] <- -gv[i_free]
-          chain_par[[c]] <- cur_list[[c]]
         }
         return(list(lp = lp, grad = gr))
       }
 
-      # ψ 層：每條鏈在 C++ 獨立完成阻尼 Newton + 回溯線搜尋 + outer + cross（無 R 鎖步等待）
-      s_list <- lapply(idx, \(c) vec_fn(cur_list[[c]][psi]))
-      res_b <- lumos::lumos_unit_marginal_batch(um_fns[idx], "laplace_psi", p_list[idx], s_list, threads = threads)
+      # ψ 層：每條鏈在 C++ 獨立完成阻尼 Newton + 回溯線搜尋 + outer + cross（零解包、無 R 鎖步等待）
+      s_list <- s_cache[idx]
+      res_b <- lumos::lumos_unit_marginal_batch(um_fns[idx], "laplace_psi", p_list, s_list, threads = threads)
       for (k in seq_along(idx)) {
         c <- idx[k]
         rk <- res_b[[k]]
@@ -167,9 +340,7 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
         if (!is.finite(fv) || any(!is.finite(gv[i_free]))) next
         lp[c] <- -fv
         gr[c, ] <- -gv[i_free]
-        cur <- cur_list[[c]]
-        cur[psi] <- advb_unpack(num_t(rk[[3L]]), like_s)
-        chain_par[[c]] <- cur
+        s_cache[[c]] <- rk[[3L]]$detach()
       }
       list(lp = lp, grad = gr)
     }

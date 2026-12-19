@@ -48,7 +48,7 @@ advb_fit(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(),
 advb_mala(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L,
   n_samples = 100L, step_size = 0.25, target_accept = NULL, precond = NULL,
   init_sd = 0.2, seed = 1L, threads = NULL, natural = TRUE, units = FALSE,
-  unit_draws = 100L, trace = FALSE, ...)
+  unit_draws = 100L, trace = FALSE, space = c("marginal", "joint"), ...)
 
 advb_cut(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...)
 
@@ -130,6 +130,7 @@ jaba_report(fit, level = 0.95)
 \item{natural}{Logical: also transform draws to natural parameter scale.}
 \item{unit_draws}{Number of outer draws used for SIR unit resampling when \code{units = TRUE}.}
 \item{trace}{Logical: print sampler progress.}
+\item{space}{Sampling space: \code{"marginal"} (default, unit-level integration + outer MCMC) or \code{"joint"} (joint \code{(phi, psi, u)} sampling via C++ \code{"joint_fg"} without inner mode solving or quadrature).}
 \item{h}{Finite-difference step size for Cut cross-Hessian.}
 \item{level}{Confidence / credible interval level.}
 \item{name}{Callback name.}
