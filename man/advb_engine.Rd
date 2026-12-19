@@ -48,7 +48,7 @@ advb_fit(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(),
 advb_mala(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L,
   n_samples = 100L, step_size = 0.25, target_accept = NULL, precond = NULL,
   init_sd = 0.2, seed = 1L, threads = NULL, natural = TRUE, units = FALSE,
-  unit_draws = 100L, trace = FALSE, space = c("marginal", "joint"), ...)
+  unit_draws = 100L, trace = FALSE, ...)
 
 advb_cut(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...)
 
