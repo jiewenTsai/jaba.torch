@@ -1,0 +1,8 @@
+N 2000 | r (r) | chunk 2000 | fit 0.6 s (17 evals) | se 0.3 s | conv 0 | obj 17326.5481 | sigma 1.2438 (se of log 0.0226) | max |b - true| 0.0994 | GB: after data 0.285, end 0.513, peak 0.575
+N 2000 | tape (lumos_tape) | chunk 2000 | fit 0.5 s (17 evals) | se 0.3 s | conv 0 | obj 17326.5481 | sigma 1.2438 (se of log 0.0226) | max |b - true| 0.0994 | GB: after data 0.285, end 0.429, peak 0.478
+N 10000 | r (r) | chunk 2000 | fit 2.3 s (15 evals) | se 1.5 s | conv 0 | obj 86747.8234 | sigma 1.2163 (se of log 0.0102) | max |b - true| 0.0405 | GB: after data 0.292, end 0.603, peak 0.668
+N 10000 | tape (lumos_tape) | chunk 2000 | fit 2.0 s (15 evals) | se 1.5 s | conv 0 | obj 86747.8234 | sigma 1.2163 (se of log 0.0102) | max |b - true| 0.0405 | GB: after data 0.292, end 0.515, peak 0.597
+N 50000 | r (r) | chunk 2000 | fit 11.9 s (16 evals) | se 6.8 s | conv 0 | obj 434596.6471 | sigma 1.2111 (se of log 0.0046) | max |b - true| 0.0388 | GB: after data 0.303, end 0.768, peak 0.878
+N 50000 | tape (lumos_tape) | chunk 2000 | fit 9.9 s (16 evals) | se 7.0 s | conv 0 | obj 434596.6471 | sigma 1.2111 (se of log 0.0046) | max |b - true| 0.0388 | GB: after data 0.303, end 0.694, peak 0.807
+N 200000 | r (r) | chunk 2000 | fit 52.9 s (17 evals) | se 22.1 s | conv 0 | obj 1740051.6247 | sigma 1.2048 (se of log 0.0023) | max |b - true| 0.0152 | GB: after data 0.394, end 1.011, peak 1.139
+N 200000 | tape (lumos_tape) | chunk 2000 | fit 48.1 s (17 evals) | se 20.6 s | conv 0 | obj 1740051.6247 | sigma 1.2048 (se of log 0.0023) | max |b - true| 0.0152 | GB: after data 0.394, end 0.894, peak 1.008

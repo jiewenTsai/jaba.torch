@@ -1,0 +1,12 @@
+N 300 a x1.0 seed 1 | 2 -> 4 points | one step: max 0.680 SE, Mahalanobis 1.055 | real refit: max 1.144 SE | to 21 points (the error that matters): max 1.017 SE
+N 300 a x1.0 seed 1 | 2 -> 6 points | one step: max 0.674 SE, Mahalanobis 1.030 | real refit: max 1.039 SE | to 21 points (the error that matters): max 1.017 SE
+N 300 a x1.0 seed 1 | 3 -> 5 points | one step: max 0.297 SE, Mahalanobis 0.460 | real refit: max 0.370 SE | to 21 points (the error that matters): max 0.466 SE
+N 300 a x1.0 seed 1 | 3 -> 7 points | one step: max 0.350 SE, Mahalanobis 0.540 | real refit: max 0.473 SE | to 21 points (the error that matters): max 0.466 SE
+N 300 a x1.0 seed 1 | 5 -> 7 points | one step: max 0.077 SE, Mahalanobis 0.114 | real refit: max 0.085 SE | to 21 points (the error that matters): max 0.089 SE
+N 300 a x1.0 seed 1 | 5 -> 9 points | one step: max 0.080 SE, Mahalanobis 0.120 | real refit: max 0.090 SE | to 21 points (the error that matters): max 0.089 SE
+N 2000 a x2.0 seed 2 | 2 -> 4 points | one step: max 2.188 SE, Mahalanobis 4.480 | real refit: max 2.924 SE | to 21 points (the error that matters): max 2.271 SE
+N 2000 a x2.0 seed 2 | 2 -> 6 points | one step: max 1.937 SE, Mahalanobis 4.329 | real refit: max 2.617 SE | to 21 points (the error that matters): max 2.271 SE
+N 2000 a x2.0 seed 2 | 3 -> 5 points | one step: max 0.801 SE, Mahalanobis 1.397 | real refit: max 0.875 SE | to 21 points (the error that matters): max 1.671 SE
+N 2000 a x2.0 seed 2 | 3 -> 7 points | one step: max 1.387 SE, Mahalanobis 2.367 | real refit: max 1.562 SE | to 21 points (the error that matters): max 1.671 SE
+N 2000 a x2.0 seed 2 | 5 -> 7 points | one step: max 0.689 SE, Mahalanobis 1.075 | real refit: max 0.776 SE | to 21 points (the error that matters): max 0.876 SE
+N 2000 a x2.0 seed 2 | 5 -> 9 points | one step: max 0.861 SE, Mahalanobis 1.395 | real refit: max 1.024 SE | to 21 points (the error that matters): max 0.876 SE

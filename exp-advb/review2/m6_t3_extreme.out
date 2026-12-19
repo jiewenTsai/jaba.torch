@@ -1,0 +1,142 @@
+[A high a] all-correct units 23, all-wrong units 14 
+PASS [A high a 5-8, all-correct and all-wrong rows] brute force self-check | truth 301.1871120336 | rel diff between grids 3.44e-13 
+[A high a 5-8, all-correct and all-wrong rows] points  9 | R 301.55709664 | C++ 301.55709665 | engine value rel 2.78e-11 grad rel 3.97e-10 | R vs brute rel 1.23e-03 | C++ vs brute rel 1.23e-03 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 9 | value rel 2.78e-11 | grad rel 3.97e-10 
+[A high a 5-8, all-correct and all-wrong rows] points 15 | R 301.21730243 | C++ 301.21730243 | engine value rel 2.42e-12 grad rel 3.46e-11 | R vs brute rel 1.00e-04 | C++ vs brute rel 1.00e-04 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 15 | value rel 2.42e-12 | grad rel 3.46e-11 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 1.84e-07 | R vs FD rel 1.84e-07 | R vs C++ rel 1.90e-16 | min eigenvalue -0.1256 | PASSFLAG TRUE 
+[A high a 5-8, all-correct and all-wrong rows] points 21 | R 301.19198239 | C++ 301.19198239 | engine value rel 3.23e-13 grad rel 4.61e-12 | R vs brute rel 1.62e-05 | C++ vs brute rel 1.62e-05 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 21 | value rel 3.23e-13 | grad rel 4.61e-12 
+[A high a 5-8, all-correct and all-wrong rows] points 31 | R 301.18748844 | C++ 301.18748844 | engine value rel 1.79e-14 grad rel 2.55e-13 | R vs brute rel 1.25e-06 | C++ vs brute rel 1.25e-06 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 31 | value rel 1.79e-14 | grad rel 2.55e-13 
+[A high a 5-8, all-correct and all-wrong rows] points 41 | R 301.18715617 | C++ 301.18715617 | engine value rel 1.32e-15 grad rel 1.96e-14 | R vs brute rel 1.47e-07 | C++ vs brute rel 1.47e-07 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 41 | value rel 1.32e-15 | grad rel 1.96e-14 
+[A high a 5-8, all-correct and all-wrong rows] points 61 | R 301.18712366 | C++ 301.18712366 | engine value rel 1.13e-15 grad rel 1.35e-14 | R vs brute rel 3.86e-08 | C++ vs brute rel 3.86e-08 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 61 | value rel 1.13e-15 | grad rel 1.35e-14 
+[A high a 5-8, all-correct and all-wrong rows] points 101 | R 301.18712454 | C++ 301.18712454 | engine value rel 9.44e-16 grad rel 1.36e-14 | R vs brute rel 4.15e-08 | C++ vs brute rel 4.15e-08 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3a engine vs engine, points 101 | value rel 9.44e-16 | grad rel 1.36e-14 
+PASS [A high a 5-8, all-correct and all-wrong rows] T3b vs brute force at the most points that ran | R rel 4.15e-08 | C++ rel 4.15e-08 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] brute force self-check | truth 21.8166195044 | rel diff between grids 4.75e-13 
+[A2 only all-correct/all-wrong rows, a 5-8] points  9 | R 21.90882484 | C++ 21.90882659 | engine value rel 7.97e-08 grad rel 3.30e-07 | R vs brute rel 4.23e-03 | C++ vs brute rel 4.23e-03 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] T3a engine vs engine, points 9 | value rel 7.97e-08 | grad rel 3.30e-07 
+[A2 only all-correct/all-wrong rows, a 5-8] points 21 | R 21.81797787 | C++ 21.81797793 | engine value rel 2.61e-09 grad rel 7.04e-09 | R vs brute rel 6.23e-05 | C++ vs brute rel 6.23e-05 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] T3a engine vs engine, points 21 | value rel 2.61e-09 | grad rel 7.04e-09 
+[A2 only all-correct/all-wrong rows, a 5-8] points 41 | R 21.81663073 | C++ 21.81663073 | engine value rel 7.15e-13 grad rel 7.21e-12 | R vs brute rel 5.14e-07 | C++ vs brute rel 5.14e-07 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] T3a engine vs engine, points 41 | value rel 7.15e-13 | grad rel 7.21e-12 
+[A2 only all-correct/all-wrong rows, a 5-8] points 101 | R 21.81662259 | C++ 21.81662259 | engine value rel 1.01e-11 grad rel 3.18e-11 | R vs brute rel 1.41e-07 | C++ vs brute rel 1.41e-07 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] T3a engine vs engine, points 101 | value rel 1.01e-11 | grad rel 3.18e-11 
+PASS [A2 only all-correct/all-wrong rows, a 5-8] T3b vs brute force at the most points that ran | R rel 1.41e-07 | C++ rel 1.41e-07 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] brute force self-check | truth 33.9044170641 | rel diff between grids 2.40e-13 
+[A3 only all-correct/all-wrong rows, a 0.8-2] points  9 | R 33.90437631 | C++ 33.90437631 | engine value rel 2.10e-16 grad rel 1.93e-16 | R vs brute rel 1.20e-06 | C++ vs brute rel 1.20e-06 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3a engine vs engine, points 9 | value rel 2.10e-16 | grad rel 1.93e-16 
+[A3 only all-correct/all-wrong rows, a 0.8-2] points 15 | R 33.90441800 | C++ 33.90441800 | engine value rel 2.10e-16 grad rel 3.85e-16 | R vs brute rel 2.75e-08 | C++ vs brute rel 2.75e-08 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3a engine vs engine, points 15 | value rel 2.10e-16 | grad rel 3.85e-16 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 1.26e-10 | R vs FD rel 1.26e-10 | R vs C++ rel 4.30e-16 | min eigenvalue -0.03882 | PASSFLAG TRUE 
+[A3 only all-correct/all-wrong rows, a 0.8-2] points 21 | R 33.90441706 | C++ 33.90441706 | engine value rel 2.10e-16 grad rel 3.85e-16 | R vs brute rel 2.64e-10 | C++ vs brute rel 2.64e-10 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3a engine vs engine, points 21 | value rel 2.10e-16 | grad rel 3.85e-16 
+[A3 only all-correct/all-wrong rows, a 0.8-2] points 31 | R 33.90441706 | C++ 33.90441706 | engine value rel 2.10e-16 grad rel 1.93e-16 | R vs brute rel 1.19e-12 | C++ vs brute rel 1.19e-12 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3a engine vs engine, points 31 | value rel 2.10e-16 | grad rel 1.93e-16 
+PASS [A3 only all-correct/all-wrong rows, a 0.8-2] T3b vs brute force at the most points that ran | R rel 1.19e-12 | C++ rel 1.19e-12 
+[B Poisson] max count 3782 | share of zeros in items 4-6: 0.94 | units with all three sparse items zero: 102 
+PASS [B Poisson, large counts + many zeros] brute force self-check | truth 2045.4081435119 | rel diff between grids 6.63e-13 
+[B Poisson, large counts + many zeros] points  1 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.41583317 (rel to truth 3.76e-06) 
+[B Poisson, large counts + many zeros] points  3 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.4158606 (rel to truth 3.77e-06) 
+[B Poisson, large counts + many zeros] points  5 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.40814901 (rel to truth 2.69e-09) 
+[B Poisson, large counts + many zeros] points  9 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.40814351 (rel to truth 1.48e-12) 
+[B Poisson, large counts + many zeros] points 15 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.40814351 (rel to truth 3.80e-13) 
+[B Poisson, large counts + many zeros] points 21 | R: ERROR: advb: the mode search did not converge for some units (max |gradient| 1.06e-05) | C++: ok | R value NA (rel to truth NA) | C++ value 2045.40814351 (rel to truth 3.83e-13) 
+PASS [B2 Poisson, sparse items only] brute force self-check | truth 86.9077548677 | rel diff between grids 1.12e-12 
+[B2 Poisson, sparse items only] points  3 | R 86.96180223 | C++ 86.96180223 | engine value rel 4.35e-14 grad rel 3.36e-14 | R vs brute rel 6.22e-04 | C++ vs brute rel 6.22e-04 
+PASS [B2 Poisson, sparse items only] T3a engine vs engine, points 3 | value rel 4.35e-14 | grad rel 3.36e-14 
+[B2 Poisson, sparse items only] points  5 | R 86.90578818 | C++ 86.90578818 | engine value rel 2.62e-14 grad rel 1.99e-14 | R vs brute rel 2.26e-05 | C++ vs brute rel 2.26e-05 
+PASS [B2 Poisson, sparse items only] T3a engine vs engine, points 5 | value rel 2.62e-14 | grad rel 1.99e-14 
+[B2 Poisson, sparse items only] points  9 | R 86.90774911 | C++ 86.90774911 | engine value rel 6.54e-16 grad rel 1.80e-16 | R vs brute rel 6.63e-08 | C++ vs brute rel 6.63e-08 
+PASS [B2 Poisson, sparse items only] T3a engine vs engine, points 9 | value rel 6.54e-16 | grad rel 1.80e-16 
+[B2 Poisson, sparse items only] points 15 | R 86.90775486 | C++ 86.90775486 | engine value rel 0.00e+00 grad rel 1.80e-16 | R vs brute rel 5.21e-11 | C++ vs brute rel 5.21e-11 
+PASS [B2 Poisson, sparse items only] T3a engine vs engine, points 15 | value rel 0.00e+00 | grad rel 1.80e-16 
+PASS [B2 Poisson, sparse items only] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 1.04e-10 | R vs FD rel 1.04e-10 | R vs C++ rel 1.96e-16 | min eigenvalue 3.363 | PASSFLAG TRUE 
+[B2 Poisson, sparse items only] points 21 | R 86.90775487 | C++ 86.90775487 | engine value rel 1.64e-16 grad rel 1.80e-16 | R vs brute rel 3.22e-13 | C++ vs brute rel 3.23e-13 
+PASS [B2 Poisson, sparse items only] T3a engine vs engine, points 21 | value rel 1.64e-16 | grad rel 1.80e-16 
+PASS [B2 Poisson, sparse items only] T3b vs brute force at the most points that ran | R rel 3.22e-13 | C++ rel 3.23e-13 
+[C Student-t] largest |residual| / sigma in the data: 8.0 
+PASS [C Student-t df 3 outcome] brute force self-check | truth 1004.2085741195 | rel diff between grids 4.67e-13 
+[C Student-t df 3 outcome] points  5 | R 1004.29790368 | C++ 1004.29790368 | engine value rel 5.66e-16 grad rel 7.23e-14 | R vs brute rel 8.90e-05 | C++ vs brute rel 8.90e-05 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 5 | value rel 5.66e-16 | grad rel 7.23e-14 
+[C Student-t df 3 outcome] points  9 | R 1004.21805087 | C++ 1004.21805087 | engine value rel 0.00e+00 grad rel 8.83e-15 | R vs brute rel 9.44e-06 | C++ vs brute rel 9.44e-06 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 9 | value rel 0.00e+00 | grad rel 8.83e-15 
+[C Student-t df 3 outcome] points 15 | R 1004.20878914 | C++ 1004.20878914 | engine value rel 1.13e-16 grad rel 1.28e-15 | R vs brute rel 2.14e-07 | C++ vs brute rel 2.14e-07 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 15 | value rel 1.13e-16 | grad rel 1.28e-15 
+PASS [C Student-t df 3 outcome] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 2.08e-09 | R vs FD rel 2.08e-09 | R vs C++ rel 1.42e-16 | min eigenvalue 39.87 | PASSFLAG TRUE 
+[C Student-t df 3 outcome] points 21 | R 1004.20855065 | C++ 1004.20855065 | engine value rel 0.00e+00 grad rel 1.45e-14 | R vs brute rel 2.34e-08 | C++ vs brute rel 2.34e-08 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 21 | value rel 0.00e+00 | grad rel 1.45e-14 
+[C Student-t df 3 outcome] points 31 | R 1004.20856438 | C++ 1004.20856438 | engine value rel 1.13e-16 grad rel 6.14e-15 | R vs brute rel 9.70e-09 | C++ vs brute rel 9.70e-09 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 31 | value rel 1.13e-16 | grad rel 6.14e-15 
+[C Student-t df 3 outcome] points 61 | R 1004.20855543 | C++ 1004.20855543 | engine value rel 0.00e+00 grad rel 1.18e-14 | R vs brute rel 1.86e-08 | C++ vs brute rel 1.86e-08 
+PASS [C Student-t df 3 outcome] T3a engine vs engine, points 61 | value rel 0.00e+00 | grad rel 1.18e-14 
+PASS [C Student-t df 3 outcome] T3b vs brute force at the most points that ran | R rel 1.86e-08 | C++ rel 1.86e-08 
+PASS [C2 Student-t with gross outliers (+25)] brute force self-check | truth 1190.5319006303 | rel diff between grids 3.94e-13 
+[C2 Student-t with gross outliers (+25)] points  5 | R 1190.62106944 | C++ 1190.62106944 | engine value rel 5.73e-16 grad rel 2.74e-14 | R vs brute rel 7.49e-05 | C++ vs brute rel 7.49e-05 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 5 | value rel 5.73e-16 | grad rel 2.74e-14 
+[C2 Student-t with gross outliers (+25)] points  9 | R 1190.54128326 | C++ 1190.54128326 | engine value rel 1.91e-16 grad rel 2.78e-15 | R vs brute rel 7.88e-06 | C++ vs brute rel 7.88e-06 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 9 | value rel 1.91e-16 | grad rel 2.78e-15 
+[C2 Student-t with gross outliers (+25)] points 15 | R 1190.53213955 | C++ 1190.53213955 | engine value rel 1.91e-16 grad rel 2.30e-16 | R vs brute rel 2.01e-07 | C++ vs brute rel 2.01e-07 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 15 | value rel 1.91e-16 | grad rel 2.30e-16 
+PASS [C2 Student-t with gross outliers (+25)] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 2.13e-09 | R vs FD rel 2.13e-09 | R vs C++ rel 3.89e-16 | min eigenvalue 39.71 | PASSFLAG TRUE 
+[C2 Student-t with gross outliers (+25)] points 21 | R 1190.53187639 | C++ 1190.53187639 | engine value rel 0.00e+00 grad rel 5.37e-15 | R vs brute rel 2.04e-08 | C++ vs brute rel 2.04e-08 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 21 | value rel 0.00e+00 | grad rel 5.37e-15 
+[C2 Student-t with gross outliers (+25)] points 31 | R 1190.53189091 | C++ 1190.53189091 | engine value rel 0.00e+00 grad rel 2.98e-15 | R vs brute rel 8.16e-09 | C++ vs brute rel 8.16e-09 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 31 | value rel 0.00e+00 | grad rel 2.98e-15 
+[C2 Student-t with gross outliers (+25)] points 61 | R 1190.53188194 | C++ 1190.53188194 | engine value rel 0.00e+00 grad rel 8.74e-15 | R vs brute rel 1.57e-08 | C++ vs brute rel 1.57e-08 
+PASS [C2 Student-t with gross outliers (+25)] T3a engine vs engine, points 61 | value rel 0.00e+00 | grad rel 8.74e-15 
+PASS [C2 Student-t with gross outliers (+25)] T3b vs brute force at the most points that ran | R rel 1.57e-08 | C++ rel 1.57e-08 
+PASS [C3 bimodal posterior: t outcome, two items at -2 and about +2] brute force self-check | truth 30.9399878907 | rel diff between grids 6.68e-14 
+[C3 bimodal posterior: t outcome, two items at -2 and about +2] points  9 | R: ERROR: advb: the point found is not a maximum for some units | C++: ok | R value NA (rel to truth NA) | C++ value 30.9251846719 (rel to truth 4.78e-04) 
+[C3 bimodal posterior: t outcome, two items at -2 and about +2] points 21 | R: ERROR: advb: the point found is not a maximum for some units | C++: ok | R value NA (rel to truth NA) | C++ value 30.952133849 (rel to truth 3.93e-04) 
+[C3 bimodal posterior: t outcome, two items at -2 and about +2] points 61 | R: ERROR: advb: the point found is not a maximum for some units | C++: ok | R value NA (rel to truth NA) | C++ value 30.9400145244 (rel to truth 8.61e-07) 
+[C3 bimodal posterior: t outcome, two items at -2 and about +2] points 101 | R: ERROR: advb: the point found is not a maximum for some units | C++: ok | R value NA (rel to truth NA) | C++ value 30.939980243 (rel to truth 2.47e-07) 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] brute force self-check | truth 42.4255668574 | rel diff between grids 4.87e-14 
+[C3 bimodal posterior: t outcome, two items at -3 and about +3] points  9 | R 42.36032080 | C++ 42.36032081 | engine value rel 3.09e-11 grad rel 1.14e-10 | R vs brute rel 1.54e-03 | C++ vs brute rel 1.54e-03 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] T3a engine vs engine, points 9 | value rel 3.09e-11 | grad rel 1.14e-10 
+[C3 bimodal posterior: t outcome, two items at -3 and about +3] points 21 | R 42.38651435 | C++ 42.38651434 | engine value rel 2.76e-10 grad rel 9.91e-10 | R vs brute rel 9.20e-04 | C++ vs brute rel 9.20e-04 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] T3a engine vs engine, points 21 | value rel 2.76e-10 | grad rel 9.91e-10 
+[C3 bimodal posterior: t outcome, two items at -3 and about +3] points 61 | R 42.42613043 | C++ 42.42613043 | engine value rel 2.09e-12 grad rel 7.42e-12 | R vs brute rel 1.33e-05 | C++ vs brute rel 1.33e-05 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] T3a engine vs engine, points 61 | value rel 2.09e-12 | grad rel 7.42e-12 
+[C3 bimodal posterior: t outcome, two items at -3 and about +3] points 101 | R 42.42523179 | C++ 42.42523179 | engine value rel 9.56e-13 grad rel 3.40e-12 | R vs brute rel 7.90e-06 | C++ vs brute rel 7.90e-06 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] T3a engine vs engine, points 101 | value rel 9.56e-13 | grad rel 3.40e-12 
+PASS [C3 bimodal posterior: t outcome, two items at -3 and about +3] T3b vs brute force at the most points that ran | R rel 7.90e-06 | C++ rel 7.90e-06 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] brute force self-check | truth 51.9024989803 | rel diff between grids 3.98e-14 
+[C3 bimodal posterior: t outcome, two items at -4 and about +4] points  9 | R 51.90932077 | C++ 51.90932077 | engine value rel 0.00e+00 grad rel 3.89e-17 | R vs brute rel 1.31e-04 | C++ vs brute rel 1.31e-04 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] T3a engine vs engine, points 9 | value rel 0.00e+00 | grad rel 3.89e-17 
+[C3 bimodal posterior: t outcome, two items at -4 and about +4] points 21 | R 51.90169536 | C++ 51.90169536 | engine value rel 1.37e-16 grad rel 1.56e-16 | R vs brute rel 1.55e-05 | C++ vs brute rel 1.55e-05 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] T3a engine vs engine, points 21 | value rel 1.37e-16 | grad rel 1.56e-16 
+[C3 bimodal posterior: t outcome, two items at -4 and about +4] points 61 | R 51.90247497 | C++ 51.90247497 | engine value rel 0.00e+00 grad rel 3.12e-16 | R vs brute rel 4.63e-07 | C++ vs brute rel 4.63e-07 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] T3a engine vs engine, points 61 | value rel 0.00e+00 | grad rel 3.12e-16 
+[C3 bimodal posterior: t outcome, two items at -4 and about +4] points 101 | R 51.90249679 | C++ 51.90249679 | engine value rel 0.00e+00 grad rel 3.12e-16 | R vs brute rel 4.22e-08 | C++ vs brute rel 4.22e-08 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] T3a engine vs engine, points 101 | value rel 0.00e+00 | grad rel 3.12e-16 
+PASS [C3 bimodal posterior: t outcome, two items at -4 and about +4] T3b vs brute force at the most points that ran | R rel 4.22e-08 | C++ rel 4.22e-08 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] brute force self-check | truth 65.2800051393 | rel diff between grids 3.18e-14 
+[C3 bimodal posterior: t outcome, two items at -6 and about +6] points  9 | R 65.27999945 | C++ 65.27999945 | engine value rel 0.00e+00 grad rel 9.14e-18 | R vs brute rel 8.71e-08 | C++ vs brute rel 8.71e-08 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] T3a engine vs engine, points 9 | value rel 0.00e+00 | grad rel 9.14e-18 
+[C3 bimodal posterior: t outcome, two items at -6 and about +6] points 21 | R 65.28000518 | C++ 65.28000518 | engine value rel 0.00e+00 grad rel 0.00e+00 | R vs brute rel 5.92e-10 | C++ vs brute rel 5.92e-10 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] T3a engine vs engine, points 21 | value rel 0.00e+00 | grad rel 0.00e+00 
+[C3 bimodal posterior: t outcome, two items at -6 and about +6] points 61 | R 65.28000494 | C++ 65.28000494 | engine value rel 0.00e+00 grad rel 9.14e-18 | R vs brute rel 3.08e-09 | C++ vs brute rel 3.08e-09 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] T3a engine vs engine, points 61 | value rel 0.00e+00 | grad rel 9.14e-18 
+[C3 bimodal posterior: t outcome, two items at -6 and about +6] points 101 | R 65.28000494 | C++ 65.28000494 | engine value rel 0.00e+00 grad rel 1.46e-16 | R vs brute rel 3.08e-09 | C++ vs brute rel 3.08e-09 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] T3a engine vs engine, points 101 | value rel 0.00e+00 | grad rel 1.46e-16 
+PASS [C3 bimodal posterior: t outcome, two items at -6 and about +6] T3b vs brute force at the most points that ran | R rel 3.08e-09 | C++ rel 3.08e-09 
+[D contaminated normal] largest |residual| / sigma: 21.2 
+PASS [D contaminated normal outcome] brute force self-check | truth 1069.0354500135 | rel diff between grids 4.38e-13 
+[D contaminated normal outcome] points  5 | R 1069.11621528 | C++ 1069.11621528 | engine value rel 2.13e-16 grad rel 8.04e-15 | R vs brute rel 7.55e-05 | C++ vs brute rel 7.55e-05 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 5 | value rel 2.13e-16 | grad rel 8.04e-15 
+[D contaminated normal outcome] points  9 | R 1069.04081827 | C++ 1069.04081827 | engine value rel 0.00e+00 grad rel 2.16e-15 | R vs brute rel 5.02e-06 | C++ vs brute rel 5.02e-06 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 9 | value rel 0.00e+00 | grad rel 2.16e-15 
+[D contaminated normal outcome] points 15 | R 1069.03565967 | C++ 1069.03565967 | engine value rel 2.13e-16 grad rel 2.50e-15 | R vs brute rel 1.96e-07 | C++ vs brute rel 1.96e-07 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 15 | value rel 2.13e-16 | grad rel 2.50e-15 
+PASS [D contaminated normal outcome] T3c Hessian vs finite differences, points 15 | C++ vs FD rel 8.13e-10 | R vs FD rel 8.13e-10 | R vs C++ rel 1.50e-16 | min eigenvalue 41 | PASSFLAG TRUE 
+[D contaminated normal outcome] points 21 | R 1069.03549364 | C++ 1069.03549364 | engine value rel 0.00e+00 grad rel 1.99e-15 | R vs brute rel 4.08e-08 | C++ vs brute rel 4.08e-08 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 21 | value rel 0.00e+00 | grad rel 1.99e-15 
+[D contaminated normal outcome] points 31 | R 1069.03546025 | C++ 1069.03546025 | engine value rel 2.13e-16 grad rel 2.62e-15 | R vs brute rel 9.58e-09 | C++ vs brute rel 9.58e-09 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 31 | value rel 2.13e-16 | grad rel 2.62e-15 
+[D contaminated normal outcome] points 61 | R 1069.03545417 | C++ 1069.03545417 | engine value rel 2.13e-16 grad rel 1.48e-15 | R vs brute rel 3.89e-09 | C++ vs brute rel 3.89e-09 
+PASS [D contaminated normal outcome] T3a engine vs engine, points 61 | value rel 2.13e-16 | grad rel 1.48e-15 
+PASS [D contaminated normal outcome] T3b vs brute force at the most points that ran | R rel 3.89e-09 | C++ rel 3.89e-09 

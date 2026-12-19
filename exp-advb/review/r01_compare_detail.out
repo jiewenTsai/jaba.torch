@@ -1,0 +1,28 @@
+== a 500 
+    new_name ref_name     new     ref   se_new  se_ref    diff_se se_ratio
+R          R    R_cpc 0.53313 1.06626 0.061711 0.12343 -4.3193385  0.49997
+a15        a        a 0.94279 0.94305 0.133627 0.13373 -0.0019859  0.99926
+R: new 0.53313, ref 1.06626, ref/new 2.0000 | 2*new vs ref in ref SE: -0.00005 | others max diff 0.00199 SE, max rel SE diff 0.00074
+ref par_psi is NULL: TRUE | ref evaluations: function 21 gradient 41 
+== b 500 
+   new_name ref_name     new     ref   se_new   se_ref    diff_se se_ratio
+R         R    R_cpc 0.52903 1.05810 0.070965 0.141962 -3.7267931  0.49988
+a5        a        a 0.48884 0.48870 0.087865 0.087860  0.0015741  1.00005
+a6        a        a 0.49893 0.49882 0.087345 0.087343  0.0013182  1.00002
+a7        a        a 0.52497 0.52487 0.088687 0.088689  0.0010658  0.99998
+R: new 0.52903, ref 1.05810, ref/new 2.0001 | 2*new vs ref in ref SE: -0.00023 | others max diff 0.00157 SE, max rel SE diff 0.00028
+ref par_psi is NULL: TRUE | ref evaluations: function 15 gradient 25 
+== a 2000 
+    new_name ref_name     new     ref   se_new   se_ref    diff_se se_ratio
+R          R    R_cpc 0.49999 0.99996 0.030380 0.060766 -8.2278552  0.49996
+a8         a        a 0.66687 0.66694 0.060700 0.060706 -0.0011214  0.99990
+a15        a        a 0.39540 0.39532 0.065155 0.065154  0.0011600  1.00001
+a16        a        a 0.50448 0.50433 0.070060 0.070054  0.0021235  1.00008
+R: new 0.49999, ref 0.99996, ref/new 2.0000 | 2*new vs ref in ref SE: 0.00028 | others max diff 0.00212 SE, max rel SE diff 0.00018
+ref par_psi is NULL: TRUE | ref evaluations: function 21 gradient 41 
+== b 2000 
+   new_name ref_name     new     ref   se_new   se_ref   diff_se se_ratio
+R         R    R_cpc 0.56049 1.12101 0.036780 0.073564 -7.619517  0.49998
+a8        a        a 0.51957 0.51962 0.050574 0.050583 -0.001003  0.99982
+R: new 0.56049, ref 1.12101, ref/new 2.0001 | 2*new vs ref in ref SE: -0.00040 | others max diff 0.00100 SE, max rel SE diff 0.00018
+ref par_psi is NULL: TRUE | ref evaluations: function 15 gradient 24 

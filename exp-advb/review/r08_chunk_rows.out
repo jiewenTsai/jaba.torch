@@ -1,0 +1,56 @@
+unit marginal rows: in use
+unit marginal rows: accurate (0.000986)
+points 5 | chunk 300 | objective at start 2195.16545879 | fitted objective 2187.795476 | mu 0.491335 | log sigma -0.446315
+unit marginal rows: in use
+unit marginal rows: with the nodes held fixed the Hessian is off by 0.001003 (0.001)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000939)
+points 5 | chunk 150 | objective at start 2195.16783578 | fitted objective 2187.801422 | mu 0.491321 | log sigma -0.446392
+unit marginal rows: in use
+unit marginal rows: accurate (0.000982)
+unit marginal rows: in use
+unit marginal rows: accurate (0.00097)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000918)
+points 5 | chunk 100 | objective at start 2195.16545879 | fitted objective 2187.795476 | mu 0.491335 | log sigma -0.446315
+unit marginal rows: in use
+unit marginal rows: accurate (0.000971)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000909)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000956)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000898)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000884)
+unit marginal rows: in use
+unit marginal rows: accurate (0.000873)
+points 5 | chunk  50 | objective at start 2195.16545879 | fitted objective 2187.795476 | mu 0.491335 | log sigma -0.446315
+unit marginal rows: in use
+unit marginal rows: accurate (4.3e-05)
+points 9 | chunk 300 | objective at start 2195.01490261 | fitted objective 2187.500573 | mu 0.492031 | log sigma -0.446640
+unit marginal rows: in use
+unit marginal rows: accurate (3.84e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (4.63e-05)
+points 9 | chunk 150 | objective at start 2195.01490261 | fitted objective 2187.500573 | mu 0.492031 | log sigma -0.446640
+unit marginal rows: in use
+unit marginal rows: accurate (3.61e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (4.95e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (3.97e-05)
+points 9 | chunk 100 | objective at start 2195.01490261 | fitted objective 2187.500573 | mu 0.492031 | log sigma -0.446640
+unit marginal rows: in use
+unit marginal rows: accurate (3e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (3.92e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (3.96e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (5.51e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (3.83e-05)
+unit marginal rows: in use
+unit marginal rows: accurate (3.77e-05)
+points 9 | chunk  50 | objective at start 2195.01490261 | fitted objective 2187.500573 | mu 0.492031 | log sigma -0.446640

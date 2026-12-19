@@ -1,0 +1,22 @@
+unit marginal rows: accurate (3.84e-05)
+unit marginal rows: accurate (4.63e-05)
+N 300 | points 9 | rows TRUE | START: max|g| 6.796 | max |g - FD(own objective)| 2.842e-06
+N 300 | points 9 | rows TRUE | FIT: conv 0, calls 17 | max|g analytic| 1.093e-04 | max|FD of own objective| 1.260e-04 | max|g - FD| 1.671e-05 | asym of differenced Hessian 9.42e-07
+      distance from the stop to the minimum of the reported objective: max 0.00005 SE (parameterwise), 0.00008 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00005 SE
+unit marginal rows: with the nodes held fixed the Hessian is off by 0.001003 (0.001)
+unit marginal rows: accurate (0.000939)
+N 300 | points 5 | rows TRUE | START: max|g| 6.802 | max |g - FD(own objective)| 3.776e-05
+N 300 | points 5 | rows TRUE | FIT: conv 0, calls 15 | max|g analytic| 7.785e-05 | max|FD of own objective| 1.196e-04 | max|g - FD| 1.211e-04 | asym of differenced Hessian 3.58e-06
+      distance from the stop to the minimum of the reported objective: max 0.00005 SE (parameterwise), 0.00006 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00004 SE
+unit marginal rows: with the nodes held fixed the Hessian is off by 0.005241 (0.00524)
+unit marginal rows: with the nodes held fixed the Hessian is off by 0.004185 (0.00419)
+N 300 | points 3 | rows TRUE | START: max|g| 6.908 | max |g - FD(own objective)| 4.614e-10
+N 300 | points 3 | rows TRUE | FIT: conv 0, calls 13 | max|g analytic| 6.725e-05 | max|FD of own objective| 6.725e-05 | max|g - FD| 4.999e-10 | asym of differenced Hessian 5.69e-10
+      distance from the stop to the minimum of the reported objective: max 0.00003 SE (parameterwise), 0.00004 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00003 SE
+unit marginal rows: accurate (4.63e-05)
+unit marginal rows: accurate (4.59e-05)
+unit marginal rows: accurate (4.96e-05)
+unit marginal rows: accurate (4.87e-05)
+N 2400 | points 9 | rows TRUE | START: max|g| 61.583 | max |g - FD(own objective)| 2.029e-06
+N 2400 | points 9 | rows TRUE | FIT: conv 0, calls 17 | max|g analytic| 8.222e-04 | max|FD of own objective| 8.165e-04 | max|g - FD| 5.790e-06 | asym of differenced Hessian 2.29e-08
+      distance from the stop to the minimum of the reported objective: max 0.00011 SE (parameterwise), 0.00013 (Mahalanobis sqrt(g'Vg)) | by the analytic gradient: 0.00011 SE

@@ -1,0 +1,11 @@
+GEN rasch N 2000 | threads 1 | build 1.3 s | fit 3.5 s (18 evals) | se 1.0 s | units 2.1 s | total 8.0 s | conv 0 | obj 17501.1118 | peak 0.747 GB
+    vs existing architecture: nll diff 1.96e-07 | outer max diff 0.00045 SE | max rel SE diff 0.0001 (outer, 3 parameters)
+GEN twopl N 2000 | threads 1 | build 1.3 s | fit 2.4 s (10 evals) | se 5.2 s | units 3.2 s | total 12.1 s | conv 0 | obj 18728.3502 | peak 0.815 GB
+    vs existing architecture: nll diff 2.01e-08 | outer max diff 0.00013 SE | max rel SE diff 0.0000 (outer, 15 parameters)
+Error: generator refused: the recording replayed at another size differs from the function
+GEN a N 2000 | threads 1 | build 1.6 s | fit 20.6 s (18 evals) | se 39.9 s | units 18.1 s | total 80.2 s | conv 0 | obj 22785.4205 | peak 1.113 GB
+    vs existing architecture: nll diff 4.07e-10 | outer max diff 0.00003 SE | max rel SE diff 0.0000 (outer, 23 parameters)
+GEN b N 2000 | threads 1 | build 1.7 s | fit 21.8 s (13 evals) | se 26.1 s | units 19.0 s | total 68.6 s | conv 0 | obj 18847.8766 | peak 1.255 GB
+    vs existing architecture: nll diff 3.42e-09 | outer max diff 0.00006 SE | max rel SE diff 0.0000 (outer, 10 parameters)
+GEN grm N 2000 | threads 1 | build 1.4 s | fit 8.9 s (10 evals) | se 11.3 s | units 9.4 s | total 31.1 s | conv 0 | obj 25813.1770 | peak 1.249 GB
+    vs existing architecture: nll diff 2.22e-07 | outer max diff 0.00042 SE | max rel SE diff 0.0000 (outer, 10 parameters)

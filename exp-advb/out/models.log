@@ -1,0 +1,40 @@
+NEW rasch N 500 | threads 1 | fit 1.3 s (14 evals) | se 0.4 s | units 1.0 s | total 2.7 s | conv 0 | obj 4350.6558 | peak 0.381 GB
+unit marginal rows: accurate (2.32e-07)
+unit marginal rows: in use
+REF rasch N 500 | fit 3.6 s | conv 0 | peak 0.482 GB
+REF twopl N 500 | fit 6.1 s | conv 0 | peak 0.504 GB
+NEW twopl N 500 | threads 1 | fit 1.1 s (12 evals) | se 1.8 s | units 1.8 s | total 4.7 s | conv 0 | obj 4442.5617 | peak 0.393 GB
+unit marginal rows: accurate (1.95e-07)
+unit marginal rows: in use
+NEW grm N 500 | threads 1 | fit 1.8 s (9 evals) | se 2.2 s | units 2.7 s | total 6.8 s | conv 0 | obj 6420.3830 | peak 0.403 GB
+unit marginal rows: accurate (1.03e-08)
+unit marginal rows: in use
+REF grm N 500 | fit 24.1 s | conv 0 | peak 0.649 GB
+NEW a N 500 | threads 1 | fit 7.1 s (19 evals) | se 13.6 s | units 5.1 s | total 25.7 s | conv 0 | obj 5838.9158 | peak 0.491 GB
+unit marginal rows: accurate (1.25e-05)
+unit marginal rows: in use
+REF a N 500 | fit 46.1 s | conv 0 | peak 1.136 GB
+NEW b N 500 | threads 1 | fit 7.6 s (13 evals) | se 8.2 s | units 4.9 s | total 20.7 s | conv 0 | obj 4645.9945 | peak 0.509 GB
+unit marginal rows: accurate (7.5e-06)
+unit marginal rows: in use
+REF b N 500 | fit 34.2 s | conv 0 | peak 1.081 GB
+REF rasch N 2000 | fit 12.5 s | conv 0 | peak 0.685 GB
+NEW rasch N 2000 | threads 1 | fit 3.8 s (18 evals) | se 1.1 s | units 1.5 s | total 6.3 s | conv 0 | obj 17501.1118 | peak 0.508 GB
+unit marginal rows: accurate (1.94e-07)
+unit marginal rows: in use
+NEW twopl N 2000 | threads 1 | fit 2.7 s (10 evals) | se 6.3 s | units 2.2 s | total 11.2 s | conv 0 | obj 18728.3502 | peak 0.542 GB
+unit marginal rows: accurate (1.56e-07)
+unit marginal rows: in use
+REF twopl N 2000 | fit 22.1 s | conv 0 | peak 0.791 GB
+NEW grm N 2000 | threads 1 | fit 5.9 s (10 evals) | se 7.2 s | units 4.5 s | total 17.6 s | conv 0 | obj 25813.1770 | peak 0.606 GB
+unit marginal rows: accurate (8.05e-09)
+unit marginal rows: in use
+REF grm N 2000 | fit 74.0 s | conv 0 | peak 1.278 GB
+NEW a N 2000 | threads 1 | fit 32.7 s (24 evals) | se 49.3 s | units 8.7 s | total 90.8 s | conv 0 | obj 22785.4202 | peak 0.967 GB
+unit marginal rows: accurate (1.31e-05)
+unit marginal rows: in use
+NEW b N 2000 | threads 1 | fit 30.8 s (15 evals) | se 29.7 s | units 8.3 s | total 68.8 s | conv 0 | obj 18847.8791 | peak 1.020 GB
+unit marginal rows: accurate (8.14e-06)
+unit marginal rows: in use
+REF b N 2000 | fit 127.8 s | conv 0 | peak 2.608 GB
+REF a N 2000 | fit 187.6 s | conv 0 | peak 2.234 GB

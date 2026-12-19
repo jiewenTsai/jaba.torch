@@ -1,0 +1,5 @@
+R/tape.R check: backend lumos_tape | why: 
+Error in if (as.numeric((al * step)$abs()$max()$item()) < tol) break : 
+  missing value where TRUE/FALSE needed
+Calls: advb_optim ... <Anonymous> -> with_enable_grad -> force -> advb_solve
+Execution halted

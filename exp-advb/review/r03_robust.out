@@ -1,0 +1,56 @@
+== A. learned embeddings: combinations the guard lets through
+[A1 learned + laplace (K 1, M 1), log scale 0: objective] 397.9316103
+[A1 learned + laplace (K 1, M 1), log scale 5: objective] -102.0683897
+[A1 learned + laplace (K 1, M 1), log scale 50: objective] -4602.06839
+[A1 learned + laplace (K 1, M 1), log scale 500: objective] -49602.06839
+[A2 learned + iwae K 1, M 2, d 2 accepted by the guard] accepted
+[A2 learned + 2 fixed draws in 2 dimensions, scale c = 1: objective] 598.0091281
+[A2 learned + 2 fixed draws in 2 dimensions, scale c = 100: objective] 367.7506188
+[A2 learned + 2 fixed draws in 2 dimensions, scale c = 10000: objective] 137.4921095
+[A2 learned + 2 fixed draws in 2 dimensions, scale c = 1e+08: objective] -323.0249081
+== B. n_unit leaves a last chunk of one unit
+[B1 solved mml, n 301, chunk 100] ERROR: einsum(): the number of subscripts in the equation (3) does not match the number of dimensions (2) for operand 0 and no ellipsis was given
+Exception raised from
+[B1 reference, n 301, chunk 301] 2174.211209
+[B2 advb_units, n 301, chunk 100] -1.0829738495 -0.3855357755
+[B3 learned elbo, n 301, chunk 100] ERROR: Dimension out of range (expected to be in range of [-2, 2], but got 3)
+Exception raised from maybe_wrap_dim_slow at /pytorch/c10/core/WrapDimMinimal.cpp:23 (mos
+== C. a parameter of shape []
+shape of ls: scalar 0 dims; advb_t(0) 1 dims
+[C1 R engine eval, ls of shape [1]] 1144.488732
+[C1 R engine eval, ls of shape []] 1144.488732
+[C2 advb_unpack keeps shape []] 0
+[C3 R engine hess, ls of shape []] 9 9
+[C4 C++ engine, ls of shape []] 1144.488732
+[C4 C++ engine, ls of shape [1]] 1144.488732
+== D. heavy-tailed likelihood: the start (u = 0) is in a non-concave region. truth by integrate()
+[D y =  2.0] truth 8.017503 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y =  3.0] truth 12.931207 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y =  4.0] truth 19.810171 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y =  5.0] truth 28.654172 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y =  6.0] truth 39.462917 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y =  8.0] truth 96.064058 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[D y = 10.0] truth 135.615221 | R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+== E. two modes per unit: y ~ N(u^2 + s u, 0.5^2), u ~ N(0, 1). truth by integrate()
+[E] truth at s = 0.3: 15.316258
+[E points  9] R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[E points 13] R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[E points 21] R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+[E points 41] R engine ERROR: linalg.solve: A must be batches of square matrices, but they | C++ engine ERROR: lumos: permute(sparse_coo): number of dimensions in the tens
+== I. the R engine's value at the same parameters depends on what was evaluated before (warm start of the modes)
+[I fresh engine at s = 0.3] ERROR: linalg.solve: A must be batches of square matrices, but they are 4 by 1 matrices
+Exception raised from squareCheckInputs at /pytorch/aten/src/ATen/native/Linear
+[I other engine first at s = -0.3] ERROR: linalg.solve: A must be batches of square matrices, but they are 4 by 1 matrices
+Exception raised from squareCheckInputs at /pytorch/aten/src/ATen/native/Linear
+[I same engine then at s = 0.3] ERROR: linalg.solve: A must be batches of square matrices, but they are 4 by 1 matrices
+Exception raised from squareCheckInputs at /pytorch/aten/src/ATen/native/Linear
+[I modes fresh] 0 0 0 0
+[I modes after history] 0 0 0 0
+== F. Laplace objective (K = 1) in the C++ engine against the R engine
+[F scale 1.000] R 2185.8022084761 | C++ 2185.8022084983 | value diff 2.22e-08 | gradient diff 1.48e-09 
+[F scale 0.900] R 2183.6059325665 | C++ 2183.6059338484 | value diff 1.28e-06 | gradient diff 7.57e-08 
+[F scale 0.930] R 2183.7479033851 | C++ 2183.7479033991 | value diff 1.40e-08 | gradient diff 8.73e-10 
+[F scale 0.931] R 2183.7605993008 | C++ 2183.7606008711 | value diff 1.57e-06 | gradient diff 9.16e-08 
+== H. a missing response coded NaN
+[H R engine] -5.101516847e+18
+[H C++ engine] -5.101516847e+18
