@@ -58,7 +58,10 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
   }
   args <- list(flat, data, zq, lw, vec(like_p), if (length(psi)) vec(like_s), chunk = chunk, extra = extra, threads = threads, rows = rows)
   if (several) args$wm <- nodes$wm
-  if (!is.null(shift)) args$shift <- shift
+  if (!is.null(shift)) {
+    args$shift <- shift
+    if ("shift_scale" %in% names(formals(um))) args$shift_scale <- nodes$scale %||% 1
+  }
   f <- do.call(um, args)
   num <- function(t) as.numeric(t$detach())
   q <- length(advb_pack(like_s))
@@ -87,18 +90,25 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
     out$hess_used <- function() used
     return(out)
   }
-  # ψ 層：和 R/psi.R 同一個算法，導數由 C++ 的模式給
+  # ψ 層：和 R/psi.R 同一個算法，導數由 C++ 的模式給；H 非正定時以特徵值絕對值修正確保下降方向
   out$eval <- function(par, grad = TRUE) {
     p <- vec(par[th])
     s <- vec(par[psi])
     r <- f("fgh", p, s)
     for (it in 1:50) {
       H <- 0.5 * (r[[3L]] + r[[3L]]$t())
-      step <- -linalg_solve(H, r[[2L]]$unsqueeze(2L))$squeeze(2L)
+      ch <- linalg_cholesky_ex(H)
+      step <- if (as.integer(ch$info$item()) == 0L) {
+        -torch_cholesky_solve(r[[2L]]$unsqueeze(2L), ch$L)$squeeze(2L)
+      } else {
+        eg <- linalg_eigh(H)
+        lam <- eg[[1L]]$abs()$clamp(min = 1e-6)
+        -torch_matmul(eg[[2L]], torch_matmul(eg[[2L]]$t(), r[[2L]]$unsqueeze(2L)) / lam$unsqueeze(2L))$squeeze(2L)
+      }
       al <- 1
       repeat {
         rc <- tryCatch(f("fgh", p, s + al * step), error = \(e) NULL)
-        if (!is.null(rc) && num(rc[[1L]]) <= num(r[[1L]]) + 1e-10) break
+        if (!is.null(rc) && is.finite(num(rc[[1L]])) && num(rc[[1L]]) <= num(r[[1L]]) + 1e-10) break
         al <- al * 0.5
         if (al < 1e-6) stop("advb: the inner solve for psi could not decrease the objective", call. = FALSE)
       }
@@ -106,10 +116,17 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
       r <- rc
       if (max(abs(num(step)) * al) < 1e-8) break
     }
+    g_end <- max(abs(num(r[[2L]])))
+    h_sc <- 1 + max(abs(num(r[[3L]])))
+    if (!is.finite(g_end) || g_end > 1e-4 * h_sc) {
+      stop(sprintf("advb: the inner solve for psi did not converge in 50 steps (max |gradient| %.2e)", g_end), call. = FALSE)
+    }
     H <- 0.5 * (r[[3L]] + r[[3L]]$t())
-    L <- linalg_cholesky(H)
+    ch <- linalg_cholesky_ex(H)
+    if (as.integer(ch$info$item()) != 0L) stop("advb: the psi Hessian is not positive definite", call. = FALSE)
+    L <- ch$L
     par[psi] <- advb_unpack(num(s), like_s)
-    res <- list(f = num(r[[1L]]) + num(L$diag()$log()$sum()) - 0.5 * q * log(2 * pi), par = par, H = H, inner_iter = it, g_psi_max = max(abs(num(r[[2L]]))))
+    res <- list(f = num(r[[1L]]) + num(L$diag()$log()$sum()) - 0.5 * q * log(2 * pi), par = par, H = H, inner_iter = it, g_psi_max = g_end)
     if (!grad) return(res)
     W <- torch_cholesky_inverse(L)
     a <- f("outer", p, s, W)
@@ -120,8 +137,8 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
   out
 }
 
-# optim 走非 ψ 的參數，給 C++ 引擎用（有沒有 ψ 都可以）
-advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL) {
+# optim 走非 ψ 的參數，給 C++ 引擎用（有沒有 ψ 都可以）；支援下界 lower 與上界 upper
+advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf, upper = Inf) {
   st <- new.env()
   st$par <- par
   both <- function(x) {
@@ -137,7 +154,14 @@ advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL) {
     }
     st$r
   }
-  o <- optim(advb_pack(par[eng$th]), \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", control = list(maxit = maxit, factr = 1e5))
+  x0 <- advb_pack(par[eng$th])
+  lo <- if (is.null(lower) || length(lower) == 0L) -Inf else lower
+  hi <- if (is.null(upper) || length(upper) == 0L) Inf else upper
+  if (length(lo) > 1L && length(lo) != length(x0)) lo <- -Inf
+  if (length(hi) > 1L && length(hi) != length(x0)) hi <- Inf
+  # 確保起點落在 [lo, hi] 內
+  x0 <- pmin(pmax(x0, lo), hi)
+  o <- optim(x0, \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", lower = lo, upper = hi, control = list(maxit = maxit, factr = 1e5))
   both(o$par)
   list(par = st$par, value = o$value, convergence = o$convergence, counts = o$counts, H = st$r$H, emb = NULL)
 }

@@ -15,7 +15,8 @@
 advb_setup <- function(module, embedding = c("solved", "learned"), objective = c("mml", "laplace", "elbo", "iwae"),
                        d = NULL, points = NULL, K = NULL, M = 1L, seed = 1L, psi = NULL, backend = c("auto", "r", "cpp"),
                        nodes = c("auto", "grid", "halton"), k_tol = 0.05, k_max = 4096L, k_units = 4096L,
-                       refine = c("one_step", "none"), iwvi = list(), hessian = c("exact", "fixed")) {
+                       refine = c("one_step", "none"), iwvi = list(), hessian = c("auto", "fixed", "exact"),
+                       node_scale = 1.3) {
   if (inherits(module, "advb_refused")) stop("advb: the model could not be turned into a function: ", attr(module, "why"), call. = FALSE)
   fm <- advb_is_fun_model(module)
   if (!fm && !inherits(module, "nn_module_generator")) stop("advb: `module` must be an nn_module generator or a list with lj, par and data", call. = FALSE)
@@ -31,9 +32,9 @@ advb_setup <- function(module, embedding = c("solved", "learned"), objective = c
     # 學的 embedding 配 K 大於 1 走 IWVI（R/iwvi.R）：每步重抽、小批次。iwvi 可以給 batch、steps、lr、k_mle。
     # refine = "one_step"：擬合後用解的 MML 引擎（各自的 Halton，k_mle 個節點）往 MLE 走 Newton 步，Hessian 用同一批節點（TD255），它的反矩陣當共變異數
     refine = match.arg(refine), iwvi = utils::modifyList(list(batch = 500L, steps = 1000L, lr = 0.05, k_mle = 512L), iwvi),
-    # hessian = "fixed"（選項，TD258）：MML 的 Hessian 把節點固定、逐列算，不是每個參數一趟。4 維下快 7 到 9 倍（TE309）。
-    # 需要 C++ 後端與有 "hess_fixed" 模式的 lumos 副本，沒有 ψ 層時才有作用。做不到時自動用 "exact"。節點少時兩者差很多，不要配很小的 K
-    hessian = match.arg(hessian),
+    # hessian = "auto"（預設）：節點數足夠時（格點 >= 7 點或 Halton K >= 256）採節點固定逐列算法（TE316 格點真值確認高維 Halton 下更準且快 2-3 倍），
+    # 節點數少、有 ψ 層或非 C++ 後端時自動用 "exact"。"fixed" 與 "exact" 可顯式指定
+    hessian = match.arg(hessian), node_scale = as.numeric(node_scale),
     psi = psi %||% (if (fm) module$psi) %||% character(), backend = match.arg(backend), hparams = list()), class = "advb_spec")
 }
 advb_is_fun_model <- function(x) is.list(x) && !inherits(x, "nn_module_generator") && (is.function(x$lj) || is.list(x$lj)) && is.list(x$par)
@@ -159,12 +160,16 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
     lj <- spec$module$lj
     prior <- spec$module$prior
     par <- lapply(spec$module$par, \(t) t$detach()$to(dtype = advb_dt)$clone())
+    lo_th <- spec$module$lower
+    hi_th <- spec$module$upper
     if (missing(data)) data <- spec$module$data
   } else {
     m <- do.call(spec$module, spec$hparams)
     lj <- advb_functional(m)
     prior <- advb_functional_prior(m)
     par <- lapply(m$parameters, \(t) t$detach()$to(dtype = advb_dt)$clone())
+    lo_th <- NULL
+    hi_th <- NULL
   }
   data <- lapply(data, \(x) if (inherits(x, "torch_tensor")) x else advb_t(x))
   n <- data[[1L]]$shape[1L]
@@ -174,13 +179,21 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   psi <- spec$psi
   th <- setdiff(names(par), psi)
   if (length(setdiff(psi, names(par)))) stop("advb: psi names that are not parameters of the module: ", paste(setdiff(psi, names(par)), collapse = ", "), call. = FALSE)
+  n_th <- length(advb_pack(par[th]))
+  if (is.null(lo_th) || length(lo_th) != n_th) lo_th <- rep(-Inf, n_th)
+  if (is.null(hi_th) || length(hi_th) != n_th) hi_th <- rep(Inf, n_th)
+  # 學的 embedding 配 MML 在任何維度都不合法（需先在跑起點前擋下，避免 d <= 3 白跑 Laplace、d >= 4 靜默改走 IWVI）
+  if (spec$embedding == "learned" && spec$objective == "mml") {
+    stop("advb: learned embeddings cannot use objective = \"mml\" (no upper bound with fixed nodes); use embedding = \"solved\" for MML, or objective = \"elbo\" / \"iwae\"", call. = FALSE)
+  }
   node_kind <- if (spec$nodes != "auto") spec$nodes else if (spec$d >= 4L && !isTRUE(spec$points_given)) "halton" else "grid"
   K_now <- as.integer(spec$K %||% (if (node_kind == "halton" && spec$objective == "mml") 256L else 1L))
   # halton 配 MML：一組 K 個節點的重要性加權目標，K 夠大就是邊際概似。這時 points 引數的意思是 K
   halton_mml <- node_kind == "halton" && spec$objective == "mml"
   nodes <- function(obj, points = NULL) {
     if (halton_mml && obj == "mml") {
-      nd <- advb_nodes(spec$d, "iwae", K = as.integer(points %||% K_now), M = 1L, seed = spec$seed, per_unit = n, kind = "halton")
+      nd <- advb_nodes(spec$d, "iwae", K = as.integer(points %||% K_now), M = 1L, seed = spec$seed, per_unit = n, kind = "halton",
+        scale = spec$node_scale %||% 1.3)
       nd$objective <- "mml"
       return(nd)
     }
@@ -216,9 +229,12 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   }
   ctx <- new.env(parent = emptyenv())
   ctx$spec <- spec
-  # MML 的 Hessian：spec$hessian 是 "fixed" 而且引擎做得到時用節點固定的算法，否則用一般算法。實際用的記在 records$hessian
-  hess_mml <- function(eng, par) {
-    if (identical(spec$hessian, "fixed") && identical(eng$backend, "lumos_cpp")) {
+  # MML 的 Hessian：spec$hessian == "fixed" 或 "auto" 且節點數足夠時（格點 >= 7 或 Halton >= 256）用節點固定逐列算法，否則用一般算法
+  hess_mml <- function(eng, par, k_eff = NULL) {
+    n_k <- k_eff %||% (if (halton_mml) K_now else spec$points)
+    enough_nodes <- if (halton_mml || (!is.null(k_eff) && node_kind == "halton")) n_k >= 256L else n_k >= 7L
+    want_fixed <- identical(spec$hessian, "fixed") || (identical(spec$hessian, "auto") && enough_nodes)
+    if (want_fixed && identical(eng$backend, "lumos_cpp")) {
       H <- tryCatch(eng$hess(par, fixed = TRUE), error = \(e) NULL)
       if (!is.null(H)) {
         # lumos 是一塊一塊決定的：全部的塊都用上才記 "fixed"，一塊都沒用上記 "exact"，其餘記 "mixed"
@@ -259,26 +275,30 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   }
   if (spec$embedding == "solved") {
     eng <- make()
-    fit <- advb_optim_cpp(eng, par, maxit = maxit, on_eval = on_eval("main"))
-    # halton 而且使用者沒有給 K：自動加節點。在估計值上把 K 加倍，用新目標的梯度估計「估計值會移動多少」（整個位移以共變數為尺度的長度）。
-    # 超過 k_tol 就用 2K 從目前的估計值接著擬合，直到 k_max。共變數只在第一輪算一次當尺度（實驗記錄 TE285）
+    fit <- advb_optim_cpp(eng, par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th)
+    # halton 而且使用者沒有給 K：自動加節點。在估計值上把 K 加倍，用梯度差 (g2 - g1) 估計「估計值會移動幾個 SE」（取逐參數最大值，
+    # 與 3 維以下 quad_check 一致，並同步記錄聯合長度 shift_maha）。超過 k_tol 就用 2K 接著擬合，直到 k_max
     if (halton_mml && is.null(spec$K)) {
       path <- NULL
       V0 <- NULL
       while (K_now < spec$k_max) {
         if (is.null(V0)) {
-          V0 <- tryCatch(if (length(psi)) advb_psi_se(eng, fit$par, th, psi, side = "forward")$vcov else solve(as.matrix(hess_mml(eng, fit$par))), error = \(e) NULL)
+          V0 <- tryCatch(if (length(psi)) advb_psi_se(eng, fit$par, th, psi, side = "forward")$vcov else solve(as.matrix(hess_mml(eng, fit$par, k_eff = K_now))), error = \(e) NULL)
           if (is.null(V0)) break
           V0 <- V0[seq_along(advb_pack(fit$par[th])), seq_along(advb_pack(fit$par[th])), drop = FALSE]
         }
+        g1 <- eng$eval(fit$par)$g
         e2 <- make(2L * K_now)
         g2 <- e2$eval(fit$par)$g
-        mh <- sqrt(max(sum(g2 * as.numeric(V0 %*% g2)), 0))
-        path <- rbind(path, data.frame(K = K_now, shift = mh, value = fit$value))
-        if (!is.finite(mh) || mh <= spec$k_tol) break
+        dg <- g2 - g1
+        step_v <- as.numeric(V0 %*% dg)
+        sh_se <- max(abs(step_v) / sqrt(pmax(diag(V0), 1e-30)))
+        mh <- sqrt(max(sum(dg * step_v), 0))
+        path <- rbind(path, data.frame(K = K_now, shift = sh_se, shift_maha = mh, value = fit$value))
+        if (!is.finite(sh_se) || sh_se <= spec$k_tol) break
         K_now <- 2L * K_now
         eng <- e2
-        fit <- advb_optim_cpp(eng, fit$par, maxit = maxit, on_eval = on_eval("main"))
+        fit <- advb_optim_cpp(eng, fit$par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th)
       }
       ctx$records$nodes_auto <- list(K = K_now, path = path, reached_max = K_now >= spec$k_max)
       if (K_now >= spec$k_max && !is.null(path) && utils::tail(path$shift, 1L) > spec$k_tol) {
@@ -311,13 +331,17 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         }
       } else if (spec$objective == "mml") {
         ctx$vcov <- pd_inv(hess_mml(eng, fit$par))
-      } else if (is.null(pd_inv(eng$hess(fit$par)))) {
-        ctx$vcov <- NULL
       } else {
-        # 目標不是邊際概似：三明治（對抗審查 M5）。每個單位的值由 R 引擎給
-        er <- if (identical(eng$backend, "r")) eng else make(be = "r")
-        ctx$vcov <- advb_sandwich(er, fit$par, eng$hess(fit$par))$vcov
-        ctx$records$se_kind <- "sandwich"
+        # 只算一次 Hessian，避免重複計算
+        H_eval <- eng$hess(fit$par)
+        if (is.null(pd_inv(H_eval))) {
+          ctx$vcov <- NULL
+        } else {
+          # 目標不是邊際概似：三明治（對抗審查 M5）。每個單位的值由 R 引擎給
+          er <- if (identical(eng$backend, "r")) eng else make(be = "r")
+          ctx$vcov <- advb_sandwich(er, fit$par, H_eval)$vcov
+          ctx$records$se_kind <- "sandwich"
+        }
       }
       if (length(psi) && spec$objective != "mml") warning("advb: with a psi layer the standard errors of a ", spec$objective, " objective have no sandwich correction yet", call. = FALSE)
       if (!is.null(ctx$vcov)) ctx$vcov_th <- ctx$vcov[seq_along(advb_pack(fit$par[th])), seq_along(advb_pack(fit$par[th])), drop = FALSE]
@@ -332,31 +356,26 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
     }
   } else {
     if (length(psi)) stop("advb: the psi layer needs solved embeddings", call. = FALSE)
-    # 學的：先用解的 Laplace 擬合，拿它的參數與每個單位的眾數當起點（實驗記錄 TD232）
-    e0 <- make(obj = "laplace", be = "r")
-    if (backend == "cpp") e0c <- make(obj = "laplace", be = "cpp")
-    # 起點的參數用目前的後端擬合，每個單位的眾數從 R 引擎拿（C++ 引擎不回傳眾數）
-    f0 <- advb_optim_cpp(if (backend == "cpp") e0c else e0, par, maxit = maxit, on_eval = on_eval("start"))
-    if (backend == "cpp") e0$eval(f0$par, grad = FALSE)
-    emb <- list(m = torch_cat(c(list(e0$state$u), e0$state$uc), dim = 2L)$clone(), s = torch_zeros(c(n, n_class * spec$d, spec$d), dtype = advb_dt))
     iwvi <- K_now > 1L && n_class == 1L
     if (iwvi) {
+      # IWVI 直接從初始參數出發（不跑無正則化的解的 Laplace，避免短測驗二元模式在 Laplace 發生 Heywood 崩潰汙染起點；實驗記錄 TE313/TE317）
       hp <- spec$iwvi
-      tr <- advb_iwvi(lj, f0$par, data, spec$d, K = K_now, batch = hp$batch, steps = hp$steps, lr = hp$lr, seed = spec$seed, prior = prior, m = e0$state$u)
+      tr <- advb_iwvi(lj, par, data, spec$d, K = K_now, batch = hp$batch, steps = hp$steps, lr = hp$lr, seed = spec$seed, prior = prior,
+        lower = lo_th, upper = hi_th)
       fit <- list(par = tr$par, emb = tr$emb, value = NA_real_, convergence = 0L)
       eng <- NULL
       ctx$records$iwvi <- list(K = K_now, batch = tr$batch, steps = tr$steps, refine = spec$refine)
       if (spec$refine == "one_step") {
         mk <- function(k) {
-          nd <- advb_nodes(spec$d, "iwae", K = as.integer(k), M = 1L, seed = spec$seed, per_unit = n, kind = "halton")
+          nd <- advb_nodes(spec$d, "iwae", K = as.integer(k), M = 1L, seed = spec$seed, per_unit = n, kind = "halton",
+            scale = spec$node_scale %||% 1.3)
           nd$objective <- "mml"
           make(nd = nd)
         }
         # 3 維以下（或使用者給了 points）：MML 引擎用格點，和解的路徑同一條規則。4 維以上用各自的 Halton
         eng <- if (node_kind == "grid") make(obj = "mml") else mk(hp$k_mle)
-        # Newton 步的前提是 IWVI 已經到 MLE 附近。前提不成立時（Hessian 不是正定，或走完還會移超過 0.1 SE），
-        # 改用解的 MML 最佳化器從 IWVI 的估計值接著擬合（實驗記錄 TE313：6 維 1000 步時 IWVI 離 MLE 32 SE）
-        os <- tryCatch(advb_one_step(eng, list(hess = function(par) hess_mml(eng, par)), tr$par), error = \(e) {
+        k_ref <- if (node_kind == "grid") spec$points else as.integer(hp$k_mle)
+        os <- tryCatch(advb_one_step(eng, list(hess = function(par) hess_mml(eng, par, k_eff = k_ref)), tr$par), error = \(e) {
           if (!grepl("not positive definite", conditionMessage(e), fixed = TRUE)) stop(e)
           NULL
         })
@@ -366,12 +385,12 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
           ctx$vcov <- os$vcov
           ctx$records$se_kind <- "one step to the MLE"
         } else {
-          f2 <- advb_optim_cpp(eng, tr$par, maxit = maxit, on_eval = on_eval("refine"))
+          f2 <- advb_optim_cpp(eng, tr$par, maxit = maxit, on_eval = on_eval("refine"), lower = lo_th, upper = hi_th)
           fit$par <- f2$par
           fit$value <- f2$value
           fit$convergence <- f2$convergence
           if (f2$convergence != 0L) warning("advb: the optimiser did not converge (code ", f2$convergence, ")", call. = FALSE)
-          H <- as.matrix(hess_mml(eng, f2$par))
+          H <- as.matrix(hess_mml(eng, f2$par, k_eff = k_ref))
           ev <- if (all(is.finite(H))) eigen(0.5 * (H + t(H)), symmetric = TRUE, only.values = TRUE)$values else NA_real_
           if (anyNA(ev) || min(ev) <= 1e-10 * max(abs(ev))) {
             warning("advb: the information matrix is not positive definite; no standard errors", call. = FALSE)
@@ -384,9 +403,46 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         }
         ctx$records$iwvi <- c(ctx$records$iwvi, list(moved = os$moved, left = os$left, newton_steps = os$steps, nodes = node_kind,
           k_mle = if (node_kind == "grid") NA_integer_ else hp$k_mle))
+        if (units) {
+          if (is.null(ctx$vcov)) {
+            warning("advb: no unit posteriors without a positive definite information matrix", call. = FALSE)
+          } else {
+            nd_u <- if (node_kind == "grid") advb_nodes(spec$d, "mml", points = spec$points) else {
+              tmp <- advb_nodes(spec$d, "iwae", K = max(as.integer(hp$k_mle), spec$k_units), M = 1L, seed = spec$seed, per_unit = n, kind = "halton",
+                scale = spec$node_scale %||% 1.3)
+              tmp$objective <- "mml"
+              tmp
+            }
+            nd_j <- if (node_kind == "grid") nd_u else {
+              tmp <- advb_nodes(spec$d, "iwae", K = as.integer(hp$k_mle), M = 1L, seed = spec$seed, per_unit = n, kind = "halton",
+                scale = spec$node_scale %||% 1.3)
+              tmp$objective <- "mml"
+              tmp
+            }
+            unit_out <- advb_units_total(lj, fit$par, data, spec$d, nd_u, ctx$vcov, th, chunk = chunk, nodes_jac = nd_j)
+          }
+        }
+      } else {
+        if (se) warning("advb: standard errors are not computed when refine = \"none\" under IWVI", call. = FALSE)
+        if (units) {
+          warning("advb: returning learned variational unit posteriors (parameter uncertainty not included when refine = \"none\")", call. = FALSE)
+          unit_out <- list(mean = tr$emb$m$detach(), sd_plugin = tr$emb$ls$detach()$exp(), sd = tr$emb$ls$detach()$exp())
+        }
       }
       ctx$fit <- fit
     } else {
+    # 學的 ELBO：先試解的 Laplace 當起點；若 Laplace 未收斂或參數跑太遠（Heywood 崩潰），改用原起點 par 與 m = 0
+    start_par <- par
+    emb <- list(m = torch_zeros(c(n, n_class * spec$d), dtype = advb_dt), s = torch_zeros(c(n, n_class * spec$d, spec$d), dtype = advb_dt))
+    e0 <- make(obj = "laplace", be = "r")
+    if (backend == "cpp") e0c <- make(obj = "laplace", be = "cpp")
+    f0 <- tryCatch(advb_optim_cpp(if (backend == "cpp") e0c else e0, par, maxit = maxit, on_eval = on_eval("start"), lower = lo_th, upper = hi_th),
+      error = \(e) NULL)
+    if (!is.null(f0) && identical(f0$convergence, 0L) && max(abs(advb_pack(f0$par) - advb_pack(par))) < 5) {
+      if (backend == "cpp") tryCatch(e0$eval(f0$par, grad = FALSE), error = \(e) NULL)
+      start_par <- f0$par
+      emb$m <- torch_cat(c(list(e0$state$u), e0$state$uc), dim = 2L)$clone()
+    }
     eng <- if (backend == "cpp") tryCatch(advb_engine_cpp(lj, data, spec$d, nodes(spec$objective), par, chunk = chunk, prior = prior, threads = threads, embed = "learned"),
       error = \(e) {
         if (grepl("no upper bound", conditionMessage(e), fixed = TRUE)) stop(e)
@@ -397,20 +453,31 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
       backend <- "r"
       eng <- advb_engine(lj, data, n, spec$d, nodes(spec$objective), embed = "learned", chunk = chunk, prior = prior)
     }
-    fit <- advb_optim(eng, f0$par, emb, maxit = maxit, on_eval = on_eval("main"))
+    fit <- advb_optim(eng, start_par, emb, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th)
     ctx$fit <- fit
     if (fit$convergence != 0L) warning("advb: the optimiser did not converge (code ", fit$convergence, ")", call. = FALSE)
     if (se) {
       # 線性反應：把每個單位的中心與尺度消掉之後的 Hessian。由 R 引擎用自動微分算
       er <- if (is.function(eng$lr_hess)) eng else advb_engine(lj, data, n, spec$d, nodes(spec$objective), embed = "learned", chunk = chunk, prior = prior)
-      Hl <- as.matrix(er$lr_hess(fit$par, fit$emb))
-      ev <- eigen(Hl, symmetric = TRUE, only.values = TRUE)$values
-      if (min(ev) <= 1e-10 * max(abs(ev))) {
-        warning("advb: the information matrix is not positive definite; no standard errors", call. = FALSE)
-      } else {
-        ctx$vcov <- solve(Hl)
-        ctx$records$se_kind <- "linear response"
+      Hl <- tryCatch(as.matrix(er$lr_hess(fit$par, fit$emb)), error = \(e) {
+        warning(conditionMessage(e), "; no standard errors", call. = FALSE)
+        NULL
+      })
+      if (!is.null(Hl)) {
+        ev <- eigen(Hl, symmetric = TRUE, only.values = TRUE)$values
+        if (min(ev) <= 1e-10 * max(abs(ev))) {
+          warning("advb: the information matrix is not positive definite; no standard errors", call. = FALSE)
+        } else {
+          ctx$vcov <- solve(Hl)
+          ctx$records$se_kind <- "linear response"
+        }
       }
+    }
+    if (units) {
+      warning("advb: returning learned variational unit posteriors (parameter uncertainty not included)", call. = FALSE)
+      A_emb <- advb_learned(fit$emb$m$detach(), fit$emb$s$detach())$A
+      sd_emb <- A_emb$pow(2)$sum(dim = 3L)$clamp(min = 0)$sqrt()
+      unit_out <- list(mean = fit$emb$m$detach(), sd_plugin = sd_emb, sd = sd_emb)
     }
     }
   }
@@ -421,7 +488,8 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   nm_all <- unlist(lapply(c(th, psi), \(k) rep(k, fit$par[[k]]$numel())))
   structure(list(module = m, spec = spec, par = fit$par, emb = fit$emb, value = fit$value, convergence = fit$convergence, backend = backend,
     backend_why = why, engine = eng, records = ctx$records, vcov = ctx$vcov,
-    se = if (!is.null(ctx$vcov)) stats::setNames(sqrt(diag(ctx$vcov)), nm_all[seq_len(nrow(ctx$vcov))]), units = unit_out), class = "advb_fit")
+    se = if (!is.null(ctx$vcov)) stats::setNames(sqrt(diag(ctx$vcov)), nm_all[seq_len(nrow(ctx$vcov))]), units = unit_out,
+    data = data, chunk = chunk), class = "advb_fit")
 }
 
 # 外層參數在自然尺度的值與共變數，加上 ψ 層變數（照原樣）。var 是每個元素所屬的變數名稱，shape 是每個變數的形狀。給 advb_cut() 用
@@ -458,7 +526,12 @@ advb_natural <- function(fit) {
   Jall <- rbind(cbind(J, matrix(0, nrow(J), np)), cbind(matrix(0, np, k), diag(np)))
   est <- c(as.numeric(y$detach()), if (np > 0L) advb_pack(fit$par[psi]))
   for (nm in psi) shapes[[nm]] <- fit$par[[nm]]$shape
-  list(est = est, vcov = Jall %*% fit$vcov %*% t(Jall), var = c(var, unlist(lapply(psi, \(nm) rep(nm, fit$par[[nm]]$numel())))), shape = shapes)
+  # 若模式由產生器建立，保留原始多維形狀與行優先順序（給 advb_cut() 還原矩陣用）
+  if (advb_is_fun_model(md) && is.list(md$natural_shape)) {
+    for (nm in intersect(names(md$natural_shape), names(shapes))) shapes[[nm]] <- md$natural_shape[[nm]]
+  }
+  ord <- if (advb_is_fun_model(md) && is.character(md$natural_order)) md$natural_order else "row"
+  list(est = est, vcov = Jall %*% fit$vcov %*% t(Jall), var = c(var, unlist(lapply(psi, \(nm) rep(nm, fit$par[[nm]]$numel())))), shape = shapes, order = ord)
 }
 
 # 自然尺度的報告：估計值、標準誤（delta method，Jacobian 用自動微分）、區間。需要 advb_fit(se = TRUE)
@@ -490,15 +563,30 @@ advb_report <- function(fit, level = 0.95) {
   se <- sqrt(pmax(diag(J %*% V %*% t(J)), 0))
   z <- stats::qnorm(0.5 + level / 2)
   se_x <- sqrt(diag(V))
-  # 前 k 列是參數本身：逐元素的轉換（那一塊 Jacobian 是對角的）就換區間端點。其餘（算出來的量）用 估計值 ± z·SE
+  # 逐列檢查：凡 Jacobian 僅依賴單一未受限參數的外層自然尺度輸出，若點估計嚴格介於兩端點之間（單調），即換過去當區間端點；
+  # 不會因同一模式裡有 ordered / lkj_corr 就連累所有 exp 尺度參數退回對稱 Wald 區間
   lower <- est - z * se
   upper <- est + z * se
-  Jk <- if (nrow(J) >= k) J[seq_len(k), , drop = FALSE]
-  if (!is.null(Jk) && all(Jk[row(Jk) != col(Jk)] == 0)) {
-    e1 <- as.numeric(with_no_grad(at_x(advb_t(x0 - z * se_x))))[seq_len(k)]
-    e2 <- as.numeric(with_no_grad(at_x(advb_t(x0 + z * se_x))))[seq_len(k)]
-    lower[seq_len(k)] <- pmin(e1, e2)
-    upper[seq_len(k)] <- pmax(e1, e2)
+  if (nrow(J) > 0L && k > 0L) {
+    kind_pre <- if (advb_is_fun_model(md) && length(md$natural_kind) == length(est)) md$natural_kind else rep("outer", length(est))
+    nz_cnt <- rowSums(J != 0)
+    one_dep <- which(kind_pre == "outer" & nz_cnt == 1L)
+    if (length(one_dep) > 0L) {
+      # 按所依賴的未受限參數 j 分組，避免重複計算
+      j_of <- vapply(one_dep, \(i) which(J[i, ] != 0)[1L], integer(1))
+      for (j in unique(j_of)) {
+        rows_j <- one_dep[j_of == j]
+        e1 <- as.numeric(with_no_grad(at_x(advb_t(replace(x0, j, x0[j] - z * se_x[j])))))[rows_j]
+        e2 <- as.numeric(with_no_grad(at_x(advb_t(replace(x0, j, x0[j] + z * se_x[j])))))[rows_j]
+        lo_j <- pmin(e1, e2)
+        hi_j <- pmax(e1, e2)
+        ok_mono <- !is.na(lo_j) & !is.na(hi_j) & (lo_j <= est[rows_j]) & (est[rows_j] <= hi_j) & (hi_j > lo_j)
+        if (any(ok_mono)) {
+          lower[rows_j[ok_mono]] <- lo_j[ok_mono]
+          upper[rows_j[ok_mono]] <- hi_j[ok_mono]
+        }
+      }
+    }
   }
   nm <- if (advb_is_fun_model(md) && length(md$natural_names) == length(est)) md$natural_names else {
     unlist(lapply(names(nat(fit$par)), \(v) {

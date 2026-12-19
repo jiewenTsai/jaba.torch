@@ -55,24 +55,36 @@ advb_psi <- function(eng, psi, hess = c("exact", "fixed")) {
     par[psi] <- out
     par
   }
-  # 內層：對 ψ 做有回溯的 Newton
+  # 內層：對 ψ 做有回溯的 Newton；H 非正定時以特徵值絕對值修正確保為下降方向
   inner <- function(par, tol = 1e-8, max_iter = 50L) {
     r <- gh(par)
     for (it in seq_len(max_iter)) {
       H <- 0.5 * (r$H + r$H$t())
-      step <- -as.numeric(linalg_solve(H, r$g$unsqueeze(2L))$squeeze(2L))
+      ch <- linalg_cholesky_ex(H)
+      step <- if (as.integer(ch$info$item()) == 0L) {
+        -as.numeric(torch_cholesky_solve(r$g$unsqueeze(2L), ch$L)$squeeze(2L))
+      } else {
+        eg <- linalg_eigh(H)
+        lam <- eg[[1L]]$abs()$clamp(min = 1e-6)
+        -as.numeric(torch_matmul(eg[[2L]], torch_matmul(eg[[2L]]$t(), r$g$unsqueeze(2L)) / lam$unsqueeze(2L))$squeeze(2L))
+      }
       x <- advb_pack(par[psi])
       al <- 1
       repeat {
         cand <- put(par, x + al * step)
         rc <- tryCatch(gh(cand), error = \(e) NULL)
-        if (!is.null(rc) && as.numeric(rc$f$item()) <= as.numeric(r$f$item()) + 1e-10) break
+        if (!is.null(rc) && is.finite(as.numeric(rc$f$item())) && as.numeric(rc$f$item()) <= as.numeric(r$f$item()) + 1e-10) break
         al <- al * 0.5
         if (al < 1e-6) stop("advb: the inner solve for psi could not decrease the objective", call. = FALSE)
       }
       par <- cand
       r <- rc
       if (max(abs(al * step)) < tol) break
+    }
+    g_end <- as.numeric(r$g$abs()$max()$item())
+    h_sc <- 1 + as.numeric(r$H$abs()$max()$item())
+    if (!is.finite(g_end) || g_end > 1e-4 * h_sc) {
+      stop(sprintf("advb: the inner solve for psi did not converge in %d steps (max |gradient| %.2e)", max_iter, g_end), call. = FALSE)
     }
     list(par = par, r = r, iter = it)
   }

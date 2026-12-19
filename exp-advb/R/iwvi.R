@@ -3,21 +3,26 @@
 # 每一步重抽節點、只看一小批單位。參數用下界的梯度，q 用 DReG 的梯度（權重平方，密度裡的 q 不帶圖）。Adam，學習率餘弦下降，最後四分之一步取平均。
 # 固定節點配學的尺度時 K 大於 1 的目標沒有上界，所以這裡一定重抽。
 # lj(par, u [n, K, d], dat) 回傳 [n, K]。prior(par) 是加在整個目標（負的對數概似）上的一項
-advb_iwvi <- function(lj, par, data, d, K = 16L, batch = 500L, steps = 1000L, lr = 0.05, lr_end = 0.003, seed = 1L, prior = NULL, m = NULL, on_step = NULL) {
+advb_iwvi <- function(lj, par, data, d, K = 16L, batch = 500L, steps = 1000L, lr = 0.05, lr_end = 0.003, seed = 1L, prior = NULL, m = NULL, ls = NULL,
+                      lower = NULL, upper = NULL, on_step = NULL) {
   n <- data[[1L]]$shape[1L]
   batch <- min(as.integer(batch), n)
-  torch_manual_seed(seed)
+  old_torch_rng <- torch::torch_get_rng_state()
+  on.exit(torch::torch_set_rng_state(old_torch_rng), add = TRUE)
+  torch_manual_seed(as.integer(seed))
   th <- lapply(par, \(t) t$detach()$clone())
+  lo_t <- if (!is.null(lower) && any(is.finite(lower))) advb_unpack(lower, th)
+  hi_t <- if (!is.null(upper) && any(is.finite(upper))) advb_unpack(upper, th)
   st <- lapply(th, \(t) list(m = torch_zeros_like(t), v = torch_zeros_like(t)))
   avg <- lapply(th, torch_zeros_like)
   n_avg <- 0L
   m <- if (is.null(m)) torch_zeros(c(n, d), dtype = advb_dt) else m$detach()$clone()
-  ls <- torch_zeros(c(n, d), dtype = advb_dt)
+  ls <- if (is.null(ls)) torch_zeros(c(n, d), dtype = advb_dt) else ls$detach()$clone()
   pm <- list(m = torch_zeros(c(n, 2L * d), dtype = advb_dt), v = torch_zeros(c(n, 2L * d), dtype = advb_dt), cnt = torch_zeros(c(n, 1L), dtype = advb_dt))
   perm <- integer(0)
-  rng <- 100003L * as.integer(seed)
+  step_seed <- function(it) as.integer((as.double(seed) * 100003 + as.double(it)) %% 2147483647)
   for (it in seq_len(steps)) {
-    if (length(perm) < batch) perm <- withr_seed(rng + it, sample.int(n))
+    if (length(perm) < batch) perm <- withr_seed(step_seed(it), sample.int(n))
     idx <- perm[seq_len(batch)]
     perm <- perm[-seq_len(batch)]
     ix <- torch_tensor(idx, dtype = torch_long())
@@ -37,6 +42,8 @@ advb_iwvi <- function(lj, par, data, d, K = 16L, batch = 500L, steps = 1000L, lr
         st[[i]]$m <- 0.9 * st[[i]]$m + 0.1 * g_th[[i]]
         st[[i]]$v <- 0.999 * st[[i]]$v + 0.001 * g_th[[i]]$pow(2)
         th[[i]] <- th[[i]] - lr_t * (st[[i]]$m / (1 - 0.9^it)) / ((st[[i]]$v / (1 - 0.999^it))$sqrt() + 1e-8)
+        if (!is.null(lo_t)) th[[i]] <- torch_maximum(th[[i]], lo_t[[i]])
+        if (!is.null(hi_t)) th[[i]] <- torch_minimum(th[[i]], hi_t[[i]])
       }
       cn <- pm$cnt$index_select(1L, ix) + 1
       mm <- 0.9 * pm$m$index_select(1L, ix) + 0.1 * g_ph
