@@ -19,6 +19,7 @@
 **SEAD：Solved-Embedding Auto-Decoder**，念「seed」。副標：*SEAD: Solved-Embedding Auto-Decoding for marginal maximum likelihood*。目標是 IWAE 下界，K → ∞ 時就是 MML。
 
 - 統計上的另一個說法：以 Laplace 近似為提議分配的重要性抽樣（Pinheiro & Bates 1995）。主說法用 IWAE bound，兩者並陳（TD186）。
+- **引言第一段就要講清楚（TD197 第 12 點）**：SEAD 的 decoder 是參數很少的心理計量模式（例如 2PL 的 a、b），embedding 是每人的 (θ̂_i, H_i⁻¹)，裡面沒有神經網路。用 auto-decoder 這個詞是因為「每筆資料的碼由解出來而非 encoder 給出」這個結構，和 DeepSDF 相同。
 - 不用 VAD 這個名稱。VAD（Zadeh 等 2019，arXiv 1903.00840）有優先權，而且它是學出來的碼加 ELBO，和 SEAD 不同。引言要引 VAD 和 DeepSDF（Park 等 2019，CVPR）說明關係。
 - 撞名查核（2026-12-17，OpenAlex 與網路搜尋）：在潛變項、auto-decoder、邊際概似這個領域找不到同名方法。同名的有 SeaD（text-to-SQL，NAACL Findings 2022）、SEAD（黑箱強化學習對抗偵測，IEEE DSC 2024）、SEAD-Net（影像分割）。軍事上 SEAD 是「壓制敵方防空」的通用縮寫。結論：在本領域可以用；論文首次出現時要寫全名。
 
@@ -42,7 +43,9 @@ $$\log \hat p = \operatorname{logsumexp}_k\big[\log p(y, u_k) - \log q(u_k) + \l
 | ψ（交叉表，耦合） | ψ 整張一起 Newton（稠密或稀疏 Hessian） | 1 點（Laplace） | 可選：Laplace 中心的 IS 修正（laplace_is）|
 | φ（外層） | BFGS／nlminb 解眾數，Hessian 由 AD | 1 點：MML（或弱先驗 MAP）＋ XPD SE | 傳給 θ、ψ 的後驗：sigma 點規則（2d + 1 點，Kass–Steffey）。貝氏選項（不在主線，全貝氏交給 jaba，TD182、TD190）：φ ≤ 約 15 維用稀疏 GH（ELGM）；更高用 VEB 學到的 q ＋ RQMC 點 ＋ PSIS |
 
-梯度：每層 embedding 多走一步帶計算圖的 Newton，AD 給出 dû/d（上一層），等於 IFT。外層目標因節點固定而確定，可用任何擬牛頓法。
+梯度（2026-12-17 核對原始碼後更正，TD197）：
+- ψ 層：IFT 精確梯度，含 ½ log det H 的三階項（R/torch_laplace_prog.R）。
+- θ 層：不是一步帶圖 Newton，而是**凍結中心**。一次最佳化過程中 û、L 固定（R/torch_quad.R 全部 detach），fn 是 φ 的確定性平滑函數，gr 是它的精確梯度；過程之間 refresh_centers 更新中心直到位移夠小。φ̂ 因此是凍結目標在固定點的最大值，和中心隨 φ 移動的目標相差 ∂f/∂(û, L)·d(û, L)/dφ，積分精確時為 0，所以與求積誤差同階。SE 同理。這和 GLMMadaptive、mirt 這類在外圈更新中心的做法同類。
 
 輸出：φ̂ 與 SE（頻率 MML）；θ、ψ 的經驗貝氏後驗（平均、SD，已含 φ 的不確定性）；計分另用 K ≥ 256。
 
@@ -82,10 +85,31 @@ golden φ 維度（jaba-golden registry 的 n_par，psych 204 案，TL36）：�
 
 - **encoder 的位置**：內層 Newton 佔 IWAE 的 encoder 位置，但它是隱式層，沒有可學參數。產物 (θ̂_i, H_i⁻¹) 是「解出來、帶不確定性的 embedding」，也就是 MAP 計分加局部曲率。
 - **統計原理**：就是 MML，必要時加 EB。演算法不是 EM，而是擬牛頓加 IFT 梯度。兩者收斂到同一個固定點（Fisher 恆等式：邊際 score = 後驗下完整資料 score 的期望）。引言要主動說：貢獻在計算架構，不在統計原理。
+- **θ 層現況與目標（TD197、TD198）**：現行 θ 層是「凍結中心的固定點疊代」（交替式，同 GLMMadaptive、mirt 在外圈更新中心），不是隱式層。改成一步帶圖 Newton 後（A 類改動，進行中），θ 層才和 ψ 層一樣是隱式層。論文在實作定案前，θ 層一律寫成「凍結中心的固定點疊代」；定案後才寫「隱式層」。
 - **一步帶圖的 Newton**：實作不必手推 IFT，但正確性靠 IFT 證明，而且只保證一階導數精確（Hessian 另由 AD 對完整目標算）。文獻：Bolte、Pauwels 與 Vaiter 2023，One-step differentiation of iterative algorithms（arXiv 2305.13768）；Fung 等 2022，JFB（AAAI，doi 10.1609/aaai.v36i6.20619）。書目以 OpenAlex 核實；「一步 Newton 對 Newton 型迭代給出精確一階導數」是依 Bolte 等的摘要，全文定理編號未核。
 - **VAD 與 DeepSDF**：auto-decoder 的碼是學出來的參數（DeepSDF 為點估計，VAD 加 ELBO）。SEAD 的碼由 Newton 解出，目標是 IWAE。TE153 實測：學出來的碼慢 34 倍且較不準。
 - **semi-amortized 與 iterative amortized**：Kim、Wiseman、Miller、Sontag 與 Rush 2018（ICML，arXiv 1802.02550）用 encoder 起點再做幾步 SVI；Marino、Yue 與 Mandt 2018（ICML，arXiv 1807.09356）用學出來的更新網路迭代。SEAD 是極端情形：不學 encoder，直接解到眾數。書目以 OpenAlex 核實。
+- **最接近的同行（新穎性比對一定要放，TD197 第 11 點）**：
+  - GLMMadaptive（Rizopoulos）：每人以眾數為中心的 AGHQ，和 SEAD 的 θ 層 GH 規則同一件事；但只能單一分組，不能做交叉的 ψ 層（a、b、c 型）。
+  - mirt 的 QMCEM：文件確認有 `method = "QMCEM"`（mirt 1.47），建議 3 維以上使用。點是否以每人眾數為中心、是否隨機化，未查原始碼。
+  - TMB／RTMB：同語法下的 Laplace（θ、ψ 都 Laplace）加 sdreport；TE172 要放進對手。
 - **和 TAM 的 QMC 不同**（TAM 4.3-25 原始碼已核對）：`tam_mml_create_nodes()` 在 `QMC = TRUE` 時用 `sfsmisc::QUnif`（Halton 類，`leap = 409`，不隨機化）產生一組點，經 `qnorm` 轉換；`tam_mml_update_stochastic_nodes()` 再用目前的先驗平均與共變異（`beta[1, ]`、`chol(variance)`）縮放。所以 TAM 是**所有人共用、以先驗為中心、確定性**的點。SEAD 是**每人以眾數為中心、各自加 digital shift 的 RQMC**，而且有重複打亂的自估誤差。TE151 已實測：共用點會造成系統偏誤。
+
+### 1.5b GVA 的位置：學習版 embedding 的 SEAD（TD210，使用者同意 2026-12-18）
+
+| | 解出來的（主線） | 學出來的（GVA） |
+|---|---|---|
+| 每人的 embedding | 眾數 u 與該處的 Hessian | 常態 q 的平均與共變異 |
+| 由什麼決定 | 該人的聯合概似 | 該人的 ELBO（變分：在一族分布裡找 q） |
+| φ 的目標 | 邊際概似 | ELBO |
+| 積分規則 | `gh`、`is` | `gvaq`（每題投影成 1 維 9 點，先驗精確） |
+| 用途 | 正式估計與 SE | 快速探索、高維起點 |
+
+- q 不能用 MML 學：log p(y | φ) 和 q 無關，梯度是 0。φ 用 ELBO 是為了把 d 維積分拆成逐題 1 維，代價是 KL。
+- 主線不改用學到的 q 當節點中心：權重變異差不多，GH 誤差略小但加點就能補（TE218）。
+- 眾數版 ELBO（不學 q）不採用：偏離是 GVA 的 2.3 到 2.6 倍（TE214、TE217）。
+- 不是 GVEM（Cho 等 2021）：GVEM 另加 local variational bound，偏離大得多（TE219，自寫程式）。論文寫「GVA，直接最大化 ELBO」。
+- 目標只有邊際概似與 ELBO 兩個。重要性抽樣的 K 是精度設定，不是目標的滑桿（TE215）。
 
 ### 1.6 不在預設、留作選項或候補
 
@@ -234,6 +258,21 @@ PyTorch 欄是憑記憶寫的，沒有核對版本與文件。
 - 時間：從資料到「要報告的量」的總牆鐘時間，對 NUTS 到 ESS 400 的時間（含編譯另列）。
 - 記憶體：行程峰值 RSS（VmHWM），對 Stan 抽樣行程的峰值。
 - 準確度：TD97 判準（|z| ≤ 0.1、|SD 比 − 1| ≤ 0.1），頻率面另看涵蓋率。
+
+### 4.4 對 NUTS 的正式基準（設計，2026-12-17，TD195、TD196；尚未跑）
+
+NUTS 參照用 jaba.ir → jaba → tmbstan（使用者決定，TD196），不手寫 Stan 模式。§4.1 的 NUTS 時間本來就是這條路。
+
+- 模式：rasch、2PL、GRM、型 a、b、c、6 維 MIRT。規模 N ∈ {500, 2000, 10000}（a、b、c 依各自設計放大單位數）。
+- 對手：
+  1. SEAD 主線：jaba_fit(method = "map") + SE + jaba_ranef（sigma 點），單執行緒。
+  2. tmbstan（scratchpad/b6/nuts.R 的做法：jaba(bayes = TRUE) + jaba_stan(laplace = FALSE)，θ、ψ、φ 全部一起抽）：4 鏈，到所有 φ、ψ 的 ESS ≥ 400、R-hat ≤ 1.01、0 發散。
+  3. 頻率同行（只在 IRT 類）：mirt（EM、MH-RM）。
+- 量測：每次一個獨立行程，/usr/bin/time -v 取峰值 RSS 與 CPU 時間。時間從資料到要報告的量；tmbstan 同時報「4 鏈平行牆鐘」與「CPU 合計」。tmbstan 開 4 核時，峰值 RSS 要把子行程算進去（加總 4 個 worker）。
+- 準確度把關：雙方都要對金標準過 TD97 判準，沒過的時間不比。
+- 門檻（Claude 提案，待使用者確認）：N 2000 時，SEAD 在 7 個模式中時間或記憶體輸 tmbstan 的不超過 1 個；輸 2 個以上要先找到修法再往下做。
+- 已知會輸的：GRM（TE142 推論是 lumos 核心不支援多類別，走純 torch）。
+- 排程：TE171 用滿 6 個 worker，基準等它跑完再開。
 
 ## 5. 評估計畫（提案，待使用者決定順序）
 
