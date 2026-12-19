@@ -29,6 +29,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   # 處理單一完整分組 sr 變數、無離散混合（交叉雙層上限 K <= 128；三層巢狀塊對角快路徑支援至 K <= 2000）
   if (length(sr_vars) != 1L || !isTRUE(qs$sr_specs[[sr_v]]$full) || !isTRUE(qs$sr_unit_first)) return(NULL)
   if (!is.null(ir$layer$mz) || K < 1L || K > 2000L) return(NULL)
+  nc_active <- isTRUE(qs$nc_prior_active) && is.function(qs$eval_nc_prior) && d_u == 1L
 
   # 決定運算裝置：預設走純 CPU（使用者顯式傳入 device = "cuda" 時才切上 GPU）
   dev <- if (!is.null(device)) {
@@ -183,7 +184,7 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
         if (!identical(sp$dist, "dnorm")) return(NULL)
         sd_vars <- all.vars(sp$args$sd)
         if (any(sd_vars %in% rnd_vars)) return(NULL)
-        sr_has_tau <- TRUE
+        if (!nc_active) sr_has_tau <- TRUE
       }
       sr_prior_sp <- sp
     } else {
@@ -204,11 +205,11 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
   names(rnd_dummy_arrs) <- rnd_vars
 
   # 檢查 sr 先驗形狀（dmnorm: mu [d_u], cov [d_u, d_u]；dnorm: mean/sd 標量或長度 n_unit*d_u；若 sr_has_tau 則併入偽觀測步驟）
-  sr_kind <- if (sr_has_tau) "norm_tau" else if (sr_prior_sp$dist %in% c("dmnorm", "dmnorm_rows")) "mvn" else "norm"
+  sr_kind <- if (nc_active) "nc_std" else if (sr_has_tau) "norm_tau" else if (sr_prior_sp$dist %in% c("dmnorm", "dmnorm_rows")) "mvn" else "norm"
   sr_zero_t <- tt(0)
   sr_one_t <- tt(1)
   eval_sr_params_one <- function(ve) {
-    if (sr_has_tau) {
+    if (nc_active || sr_has_tau) {
       return(list(mean = sr_zero_t, sd = sr_one_t))
     }
     if (length(block_dets) == 0L) {
@@ -257,7 +258,12 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
       pe[[nm]] <- jtp_arr(u_sp[[nm]], ir$vars[[nm]]$dims %||% length(ir$values[[nm]]))
     }
     u_flat_sr <- if (d_u == 1L) as.numeric(u_mat_num) else as.numeric(u_mat_num) # column-major (n_unit, d_u)!
-    pe[[sr_v]] <- jtp_arr(tt(u_flat_sr), sr_dims)
+    if (nc_active) {
+      nc_pe <- qs$eval_nc_prior(pe)
+      pe[[sr_v]] <- jtp_arr(nc_pe$mu + nc_pe$sd * tt(u_flat_sr), sr_dims)
+    } else {
+      pe[[sr_v]] <- jtp_arr(tt(u_flat_sr), sr_dims)
+    }
     for (sp_d in block_dets) torch_prog_eval_step(sp_d, pe, dists, ir)
     pe
   }
@@ -807,6 +813,9 @@ lq_batch_build <- function(obj, par_hat, tr_u = NULL, has_id_bounds = FALSE, is_
 
   eval_sr_prior_cqn <- function(pt) {
     C_b <- pt$v_mat$shape[1L]
+    if (sr_kind == "nc_std") {
+      return((neg_half_log2pi_t - 0.5 * u_all_dev[, , 1L]^2)$unsqueeze(1L)$expand(c(C_b, Q, n_unit)))
+    }
     if (sr_kind == "norm_tau") {
       return(torch::torch_zeros(c(C_b, Q, n_unit), dtype = f64, device = dev))
     }

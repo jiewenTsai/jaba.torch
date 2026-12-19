@@ -23,7 +23,9 @@ jaba_gva(
   tol = 1e-06,
   seed = 1L,
   lower = NULL,
-  upper = NULL
+  upper = NULL,
+  coords = NULL,
+  inference = NULL
 )
 
 jaba_gvem(
@@ -44,7 +46,9 @@ jaba_gvem(
   tol = 1e-06,
   seed = 1L,
   lower = NULL,
-  upper = NULL
+  upper = NULL,
+  coords = NULL,
+  inference = NULL
 )
 }
 \arguments{
@@ -81,6 +85,10 @@ jaba_gvem(
 \item{seed}{Random seed for Monte Carlo draws (\code{rule = "mc"}). Default \code{1L}.}
 
 \item{lower, upper}{Optional box bounds on outer parameters.}
+
+\item{coords}{Optional named list of coordinate vectors (DSL v2).}
+
+\item{inference}{Optional named list overriding latent-variable inference strategies (DSL v2).}
 }
 \value{
 An object of class \code{jaba_torch_fit} with \verb{$elbo}, \verb{$elbo_trace}, \verb{$max_grad}, \verb{$vcov} (Schur-complement), and \verb{$variational}.

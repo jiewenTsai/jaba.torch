@@ -17,6 +17,8 @@
   lower = NULL,
   upper = NULL,
   control = list(iter.max = 1000L, eval.max = 2000L),
+  coords = NULL,
+  inference = NULL,
   ...
 )
 
@@ -53,6 +55,10 @@
 \item{lower, upper}{Optional box bounds passed to \code{\link[stats:nlminb]{stats::nlminb()}}.}
 
 \item{control}{Control list passed to \code{\link[stats:nlminb]{stats::nlminb()}}.}
+
+\item{coords}{Optional named list of coordinate vectors (DSL v2).}
+
+\item{inference}{Optional named list overriding latent-variable inference strategies (DSL v2).}
 
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_gva]{jaba_gva()}} when \code{method = "gva"}.}
 }

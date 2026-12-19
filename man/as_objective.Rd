@@ -11,7 +11,9 @@ as_objective(
   bayes = TRUE,
   points = NULL,
   adaptive = TRUE,
-  he_mode = c("auto", "exact", "none")
+  he_mode = c("auto", "exact", "none"),
+  coords = NULL,
+  inference = NULL
 )
 }
 \arguments{
@@ -28,6 +30,10 @@ as_objective(
 \item{adaptive}{Logical; use adaptive Gauss-Hermite quadrature? Default \code{TRUE}.}
 
 \item{he_mode}{One of \code{"auto"}, \code{"exact"}, \code{"none"}.}
+
+\item{coords}{Optional named list of coordinate vectors (DSL v2).}
+
+\item{inference}{Optional named list overriding latent-variable inference strategies (DSL v2).}
 }
 \value{
 A \code{jaba_torch_obj} exposing \verb{\{par, fn, gr, he, report, scores, env\}}.

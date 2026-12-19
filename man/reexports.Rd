@@ -4,6 +4,7 @@
 \name{reexports}
 \alias{reexports}
 \alias{jaba_model}
+\alias{dsl_set_inference}
 \alias{fit}
 \title{Objects exported from other packages}
 \keyword{internal}
@@ -12,8 +13,8 @@ These objects are imported from other packages. Follow the links
 below to see their documentation.
 
 \describe{
-  \item{generics}{\code{\link[generics]{fit}}}
+  \item{generics}{\code{\link[generics:fit]{fit()}}}
 
-  \item{jaba.ir}{\code{\link[jaba.ir]{jaba_model}}}
+  \item{jaba.ir}{\code{\link[jaba.ir:dsl_set_inference]{dsl_set_inference()}}, \code{\link[jaba.ir:jaba_model]{jaba_model()}}}
 }}
 

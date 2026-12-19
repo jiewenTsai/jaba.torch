@@ -4,18 +4,23 @@
 #' @import lumos
 NULL
 
-#' @importFrom jaba.ir jaba_model
+#' @importFrom jaba.ir jaba_model dsl_set_inference
 #' @export
 jaba.ir::jaba_model
+
+#' @export
+jaba.ir::dsl_set_inference
 
 #' Run 6 fail-fast static checks on a jaba_model() + data before fitting
 #'
 #' @param model A model from [jaba_model()].
 #' @param data Named list or data.frame of observed data and sizes.
 #' @param inits Optional named list of starting values.
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @return Invisibly, a `jaba_check_result` list.
 #' @export
-jaba_check <- function(model, data, inits = list()) {
+jaba_check <- function(model, data, inits = list(), coords = NULL, inference = NULL) {
   if (!inherits(model, "jaba_dsl")) {
     stop("jaba_check: `model` must be created with jaba_model()", call. = FALSE)
   }
@@ -33,7 +38,7 @@ jaba_check <- function(model, data, inits = list()) {
 
   # 1. 翻譯 + 缺漏／拼字錯誤檢查
   tr <- tryCatch(
-    jaba.ir::dsl_translate(model, data),
+    jaba.ir::dsl_translate(model, data, coords = coords, inference = inference),
     error = function(e) {
       msg <- conditionMessage(e)
       # 嘗試對缺漏變數提供拼字建議
@@ -424,6 +429,8 @@ jaba_check <- function(model, data, inits = list()) {
     model = model,
     data = data,
     inits = inits,
+    coords = coords,
+    inference = inference,
     layers = tr$latent,
     symmetry_inits = symmetry_inits,
     warnings = warn_msgs,
@@ -633,13 +640,16 @@ torch_fast_laplace_obj <- function(prog) {
 #' @param points Optional quadrature points per dimension for `|> integrate()`.
 #' @param adaptive Logical; use adaptive Gauss-Hermite quadrature? Default `TRUE`.
 #' @param he_mode One of `"auto"`, `"exact"`, `"none"`.
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @return A `jaba_torch_obj` exposing `{par, fn, gr, he, report, scores, env}`.
 #' @export
 as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NULL,
-                         adaptive = TRUE, he_mode = c("auto", "exact", "none")) {
+                         adaptive = TRUE, he_mode = c("auto", "exact", "none"),
+                         coords = NULL, inference = NULL) {
   he_mode <- match.arg(he_mode)
   inits <- lkj_inits(model, inits)
-  chk <- jaba_check(model, data, inits = inits)
+  chk <- jaba_check(model, data, inits = inits, coords = coords, inference = inference)
   compiled <- chk$compiled
   if (length(chk$symmetry_inits) > 0L) {
     for (nm in names(chk$symmetry_inits)) {
@@ -653,7 +663,8 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
       }
     }
   }
-  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
+  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled,
+    coords = coords, inference = inference)
   lay <- prog$meta$ir$layer$vars
   if (length(lay$random) > 0L && length(lay$sr) > 0L) {
     q_inner <- torch_quad_obj(prog, points = points, adaptive = adaptive,
@@ -728,13 +739,16 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
 #'   10 outer parameters at `k = 3` it often misses the error altogether.
 #' @param se Logical; compute the outer Hessian for standard errors? Default `TRUE`. With `FALSE` the Hessian is
 #'   skipped (faster) and `sd`, `q025` and `q975` are `NA`; `method = "elgm"` always computes it, since the grid needs it.
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
 jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva", "gvem"), inits = list(),
                      k = NULL, grid = c("sparse", "product", "mala"), points = NULL,
                      adaptive = TRUE, lower = NULL, upper = NULL,
-                     control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE, ...) {
+                     control = list(iter.max = 1000L, eval.max = 2000L), se = TRUE,
+                     coords = NULL, inference = NULL, ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
   if (identical(method, "mala")) {
@@ -745,13 +759,17 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   if (inherits(model, "jaba_dsl") && dsl_has_cut(model)) {
     return(jaba_torch_cut(model, data = data, method = method, inits = inits,
       k = k %||% 3L, grid = grid, points = points, adaptive = adaptive,
-      lower = lower, upper = upper, control = control, ...))
+      lower = lower, upper = upper, control = control,
+      coords = coords, inference = inference, ...))
   }
   # 若 DSL 內顯式寫了 |> vi(...) 且未另行覆蓋 method，自動導向 jaba_gva() 而非靜默改跑 laplace()
   tr_peek <- NULL
   if (inherits(model, "jaba_dsl")) {
-    tr_peek <- tryCatch(jaba.ir::dsl_translate(model, if (is.data.frame(data)) as.list(data) else data),
-      error = function(e) NULL)
+    tr_peek <- tryCatch(
+      jaba.ir::dsl_translate(model, if (is.data.frame(data)) as.list(data) else data,
+        coords = coords, inference = inference),
+      error = function(e) NULL
+    )
     if (method_missing && !is.null(tr_peek) && !is.null(tr_peek$vi)) {
       method <- "gva"
     }
@@ -764,7 +782,7 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
       if (is.null(dots$mc_samples) && !is.null(tr_peek$vi$S)) dots$mc_samples <- tr_peek$vi$S
     }
     return(do.call(jaba_gva, c(list(model = model, data = data, inits = inits,
-      lower = lower, upper = upper), dots)))
+      lower = lower, upper = upper, coords = coords, inference = inference), dots)))
   }
   bayes <- method != "ml"
   # 使用者只給部分 control（例如 optimizer）時，保留 iter.max / eval.max 的預設，不整個換掉
@@ -794,7 +812,8 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
 
   t0 <- proc.time()[["elapsed"]]
   obj <- as_objective(model, data, inits = inits, bayes = bayes,
-    points = points, adaptive = adaptive, he_mode = "none")
+    points = points, adaptive = adaptive, he_mode = "none",
+    coords = coords, inference = inference)
   d <- length(obj$par)
   ir <- obj$env$program$meta$ir
   tr_plan <- ir$layer$transform %||% list()
@@ -805,10 +824,17 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   }, logical(1))
   id_lower <- obj$lower %||% rep(-Inf, d)
   id_upper <- obj$upper %||% rep(Inf, d)
+  # 含 Laplace 內層時，正值標準差下界壓過低會使內層先驗精度 1/tau^2 在 float64 條件數崩潰並令 nlminb 死鎖（如 g040）
+  lap_backends <- c("torch_laplace_quad", "torch_laplace_generic", "torch_schur", "torch_elgm")
+  id_lower_opt <- if ((obj$env$backend %||% "") %in% lap_backends) {
+    ifelse(is.finite(id_lower) & id_lower > 0 & id_lower < 1e-4, 1e-4, id_lower)
+  } else {
+    id_lower
+  }
 
   user_lower <- !is.null(lower)
   user_upper <- !is.null(upper)
-  if (is.null(lower)) lower <- ifelse(is_tr, -15, id_lower)
+  if (is.null(lower)) lower <- ifelse(is_tr, -15, id_lower_opt)
   if (is.null(upper)) upper <- ifelse(is_tr, 15, id_upper)
   # 鑑別度（乘在 integrate() 變數前面的係數）的預設盒限制，只在 ML 和 MAP。ELGM 有先驗，不加。
   # 理由：求積誤差大時（例如以前 3 維的 Stroud 27 點），最佳化器會把鑑別度推到很大去利用誤差（探測 D 格 a 到 3.3e4）。
@@ -857,7 +883,8 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   }
   par_hat <- stats::setNames(opt$par, names(obj$par))
   # integrate() 的求積檢查：在估計值上用新的中心、q 點與 2q 點各算一次目標函數（門檻與理由見 quad_stability_check()）
-  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info)
+  quad_chk <- quad_stability_check(model, data, inits, bayes, adaptive, par_hat, opt$objective, obj$env$quad_info,
+    coords = coords, inference = inference)
   g_hat <- tryCatch(as.numeric(obj$gr(par_hat)), error = function(e) rep(NA_real_, d))
   max_grad <- if (all(is.finite(g_hat))) max(abs(g_hat)) else NA_real_
 
@@ -1125,9 +1152,19 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
         fn_u <- function(u) obj$fn(tr_u$to_x(u)) - tr_u$log_jac(u)
         gr_u <- function(u) as.vector(obj$gr(tr_u$to_x(u))) * tr_u$dx_du(u) - tr_u$dlog_jac(u)
       }
-      u_start <- tr_u$to_u(par_hat)
-      opt_u <- stats::nlminb(u_start, fn_u, gr_u,
-        lower = ifelse(is_tr, -15, -Inf), upper = ifelse(is_tr, 15, Inf), control = control[names(control) != "optimizer"])
+      u_lo <- ifelse(is_tr, -15, ifelse(is_id_b, if ((obj$env$backend %||% "") %in% lap_backends) -9.2 else -20, -Inf))
+      u_hi <- ifelse(is_tr, 15, ifelse(is_id_b, 15, Inf))
+      u_start <- pmin(pmax(tr_u$to_u(par_hat), u_lo + 1e-3), u_hi - 1e-3)
+      fn_u_safe <- function(u) {
+        v <- tryCatch(as.numeric(fn_u(u)), error = function(e) Inf)
+        if (length(v) != 1L || !is.finite(v)) 1e12 else v
+      }
+      gr_u_safe <- function(u) {
+        g <- tryCatch(as.numeric(gr_u(u)), error = function(e) rep(0, d))
+        if (length(g) != d || any(!is.finite(g))) rep(0, d) else g
+      }
+      opt_u <- stats::nlminb(u_start, fn_u_safe, gr_u_safe,
+        lower = u_lo, upper = u_hi, control = control[names(control) != "optimizer"])
       u_hat <- opt_u$par
       # 若原約束 MAP 落在邊界（例如 half_normal tau_hat ~ 0）導致初次編譯失敗，在無界內點 u_hat 重新編譯批次張量求值器！
       if (is.null(lq_batch_pre) && grid_is_mala && identical(obj$env$backend %||% "", "torch_laplace_quad")) {
@@ -1552,15 +1589,19 @@ generics::fit
 #' @param adaptive Logical; adaptive inner quadrature? Default `TRUE`.
 #' @param lower,upper Optional box bounds passed to [stats::nlminb()].
 #' @param control Control list passed to [stats::nlminb()].
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @param ... Extra arguments forwarded to [jaba_gva()] when `method = "gva"`.
 #' @return An object of class `jaba_torch_fit`.
 #' @export
 fit.jaba_dsl <- function(object, data, method = c("elgm", "mala", "map", "ml", "gva", "gvem"), inits = list(),
                          k = 3L, grid = c("sparse", "product", "mala"), points = NULL,
                          adaptive = TRUE, lower = NULL, upper = NULL,
-                         control = list(iter.max = 1000L, eval.max = 2000L), ...) {
+                         control = list(iter.max = 1000L, eval.max = 2000L),
+                         coords = NULL, inference = NULL, ...) {
   jaba_fit(object, data = data, method = method, inits = inits, k = k, grid = grid,
-    points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+    points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+    coords = coords, inference = inference, ...)
 }
 
 #' @rdname fit.jaba_dsl
@@ -1571,7 +1612,8 @@ fit.jaba_check_result <- function(object, method = c("elgm", "mala", "map", "ml"
                                   control = list(iter.max = 1000L, eval.max = 2000L), ...) {
   jaba_fit(object$model, data = object$data, method = method, inits = object$inits,
     k = k, grid = grid, points = points, adaptive = adaptive,
-    lower = lower, upper = upper, control = control, ...)
+    lower = lower, upper = upper, control = control,
+    coords = object$coords, inference = object$inference, ...)
 }
 
 #' @export
@@ -1638,7 +1680,8 @@ logLik.jaba_torch_fit <- function(object, ...) {
 # 門檻 tol = 0.1（對數概似單位）。理由：概似比檢定 1 個自由度的臨界值是對數概似差 1.92，0.1 遠小於它，
 # 不會改變推論；探測裡正常的格子 q 對 2q 的差最大 1.4e-2（D d = 2，10 點），不會誤報。
 # q2 = 2q，但每單位節點數超過 20000 時降到 q2^d <= 20000 的最大值（d = 4 時 11 點，d = 5 時 7 點）
-quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, tol = 0.1) {
+quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, nll_fit, qi, tol = 0.1,
+                                 coords = NULL, inference = NULL) {
   if (is.null(qi) || !qi$rule %in% c("product", "stroud7") || !is.finite(nll_fit)) return(NULL)
   d <- qi$d_u
   # 非乘積的規則（只有測試用的 Stroud）拿預設點數的乘積規則來比
@@ -1648,7 +1691,7 @@ quad_stability_check <- function(model, data, inits, bayes, adaptive, par_hat, n
   if (q2 <= q) return(NULL)
   nll_at <- function(pts) {
     ob <- suppressMessages(as_objective(model, data, inits = inits, bayes = bayes, points = pts,
-      adaptive = adaptive, he_mode = "none"))
+      adaptive = adaptive, he_mode = "none", coords = coords, inference = inference))
     # 新物件的內層 laplace() 值從 0 起（torch_laplace_prog.R 的 cache$u），θ 的中心若直接凍結在那裡就放錯地方，
     # 檢查會誤報（第十輪 M_B：擬合值 46481.1979，換新中心 10 點 46483.1674，20 點 46481.2022）。
     # 先像擬合一樣把中心換到 par_hat 的眾數上，換到不再移動（同 lq_attach_unit_ll 的迴圈）

@@ -25,6 +25,7 @@ S3method(print,jaba_cut)
 S3method(print,jaba_cut_bayes)
 S3method(print,jaba_fit)
 S3method(print,jaba_icc)
+S3method(print,jaba_laplace_check)
 S3method(print,jaba_model)
 S3method(print,jaba_pit)
 S3method(print,jaba_ranef)
@@ -32,7 +33,6 @@ S3method(print,jaba_score_test)
 S3method(print,jaba_smi)
 S3method(print,jaba_structure)
 S3method(print,jaba_torch_cut)
-S3method(print,jaba_laplace_check)
 S3method(print,jaba_torch_fit)
 S3method(print,jaba_vi)
 S3method(residuals,jaba_fit)
@@ -44,6 +44,7 @@ S3method(vcov,jaba_bayes)
 S3method(vcov,jaba_fit)
 S3method(vcov,jaba_torch_fit)
 export(as_objective)
+export(dsl_set_inference)
 export(fit)
 export(jaba)
 export(jaba_bf)
@@ -61,6 +62,7 @@ export(jaba_gva)
 export(jaba_gvem)
 export(jaba_icc)
 export(jaba_ipcr)
+export(jaba_laplace_check)
 export(jaba_latent)
 export(jaba_lca_classify)
 export(jaba_log_lik)
@@ -71,7 +73,6 @@ export(jaba_moment)
 export(jaba_pbmi)
 export(jaba_pit)
 export(jaba_post)
-export(jaba_laplace_check)
 export(jaba_psis)
 export(jaba_ranef)
 export(jaba_register)
@@ -90,40 +91,47 @@ export(torch_draws)
 import(jaba.ir, except = c(jaba))
 import(lumos)
 importFrom(generics,fit)
-importFrom(jaba.ir,jaba_model)
-importFrom(stats,anova)
-importFrom(stats,coef)
-importFrom(stats,fitted)
-importFrom(stats,logLik)
-importFrom(stats,nobs)
-importFrom(stats,residuals)
-importFrom(stats,setNames)
-importFrom(stats,simulate)
-importFrom(stats,vcov)
-importFrom(torch,autograd_grad)
-importFrom(torch,is_undefined_tensor)
-importFrom(torch,linalg_cholesky)
-importFrom(torch,linalg_cholesky_ex)
-importFrom(torch,nnf_softmax)
-importFrom(torch,nnf_softplus)
-importFrom(torch,torch_broadcast_tensors)
-importFrom(torch,torch_cat)
-importFrom(torch,torch_diagonal)
-importFrom(torch,torch_einsum)
-importFrom(torch,torch_expm1)
-importFrom(torch,torch_eye)
-importFrom(torch,torch_float64)
-importFrom(torch,torch_gather)
-importFrom(torch,torch_get_num_threads)
-importFrom(torch,torch_log)
-importFrom(torch,torch_logsumexp)
-importFrom(torch,torch_long)
-importFrom(torch,torch_matmul)
-importFrom(torch,torch_set_num_threads)
-importFrom(torch,torch_sigmoid)
-importFrom(torch,torch_stack)
-importFrom(torch,torch_sum)
-importFrom(torch,torch_tensor)
-importFrom(torch,torch_zeros)
-importFrom(torch,torch_zeros_like)
-importFrom(torch,with_no_grad)
+importFrom(jaba.ir,
+  dsl_set_inference,
+  jaba_model
+)
+importFrom(stats,
+  anova,
+  coef,
+  fitted,
+  logLik,
+  nobs,
+  residuals,
+  setNames,
+  simulate,
+  vcov
+)
+importFrom(torch,
+  autograd_grad,
+  is_undefined_tensor,
+  linalg_cholesky,
+  linalg_cholesky_ex,
+  nnf_softmax,
+  nnf_softplus,
+  torch_broadcast_tensors,
+  torch_cat,
+  torch_diagonal,
+  torch_einsum,
+  torch_expm1,
+  torch_eye,
+  torch_float64,
+  torch_gather,
+  torch_get_num_threads,
+  torch_log,
+  torch_logsumexp,
+  torch_long,
+  torch_matmul,
+  torch_set_num_threads,
+  torch_sigmoid,
+  torch_stack,
+  torch_sum,
+  torch_tensor,
+  torch_zeros,
+  torch_zeros_like,
+  with_no_grad
+)

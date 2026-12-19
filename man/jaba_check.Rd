@@ -4,7 +4,7 @@
 \alias{jaba_check}
 \title{Run 6 fail-fast static checks on a jaba_model() + data before fitting}
 \usage{
-jaba_check(model, data, inits = list())
+jaba_check(model, data, inits = list(), coords = NULL, inference = NULL)
 }
 \arguments{
 \item{model}{A model from \code{\link[=jaba_model]{jaba_model()}}.}
@@ -12,6 +12,10 @@ jaba_check(model, data, inits = list())
 \item{data}{Named list or data.frame of observed data and sizes.}
 
 \item{inits}{Optional named list of starting values.}
+
+\item{coords}{Optional named list of coordinate vectors (DSL v2).}
+
+\item{inference}{Optional named list overriding latent-variable inference strategies (DSL v2).}
 }
 \value{
 Invisibly, a \code{jaba_check_result} list.

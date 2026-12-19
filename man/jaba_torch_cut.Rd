@@ -19,6 +19,8 @@ jaba_torch_cut(
   n_draws = 20L,
   seed = 1L,
   mode = c("auto", "deterministic", "mc", "draws"),
+  coords = NULL,
+  inference = NULL,
   ...
 )
 }
@@ -38,6 +40,10 @@ jaba_torch_cut(
 \item{seed}{Default random seed for Stage-1 draws. Overridden by \code{cut(seed = ...)}. Default \code{1L}.}
 
 \item{mode}{Optional override for Bayesian cut mode: \code{"auto"} (deterministic ELGM when \code{d1 <= 8} and \code{draws} was not explicitly requested, else \code{"mc"}), \code{"deterministic"}, \code{"mc"}, or \code{"draws"}.}
+
+\item{coords}{Optional named list of coordinate vectors (DSL v2).}
+
+\item{inference}{Optional named list overriding latent-variable inference strategies (DSL v2).}
 
 \item{...}{Extra arguments forwarded to \code{\link[=jaba_fit]{jaba_fit()}}.}
 }

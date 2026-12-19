@@ -2,11 +2,12 @@
 # 重用 cut_modules() 與 cut_data1() 拆分模組，階段一／二／聯合 Hessian 全程使用純 torch（無 RTMB）。
 
 # 建立單次預編譯的階段二快速求解器：避免在確定性節點或蒙地卡羅抽樣迴圈中重複執行 jaba_check / dsl_translate / ir_compile！
-build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes, points, adaptive, lower, upper, control) {
+build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes, points, adaptive, lower, upper, control,
+                                     coords = NULL, inference = NULL) {
   nlminb_known <- c("eval.max", "iter.max", "trace", "abs.tol", "rel.tol", "x.tol", "xf.tol", "step.min",
     "step.max", "sing.tol", "scale.init", "diff.g")
   control <- (control %||% list())[intersect(names(control %||% list()), nlminb_known)]
-  chk2 <- jaba_check(m2_dsl, c(data_base, psi_vals0), inits = inits2)
+  chk2 <- jaba_check(m2_dsl, c(data_base, psi_vals0), inits = inits2, coords = coords, inference = inference)
   comp_base <- chk2$compiled
   psi_nms <- names(psi_vals0)
 
@@ -25,7 +26,8 @@ build_fast_stage2_solver <- function(m2_dsl, data_base, psi_vals0, inits2, bayes
         comp_g$dat_all[[vn]] <- psi_vals_g[[vn]]
       }
     }
-    prog_g <- jaba_torch_program(m2_dsl, c(data_base, psi_vals_g), inits = inits2, bayes = bayes, compiled = comp_g)
+    prog_g <- jaba_torch_program(m2_dsl, c(data_base, psi_vals_g), inits = inits2, bayes = bayes, compiled = comp_g,
+      coords = coords, inference = inference)
     lay_g <- prog_g$meta$ir$layer$vars
     obj_g <- if (length(lay_g$random) > 0L && length(lay_g$sr) > 0L) {
       q_in <- torch_quad_obj(prog_g, points = points, adaptive = adaptive, he_mode = "none", allow_random = TRUE)
@@ -178,6 +180,8 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
 #' @param n_draws Default number of Stage-1 posterior draws when `mode = "draws"`. Overridden by `cut(draws = ...)`. Default `20L`.
 #' @param seed Default random seed for Stage-1 draws. Overridden by `cut(seed = ...)`. Default `1L`.
 #' @param mode Optional override for Bayesian cut mode: `"auto"` (deterministic ELGM when `d1 <= 8` and `draws` was not explicitly requested, else `"mc"`), `"deterministic"`, `"mc"`, or `"draws"`.
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @param ... Extra arguments forwarded to [jaba_fit()].
 #' @return An object of class `c("jaba_torch_cut", "jaba_torch_fit")`.
 #' @export
@@ -186,7 +190,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
                            points = NULL, adaptive = TRUE, lower = NULL, upper = NULL,
                            control = list(iter.max = 1000L, eval.max = 2000L),
                            n_draws = 20L, seed = 1L,
-                           mode = c("auto", "deterministic", "mc", "draws"), ...) {
+                           mode = c("auto", "deterministic", "mc", "draws"),
+                           coords = NULL, inference = NULL, ...) {
   method <- match.arg(method)
   if (identical(method, "mala")) {
     method <- "elgm"
@@ -241,7 +246,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
       use_det_elgm <- TRUE
     } else if (cut_mode == "auto") {
       obj1_peek <- as_objective(mods$m1, cut_data1(mods, data), inits = start_of(mods$m1),
-        bayes = TRUE, points = points, adaptive = adaptive, he_mode = "none")
+        bayes = TRUE, points = points, adaptive = adaptive, he_mode = "none",
+        coords = coords, inference = inference)
       use_det_elgm <- length(obj1_peek$par) <= 8L &&
         requireNamespace("aghq", quietly = TRUE) &&
         requireNamespace("mvQuad", quietly = TRUE)
@@ -251,7 +257,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
   m1_method <- if (method == "elgm") (if (use_det_elgm || identical(grid, "mala")) "elgm" else "map") else method
   fit1 <- jaba_fit(mods$m1, cut_data1(mods, data), method = m1_method,
     inits = start_of(mods$m1), k = k, grid = grid, points = points,
-    adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+    adaptive = adaptive, lower = lower, upper = upper, control = control,
+    coords = coords, inference = inference, ...)
 
   # 階段一點估計（ELGM 用後驗平均映射，其餘用眾數報告值）
   vals1 <- if (identical(m1_method, "elgm") && !is.null(fit1$summary$mean) && all(is.finite(fit1$summary$mean))) {
@@ -264,7 +271,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
   m2_method <- if (method == "elgm") "map" else method
   fit2 <- jaba_fit(mods$m2, data2, method = m2_method,
     inits = start_of(mods$m2), k = k, grid = grid, points = points,
-    adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+    adaptive = adaptive, lower = lower, upper = upper, control = control,
+    coords = coords, inference = inference, ...)
   # 第一步的邊界旗標（不正定、條件數大於 1e8、中心沒收斂等）也要出現在回傳的 fit 上（第八輪）
   if (isTRUE(fit1$boundary_flag) && nzchar(fit1$boundary_reason %||% "")) {
     fit2$boundary_flag <- TRUE
@@ -291,7 +299,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
 
   if (method %in% c("ml", "map") && se_used != "naive") {
     obj_joint <- as_objective(mods$joint, data, inits = start_of(mods$joint),
-      bayes = (method != "ml"), points = points, adaptive = adaptive, he_mode = "none")
+      bayes = (method != "ml"), points = points, adaptive = adaptive, he_mode = "none",
+      coords = coords, inference = inference)
     jn <- names(obj_joint$par)
     n1 <- names(fit1$par)
     n2 <- names(fit2$par)

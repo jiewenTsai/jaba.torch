@@ -182,11 +182,18 @@ torch_enum_item_fastpath <- function(ir, mz, block_k, block_steps, in_mz, static
 torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
   ir <- prog$meta$ir
   mz <- ir$layer$mz
+  mz_list <- ir$layer$mz_list
   if (is.null(mz)) {
     stop("torch_enum_obj: the model has no `marginalize` (|> enumerate()) variable", call. = FALSE)
   }
   if (length(ir$layer$vars$random) > 0L || length(ir$layer$vars$sr) > 0L) {
     stop("torch_enum_obj: combined enumerate() + random/sr is not supported yet (planned in M2)", call. = FALSE)
+  }
+  if (!is.null(mz_list) && length(mz_list) > 1L) {
+    return(torch_enum_multi_obj(prog, mz_list, he_mode = he_mode, he_max_d = he_max_d))
+  }
+  if (isTRUE(mz$is_markov)) {
+    return(torch_enum_markov_obj(prog, mz, he_mode = he_mode, he_max_d = he_max_d))
   }
 
   row_in_obj <- ir$layer$row_in_obj
@@ -377,5 +384,450 @@ torch_enum_obj <- function(prog, he_mode = "auto", he_max_d = 30L) {
   obj$env$unit_ll_t <- function(p_t) {
     torch::torch_logsumexp(eval_log_joint_mat(p_t)$log_joint_mat, dim = 2L)
   }
+  obj
+}
+
+
+# 遞迴替換 AST 中的符號名稱（用於將轉移宣告 LHS 的 z[i, t] 與 RHS 的 z[i, t-1] 分離）
+enum_subst_sym <- function(e, old_nm, new_nm) {
+  if (is.name(e)) {
+    return(if (identical(as.character(e), old_nm)) as.name(new_nm) else e)
+  }
+  if (!is.call(e)) return(e)
+  for (k in seq_along(e)) {
+    if (!(is.symbol(e[[k]]) && !nzchar(as.character(e[[k]])))) {
+      e[[k]] <- enum_subst_sym(e[[k]], old_nm, new_nm)
+    }
+  }
+  e
+}
+
+# 一階離散馬可夫鏈（LTA / HMM）精確可微 Forward-Backward 引擎（O(N * T * K^2)）
+torch_enum_markov_obj <- function(prog, mz, he_mode = "auto", he_max_d = 30L) {
+  ir <- prog$meta$ir
+  mk <- mz$markov
+  n_units <- as.integer(mk$n_units)
+  n_time <- as.integer(mk$n_time)
+  K <- as.integer(mz$n_class)
+  z_nm <- mz$z
+  z_dims <- ir$vars[[z_nm]]$dims %||% length(ir$values[[z_nm]])
+  n_z_tot <- prod(z_dims)
+
+  row_in_obj <- ir$layer$row_in_obj
+  need_det <- ir$layer$need_det
+  static_env <- prog$meta$static_env
+  static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
+
+  outer_k <- ir$order[!ir$order %in% c(mz$z_decl, mz$block_decl)]
+  block_k <- ir$order[ir$order %in% mz$block_decl]
+
+  outer_steps <- Filter(Negate(is.null), lapply(outer_k, \(k) {
+    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
+  }))
+
+  in_mz <- !is.na(mz$label)
+  need_det_mz <- need_det | in_mz
+
+  # 編譯初始狀態宣告與轉移宣告
+  init_decls <- unique(ir$row_decl[mk$init_gid])
+  trans_decls <- unique(ir$row_decl[mk$trans_gid])
+  if (length(intersect(init_decls, trans_decls)) > 0L) {
+    stop("torch_enum_markov_obj: initial and transition rows must be in separate declarations", call. = FALSE)
+  }
+
+  init_steps <- Filter(Negate(is.null), lapply(init_decls, \(kd) {
+    sp <- torch_prog_compile_decl(ir$decls[[kd]], ir, kd, in_mz, need_det_mz)
+    if (is.null(sp)) return(NULL)
+    rows_k <- ir_decl_rows(ir, kd)
+    act <- which(in_mz[rows_k])
+    pos_z <- match(rows_k[act], mz$z_gid)
+    sp$u_idx_t <- tl(mk$unit_of_z[pos_z])
+    sp
+  }))
+
+  z_cur_nm <- ".jaba_mk_z_cur"
+  trans_steps <- Filter(Negate(is.null), lapply(trans_decls, \(kd) {
+    sp <- torch_prog_compile_decl(ir$decls[[kd]], ir, kd, in_mz, need_det_mz)
+    if (is.null(sp)) return(NULL)
+    sp$lhs <- enum_subst_sym(sp$lhs, z_nm, z_cur_nm)
+    rows_k <- ir_decl_rows(ir, kd)
+    act <- which(in_mz[rows_k])
+    pos_z <- match(rows_k[act], mz$z_gid)
+    u_tr <- as.integer(mk$unit_of_z[pos_z])
+    t_tr <- as.integer(mk$time_of_z[pos_z]) - 1L
+    sp$tr_idx_t <- tl((u_tr - 1L) * (n_time - 1L) + t_tr)
+    sp
+  }))
+
+  # 編譯觀測發射宣告（依 (unit, time) 索引累加）
+  block_steps <- Filter(Negate(is.null), lapply(block_k, \(k) {
+    sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_mz, need_det_mz)
+    if (is.null(sp)) return(NULL)
+    if (sp$type == "stoch") {
+      rows_k <- ir_decl_rows(ir, k)
+      act <- which(in_mz[rows_k])
+      u_a <- as.integer(mz$label[rows_k[act]])
+      t_a <- as.integer(mk$time_label[rows_k[act]])
+      if (anyNA(t_a)) {
+        stop("torch_enum_markov_obj: missing time_label on Markov emission rows", call. = FALSE)
+      }
+      sp$ut_idx_t <- tl((u_a - 1L) * n_time + t_a)
+    }
+    sp
+  }))
+
+  state_z <- lapply(seq_len(K), \(c_k) jtp_arr(tl(rep(as.integer(c_k), n_z_tot)), z_dims))
+
+  eval_forward <- function(p_t, need_backward = FALSE) {
+    up <- prog$unpack(p_t)
+    base_env <- new.env(parent = static_parent)
+    for (v in names(up$ph)) {
+      dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+      base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+    }
+
+    outer_ll <- tt(0)
+    for (sp in outer_steps) {
+      lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+      if (!is.null(lp)) {
+        outer_ll <- outer_ll + torch::torch_sum(lp)
+        if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
+      }
+    }
+
+    # 1. log_pi0: [n_units, K]
+    pi0_cols <- vector("list", K)
+    for (k_c in seq_len(K)) {
+      env_k <- new.env(parent = base_env)
+      env_k[[z_nm]] <- state_z[[k_c]]
+      acc <- torch::torch_zeros(n_units, dtype = dt64())
+      for (sp in init_steps) {
+        lp_r <- torch_prog_eval_step(sp, env_k, dists, ir)
+        if (!is.null(lp_r)) acc <- acc$index_add(1L, sp$u_idx_t, lp_r)
+      }
+      pi0_cols[[k_c]] <- acc
+    }
+    log_pi0 <- torch::torch_stack(pi0_cols, dim = 2L)
+
+    # 2. log_trans: [n_units, n_time - 1, K_prev, K_cur]
+    n_tr_tot <- n_units * (n_time - 1L)
+    tr_prev_list <- vector("list", K)
+    for (kp in seq_len(K)) {
+      tr_cur_list <- vector("list", K)
+      for (kc in seq_len(K)) {
+        env_tr <- new.env(parent = base_env)
+        env_tr[[z_nm]] <- state_z[[kp]]
+        env_tr[[z_cur_nm]] <- state_z[[kc]]
+        acc_tr <- torch::torch_zeros(n_tr_tot, dtype = dt64())
+        for (sp in trans_steps) {
+          lp_r <- torch_prog_eval_step(sp, env_tr, dists, ir)
+          if (!is.null(lp_r)) acc_tr <- acc_tr$index_add(1L, sp$tr_idx_t, lp_r)
+        }
+        tr_cur_list[[kc]] <- acc_tr$view(c(n_units, n_time - 1L))
+      }
+      tr_prev_list[[kp]] <- torch::torch_stack(tr_cur_list, dim = 3L) # [n_units, n_time - 1, K_cur]
+    }
+    log_trans <- torch::torch_stack(tr_prev_list, dim = 3L) # [n_units, n_time - 1, K_prev, K_cur]
+
+    # 3. log_emit: [n_units, n_time, K]
+    n_ut <- n_units * n_time
+    emit_cols <- vector("list", K)
+    for (k_c in seq_len(K)) {
+      env_e <- new.env(parent = base_env)
+      env_e[[z_nm]] <- state_z[[k_c]]
+      acc_e <- torch::torch_zeros(n_ut, dtype = dt64())
+      for (sp in block_steps) {
+        lp_r <- torch_prog_eval_step(sp, env_e, dists, ir)
+        if (!is.null(lp_r)) {
+          acc_e <- acc_e$index_add(1L, sp$ut_idx_t, lp_r)
+          if (sp$trunc_add != 0) acc_e <- acc_e + sp$trunc_add / n_ut
+        }
+      }
+      emit_cols[[k_c]] <- acc_e$view(c(n_units, n_time))
+    }
+    log_emit <- torch::torch_stack(emit_cols, dim = 3L)
+
+    # 4. Forward recursion in log-space
+    alpha_list <- vector("list", n_time)
+    alpha_list[[1L]] <- log_pi0 + log_emit[, 1L, ]
+    for (tt_s in 2L:n_time) {
+      tr_t <- log_trans[, tt_s - 1L, , ] # [n_units, K_prev, K_cur]
+      alpha_list[[tt_s]] <- log_emit[, tt_s, ] +
+        torch::torch_logsumexp(alpha_list[[tt_s - 1L]]$unsqueeze(3L) + tr_t, dim = 2L)
+    }
+    ll_unit <- torch::torch_logsumexp(alpha_list[[n_time]], dim = 2L)
+
+    post_smooth <- NULL
+    if (isTRUE(need_backward)) {
+      beta_list <- vector("list", n_time)
+      beta_list[[n_time]] <- torch::torch_zeros(c(n_units, K), dtype = dt64())
+      for (tt_s in rev(seq_len(n_time - 1L))) {
+        tr_t <- log_trans[, tt_s, , ]
+        nxt <- (log_emit[, tt_s + 1L, ] + beta_list[[tt_s + 1L]])$unsqueeze(2L) # [n_units, 1, K_cur]
+        beta_list[[tt_s]] <- torch::torch_logsumexp(tr_t + nxt, dim = 3L) # [n_units, K_prev]
+      }
+      log_alpha_all <- torch::torch_stack(alpha_list, dim = 2L) # [n_units, n_time, K]
+      log_beta_all <- torch::torch_stack(beta_list, dim = 2L)
+      log_g <- log_alpha_all + log_beta_all
+      log_g <- log_g - torch::torch_logsumexp(log_g, dim = 3L, keepdim = TRUE)
+      post_smooth <- as.array(torch::torch_exp(log_g)$to(device = "cpu"))
+    }
+
+    list(outer_ll = outer_ll, ll_unit = ll_unit, jac_t = up$jac_t, post_smooth = post_smooth)
+  }
+
+  eval_nll <- function(p_t) {
+    res <- eval_forward(p_t, need_backward = FALSE)
+    ll <- res$outer_ll + torch::torch_sum(res$ll_unit)
+    if (!is.null(res$jac_t)) ll <- ll + res$jac_t
+    -ll
+  }
+
+  report_fn <- function(p) {
+    p_num <- unname(as.numeric(p))
+    ps <- torch::with_no_grad(eval_forward(tt(p_num), need_backward = TRUE)$post_smooth)
+    c(prog$par_list(p), list(post_class = ps))
+  }
+
+  obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
+    he_mode = he_mode, he_max_d = he_max_d)
+  obj$env$unit_ll_t <- function(p_t) eval_forward(p_t, need_backward = FALSE)$ll_unit
+  obj
+}
+
+# 多重 enumerate() 引擎（支援 2 層階層多層次 LCA 如 z_school -> z_person，以及獨立多組離散區塊）
+torch_enum_multi_obj <- function(prog, mz_list, he_mode = "auto", he_max_d = 30L) {
+  ir <- prog$meta$ir
+  n_mz <- length(mz_list)
+  if (any(vapply(mz_list, \(m) isTRUE(m$is_markov), logical(1)))) {
+    stop("torch_enum_multi_obj: combining markov() with multiple enumerate() variables is not supported yet", call. = FALSE)
+  }
+
+  # 偵測依賴關係：dep[a, b] = TRUE 代表 mz_list[[b]]$z 落在 mz_list[[a]]$block_decl 中（a 在 b 上層）
+  dep <- matrix(FALSE, n_mz, n_mz)
+  for (a in seq_len(n_mz)) {
+    for (b in seq_len(n_mz)) {
+      if (a != b && any(mz_list[[b]]$z_decl %in% mz_list[[a]]$block_decl)) dep[a, b] <- TRUE
+    }
+  }
+
+  row_in_obj <- ir$layer$row_in_obj
+  need_det <- ir$layer$need_det
+  static_env <- prog$meta$static_env
+  static_parent <- prog$meta$static_parent %||% list2env(static_env, parent = prog$meta$math_env %||% torch_prog_math_env())
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
+
+  all_z_decl <- unique(unlist(lapply(mz_list, `[[`, "z_decl"), use.names = FALSE))
+  all_blk_decl <- unique(unlist(lapply(mz_list, `[[`, "block_decl"), use.names = FALSE))
+  outer_k <- ir$order[!ir$order %in% c(all_z_decl, all_blk_decl)]
+  outer_steps <- Filter(Negate(is.null), lapply(outer_k, \(k) {
+    torch_prog_compile_decl(ir$decls[[k]], ir, k, row_in_obj, need_det)
+  }))
+
+  make_state_z <- function(mz_i) {
+    n_g <- mz_i$n_grp
+    n_c <- mz_i$n_class
+    if (isTRUE(mz_i$multi)) {
+      n_attr <- ncol(mz_i$state_tab)
+      lapply(seq_len(n_c), \(c) jtp_arr(tt(as.numeric(matrix(rep(mz_i$state_tab[c, ], each = n_g), n_g, n_attr))), c(n_g, n_attr)))
+    } else {
+      lapply(seq_len(n_c), \(c) jtp_arr(tl(rep(as.integer(c), n_g)), n_g))
+    }
+  }
+
+  # 情況 1：完全獨立的多組離散變數（各自獨立 logsumexp 後加總）
+  if (!any(dep)) {
+    compiled_mzs <- lapply(mz_list, \(mz_i) {
+      in_m <- !is.na(mz_i$label)
+      nd_m <- need_det | in_m
+      z_sp <- torch_prog_compile_decl(ir$decls[[mz_i$z_decl]], ir, mz_i$z_decl, in_m, nd_m)
+      z_ra <- ir_decl_rows(ir, mz_i$z_decl)[which(in_m[ir_decl_rows(ir, mz_i$z_decl)])]
+      bk_i <- ir$order[ir$order %in% mz_i$block_decl]
+      b_sps <- Filter(Negate(is.null), lapply(bk_i, \(k) {
+        sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_m, nd_m)
+        if (!is.null(sp) && sp$type == "stoch") {
+          rk <- ir_decl_rows(ir, k)
+          sp$u_idx_t <- tl(mz_i$label[rk[which(in_m[rk])]])
+        }
+        sp
+      }))
+      list(mz = mz_i, z_step = z_sp, z_u_idx_t = tl(mz_i$label[z_ra]),
+           block_steps = b_sps, state_z = make_state_z(mz_i))
+    })
+
+    eval_indep <- function(p_t) {
+      up <- prog$unpack(p_t)
+      base_env <- new.env(parent = static_parent)
+      for (v in names(up$ph)) {
+        dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+        base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+      }
+      ll <- tt(0)
+      for (sp in outer_steps) {
+        lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+        if (!is.null(lp)) {
+          ll <- ll + torch::torch_sum(lp)
+          if (sp$trunc_add != 0) ll <- ll + sp$trunc_add
+        }
+      }
+      for (cm in compiled_mzs) {
+        mz_i <- cm$mz
+        cols <- vector("list", mz_i$n_class)
+        for (c_k in seq_len(mz_i$n_class)) {
+          ce <- new.env(parent = base_env)
+          ce[[mz_i$z]] <- cm$state_z[[c_k]]
+          lp_z <- torch_prog_eval_step(cm$z_step, ce, dists, ir)
+          lp_u <- if (isTRUE(mz_i$multi)) {
+            torch::torch_zeros(mz_i$n_grp, dtype = dt64())$index_add(1L, cm$z_u_idx_t, lp_z)
+          } else {
+            lp_z
+          }
+          for (sp in cm$block_steps) {
+            lp_r <- torch_prog_eval_step(sp, ce, dists, ir)
+            if (!is.null(lp_r)) lp_u <- lp_u$index_add(1L, sp$u_idx_t, lp_r)
+          }
+          cols[[c_k]] <- lp_u
+        }
+        ll <- ll + torch::torch_sum(torch::torch_logsumexp(torch::torch_stack(cols, dim = 2L), dim = 2L))
+      }
+      if (!is.null(up$jac_t)) ll <- ll + up$jac_t
+      -ll
+    }
+
+    return(torch_make_obj(prog, eval_fn = eval_indep, report_fn = function(p) prog$par_list(p),
+      he_mode = he_mode, he_max_d = he_max_d))
+  }
+
+  # 情況 2：2 層階層多層次離散潛類別（z_upper -> z_lower -> y，如 Multilevel LCA）
+  if (n_mz != 2L || sum(dep) != 1L) {
+    stop("torch_enum_multi_obj: hierarchical enumerate() currently supports 2 nested discrete layers (e.g. school -> person)",
+      call. = FALSE)
+  }
+  idx_up <- which(rowSums(dep) == 1L)
+  idx_lo <- which(colSums(dep) == 1L)
+  mz_up <- mz_list[[idx_up]]
+  mz_lo <- mz_list[[idx_lo]]
+
+  in_up <- !is.na(mz_up$label)
+  in_lo <- !is.na(mz_lo$label)
+  in_both <- in_up | in_lo
+  nd_both <- need_det | in_both
+
+  z_up_step <- torch_prog_compile_decl(ir$decls[[mz_up$z_decl]], ir, mz_up$z_decl, in_up, nd_both)
+  z_up_ra <- ir_decl_rows(ir, mz_up$z_decl)[which(in_up[ir_decl_rows(ir, mz_up$z_decl)])]
+  z_up_u_idx_t <- tl(mz_up$label[z_up_ra])
+
+  z_lo_step <- torch_prog_compile_decl(ir$decls[[mz_lo$z_decl]], ir, mz_lo$z_decl, in_lo, nd_both)
+  z_lo_ra <- ir_decl_rows(ir, mz_lo$z_decl)[which(in_lo[ir_decl_rows(ir, mz_lo$z_decl)])]
+  z_lo_u_idx_t <- tl(mz_lo$label[z_lo_ra])
+
+  # 每個下層單位（student）屬於哪個上層群組（school）
+  up_of_lo <- as.integer(mz_up$label[mz_lo$z_gid])
+  if (anyNA(up_of_lo)) {
+    stop("torch_enum_multi_obj: every lower-level discrete unit must belong to an upper-level group", call. = FALSE)
+  }
+  # 依下層單位編號 1..n_lo 對應上層群組
+  lo_unit_map <- tapply(up_of_lo, mz_lo$label[mz_lo$z_gid], `[`, 1L)
+  up_of_lo_t <- tl(as.integer(lo_unit_map[seq_len(mz_lo$n_grp)]))
+
+  lo_blk_k <- ir$order[ir$order %in% mz_lo$block_decl]
+  up_only_k <- ir$order[ir$order %in% setdiff(mz_up$block_decl, c(mz_lo$z_decl, mz_lo$block_decl))]
+
+  lo_block_steps <- Filter(Negate(is.null), lapply(lo_blk_k, \(k) {
+    sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_lo, nd_both)
+    if (!is.null(sp) && sp$type == "stoch") {
+      rk <- ir_decl_rows(ir, k)
+      sp$u_idx_t <- tl(mz_lo$label[rk[which(in_lo[rk])]])
+    }
+    sp
+  }))
+  up_only_steps <- Filter(Negate(is.null), lapply(up_only_k, \(k) {
+    sp <- torch_prog_compile_decl(ir$decls[[k]], ir, k, in_up, nd_both)
+    if (!is.null(sp) && sp$type == "stoch") {
+      rk <- ir_decl_rows(ir, k)
+      sp$u_idx_t <- tl(mz_up$label[rk[which(in_up[rk])]])
+    }
+    sp
+  }))
+
+  state_z_up <- make_state_z(mz_up)
+  state_z_lo <- make_state_z(mz_lo)
+
+  eval_hier <- function(p_t) {
+    up <- prog$unpack(p_t)
+    base_env <- new.env(parent = static_parent)
+    for (v in names(up$ph)) {
+      dims <- ir$vars[[v]]$dims %||% length(ir$values[[v]])
+      base_env[[v]] <- jtp_arr(up$ph[[v]], dims)
+    }
+    outer_ll <- tt(0)
+    for (sp in outer_steps) {
+      lp <- torch_prog_eval_step(sp, base_env, dists, ir)
+      if (!is.null(lp)) {
+        outer_ll <- outer_ll + torch::torch_sum(lp)
+        if (sp$trunc_add != 0) outer_ll <- outer_ll + sp$trunc_add
+      }
+    }
+
+    up_cols <- vector("list", mz_up$n_class)
+    for (cu in seq_len(mz_up$n_class)) {
+      env_u <- new.env(parent = base_env)
+      env_u[[mz_up$z]] <- state_z_up[[cu]]
+      lp_zu <- torch_prog_eval_step(z_up_step, env_u, dists, ir)
+      lp_up_c <- if (isTRUE(mz_up$multi)) {
+        torch::torch_zeros(mz_up$n_grp, dtype = dt64())$index_add(1L, z_up_u_idx_t, lp_zu)
+      } else {
+        lp_zu
+      }
+      for (sp in up_only_steps) {
+        lp_r <- torch_prog_eval_step(sp, env_u, dists, ir)
+        if (!is.null(lp_r)) lp_up_c <- lp_up_c$index_add(1L, sp$u_idx_t, lp_r)
+      }
+
+      lo_cols <- vector("list", mz_lo$n_class)
+      for (cl in seq_len(mz_lo$n_class)) {
+        env_l <- new.env(parent = env_u)
+        env_l[[mz_lo$z]] <- state_z_lo[[cl]]
+        lp_zl <- torch_prog_eval_step(z_lo_step, env_l, dists, ir)
+        lp_lo_c <- if (isTRUE(mz_lo$multi)) {
+          torch::torch_zeros(mz_lo$n_grp, dtype = dt64())$index_add(1L, z_lo_u_idx_t, lp_zl)
+        } else {
+          lp_zl
+        }
+        for (sp in lo_block_steps) {
+          lp_r <- torch_prog_eval_step(sp, env_l, dists, ir)
+          if (!is.null(lp_r)) lp_lo_c <- lp_lo_c$index_add(1L, sp$u_idx_t, lp_r)
+        }
+        lo_cols[[cl]] <- lp_lo_c
+      }
+      ll_lo_unit <- torch::torch_logsumexp(torch::torch_stack(lo_cols, dim = 2L), dim = 2L)
+      ll_up_from_lo <- torch::torch_zeros(mz_up$n_grp, dtype = dt64())$index_add(1L, up_of_lo_t, ll_lo_unit)
+      up_cols[[cu]] <- lp_up_c + ll_up_from_lo
+    }
+    log_joint_up <- torch::torch_stack(up_cols, dim = 2L)
+    ll_up <- torch::torch_logsumexp(log_joint_up, dim = 2L)
+    list(outer_ll = outer_ll, log_joint_up = log_joint_up, ll_up = ll_up, jac_t = up$jac_t)
+  }
+
+  eval_nll <- function(p_t) {
+    res <- eval_hier(p_t)
+    ll <- res$outer_ll + torch::torch_sum(res$ll_up)
+    if (!is.null(res$jac_t)) ll <- ll + res$jac_t
+    -ll
+  }
+
+  report_fn <- function(p) {
+    p_num <- unname(as.numeric(p))
+    pc <- torch::with_no_grad({
+      res <- eval_hier(tt(p_num))
+      as.matrix(torch::torch_exp(res$log_joint_up - res$ll_up$unsqueeze(2L))$to(device = "cpu"))
+    })
+    c(prog$par_list(p), list(post_class = pc))
+  }
+
+  obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,
+    he_mode = he_mode, he_max_d = he_max_d)
+  obj$env$unit_ll_t <- function(p_t) eval_hier(p_t)$ll_up
   obj
 }

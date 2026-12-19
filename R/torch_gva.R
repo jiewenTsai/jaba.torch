@@ -198,6 +198,8 @@ gvaq_build_plan <- function(ir, lat_vars, lat_rows, ul, perm, d_u, block_k, bloc
 #' @param tol Convergence tolerance (`max |grad|` for `"newton"`, relative ELBO for `"em"`). Default `1e-6`.
 #' @param seed Random seed for Monte Carlo draws (`rule = "mc"`). Default `1L`.
 #' @param lower,upper Optional box bounds on outer parameters.
+#' @param coords Optional named list of coordinate vectors (DSL v2).
+#' @param inference Optional named list overriding latent-variable inference strategies (DSL v2).
 #' @return An object of class `jaba_torch_fit` with `$elbo`, `$elbo_trace`, `$max_grad`, `$vcov` (Schur-complement), and `$variational`.
 #' @export
 jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
@@ -206,14 +208,15 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
                      se = c("schur", "sandwich", "conditional"),
                      n_mc = 16L, gh_points = NULL, max_iter = 80L,
                      e_steps = 15L, m_steps = 20L, lr = 0.1, tol = 1e-6,
-                     seed = 1L, lower = NULL, upper = NULL) {
+                     seed = 1L, lower = NULL, upper = NULL,
+                     coords = NULL, inference = NULL) {
   cov <- match.arg(cov)
   rule <- match.arg(rule)
   optimizer <- match.arg(optimizer)
   se_req <- match.arg(se)
   t0 <- proc.time()[["elapsed"]]
 
-  chk <- jaba_check(model, data, inits = inits)
+  chk <- jaba_check(model, data, inits = inits, coords = coords, inference = inference)
   compiled <- chk$compiled
   if (length(chk$symmetry_inits) > 0L) {
     for (nm in names(chk$symmetry_inits)) {
@@ -227,7 +230,8 @@ jaba_gva <- function(model, data, inits = list(), bayes = FALSE,
       }
     }
   }
-  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled)
+  prog <- jaba_torch_program(model, data, inits = inits, bayes = bayes, compiled = compiled,
+    coords = coords, inference = inference)
   ir <- prog$meta$ir
 
   lat_vars <- c(ir$layer$vars$sr, ir$layer$vars$random)
