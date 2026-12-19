@@ -36,13 +36,13 @@ model <- list(d = d, par = list(a = advb_t(rep(0, j)), b = advb_t(rep(0, j))), d
   })
 now <- function() proc.time()[[3]]
 t0 <- now()
-f0 <- model |> advb_setup() |> advb_fit(se = TRUE)
+f0 <- model |> advb_setup(hessian = "exact") |> advb_fit(se = TRUE)
 t1 <- now()
-f1 <- model |> advb_setup(hessian = "fixed") |> advb_fit(se = TRUE)
+f1 <- model |> advb_setup() |> advb_fit(se = TRUE)
 t2 <- now()
 s0 <- sqrt(diag(f0$vcov))
 s1 <- sqrt(diag(f1$vcov))
-ok("b) flow: hessian = \"fixed\" is recorded, the default records \"exact\"", identical(f1$records$hessian, "fixed") && identical(f0$records$hessian, "exact"))
+ok("b) flow: default \"auto\" uses \"fixed\" at K >= 256, hessian = \"exact\" records \"exact\"", identical(f1$records$hessian, "fixed") && identical(f0$records$hessian, "exact"))
 ok("b) flow: same estimates, standard errors within 3%", max(abs(advb_pack(f0$par) - advb_pack(f1$par))) < 1e-10 && max(abs(s1 / s0 - 1)) < 0.03,
   sprintf("se max rel diff %.4f | %.1f s against %.1f s", max(abs(s1 / s0 - 1)), t2 - t1, t1 - t0))
 # c) 有 ψ 層時這個選項沒有作用，結果和預設相同

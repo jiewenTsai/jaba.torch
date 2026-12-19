@@ -114,7 +114,6 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
       gen_stop("laplace() variable `", v, "` is only partly estimated")
     }
   }
-  dims_of <- function(v) ir$vars[[v]]$dims %||% length(ir$values[[v]])
   par0 <- c(lapply(stats::setNames(fx, fx), \(v) gen_t(unname(prog$par[names(prog$par) == v]))),
     lapply(stats::setNames(psi, psi), \(v) {
       x <- as.numeric(ir$values[[v]])
@@ -153,9 +152,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
     }
   }
   zero_t <- gen_t(0)
+  ir_min <- list(vars = lapply(ir$vars, \(v) list(dims = v$dims)))
+  dims_map <- stats::setNames(lapply(names(ir$vars), \(v) as.integer(ir$vars[[v]]$dims %||% length(ir$values[[v]]))), names(ir$vars))
+  dims_of <- function(v) dims_map[[v]]
+  unpack_fn <- prog$unpack
   make_env <- function(par) {
     p_t <- if (length(fx) > 0L) torch::torch_cat(lapply(unname(par[fx]), \(t) t$reshape(-1L))) else none
-    up <- prog$unpack(p_t)
+    up <- unpack_fn(p_t)
     env <- new.env(parent = static_parent)
     for (v in names(up$ph)) env[[v]] <- jtp_arr(up$ph[[v]], dims_of(v))
     for (v in psi) env[[v]] <- jtp_arr(par[[v]]$reshape(-1L), dims_of(v))
@@ -167,7 +170,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
       ev <- make_env(par)
       ll <- gen_t(0)
       for (sp in outer_steps) {
-        lp <- step_eval(sp, ev$env, dists, ir)
+        lp <- step_eval(sp, ev$env, dists, ir_min)
         if (!is.null(lp)) {
           ll <- ll + torch::torch_sum(lp)
           if (sp$trunc_add != 0) ll <- ll + sp$trunc_add
@@ -549,47 +552,54 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
     x
   }
   ord_logit <- function(x, eta, cut) {
-    k <- n_cat(cut)
+    k <- if (is.null(cut$cdim) && !cut$vec) 1L else n_cat(cut)
     if (range(x$num)[1L] < 1 || range(x$num)[2L] > k + 1) gen_stop("an ordinal outcome is out of range")
     lo <- y_onehot(x, k, 1)
     hi <- y_onehot(x, k)
     fx <- x$f
     fc <- cut$f
     fe <- eta$f
+    cut_scalar <- !cut$vec
     one <- gen_t(-1)
     ninf <- gen_t(-Inf)
     zero <- gen_t(0)
     node(function(E) {
       xv <- fx(E)
       cv <- fc(E)
-      # 兩個各自對切點線性的張量（上、下切點），最低與最高類別用 ∓1000 補（同 jaba.torch 的 t_ordlogit_eval）
-      chi <- (cv * hi(E))$sum(-1L) + (xv == k + 1)$to(dtype = gen_dt) * 1000
-      clo <- (cv * lo(E))$sum(-1L) - (xv == 1)$to(dtype = gen_dt) * 1000
+      if (cut_scalar) cv <- cv$unsqueeze(-1L)
+      # 兩個各自對切點線性的張量（上、下切點）；最低與最高類別採解析端點，避免硬編碼 ±1000 在大 |eta| 失效
+      chi <- (cv * hi(E))$sum(-1L)
+      clo <- (cv * lo(E))$sum(-1L)
       et <- fe(E)
       a <- chi - et
       b <- clo - et
+      is_lo <- xv == 1
+      is_hi <- xv == k + 1
+      lp_lo <- torch::nnf_softplus(a$neg())$neg()
+      lp_hi <- torch::nnf_softplus(b)$neg()
       dba <- b - a
       ok <- dba < zero
-      lp <- a + log1mexp(torch::torch_where(ok, dba, one)) - torch::nnf_softplus(a) - torch::nnf_softplus(b)
-      torch::torch_where(ok, lp, ninf)
+      lp_mid <- torch::torch_where(ok, a + log1mexp(torch::torch_where(ok, dba, one)) - torch::nnf_softplus(a) - torch::nnf_softplus(b), ninf)
+      torch::torch_where(is_lo, lp_lo, torch::torch_where(is_hi, lp_hi, lp_mid))
     }, TRUE, FALSE, eta$u || cut$u)
   }
   pcm <- function(x, eta, cut, disc) {
-    k <- n_cat(cut)
+    k <- if (is.null(cut$cdim) && !cut$vec) 1L else n_cat(cut)
     if (range(x$num)[1L] < 1 || range(x$num)[2L] > k + 1) gen_stop("a partial-credit outcome is out of range")
     oh <- y_onehot(x, k + 1L)
-    st <- nary(\(e, c, d) d * (e$unsqueeze(-1L) - c), list(eta, cut, disc))
     if (eta$vec) gen_stop("the linear predictor of a partial-credit statement is a vector")
     fe <- eta$f
     fc <- cut$f
     fd <- disc$f
-    up <- cut$rowd || (!eta$rowd)
+    cut_scalar <- !cut$vec
     node(function(E) {
       et <- fe(E)
       if (eta$rowd) et <- et$unsqueeze(-1L)
+      cv <- fc(E)
+      if (cut_scalar) cv <- cv$unsqueeze(-1L)
       dv <- fd(E)
       if (disc$rowd && !disc$vec) dv <- dv$unsqueeze(-1L)
-      zc <- (dv * (et - fc(E)))$cumsum(-1L)
+      zc <- (dv * (et - cv))$cumsum(-1L)
       z <- torch::torch_cat(list(zc$narrow(-1L, 1L, 1L) * 0, zc), dim = -1L)
       (z * oh(E))$sum(-1L) - z$logsumexp(-1L)
     }, TRUE, FALSE, eta$u || cut$u || disc$u)
@@ -661,7 +671,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
       ck <- add_data(matrix(ctx$per + 0, n_unit, 1L))
       return(\(E) f(E)$reshape(c(1L, 1L)) * E$dat[[ck]])
     }
-    if (ctx$full) return(\(E) f(E)$sum(3L))
+    if (ctx$full) {
+      r <- ctx$R
+      return(function(E) {
+        t <- f(E)
+        if (t$shape[3L] == 1L && r > 1L) t$squeeze(3L) * r else t$sum(3L)
+      })
+    }
     m <- matrix(0, n_unit, ctx$R)
     m[cbind(ctx$unit, ctx$pos)] <- 1
     mk <- add_data(m)
@@ -685,6 +701,9 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
     obs <- ir$observed[[y_var]]
     lin <- gf("ir_linear_index")
     env_vals <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+    if (!is.null(mz) && exists(mz$z, envir = static_env, inherits = FALSE)) {
+      env_vals[[mz$z]] <- get(mz$z, envir = static_env, inherits = FALSE)
+    }
     is_na <- logical(ctx$n)
     lo <- numeric(ctx$n)
     hi <- numeric(ctx$n)
@@ -756,10 +775,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
     } else if (dist %in% c("dcat", "dcat_sum_one")) {
       p <- args$prob
       fp <- p$f
-      p$f <- \(E) {
-        pr <- fp(E)
-        ((pr + torch::torch_sqrt(pr * pr + 1e-30)) * 0.5)$log()
-      }
+      p$f <- \(E) fp(E)$clamp(min = 1e-300)$log()
       pick_cat(x, p, if (dist == "dcat") \(z) z$logsumexp(-1L) else \(z) 0)
     } else if (dist == "dpcm") {
       pcm(x, args$eta, args$cut, args$disc)
@@ -864,7 +880,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
 
   lj_of <- function(decl_f) function(par, u, dat) {
     ev <- make_env(par)
-    for (sp in det_steps) step_eval(sp, ev$env, dists, ir)
+    for (sp in det_steps) step_eval(sp, ev$env, dists, ir_min)
     E <- new.env(parent = emptyenv())
     E$dat <- dat
     E$cache <- list()
@@ -883,14 +899,15 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
   lj_list <- if (is.function(lj)) list(lj) else lj
   # 自然尺度：外層參數換回模式裡的尺度（exp、logistic 等，同 prog$unpack()），只留要估計的元素。給 advb_report() 用
   # 另外加上由外層參數算出來的決定性變數（例如 lkj_corr 的相關矩陣 R）：不依賴 ψ、元素不超過 400 個的才列
+  phi_entries <- prog$meta$phi_entries %||% prog$entries
   nat_idx <- lapply(stats::setNames(fx, fx), \(v) {
-    ix <- prog$entries[[v]]$est_idx
+    ix <- phi_entries[[v]]$est_idx
     if (is.null(ix) || length(ix) == 0L) seq_len(prod(dims_of(v))) else as.integer(ix)
   })
   det_all <- unique(unlist(lapply(det_steps, \(sp) sp$target)))
   det_val <- function(par) {
     ev <- make_env(par)
-    for (sp in det_steps) step_eval(sp, ev$env, dists, ir)
+    for (sp in det_steps) step_eval(sp, ev$env, dists, ir_min)
     lapply(stats::setNames(det_all, det_all), \(v) as_jtp_t(get(v, envir = ev$env))$reshape(-1L))
   }
   derived <- character()
@@ -907,7 +924,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
     }, error = \(e) character())
   }
   natural <- function(par) {
-    up <- prog$unpack(if (length(fx) > 0L) torch::torch_cat(lapply(unname(par[fx]), \(t) t$reshape(-1L))) else none)
+    up <- unpack_fn(if (length(fx) > 0L) torch::torch_cat(lapply(unname(par[fx]), \(t) t$reshape(-1L))) else none)
     out <- lapply(stats::setNames(fx, fx), \(v) up$ph[[v]]$reshape(-1L)$index_select(1L, gen_l(nat_idx[[v]])))
     if (length(derived) > 0L) out <- c(out, det_val(par)[derived])
     out
@@ -919,13 +936,25 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check) {
   }
   nat_names <- c(unlist(lapply(fx, \(v) el_names(v, nat_idx[[v]]))), unlist(lapply(derived, \(v) el_names(v, seq_len(prod(dims_of(v)))))))
   nat_kind <- c(rep("outer", sum(lengths(nat_idx))), rep("derived", length(nat_names) - sum(lengths(nat_idx))))
+  nat_shape <- c(
+    lapply(stats::setNames(fx, fx), \(v) if (length(nat_idx[[v]]) == prod(dims_of(v))) as.integer(dims_of(v)) else length(nat_idx[[v]])),
+    lapply(stats::setNames(derived, derived), \(v) as.integer(dims_of(v))),
+    lapply(stats::setNames(psi, psi), \(v) as.integer(dims_of(v)))
+  )
   dat_t <- lapply(store$data, gen_t)
   if (length(dat_t) == 0L) dat_t <- list(x0 = torch::torch_ones(c(n_unit, 1L), dtype = gen_dt))
   rows_per <- vapply(ctxs[as.character(stoch_k)], \(cx) cx$R, numeric(1))
-  out <- list(d = d_u, points = as.integer(points %||% prog$meta$sr_adaptive %||% gf("default_quad_points")(d_u)), psi = psi, data = dat_t, par = par0,
-    lj = lj, prior = prior, natural = natural, natural_names = nat_names, natural_kind = nat_kind, n_unit = n_unit, lower = prog$lower, upper = prog$upper, latent = latent, prog = prog,
-    info = list(rows_max = rows_per, full = vapply(ctxs[as.character(stoch_k)], \(cx) cx$full, logical(1)),
-      cells = sum(vapply(dat_t, \(t) t$numel(), numeric(1)))))
+  pts_out <- as.integer(points %||% prog$meta$sr_adaptive %||% gf("default_quad_points")(d_u))
+  lo_out <- prog$lower
+  hi_out <- prog$upper
+  info_out <- list(rows_max = rows_per, full = vapply(ctxs[as.character(stoch_k)], \(cx) cx$full, logical(1)),
+    cells = sum(vapply(dat_t, \(t) t$numel(), numeric(1))))
+  # 釋放閉包環境中的大型長格式 IR 與舊引擎物件，避免記憶體隨 N × J 殘留
+  rm(ir, child, row_unit, ru, ul, uc, ctxs, static_env, store, const_env, fun_env, sv, prog, phi_entries)
+  out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
+    lj = lj, prior = prior, natural = natural, natural_names = nat_names, natural_kind = nat_kind,
+    natural_shape = nat_shape, natural_order = "col", n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
+    info = info_out)
   if (check) for (lj1 in lj_list) {
     # 建好先在兩種大小上各算一次：形狀要是 [n, S]、值要有限。寫死單位數或節點數的寫法在這裡就會出錯
     for (sh in list(c(min(n_unit, 3L), 2L), c(min(n_unit, 2L), 3L))) {

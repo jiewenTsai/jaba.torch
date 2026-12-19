@@ -8,7 +8,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 ulimit -v 16000000
 : "${LIB:?give LIB, the library with the patched lumos}"
 export ADVB_LIB="$LIB" ADVB_REF_LIB="${REF_LIB:-}"
-for t in engine psi se flow cpp cpp_family post tape flow_full robust gen_flow gen2 nodes m35 review2 halton c cut learned2 iwvi hess_fixed; do
+for t in engine psi se flow cpp cpp_family post tape flow_full robust gen_flow gen2 nodes m35 review2 halton c cut learned2 iwvi hess_fixed audit_fixes mala; do
   echo "######## check_$t"
   A="$LIB"
   case $t in engine|psi|se|flow) A="";; esac

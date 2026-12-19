@@ -57,23 +57,30 @@ advb_units <- function(lj, par, data, d, nodes, chunk = 2000L) {
   }
   mean <- torch_zeros(c(n, d), dtype = advb_dt)
   sd <- torch_zeros(c(n, d), dtype = advb_dt)
+  is_laplace <- identical(nodes$objective, "laplace") || (identical(as.integer(nodes$K), 1L) && identical(as.integer(nodes$M), 1L))
   for (a in seq(1L, n, by = chunk)) {
     len <- min(chunk, n - a + 1L)
     dat <- lapply(data, \(t) t$narrow(1L, a, len))
     e <- with_enable_grad(advb_solve(lj, par, torch_zeros(c(len, d), dtype = advb_dt), dat, k = 0L))
     with_no_grad({
-      if (pu) {
-        # 每個單位各自的節點：取這一塊的
-        nd <- if (isTRUE(nodes$lazy)) advb_nodes_at(nodes, a:(a + len - 1L)) else list(z = nodes$z$narrow(1L, a, len), logw = nodes$logw$narrow(1L, a, len))
-        x <- e$c$detach()$unsqueeze(2L) + torch_einsum("nsj,nkj->nsk", list(nd$z$reshape(c(len, nodes$K, d)), e$A$detach()))
-        lw <- nd$logw$reshape(c(len, nodes$K))
+      if (is_laplace) {
+        # Laplace（單節點）：後驗平均為眾數，插件標準差為局部曲率反矩陣 (-H)^{-1} = A A^T 對角線開根號（單點離散變異數恆為 0）
+        mean[a:(a + len - 1L), ] <- e$c$detach()
+        sd[a:(a + len - 1L), ] <- e$A$detach()$pow(2)$sum(dim = 3L)$clamp(min = 0)$sqrt()
       } else {
-        x <- e$c$detach()$unsqueeze(2L) + torch_einsum("sj,nkj->nsk", list(z, e$A$detach()))
+        if (pu) {
+          # 每個單位各自的節點：取這一塊的
+          nd <- if (isTRUE(nodes$lazy)) advb_nodes_at(nodes, a:(a + len - 1L)) else list(z = nodes$z$narrow(1L, a, len), logw = nodes$logw$narrow(1L, a, len))
+          x <- e$c$detach()$unsqueeze(2L) + torch_einsum("nsj,nkj->nsk", list(nd$z$reshape(c(len, nodes$K, d)), e$A$detach()))
+          lw <- nd$logw$reshape(c(len, nodes$K))
+        } else {
+          x <- e$c$detach()$unsqueeze(2L) + torch_einsum("sj,nkj->nsk", list(z, e$A$detach()))
+        }
+        w <- nnf_softmax(lj(par, x, dat) + lw, dim = 2L)$unsqueeze(3L)
+        m <- (w * x)$sum(dim = 2L)
+        mean[a:(a + len - 1L), ] <- m
+        sd[a:(a + len - 1L), ] <- ((w * x$pow(2))$sum(dim = 2L) - m$pow(2))$clamp(min = 0)$sqrt()
       }
-      w <- nnf_softmax(lj(par, x, dat) + lw, dim = 2L)$unsqueeze(3L)
-      m <- (w * x)$sum(dim = 2L)
-      mean[a:(a + len - 1L), ] <- m
-      sd[a:(a + len - 1L), ] <- ((w * x$pow(2))$sum(dim = 2L) - m$pow(2))$clamp(min = 0)$sqrt()
     })
   }
   list(mean = mean, sd = sd)

@@ -44,16 +44,19 @@ advb_grid <- function(d, q) {
 log_phi <- function(z) -0.5 * rowSums(z^2) - 0.5 * ncol(z) * log(2 * pi)
 
 # 平移的節點表在一段單位上的實際節點（r：單位的編號，或 NULL 表示全部）。z [n, M, K, d]、logw [n, M, K]
-# qnorm 用 erfinv 寫，和 lumos 副本裡的算法相同
+# qnorm 用 erfinv 寫，和 lumos 副本裡的算法相同；scale > 1 放寬提議常態尺度，避免二元模式尾端權重暴衝
 advb_nodes_at <- function(nodes, r = NULL) {
   if (!isTRUE(nodes$lazy)) return(nodes)
   sh <- if (is.null(r)) nodes$shift else nodes$shift[r, , drop = FALSE]
   n <- sh$shape[1L]
   u <- (nodes$base$unsqueeze(1L) + sh$unsqueeze(2L))$frac()$clamp(1e-12, 1 - 1e-12)
-  z <- torch_erfinv(2 * u - 1) * sqrt(2)
+  z_std <- torch_erfinv(2 * u - 1) * sqrt(2)
+  sc <- nodes$scale %||% 1
+  z <- if (sc == 1) z_std else z_std * sc
   out <- nodes
   out$z <- z$reshape(c(n, nodes$M, nodes$K, nodes$d))
-  out$logw <- (-log(nodes$K) + 0.5 * z$pow(2)$sum(dim = 3L) + 0.5 * nodes$d * log(2 * pi))$reshape(c(n, nodes$M, nodes$K))
+  out$logw <- (-log(nodes$K) + 0.5 * z_std$pow(2)$sum(dim = 3L) + 0.5 * nodes$d * log(2 * pi) +
+    if (sc == 1) 0 else nodes$d * log(sc))$reshape(c(n, nodes$M, nodes$K))
   out$lazy <- FALSE
   out
 }
@@ -76,24 +79,29 @@ advb_halton <- function(q, d) {
     r
   }, numeric(q))
 }
+advb_with_seed <- function(seed, expr) {
+  old <- if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv())
+  on.exit(if (is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
+  set.seed(seed)
+  expr
+}
 advb_nodes <- function(d, objective = c("mml", "laplace", "elbo", "iwae"), points = 9L, K = 1L, M = 1L, seed = 1L, per_unit = NULL,
-                       kind = c("rnorm", "halton")) {
+                       kind = c("rnorm", "halton"), scale = 1) {
   objective <- match.arg(objective)
   kind <- match.arg(kind)
   if (!is.null(per_unit) && objective != "iwae") stop("advb: per-unit nodes are for objective = \"iwae\" (M sets of K sampled nodes)", call. = FALSE)
   # 每個單位各自的 Halton 節點：只存點集 base [Q, d]（0 到 1 之間）與每個單位的平移 shift [N, d]。常態節點在每塊要用的時候才算（advb_nodes_at()），
   # 所以留住的量是 N × d，不是 N × Q × d。M 組時照序列的順序每 K 個一組
   if (!is.null(per_unit) && kind == "halton") {
-    set.seed(seed)
     n <- as.integer(per_unit)
-    return(list(base = advb_t(advb_halton(M * K, d)), shift = advb_t(matrix(runif(n * d), n)), wm = advb_t(rep(1 / M, M)), M = as.integer(M), K = as.integer(K), d = d,
-      objective = objective, per_unit = TRUE, lazy = TRUE, seed = seed))
+    sh <- advb_with_seed(seed, matrix(runif(n * d), n))
+    return(list(base = advb_t(advb_halton(M * K, d)), shift = advb_t(sh), wm = advb_t(rep(1 / M, M)), M = as.integer(M), K = as.integer(K), d = d,
+      objective = objective, per_unit = TRUE, lazy = TRUE, seed = seed, scale = as.numeric(scale)))
   }
   if (!is.null(per_unit) || (objective == "iwae" && kind == "halton")) {
-    set.seed(seed)
     n <- if (is.null(per_unit)) 1L else as.integer(per_unit)
     q <- M * K
-    zz <- if (kind == "rnorm") {
+    zz <- advb_with_seed(seed, if (kind == "rnorm") {
       array(rnorm(n * q * d), c(n, q, d))
     } else {
       h <- advb_halton(q, d)
@@ -102,7 +110,7 @@ advb_nodes <- function(d, objective = c("mml", "laplace", "elbo", "iwae"), point
       ord <- t(apply(matrix(runif(n * q), n), 1L, order))
       for (k in seq_len(d)) u[, , k] <- matrix((h[as.integer(ord), k] + rep(runif(n), q)) %% 1, n)
       qnorm(pmin(pmax(u, 1e-12), 1 - 1e-12))
-    }
+    })
     lw <- -log(K) + 0.5 * apply(zz^2, c(1L, 2L), sum) + 0.5 * d * log(2 * pi)
     z <- advb_t(zz)$reshape(c(n, M, K, d))
     logw <- advb_t(lw)$reshape(c(n, M, K))
@@ -127,8 +135,7 @@ advb_nodes <- function(d, objective = c("mml", "laplace", "elbo", "iwae"), point
     logw <- matrix(-log_phi(g$z), ncol = 1L)
     wm <- g$w
   } else {
-    set.seed(seed)
-    zz <- matrix(rnorm(M * K * d), ncol = d)
+    zz <- advb_with_seed(seed, matrix(rnorm(M * K * d), ncol = d))
     z <- array(zz, c(M, K, d))
     logw <- matrix(-log(K) - log_phi(zz), M, K)
     wm <- rep(1 / M, M)
@@ -157,10 +164,12 @@ advb_solve <- function(lj, par, u0, dat, k = 2L, tol = 1e-8, max_iter = 50L, tol
   u <- u0$detach()
   f_at <- \(u) with_no_grad(lj(par0, u$unsqueeze(2L), dat)$squeeze(2L))
   gh <- \(u) with_enable_grad(advb_gh_u(lj, par0, u$detach()$requires_grad_(TRUE), dat, FALSE))
+  kicks <- 0L
   for (it in seq_len(max_iter)) {
     s <- gh(u)
     # 不是凹的地方：把 -H 的特徵值換成絕對值（和 lumos 的 solve_mode 同一條規則），方向一定是上升方向
-    eg <- linalg_eigh(-0.5 * (s$H$detach() + s$H$detach()$transpose(2L, 3L)))
+    A_neg <- -0.5 * (s$H$detach() + s$H$detach()$transpose(2L, 3L))
+    eg <- linalg_eigh(A_neg)
     lam <- eg[[1L]]$abs()$clamp(min = 1e-8)
     step <- torch_matmul(eg[[2L]], torch_matmul(eg[[2L]]$transpose(2L, 3L), s$g$detach()$unsqueeze(3L)) / lam$unsqueeze(3L))$squeeze(3L)
     f0 <- f_at(u)
@@ -173,13 +182,40 @@ advb_solve <- function(lj, par, u0, dat, k = 2L, tol = 1e-8, max_iter = 50L, tol
     # 縮了 30 次還是變差的單位不動
     al <- torch_where(ok, al, al * 0)
     u <- u + al * step
-    if (as.numeric(step$abs()$max()$item()) < tol) break
+    big <- as.numeric(step$abs()$max()$item())
+    dec <- as.numeric((s$g$detach() * step)$sum(dim = 2L)$abs()$max()$item())
+    if (big < tol && dec < 1e-8) {
+      # 駐點但不是極大值（對稱雙峰的鞍點）：沿最大正曲率特徵向量跳離，對齊 C++ solve_mode 的 kicks 規則
+      bad <- eg[[1L]][, 1L] <= 0
+      if (as.logical(bad$any()$item()) && kicks < 3L) {
+        v <- eg[[2L]][, , 1L]
+        idx_m <- v$abs()$argmax(dim = 2L, keepdim = TRUE)
+        v <- v * v$gather(2L, idx_m)$sign()
+        base_f <- f_at(u)
+        moved <- torch_zeros_like(bad)
+        hh <- 0.5
+        while (hh > 1e-4) {
+          tr <- u + hh * v
+          ok_k <- bad & (!moved) & (f_at(tr) > base_f)
+          u <- torch_where(ok_k$unsqueeze(2L), tr, u)
+          moved <- moved | ok_k
+          hh <- hh * 0.5
+        }
+        kicks <- kicks + 1L
+        if (as.logical(moved$any()$item())) next
+      }
+      break
+    }
   }
-  # 結束時要是駐點，否則後面的帶圖 Newton 與 Cholesky 會算出錯的邊際值而不報錯（對抗審查 C1，2026-12-18）
-  # 門檻相對於 Hessian 的大小：計數很大的資料梯度的單位也大，絕對門檻會誤拒（第二次審查，缺陷 5）
+  # 結束時每個單位都要是駐點：逐單位比較 |g_i| 與自身曲率 |H_i|（避免同塊內高曲率單位掩護未收斂單位，維持不依賴塊大小）
   s_end <- gh(u)
-  g_max <- as.numeric(s_end$g$detach()$abs()$max()$item())
-  if (!is.finite(g_max) || g_max > tol_g * (1 + as.numeric(s_end$H$detach()$abs()$max()$item()))) stop(sprintf("advb: the mode search did not converge for some units (max |gradient| %.2e)", g_max), call. = FALSE)
+  g_u <- s_end$g$detach()$abs()$max(dim = 2L)[[1L]]
+  h_u <- s_end$H$detach()$abs()$amax(dim = c(2L, 3L))
+  bad_g <- (!torch_isfinite(g_u)) | (g_u > tol_g * (1 + h_u))
+  if (as.logical(bad_g$any()$item())) {
+    g_max <- as.numeric(g_u$max()$item())
+    stop(sprintf("advb: the mode search did not converge for some units (max |gradient| %.2e)", g_max), call. = FALSE)
+  }
   u_hat <- u$detach()
   u <- u_hat$clone()$requires_grad_(TRUE)
   for (i in seq_len(k)) {
@@ -424,7 +460,13 @@ advb_engine <- function(lj, data, n_unit, d, nodes, embed = c("solved", "learned
         }
       })
       B <- Hte$permute(c(2L, 3L, 1L))
-      H <- H - torch_matmul(B$transpose(2L, 3L), torch_matmul(linalg_pinv(0.5 * (Hee + Hee$transpose(2L, 3L)), hermitian = TRUE), B))$sum(dim = 1L)
+      Hs <- 0.5 * (Hee + Hee$transpose(2L, 3L))
+      # 只取有效變分參數子空間（中心 m 與 s 的下三角）檢驗正定性，避免未收斂單位的負特徵值反方向放大資訊矩陣
+      ev_e <- linalg_eigvalsh(Hs)
+      if (as.logical((ev_e$min()$item() < -1e-6 * max(1, as.numeric(ev_e$abs()$max()$item()))))) {
+        stop("advb: unit variational Hessian is not positive semidefinite (learned embeddings may not have converged)", call. = FALSE)
+      }
+      H <- H - torch_matmul(B$transpose(2L, 3L), torch_matmul(linalg_pinv(Hs, hermitian = TRUE), B))$sum(dim = 1L)
     }
     if (!is.null(prior)) {
       p <- req(par)
@@ -476,8 +518,8 @@ advb_unpack <- function(x, like) {
   }
   out
 }
-# on_eval(f, n_eval)：每次求值之後呼叫，給流程層的 callback 用
-advb_optim <- function(eng, par, emb = NULL, maxit = 500L, on_eval = NULL) {
+# on_eval(f, n_eval)：每次求值之後呼叫，給流程層的 callback 用；支援參數下界 lower 與上界 upper
+advb_optim <- function(eng, par, emb = NULL, maxit = 500L, on_eval = NULL, lower = -Inf, upper = Inf) {
   like <- c(par, if (eng$embed == "learned") emb)
   k <- length(par)
   last <- new.env()
@@ -493,7 +535,15 @@ advb_optim <- function(eng, par, emb = NULL, maxit = 500L, on_eval = NULL) {
     }
     last
   }
-  o <- optim(advb_pack(like), \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", control = list(maxit = maxit, factr = 1e5))
+  x0 <- advb_pack(like)
+  np <- length(advb_pack(par))
+  ne <- length(x0) - np
+  lo_p <- if (is.null(lower) || length(lower) == 0L) rep(-Inf, np) else rep_len(as.numeric(lower), np)
+  hi_p <- if (is.null(upper) || length(upper) == 0L) rep(Inf, np) else rep_len(as.numeric(upper), np)
+  lo <- c(lo_p, rep(-Inf, ne))
+  hi <- c(hi_p, rep(Inf, ne))
+  x0 <- pmin(pmax(x0, lo), hi)
+  o <- optim(x0, \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", lower = lo, upper = hi, control = list(maxit = maxit, factr = 1e5))
   al <- advb_unpack(o$par, like)
   list(par = al[seq_len(k)], emb = if (eng$embed == "learned") al[-seq_len(k)], value = o$value, convergence = o$convergence,
     counts = o$counts)

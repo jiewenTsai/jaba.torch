@@ -21,26 +21,30 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
     list(gen = g, fit = g |> advb_setup() |> advb_fit(se = TRUE, ...))
   }
   s1 <- run(mods$m1, gf("cut_data1")(mods, data), start_of(mods$m1), ...)
-  # 第一步：ψc 在自然尺度的值與共變數
+  # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
   nat <- advb_natural(s1$fit)
-  pick <- nat$var %in% psi_c
   if (!all(psi_c %in% nat$var)) stop("advb_cut: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
-  vals <- lapply(stats::setNames(psi_c, psi_c), \(v) {
-    x <- nat$est[nat$var == v]
-    sh <- nat$shape[[v]]
-    if (length(sh) > 1L) array(x, sh) else x
-  })
-  v1 <- nat$vcov[pick, pick, drop = FALSE]
+  pick_idx <- unlist(lapply(psi_c, \(v) which(nat$var == v)), use.names = FALSE)
+  to_arr <- function(x, sh) {
+    if (length(sh) <= 1L) return(x)
+    # 產生器的自然尺度採行優先（column-major），一般 torch 張量採列優先（row-major）
+    if (identical(nat$order, "col")) array(x, sh) else aperm(array(x, rev(sh)), rev(seq_along(sh)))
+  }
+  vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
+  v1 <- nat$vcov[pick_idx, pick_idx, drop = FALSE]
   s2 <- run(mods$m2, c(data, vals), start_of(mods$m2), ...)
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
   k2 <- length(advb_pack(f2$par[th2]))
   out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive")
   if (se == "corrected" && !is.null(f2$vcov)) {
-    x1 <- nat$est[pick]
+    x1 <- nat$est[pick_idx]
+    # 固定沿用第二步實際擬合完的節點數與後端算梯度，不重跑自動加節點迴圈或最佳化器
+    k_used <- if (!is.null(f2$records$nodes_auto)) f2$records$nodes_auto$K else f2$spec$K
     grad2 <- function(v) {
       g <- advb_from_jaba(mods$m2, c(data, v), inits = start_of(mods$m2))
-      e <- suppressWarnings(g |> advb_setup() |> advb_fit(maxit = 0L, ...))$engine
+      sp2 <- g |> advb_setup(K = k_used, seed = f2$spec$seed)
+      e <- suppressWarnings(advb_fit(sp2, maxit = 0L, ...))$engine
       e$eval(f2$par)$g
     }
     g0 <- grad2(vals)
@@ -48,17 +52,27 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
       hi <- h * (1 + abs(x1[i]))
       xi <- replace(x1, i, x1[i] + hi)
       at <- 0L
-      v <- lapply(vals, \(a) {
-        n <- length(a)
-        b <- xi[at + seq_len(n)]
-        at <<- at + n
-        if (!is.null(dim(a))) array(b, dim(a)) else b
+      v <- lapply(stats::setNames(psi_c, psi_c), \(nm) {
+        sh <- nat$shape[[nm]]
+        n_el <- length(vals[[nm]])
+        b <- xi[at + seq_len(n_el)]
+        at <<- at + n_el
+        to_arr(b, sh)
       })
       (grad2(v) - g0) / hi
     }, numeric(k2))
     C <- matrix(C, k2)
     V2 <- f2$vcov[seq_len(k2), seq_len(k2), drop = FALSE]
-    out$vcov[seq_len(k2), seq_len(k2)] <- V2 + V2 %*% C %*% v1 %*% t(C) %*% V2
+    dV2 <- V2 %*% C %*% v1 %*% t(C) %*% V2
+    out$vcov[seq_len(k2), seq_len(k2)] <- V2 + dV2
+    if (nrow(out$vcov) > k2) {
+      # 第二步含 ψ 層時同步傳遞外層不確定性增量到 (θ, ψ) 與 (ψ, ψ) 區塊，維持聯合共變數正定
+      V21 <- f2$vcov[(k2 + 1L):nrow(f2$vcov), seq_len(k2), drop = FALSE]
+      J2 <- V21 %*% solve(V2)
+      out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)] <- V21 + J2 %*% dV2
+      out$vcov[seq_len(k2), (k2 + 1L):nrow(out$vcov)] <- t(out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)])
+      out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] <- out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] + J2 %*% dV2 %*% t(J2)
+    }
     out$cross_hessian <- C
     out$se_kind <- "corrected"
   }
