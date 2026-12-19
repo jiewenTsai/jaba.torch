@@ -238,6 +238,24 @@ fill_inits <- function(ir, fixed, mult = character(), roles = character(), scale
       if (in_support && length(val) == 1 && dist %in% c(positive_dists, "dunif", "dt", "dnorm", "dlogis")) {
         val <- start_scale
       }
+      # 截斷先驗（如 half_normal -> T(dnorm, 0, Inf)）：確保預設起點嚴格落在截斷區間內
+      dd_g <- ir$decls[[ir$row_decl[g]]]
+      if (isTRUE(dd_g$truncated) && length(val) == 1L) {
+        rhs_g <- as.list(dd_g$rhs)
+        lo_t <- if (is.numeric(rhs_g[["lower_"]]) && length(rhs_g[["lower_"]]) == 1L && !is.na(rhs_g[["lower_"]])) as.numeric(rhs_g[["lower_"]]) else -Inf
+        hi_t <- if (is.numeric(rhs_g[["upper_"]]) && length(rhs_g[["upper_"]]) == 1L && !is.na(rhs_g[["upper_"]])) as.numeric(rhs_g[["upper_"]]) else Inf
+        if (val <= lo_t || val >= hi_t) {
+          val <- if (is.finite(lo_t) && is.finite(hi_t)) {
+            0.5 * (lo_t + hi_t)
+          } else if (is.finite(lo_t)) {
+            lo_t + if (is.finite(u) && u > 0) u else 1
+          } else if (is.finite(hi_t)) {
+            hi_t - if (is.finite(u) && u > 0) u else 1
+          } else {
+            val
+          }
+        }
+      }
       if (is.matrix(cur) && !is.matrix(val)) val <- matrix(val, nrow(cur), ncol(cur))
       if (length(val) == 1 && n > 1 && !is.matrix(cur)) val <- rep(val, n)
       cur[is.na(cur)] <- if (is.matrix(val)) val[is.na(cur)] else rep_len(val, n)[is.na(cur)]
@@ -254,6 +272,54 @@ fill_inits <- function(ir, fixed, mult = character(), roles = character(), scale
     }
   }
   ir
+}
+
+# 將使用者針對 |> tie() 原宣告名稱提供的 inits[[v]] 驗證並轉寫為 inits[[free_var]]
+normalize_tie_inits <- function(inits, tr, caller = "jaba_check") {
+  ties <- tr$tie %||% list()
+  mapped_free <- character(0)
+  alias_of <- list()
+  if (length(ties) == 0L || length(inits) == 0L) {
+    return(list(inits = inits, mapped_free = mapped_free, alias_of = alias_of))
+  }
+  for (v in intersect(names(ties), names(inits))) {
+    ti <- ties[[v]]
+    iv <- inits[[v]]
+    if (!is.numeric(iv)) {
+      stop(sprintf("%s: `inits$%s` must be numeric", caller, v), call. = FALSE)
+    }
+    if (any(is.nan(iv) | is.infinite(iv))) {
+      stop(sprintf("%s: `inits$%s` contains NaN or Inf", caller, v), call. = FALSE)
+    }
+    if (length(iv) != length(ti$map)) {
+      stop(sprintf("%s: `inits$%s` has length %d, expected %d", caller, v, length(iv), length(ti$map)), call. = FALSE)
+    }
+    iv_num <- as.numeric(iv)
+    if (!is.null(ti$fixed)) {
+      fx <- as.numeric(ti$fixed)
+      chk_fx <- !is.na(fx) & !is.na(iv_num)
+      if (any(abs(iv_num[chk_fx] - fx[chk_fx]) > 1e-8)) {
+        stop(sprintf("%s: `inits$%s` conflicts with fixed values in fix()/tie()", caller, v), call. = FALSE)
+      }
+    }
+    if (is.null(inits[[ti$free_var]]) && ti$n_free > 0L) {
+      fv_init <- numeric(ti$n_free)
+      for (g in seq_len(ti$n_free)) {
+        idx_g <- which(!is.na(ti$map) & ti$map == g)
+        vg <- iv_num[idx_g]
+        vg_fin <- vg[!is.na(vg)]
+        if (length(vg_fin) > 1L && max(abs(vg_fin - vg_fin[1L])) > 1e-8) {
+          stop(sprintf("%s: `inits$%s` assigns different starting values to tied elements", caller, v), call. = FALSE)
+        }
+        fv_init[g] <- if (length(vg_fin) > 0L) vg_fin[1L] else NA_real_
+      }
+      inits[[ti$free_var]] <- fv_init
+      mapped_free <- c(mapped_free, ti$free_var)
+      alias_of[[ti$free_var]] <- v
+    }
+    inits[[v]] <- NULL
+  }
+  list(inits = inits, mapped_free = mapped_free, alias_of = alias_of)
 }
 
 

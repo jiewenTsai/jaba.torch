@@ -1,0 +1,80 @@
+# exp-advb：切斷（cut）的兩步擬合（2026-12-19）
+#
+# 拆模組沿用 jaba.torch 的 cut_modules()（和產生器沿用 prog$unpack() 一樣，不重寫）：
+#   模組 1：被切斷的參數 ψc 與它的量測部分。模組 2：其餘的參數，ψc 當成資料代入
+# 兩個模組各自走 產生器 → advb_setup() → advb_fit()，所以引擎、節點、ψ 層都是同一套
+#
+# 標準誤（se = "corrected"，Murphy-Topel 不含兩步的交叉項）：
+#   V = V2 + V2 C V1 Cᵀ V2，C = d(第二步的梯度)/d(ψc)，V1 是 ψc 的共變數，V2 是第二步外層參數的共變數
+#   C 用前向差分：每個 ψc 的元素把代入的值移一小步，重建第二步的模式，在第二步的估計值上算梯度
+#   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
+# 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
+advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
+  se <- match.arg(se)
+  mods <- cut_modules(model, data)
+  psi_c <- mods$psi
+  start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
+  run <- function(m, dat, st, ...) {
+    g <- advb_from_jaba(m, dat, inits = st)
+    if (!advb_gen_ok(g)) stop("advb_cut: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
+    list(gen = g, fit = g |> advb_setup() |> advb_fit(se = TRUE, ...))
+  }
+  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), ...)
+  # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
+  nat <- advb_natural(s1$fit)
+  if (!all(psi_c %in% nat$var)) stop("advb_cut: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
+  pick_idx <- unlist(lapply(psi_c, \(v) which(nat$var == v)), use.names = FALSE)
+  to_arr <- function(x, sh) {
+    if (length(sh) <= 1L) return(x)
+    # 產生器的自然尺度採行優先（column-major），一般 torch 張量採列優先（row-major）
+    if (identical(nat$order, "col")) array(x, sh) else aperm(array(x, rev(sh)), rev(seq_along(sh)))
+  }
+  vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
+  v1 <- nat$vcov[pick_idx, pick_idx, drop = FALSE]
+  s2 <- run(mods$m2, c(data, vals), start_of(mods$m2), ...)
+  f2 <- s2$fit
+  th2 <- setdiff(names(f2$par), f2$spec$psi)
+  k2 <- length(advb_pack(f2$par[th2]))
+  out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive")
+  if (se == "corrected" && !is.null(f2$vcov)) {
+    x1 <- nat$est[pick_idx]
+    # 固定沿用第二步實際擬合完的節點數與後端算梯度，不重跑自動加節點迴圈或最佳化器
+    k_used <- if (!is.null(f2$records$nodes_auto)) f2$records$nodes_auto$K else f2$spec$K
+    grad2 <- function(v) {
+      g <- advb_from_jaba(mods$m2, c(data, v), inits = start_of(mods$m2))
+      sp2 <- g |> advb_setup(K = k_used, seed = f2$spec$seed)
+      e <- suppressWarnings(advb_fit(sp2, maxit = 0L, ...))$engine
+      e$eval(f2$par)$g
+    }
+    g0 <- grad2(vals)
+    C <- vapply(seq_along(x1), \(i) {
+      hi <- h * (1 + abs(x1[i]))
+      xi <- replace(x1, i, x1[i] + hi)
+      at <- 0L
+      v <- lapply(stats::setNames(psi_c, psi_c), \(nm) {
+        sh <- nat$shape[[nm]]
+        n_el <- length(vals[[nm]])
+        b <- xi[at + seq_len(n_el)]
+        at <<- at + n_el
+        to_arr(b, sh)
+      })
+      (grad2(v) - g0) / hi
+    }, numeric(k2))
+    C <- matrix(C, k2)
+    V2 <- f2$vcov[seq_len(k2), seq_len(k2), drop = FALSE]
+    dV2 <- V2 %*% C %*% v1 %*% t(C) %*% V2
+    out$vcov[seq_len(k2), seq_len(k2)] <- V2 + dV2
+    if (nrow(out$vcov) > k2) {
+      # 第二步含 ψ 層時同步傳遞外層不確定性增量到 (θ, ψ) 與 (ψ, ψ) 區塊，維持聯合共變數正定
+      V21 <- f2$vcov[(k2 + 1L):nrow(f2$vcov), seq_len(k2), drop = FALSE]
+      J2 <- V21 %*% solve(V2)
+      out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)] <- V21 + J2 %*% dV2
+      out$vcov[seq_len(k2), (k2 + 1L):nrow(out$vcov)] <- t(out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)])
+      out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] <- out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] + J2 %*% dV2 %*% t(J2)
+    }
+    out$cross_hessian <- C
+    out$se_kind <- "corrected"
+  }
+  out$se <- sqrt(diag(out$vcov))
+  structure(out, class = "advb_cut")
+}

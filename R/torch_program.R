@@ -361,7 +361,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
       } else {
         entries[[v]]$rem_idx <- integer(0)
       }
-    } else if (kind %in% c("simplex", "pd")) {
+    } else if (kind %in% c("simplex", "pd", "ordered")) {
       fm <- map[[v]]
       if (!is.null(fm)) {
         if (all(is.na(fm))) {
@@ -392,6 +392,34 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         }
         entries[[v]] <- list(kind = "simplex", n_tot = n_tot, dims = dims,
           blocks = info$blocks, blk_slices = blk_slices, out_ord_t = tl(order(out_pos_b)),
+          free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
+      } else if (kind == "ordered") {
+        raw_th <- value_tr$ordered$forward(val0, info, v)
+        pos <- length(par_vec) + seq_along(raw_th)
+        par_vec <- c(par_vec, raw_th)
+        par_names <- c(par_names, rep(v, length(raw_th)))
+        blk_slices <- list()
+        off_b <- 0L
+        out_pos_b <- integer(0)
+        for (bi_k in seq_along(info$blocks)) {
+          blk <- info$blocks[[bi_k]]
+          n_th <- length(blk)
+          blk_slices[[bi_k]] <- tl(off_b + seq_len(n_th))
+          out_pos_b <- c(out_pos_b, blk)
+          off_b <- off_b + n_th
+        }
+        rem_ord <- setdiff(seq_len(n_tot), out_pos_b)
+        rem_c_idx <- if (length(rem_ord) > 0L) {
+          c_start <- length(const_vals) + 1L
+          const_vals <- c(const_vals, as.numeric(val0)[rem_ord])
+          seq.int(c_start, length(const_vals))
+        } else {
+          integer(0)
+        }
+        entries[[v]] <- list(kind = "ordered", positive = isTRUE(info$positive), n_tot = n_tot, dims = dims,
+          blocks = info$blocks, blk_slices = blk_slices,
+          out_ord_t = tl(order(c(out_pos_b, rem_ord))),
+          rem_const_t = if (length(rem_c_idx) > 0L) tl(rem_c_idx) else NULL,
           free_pos = pos, free_pos_t = tl(pos), val0 = as.numeric(val0))
       } else {
         raw_th <- value_tr$pd$forward(val0, info, v)
@@ -490,6 +518,31 @@ torch_prog_phi_spec <- function(ir, map = list()) {
           }
           ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, e$out_ord_t)
         }
+      } else if (e$kind == "ordered") {
+        th_all <- p_t$index_select(1L, e$free_pos_t)
+        out_parts <- vector("list", length(e$blocks))
+        is_pos_o <- isTRUE(e$positive)
+        for (bi_k in seq_along(e$blocks)) {
+          th_b <- th_all$index_select(1L, e$blk_slices[[bi_k]])
+          m_b <- th_b$numel()
+          first_raw <- th_b$narrow(1L, 1L, 1L)
+          first_val <- if (is_pos_o) torch::torch_exp(first_raw) else first_raw
+          if (is_pos_o && bayes) jac_t <- jac_t + torch::torch_sum(first_raw)
+          if (m_b <= 1L) {
+            out_parts[[bi_k]] <- first_val
+          } else {
+            rest_b <- th_b$narrow(1L, 2L, m_b - 1L)
+            out_parts[[bi_k]] <- torch::torch_cumsum(
+              torch::torch_cat(list(first_val, torch::torch_exp(rest_b)), dim = 1L),
+              dim = 1L
+            )
+            if (bayes) jac_t <- jac_t + torch::torch_sum(rest_b)
+          }
+        }
+        if (!is.null(e$rem_const_t)) {
+          out_parts <- c(out_parts, list(const_t$index_select(1L, e$rem_const_t)))
+        }
+        ph[[v]] <- torch::torch_cat(out_parts, dim = 1L)$index_select(1L, e$out_ord_t)
       } else if (e$kind == "pd") {
         th_all <- p_t$index_select(1L, e$free_pos_t)
         out_parts <- vector("list", length(e$blocks))
@@ -752,14 +805,21 @@ unit_obj_rows <- function(ir, d, in_lat, lat_rows) {
 # 不屬於任何單位的步驟。宣告整個不碰潛在變數的照舊。宣告只有部分列碰潛在變數時（例如共變量有觀測到的人），
 # 其餘的列也放這裡，連同它們用到的決定性變數。block_k：有潛在變數的宣告
 outer_prog_steps <- function(ir, block_k, in_lat, need_det_outer = ir$layer$need_det, skip = integer(0)) {
-  rest <- ir$layer$row_in_obj & !in_lat & ir$row_stoch
+  row_obj_eff <- ir$layer$row_in_obj
+  for (dk_i in seq_along(ir$decls)) {
+    if (identical(ir$decls[[dk_i]]$dist, "dinterval")) {
+      rr <- ir_decl_rows(ir, dk_i)
+      row_obj_eff[rr] <- row_obj_eff[rr] | ir$row_obs[rr]
+    }
+  }
+  rest <- row_obj_eff & !in_lat & ir$row_stoch
   has_rest <- any(rest[unlist(lapply(block_k, \(k) ir_decl_rows(ir, k)), use.names = FALSE)])
   ks <- setdiff(if (has_rest) ir$order else ir$order[!ir$order %in% block_k], skip)
   Filter(Negate(is.null), lapply(ks, \(k) {
     if (k %in% block_k) {
       torch_prog_compile_decl(ir$decls[[k]], ir, k, rest, ir$layer$need_det & !in_lat)
     } else {
-      torch_prog_compile_decl(ir$decls[[k]], ir, k, ir$layer$row_in_obj, need_det_outer)
+      torch_prog_compile_decl(ir$decls[[k]], ir, k, row_obj_eff, need_det_outer)
     }
   }))
 }
@@ -1137,6 +1197,19 @@ torch_prog_math_env <- function() {
       m <- torch::torch_maximum(l1, l2)
       m + torch::torch_log(pt * torch::torch_exp(l1 - m) + (tt(1) - pt) * torch::torch_exp(l2 - m))
     },
+    log_mix_k = function(w, ...) {
+      wt <- torch::torch_clamp(as_jtp_t(w), min = 1e-15)
+      lps <- lapply(list(...), as_jtp_t)
+      K <- length(lps)
+      if (wt$ndim == 1L) {
+        log_w <- torch::torch_log(wt / torch::torch_sum(wt))
+        terms <- lapply(seq_len(K), \(k) log_w[k] + lps[[k]])
+      } else {
+        log_w <- torch::torch_log(wt / torch::torch_sum(wt, dim = 2L, keepdim = TRUE))
+        terms <- lapply(seq_len(K), \(k) log_w[, k] + lps[[k]])
+      }
+      torch::torch_logsumexp(torch::torch_stack(terms, dim = -1L), dim = -1L)
+    },
     stukel = function(x, a1, a2) {
       xt <- as_jtp_t(x)
       a1t <- as_jtp_t(a1)
@@ -1308,6 +1381,9 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
     }
     val <- as_jtp_t(eval(sp$rhs, var_env))
     if (sp$full) {
+      if (val$numel() == 1L && sp$n_tot > 1L) {
+        val <- val$reshape(c(1L))$expand(sp$n_tot)$contiguous()
+      }
       var_env[[sp$target]] <- jtp_arr(val, dims)
     } else {
       if (val$ndim == 0L) val <- val$unsqueeze(1L)
@@ -1368,6 +1444,19 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
       diff_w <- torch::torch_where(both_fin, u_lo - u_hi, ts(-1))
       lp_int <- -u_lo + lumos::td_log1mexp(diff_w)
       torch::torch_where(sp$is_left_t, f_hi, torch::torch_where(sp$is_right_t, lp_r, lp_int))
+    } else if (identical(sp$y_dist, "dshash")) {
+      mu <- arg_vals$mu
+      sg <- arg_vals$sigma
+      nu <- arg_vals$nu
+      ta <- arg_vals$tau
+      to_z <- function(x, is_inf, sign_inf) {
+        xs <- torch::torch_where(is_inf, mu$detach(), x)
+        zs <- torch::torch_sinh(ta * torch::torch_asinh((xs - mu) / sg) - nu)
+        torch::torch_where(is_inf, ts(sign_inf * Inf), zs)
+      }
+      z_lo <- to_z(sp$lo_t, sp$is_left_t, -1)
+      z_hi <- to_z(sp$hi_t, sp$is_right_t, 1)
+      lumos::td_log_ndtr_diff_safe(z_lo, z_hi, ts(0), ts(1))
     } else {
       stop("torch_program: dinterval() censoring does not support distribution `", sp$y_dist, "` yet", call. = FALSE)
     }
@@ -1614,17 +1703,22 @@ torch_outer_obj <- function(prog, he_mode = "auto") {
 
 #' End-to-end pure torch builder from jaba_model() without touching RTMB
 #' @noRd
-jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL) {
+jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
+                               coords = NULL, inference = NULL) {
   if (!inherits(dsl, "jaba_dsl")) {
     stop("jaba_torch_program: `dsl` must come from jaba_model()", call. = FALSE)
   }
+  user_init_vars <- if (!is.null(compiled)) (compiled$user_init_vars %||% names(inits)) else names(inits)
   if (!is.null(compiled)) {
     tr <- compiled$tr
     ir <- compiled$ir
     data_used <- compiled$data_used
     dat_all <- compiled$dat_all
   } else {
-    tr <- jaba.ir::dsl_translate(dsl, data)
+    tr <- jaba.ir::dsl_translate(dsl, data, coords = coords, inference = inference)
+    tie_norm <- normalize_tie_inits(inits, tr, caller = "jaba_torch_program")
+    inits <- tie_norm$inits
+    user_init_vars <- unique(c(user_init_vars, tie_norm$mapped_free))
     constants <- tr$constants %||% list()
     for (v in names(tr$data)) {
       if (!is.null(constants[[v]])) constants[[v]] <- tr$data[[v]] else data[[v]] <- tr$data[[v]]
@@ -1644,11 +1738,14 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
 
   # 使用既有 auto_layers() 依 IR 自動分層與設定 log_par / pd_par，並補齊起始值
   latent_vars <- unlist(tr$latent, use.names = FALSE) %||% character()
-  # assigned：使用者用管線指定了方法的變數，不發「改用 Laplace」的提醒（探測 D：明寫 integrate() 卻印出 integrated by Laplace）
-  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = latent_vars)
+  auto_lat <- tr$latent$auto %||% character()
+  explicit_lat <- setdiff(latent_vars, auto_lat)
+  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
   fixed <- auto$fixed
-  log_par <- auto$log_par
-  pd_par <- auto$pd_par
+  ordered_par <- tr$ordered %||% list()
+  ord_names <- names(ordered_par) %||% character()
+  log_par <- auto$log_par %||% character()
+  pd_par <- setdiff(auto$pd_par, ord_names)
 
   roles <- prior_roles(tr$code, fixed)
   scale <- lapply(stats::setNames(fixed, fixed), \(v) {
@@ -1656,10 +1753,66 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   })
   ir <- fill_inits(ir, fixed, mult = product_factors(tr$code, names(dat_all)), roles = roles, scale = scale)
 
-  has_explicit <- length(latent_vars) > 0L
-  rnd_vars <- if (has_explicit) unique(c(tr$latent$random, tr$latent$laplace)) else (auto$random %||% character())
-  sr_vars <- if (has_explicit) unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid)) else (auto$sr %||% character())
-  mz_vars <- if (has_explicit) unique(c(tr$latent$marginalize, tr$latent$sum)) else (auto$marginalize %||% character())
+  # 為 ordered() 參數自動填入嚴格遞增起始值（若先驗為正值支撐域，則使用正數遞增起點）
+  pos_dists_ord <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dchisq", "dpar",
+    "dhalfflat", "dpc_sd", "dpc_prec")
+  for (v in intersect(ord_names, fixed)) {
+    entry <- ordered_par[[v]]
+    dims_v <- ir$vars[[v]]$dims
+    blks <- if (is.list(entry) && !is.null(entry$blocks)) {
+      entry$blocks
+    } else {
+      jaba.ir::ordered_blocks(dims_v, axis = if (is.list(entry)) entry$axis else NULL)
+    }
+    is_pos_ord <- FALSE
+    for (rr in jaba.ir::ir_var_rows(ir, v)) {
+      dd_o <- ir$decls[[ir$row_decl[rr]]]
+      if (identical(dd_o$type, "stoch")) {
+        if (dd_o$dist %in% pos_dists_ord) { is_pos_ord <- TRUE; break }
+        if (isTRUE(dd_o$truncated)) {
+          lo_e <- as.list(dd_o$rhs)[["lower_"]]
+          if (is.numeric(lo_e) && length(lo_e) == 1L && is.finite(lo_e) && lo_e >= 0) {
+            is_pos_ord <- TRUE; break
+          }
+        }
+      }
+    }
+    x_v <- as.numeric(ir$values[[v]])
+    if ((v %in% user_init_vars) && !anyNA(x_v)) next
+    need_fill <- FALSE
+    for (blk in blks) {
+      vals_b <- x_v[blk]
+      bad_pos <- is_pos_ord && any(!is.na(vals_b) & vals_b <= 0)
+      if (anyNA(vals_b) || bad_pos || (length(vals_b) > 1L && any(diff(vals_b) <= 0))) {
+        x_v[blk] <- if (is_pos_ord) {
+          seq(0.5, by = 0.5, length.out = length(blk))
+        } else {
+          seq(-1, 1, length.out = length(blk))
+        }
+        need_fill <- TRUE
+      }
+    }
+    if (need_fill) {
+      ir$values[[v]] <- if (length(dims_v) > 1L) array(x_v, dim = dims_v) else x_v
+    }
+  }
+
+  has_explicit <- length(explicit_lat) > 0L || length(auto_lat) > 0L
+  rnd_vars <- if (has_explicit) {
+    unique(c(tr$latent$random, tr$latent$laplace, intersect(auto$random, auto_lat)))
+  } else {
+    auto$random %||% character()
+  }
+  sr_vars <- if (has_explicit) {
+    unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid, intersect(auto$sr, auto_lat)))
+  } else {
+    auto$sr %||% character()
+  }
+  mz_vars <- if (has_explicit) {
+    unique(c(tr$latent$marginalize, tr$latent$sum, intersect(auto$marginalize, auto_lat)))
+  } else {
+    auto$marginalize %||% character()
+  }
   ir <- jaba.ir::ir_layer(ir, data_used,
     fixed = fixed,
     random = rnd_vars %||% character(),
@@ -1667,6 +1820,7 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
     marginalize = mz_vars %||% character(),
     log_par = log_par,
     pd_par = pd_par,
+    ordered_par = ordered_par,
     bayes = bayes
   )
   jaba.ir::ir_validate(ir)
