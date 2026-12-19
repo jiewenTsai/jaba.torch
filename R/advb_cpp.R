@@ -99,49 +99,18 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
     out$like_s <- like_s
     return(out)
   }
-  # ψ 層：和 R/psi.R 同一個算法，導數由 C++ 的模式給；H 非正定時以特徵值絕對值修正確保下降方向
+  # ψ 層：直接呼叫 C++ 端的阻尼 Newton Laplace（"laplace_psi" / "laplace_psi_f"），零 R/C++ 來回
   out$eval <- function(par, grad = TRUE) {
     p <- vec(par[th])
     s <- vec(par[psi])
-    r <- f("fgh", p, s)
-    for (it in 1:50) {
-      H <- 0.5 * (r[[3L]] + r[[3L]]$t())
-      ch <- linalg_cholesky_ex(H)
-      step <- if (as.integer(ch$info$item()) == 0L) {
-        -torch_cholesky_solve(r[[2L]]$unsqueeze(2L), ch$L)$squeeze(2L)
-      } else {
-        eg <- linalg_eigh(H)
-        lam <- eg[[1L]]$abs()$clamp(min = 1e-6)
-        -torch_matmul(eg[[2L]], torch_matmul(eg[[2L]]$t(), r[[2L]]$unsqueeze(2L)) / lam$unsqueeze(2L))$squeeze(2L)
-      }
-      al <- 1
-      repeat {
-        rc <- tryCatch(f("fgh", p, s + al * step), error = \(e) NULL)
-        if (!is.null(rc) && is.finite(num(rc[[1L]])) && num(rc[[1L]]) <= num(r[[1L]]) + 1e-10) break
-        al <- al * 0.5
-        if (al < 1e-6) stop("advb: the inner solve for psi could not decrease the objective", call. = FALSE)
-      }
-      s <- s + al * step
-      r <- rc
-      if (max(abs(num(step)) * al) < 1e-8) break
+    rk <- f(if (grad) "laplace_psi" else "laplace_psi_f", p, s)
+    if (grad) {
+      par[psi] <- advb_unpack(num(rk[[3L]]), like_s)
+      list(f = num(rk[[1L]]), g = num(rk[[2L]]), par = par, H = rk[[4L]])
+    } else {
+      par[psi] <- advb_unpack(num(rk[[2L]]), like_s)
+      list(f = num(rk[[1L]]), par = par, H = rk[[3L]])
     }
-    g_end <- max(abs(num(r[[2L]])))
-    h_sc <- 1 + max(abs(num(r[[3L]])))
-    if (!is.finite(g_end) || g_end > 1e-4 * h_sc) {
-      stop(sprintf("advb: the inner solve for psi did not converge in 50 steps (max |gradient| %.2e)", g_end), call. = FALSE)
-    }
-    H <- 0.5 * (r[[3L]] + r[[3L]]$t())
-    ch <- linalg_cholesky_ex(H)
-    if (as.integer(ch$info$item()) != 0L) stop("advb: the psi Hessian is not positive definite", call. = FALSE)
-    L <- ch$L
-    par[psi] <- advb_unpack(num(s), like_s)
-    res <- list(f = num(r[[1L]]) + num(L$diag()$log()$sum()) - 0.5 * q * log(2 * pi), par = par, H = H, inner_iter = it, g_psi_max = g_end)
-    if (!grad) return(res)
-    W <- torch_cholesky_inverse(L)
-    a <- f("outer", p, s, W)
-    v <- torch_matmul(W, a[[2L]])
-    res$g <- num(a[[1L]] - f("cross", p, s, v)[[1L]])
-    res
   }
   out$um_fn <- f
   out$vec <- vec

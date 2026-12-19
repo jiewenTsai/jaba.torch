@@ -155,127 +155,20 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
         return(list(lp = lp, grad = gr))
       }
 
-      # ψ 層：所有活躍鏈同步進行鎖步（lock-step）Newton 求解與平行回溯線搜尋
-      s_list <- lapply(seq_len(C), \(c) if (valid[c]) vec_fn(cur_list[[c]][psi]) else NULL)
-      r_list <- vector("list", C)
-      active <- valid
-      r_init <- lumos::lumos_unit_marginal_batch(um_fns[idx], "fgh", p_list[idx], s_list[idx], threads = threads)
+      # ψ 層：每條鏈在 C++ 獨立完成阻尼 Newton + 回溯線搜尋 + outer + cross（無 R 鎖步等待）
+      s_list <- lapply(idx, \(c) vec_fn(cur_list[[c]][psi]))
+      res_b <- lumos::lumos_unit_marginal_batch(um_fns[idx], "laplace_psi", p_list[idx], s_list, threads = threads)
       for (k in seq_along(idx)) {
         c <- idx[k]
-        rk <- r_init[[k]]
-        if (is.null(rk) || length(rk) < 3L || !is.finite(num_t(rk[[1L]])) ||
-            any(!is.finite(num_t(rk[[2L]]))) || any(!is.finite(num_t(rk[[3L]])))) {
-          active[c] <- FALSE
-        } else {
-          r_list[[c]] <- rk
-        }
-      }
-      converged <- rep(FALSE, C)
-      for (it in seq_len(50L)) {
-        act_idx <- which(active)
-        if (length(act_idx) == 0L) break
-        step_list <- vector("list", C)
-        f_old <- rep(NA_real_, C)
-        for (c in act_idx) {
-          rk <- r_list[[c]]
-          f_old[c] <- num_t(rk[[1L]])
-          H <- 0.5 * (rk[[3L]] + rk[[3L]]$t())
-          ch <- linalg_cholesky_ex(H)
-          step_c <- if (as.integer(ch$info$item()) == 0L) {
-            -torch_cholesky_solve(rk[[2L]]$unsqueeze(2L), ch$L)$squeeze(2L)
-          } else {
-            eg <- linalg_eigh(H)
-            lam <- eg[[1L]]$abs()$clamp(min = 1e-6)
-            -torch_matmul(eg[[2L]], torch_matmul(eg[[2L]]$t(), rk[[2L]]$unsqueeze(2L)) / lam$unsqueeze(2L))$squeeze(2L)
-          }
-          step_list[[c]] <- step_c
-        }
-        # 平行回溯線搜尋：所有尚未接受試探步的鏈同時呼叫 C++ batch
-        ls_need <- active
-        al <- rep(1, C)
-        accepted <- rep(FALSE, C)
-        for (ls_it in seq_len(21L)) {
-          ls_idx <- which(ls_need)
-          if (length(ls_idx) == 0L) break
-          s_try <- lapply(ls_idx, \(c) s_list[[c]] + al[c] * step_list[[c]])
-          rc_b <- lumos::lumos_unit_marginal_batch(um_fns[ls_idx], "fgh", p_list[ls_idx], s_try, threads = threads)
-          for (k in seq_along(ls_idx)) {
-            c <- ls_idx[k]
-            rc <- rc_b[[k]]
-            if (!is.null(rc) && length(rc) >= 3L && is.finite(num_t(rc[[1L]])) &&
-                all(is.finite(num_t(rc[[2L]]))) && all(is.finite(num_t(rc[[3L]]))) &&
-                num_t(rc[[1L]]) <= f_old[c] + 1e-10) {
-              s_list[[c]] <- s_try[[k]]
-              r_list[[c]] <- rc
-              ls_need[c] <- FALSE
-              accepted[c] <- TRUE
-            } else {
-              al[c] <- al[c] * 0.5
-              if (al[c] < 1e-6) {
-                ls_need[c] <- FALSE
-                active[c] <- FALSE
-              }
-            }
-          }
-        }
-        for (c in act_idx) {
-          if (!accepted[c]) {
-            active[c] <- FALSE
-            next
-          }
-          if (max(abs(num_t(step_list[[c]])) * al[c]) < 1e-8) {
-            active[c] <- FALSE
-            converged[c] <- TRUE
-          }
-        }
-      }
-      # 檢查收斂與 Hessian 正定，再分別做一次平行 outer 與 cross 批次求值
-      conv_idx <- which(converged)
-      if (length(conv_idx) == 0L) return(list(lp = lp, grad = gr))
-      pd_ok <- rep(FALSE, C)
-      f_lap <- rep(NA_real_, C)
-      W_list <- vector("list", C)
-      for (c in conv_idx) {
-        rk <- r_list[[c]]
-        g_end <- max(abs(num_t(rk[[2L]])))
-        h_sc <- 1 + max(abs(num_t(rk[[3L]])))
-        if (!is.finite(g_end) || g_end > 1e-4 * h_sc) next
-        H <- 0.5 * (rk[[3L]] + rk[[3L]]$t())
-        ch <- linalg_cholesky_ex(H)
-        if (as.integer(ch$info$item()) != 0L) next
-        L <- ch$L
-        f_lap[c] <- num_t(rk[[1L]]) + num_t(L$diag()$log()$sum()) - 0.5 * q_psi * log(2 * pi)
-        W_list[[c]] <- torch_cholesky_inverse(L)
-        pd_ok[c] <- TRUE
-      }
-      ok_idx <- which(pd_ok)
-      if (length(ok_idx) == 0L) return(list(lp = lp, grad = gr))
-      out_b <- lumos::lumos_unit_marginal_batch(um_fns[ok_idx], "outer", p_list[ok_idx], s_list[ok_idx], M_list = W_list[ok_idx], threads = threads)
-      v_list <- vector("list", length(ok_idx))
-      keep_cr <- rep(FALSE, length(ok_idx))
-      for (k in seq_along(ok_idx)) {
-        c <- ok_idx[k]
-        ok_o <- out_b[[k]]
-        if (!is.null(ok_o) && length(ok_o) >= 2L) {
-          v_list[[k]] <- torch_matmul(W_list[[c]], ok_o[[2L]])
-          keep_cr[k] <- TRUE
-        }
-      }
-      cr_pos <- which(keep_cr)
-      if (length(cr_pos) == 0L) return(list(lp = lp, grad = gr))
-      cr_idx <- ok_idx[cr_pos]
-      cr_b <- lumos::lumos_unit_marginal_batch(um_fns[cr_idx], "cross", p_list[cr_idx], s_list[cr_idx], M_list = v_list[cr_pos], threads = threads)
-      for (m in seq_along(cr_pos)) {
-        k <- cr_pos[m]
-        c <- cr_idx[m]
-        cb <- cr_b[[m]]
-        if (is.null(cb) || length(cb) < 1L) next
-        gv <- num_t(out_b[[k]][[1L]] - cb[[1L]])
-        if (!is.finite(f_lap[c]) || any(!is.finite(gv[i_free]))) next
-        lp[c] <- -f_lap[c]
+        rk <- res_b[[k]]
+        if (is.null(rk) || length(rk) < 3L) next
+        fv <- num_t(rk[[1L]])
+        gv <- num_t(rk[[2L]])
+        if (!is.finite(fv) || any(!is.finite(gv[i_free]))) next
+        lp[c] <- -fv
         gr[c, ] <- -gv[i_free]
         cur <- cur_list[[c]]
-        cur[psi] <- advb_unpack(num_t(s_list[[c]]), like_s)
+        cur[psi] <- advb_unpack(num_t(rk[[3L]]), like_s)
         chain_par[[c]] <- cur
       }
       list(lp = lp, grad = gr)
