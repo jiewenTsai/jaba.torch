@@ -69,4 +69,12 @@ test_that("batched multi-chain MALA matches sequential exactly for q = 0 and q >
   r1_seq <- jaba_draws(f1, n_chains = 4L, n_warmup = 8L, n_samples = 10L, seed = 7L, threads = 1L)
   r1_bat <- jaba_draws(f1, n_chains = 4L, n_warmup = 8L, n_samples = 10L, seed = 7L, threads = 2L)
   expect_lt(max(abs(r1_seq$draws - r1_bat$draws)), 1e-10)
+
+  # Joint-space sampling via C++ mode "joint_fg"
+  rj <- jaba_draws(f0, sampler = "mala", space = "joint", n_chains = 4L, n_warmup = 20L, n_samples = 30L, seed = 7L, threads = 2L, units = TRUE)
+  expect_s3_class(rj, "advb_mala")
+  expect_equal(rj$space, "joint")
+  expect_equal(dim(rj$draws), c(30L, 4L, 2L * J))
+  expect_equal(dim(rj$units$mean), c(N, 1L))
+  expect_true(all(is.finite(rj$natural$summary$mean)))
 })

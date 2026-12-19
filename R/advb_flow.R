@@ -182,7 +182,8 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   }
   data <- if (length(data) > 0L) lapply(data, \(x) if (inherits(x, "torch_tensor")) x else advb_t(x)) else list()
   n <- if (length(data) > 0L) data[[1L]]$shape[1L] else as.integer(spec$module$n_unit %||% 0L)
-  chunk <- advb_chunk_size(chunk)
+  chunk_orig <- advb_chunk_size(chunk)
+  chunk <- chunk_orig
   if (threads > 1L && n > 0L) chunk <- max(1L, min(chunk, as.integer(ceiling(n / threads))))
   if (length(data) > 0L) advb_check_data(data)
   psi <- spec$psi
@@ -568,7 +569,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   structure(list(module = m, spec = spec, par = fit$par, emb = fit$emb, value = fit$value, convergence = fit$convergence, backend = backend,
     backend_why = why, engine = eng, records = ctx$records, vcov = ctx$vcov, hessian = H_out,
     se = if (!is.null(ctx$vcov)) stats::setNames(sqrt(diag(ctx$vcov)), nm_all[seq_len(nrow(ctx$vcov))]), units = unit_out,
-    data = data, chunk = chunk), class = "advb_fit")
+    data = data, chunk = chunk, chunk_orig = chunk_orig), class = "advb_fit")
 }
 
 # 外層參數在自然尺度的值與共變數，加上 ψ 層變數（照原樣）。var 是每個元素所屬的變數名稱，shape 是每個變數的形狀。給 advb_cut() 用
