@@ -434,6 +434,8 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
   ent_alt <- prog_alt$meta$phi_entries %||% list()
   ent_null <- if (!is.null(prog_null)) (prog_null$meta$phi_entries %||% list()) else list()
   tr_alt <- prog_alt$meta$ir$layer$transform %||% list()
+  ties_null <- if (!is.null(prog_null)) (prog_null$meta$tr$tie %||% list()) else list()
+  ties_alt <- prog_alt$meta$tr$tie %||% list()
 
   make_elem_keys <- function(par_vec, entries) {
     nms <- names(par_vec)
@@ -459,8 +461,78 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
   is_matched <- !is.na(m_idx)
   psi0[is_matched] <- unname(fit_null$par[m_idx[is_matched]])
 
+  # 若 fit_null 使用了 |> tie() 而 model_alt 解除了 tie()，由 prog_null 重建原尺度受約束估計值並映射至 obj_alt 無約束座標
+  reconstruct_tie_orig <- function(v_nm, pl_null) {
+    ti <- ties_null[[v_nm]]
+    if (is.null(ti)) return(NULL)
+    b_orig <- rep(NA_real_, length(ti$map))
+    if (!is.null(ti$fixed)) {
+      fx <- as.numeric(ti$fixed)
+      b_orig[!is.na(fx)] <- fx[!is.na(fx)]
+    }
+    if (ti$n_free > 0L) {
+      src_v <- pl_null[[ti$free_var]]
+      if (is.null(src_v)) return(NULL)
+      fv_rep <- as.numeric(src_v)
+      ok_m <- !is.na(ti$map)
+      b_orig[ok_m] <- fv_rep[ti$map[ok_m]]
+    }
+    if (anyNA(b_orig)) NULL else b_orig
+  }
+
+  map_orig_to_alt_var <- function(v_nm, b_orig) {
+    pos_v <- which(names(obj_alt$par) == v_nm)
+    if (length(pos_v) == 0L) return(NULL)
+    kind_v <- tr_alt[[v_nm]]$kind %||% "identity"
+    if (kind_v %in% c("ordered", "simplex", "pd")) {
+      th_v <- value_tr[[kind_v]]$forward(b_orig, tr_alt[[v_nm]]$info, v_nm)
+      if (length(th_v) == length(pos_v)) return(list(pos = pos_v, val = as.numeric(th_v)))
+      return(NULL)
+    }
+    ev_a <- ent_alt[[v_nm]]
+    el_ids <- if (!is.null(ev_a) && !is.null(ev_a$free_elem_idx) && length(ev_a$free_elem_idx) == length(pos_v)) {
+      ev_a$free_elem_idx
+    } else if (length(pos_v) == length(b_orig)) {
+      seq_along(b_orig)
+    } else {
+      NULL
+    }
+    if (is.null(el_ids) || any(el_ids < 1L | el_ids > length(b_orig))) return(NULL)
+    sub_b <- b_orig[el_ids]
+    th_v <- if (identical(kind_v, "identity")) {
+      sub_b
+    } else if (identical(kind_v, "log")) {
+      if (any(sub_b <= 0)) return(NULL)
+      log(sub_b)
+    } else if (identical(kind_v, "logit")) {
+      if (any(sub_b <= 0 | sub_b >= 1)) return(NULL)
+      stats::qlogis(sub_b)
+    } else {
+      return(NULL)
+    }
+    list(pos = pos_v, val = as.numeric(th_v))
+  }
+
+  tie_vars_handled <- character(0)
+  if (length(ties_null) > 0L && !is.null(prog_null)) {
+    pl0_null <- prog_null$par_list(fit_null$par)
+    for (v_tie in intersect(names(ties_null), unique(names(obj_alt$par)))) {
+      if (v_tie %in% names(ties_alt)) next
+      # 若使用者在 par_map 顯式覆寫則尊重 par_map
+      pos_vt <- which(names(obj_alt$par) == v_tie)
+      if (!is.null(par_map) && any(c(v_tie, p_alt_nms[pos_vt]) %in% names(par_map))) next
+      b_orig0 <- reconstruct_tie_orig(v_tie, pl0_null)
+      if (is.null(b_orig0)) next
+      mp_res <- map_orig_to_alt_var(v_tie, b_orig0)
+      if (!is.null(mp_res)) {
+        psi0[mp_res$pos] <- mp_res$val
+        tie_vars_handled <- c(tie_vars_handled, v_tie)
+      }
+    }
+  }
+
   # 未在 fit_null$par 自由參數中的新釋放參數：先查 par_map，再查 fit_null$report 的固定值，最後依轉換檢查預設虛無值
-  for (j in which(!is_matched)) {
+  for (j in which(is.na(psi0))) {
     nm_u <- p_alt_nms[j]
     v_raw <- names(obj_alt$par)[j]
     if (!is.null(par_map) && nm_u %in% names(par_map)) {
@@ -499,8 +571,47 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
     psi0[j] <- 0
   }
 
-  matched <- p_alt_nms[is_matched]
-  freed <- p_alt_nms[!is_matched]
+  # 建立 H0 切空間嵌入 Jacobian J0 (d_alt x d_null_eff)，同時涵蓋直接配對參數與 |> tie() 等式約束群組
+  d_alt <- length(p_alt_nms)
+  d_null <- length(fit_null$par)
+  J0 <- matrix(0.0, nrow = d_alt, ncol = d_null)
+  for (j in which(is_matched)) {
+    J0[j, m_idx[j]] <- 1.0
+  }
+  if (length(tie_vars_handled) > 0L && d_null > 0L) {
+    p_null_num <- unname(as.numeric(fit_null$par))
+    for (v_tie in tie_vars_handled) {
+      ti <- ties_null[[v_tie]]
+      cols_t <- which(names(fit_null$par) == ti$free_var)
+      for (cc in cols_t) {
+        h_c <- 1e-6 * max(1.0, abs(p_null_num[cc]))
+        p_hi <- p_null_num; p_hi[cc] <- p_hi[cc] + h_c
+        p_lo <- p_null_num; p_lo[cc] <- p_lo[cc] - h_c
+        mp_hi <- map_orig_to_alt_var(v_tie, reconstruct_tie_orig(v_tie, prog_null$par_list(stats::setNames(p_hi, names(fit_null$par)))))
+        mp_lo <- map_orig_to_alt_var(v_tie, reconstruct_tie_orig(v_tie, prog_null$par_list(stats::setNames(p_lo, names(fit_null$par)))))
+        if (!is.null(mp_hi) && !is.null(mp_lo)) {
+          J0[mp_hi$pos, cc] <- (mp_hi$val - mp_lo$val) / (2.0 * h_c)
+        }
+      }
+    }
+  }
+  keep_cols <- which(colSums(abs(J0)) > 1e-12)
+  J0_eff <- if (length(keep_cols) > 0L) J0[, keep_cols, drop = FALSE] else matrix(0.0, nrow = d_alt, ncol = 0L)
+  # 在 J0_eff 中僅對應單一自由參數（未與其他元素綁定、亦未被固定）的列視為已自由配對；其餘列（固定值或等式綁定群）皆為候選釋放參數
+  col_nnz <- if (ncol(J0_eff) > 0L) colSums(abs(J0_eff) > 1e-10) else integer(0)
+  row_nnz <- if (ncol(J0_eff) > 0L) rowSums(abs(J0_eff) > 1e-10) else rep(0L, d_alt)
+  is_free_singleton <- is_matched
+  if (length(tie_vars_handled) > 0L && ncol(J0_eff) > 0L) {
+    for (j in seq_len(d_alt)) {
+      if (!is_free_singleton[j] && row_nnz[j] == 1L) {
+        cc_j <- which(abs(J0_eff[j, ]) > 1e-10)[1L]
+        if (col_nnz[cc_j] == 1L) is_free_singleton[j] <- TRUE
+      }
+    }
+  }
+
+  matched <- p_alt_nms[is_free_singleton]
+  freed <- p_alt_nms[!is_free_singleton]
 
   g <- as.numeric(obj_alt$gr(unname(psi0)))
   names(g) <- p_alt_nms
@@ -553,32 +664,34 @@ jaba_score_test <- function(fit_null, model_alt, data, par_map = NULL, ...) {
     eig$vectors %*% diag(1 / pmax(eig$values, 1e-8), length(g)) %*% t(eig$vectors)
   })
   lm_stat <- max(0, as.numeric(crossprod(g, V %*% g)))
-  df <- max(1L, length(freed))
+  rk0 <- if (ncol(J0_eff) > 0L) qr(J0_eff, tol = 1e-8)$rank else 0L
+  df <- max(1L, if (length(tie_vars_handled) > 0L) (d_alt - rk0) else length(freed))
   p_val <- stats::pchisq(lm_stat, df = df, lower.tail = FALSE)
 
-  # 精確 1-df Schur 補數 Modification Index（每次僅釋放單一參數 k，其餘新參數維持固定在虛無值；對齊 lavaan::modindices）
-  idx_0 <- which(is_matched)
-  idx_f <- which(!is_matched)
+  # 精確 1-df Schur 補數 Modification Index（支援解除 fix() 與從 |> tie() 等式群單獨釋放第 k 個參數；對齊 lavaan::modindices）
+  idx_f <- which(!is_free_singleton)
   mi <- numeric(0)
   epc <- numeric(0)
   if (length(idx_f) > 0L) {
     mi_vals <- numeric(length(idx_f))
     epc_vals <- numeric(length(idx_f))
-    I00_inv <- if (length(idx_0) > 0L) {
-      I00 <- I_mat[idx_0, idx_0, drop = FALSE]
+    I00_inv <- if (ncol(J0_eff) > 0L) {
+      I00 <- t(J0_eff) %*% I_mat %*% J0_eff
+      I00 <- 0.5 * (I00 + t(I00))
       tryCatch(solve(I00), error = function(e) {
         eg0 <- eigen(I00, symmetric = TRUE)
-        eg0$vectors %*% diag(1 / pmax(eg0$values, 1e-8), length(idx_0)) %*% t(eg0$vectors)
+        eg0$vectors %*% diag(1 / pmax(eg0$values, 1e-8), ncol(J0_eff)) %*% t(eg0$vectors)
       })
     } else {
       NULL
     }
-    g0_inv <- if (!is.null(I00_inv)) as.numeric(I00_inv %*% g[idx_0]) else NULL
-    g0_quad <- if (!is.null(g0_inv)) as.numeric(sum(g[idx_0] * g0_inv)) else 0.0
+    g0_proj <- if (!is.null(I00_inv)) as.numeric(t(J0_eff) %*% g) else NULL
+    g0_inv <- if (!is.null(I00_inv)) as.numeric(I00_inv %*% g0_proj) else NULL
+    g0_quad <- if (!is.null(g0_inv)) as.numeric(sum(g0_proj * g0_inv)) else 0.0
     for (kk in seq_along(idx_f)) {
       k <- idx_f[kk]
       if (!is.null(I00_inv)) {
-        Ik0 <- I_mat[k, idx_0, drop = FALSE]
+        Ik0 <- matrix(as.numeric(I_mat[k, ] %*% J0_eff), nrow = 1L)
         schur_k <- as.numeric(I_mat[k, k] - Ik0 %*% I00_inv %*% t(Ik0))
         gk_eff <- g[k] - as.numeric(Ik0 %*% g0_inv)
       } else {

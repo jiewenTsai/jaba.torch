@@ -824,7 +824,7 @@ torch_enum_multi_obj <- function(prog, mz_list, he_mode = "auto", he_max_d = 30L
   state_z_up <- make_state_z(mz_up)
   state_z_lo <- make_state_z(mz_lo)
 
-  eval_hier <- function(p_t) {
+  eval_hier <- function(p_t, need_post_lo = FALSE) {
     up <- prog$unpack(p_t)
     base_env <- new.env(parent = static_parent)
     for (v in names(up$ph)) {
@@ -841,6 +841,7 @@ torch_enum_multi_obj <- function(prog, mz_list, he_mode = "auto", he_max_d = 30L
     }
 
     up_cols <- vector("list", mz_up$n_class)
+    p_lo_given_up <- if (isTRUE(need_post_lo)) vector("list", mz_up$n_class) else NULL
     for (cu in seq_len(mz_up$n_class)) {
       env_u <- new.env(parent = base_env)
       env_u[[mz_up$z]] <- state_z_up[[cu]]
@@ -871,13 +872,18 @@ torch_enum_multi_obj <- function(prog, mz_list, he_mode = "auto", he_max_d = 30L
         }
         lo_cols[[cl]] <- lp_lo_c
       }
-      ll_lo_unit <- torch::torch_logsumexp(torch::torch_stack(lo_cols, dim = 2L), dim = 2L)
+      lo_mat_cu <- torch::torch_stack(lo_cols, dim = 2L)
+      ll_lo_unit <- torch::torch_logsumexp(lo_mat_cu, dim = 2L)
+      if (isTRUE(need_post_lo)) {
+        p_lo_given_up[[cu]] <- torch::torch_exp(lo_mat_cu - ll_lo_unit$unsqueeze(2L))
+      }
       ll_up_from_lo <- torch::torch_zeros(mz_up$n_grp, dtype = dt64())$index_add(1L, up_of_lo_t, ll_lo_unit)
       up_cols[[cu]] <- lp_up_c + ll_up_from_lo
     }
     log_joint_up <- torch::torch_stack(up_cols, dim = 2L)
     ll_up <- torch::torch_logsumexp(log_joint_up, dim = 2L)
-    list(outer_ll = outer_ll, log_joint_up = log_joint_up, ll_up = ll_up, jac_t = up$jac_t)
+    list(outer_ll = outer_ll, log_joint_up = log_joint_up, ll_up = ll_up, jac_t = up$jac_t,
+      p_lo_given_up = p_lo_given_up)
   }
 
   eval_nll <- function(p_t) {
@@ -889,11 +895,19 @@ torch_enum_multi_obj <- function(prog, mz_list, he_mode = "auto", he_max_d = 30L
 
   report_fn <- function(p) {
     p_num <- unname(as.numeric(p))
-    pc <- torch::with_no_grad({
-      res <- eval_hier(tt(p_num))
-      as.matrix(torch::torch_exp(res$log_joint_up - res$ll_up$unsqueeze(2L))$to(device = "cpu"))
+    pcs <- torch::with_no_grad({
+      res <- eval_hier(tt(p_num), need_post_lo = TRUE)
+      p_up_t <- torch::torch_exp(res$log_joint_up - res$ll_up$unsqueeze(2L))
+      p_up_at_lo <- p_up_t$index_select(1L, up_of_lo_t)
+      p_lo_stack <- torch::torch_stack(res$p_lo_given_up, dim = 2L)
+      p_lo_t <- torch::torch_sum(p_up_at_lo$unsqueeze(3L) * p_lo_stack, dim = 2L)
+      list(
+        up = as.matrix(p_up_t$to(device = "cpu")),
+        lo = as.matrix(p_lo_t$to(device = "cpu"))
+      )
     })
-    c(prog$par_list(p), list(post_class = pc))
+    pc_all <- stats::setNames(list(pcs$up, pcs$lo), c(mz_up$z, mz_lo$z))
+    c(prog$par_list(p), list(post_class = pcs$up, post_class_lower = pcs$lo, post_class_all = pc_all))
   }
 
   obj <- torch_make_obj(prog, eval_fn = eval_nll, report_fn = report_fn,

@@ -290,8 +290,16 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
     if (any(vapply(grids, ncol, integer(1)) != 1L)) return(NULL)
     n_rows_k <- vapply(block_k, \(k) ir$decls[[k]]$n_rows, integer(1))
 
+    obs_targets_na <- character(0)
     for (k in block_k) {
-      if (sum(in_sr[ir_decl_rows(ir, k)]) != ir$decls[[k]]$n_rows) return(NULL)
+      rk <- ir_decl_rows(ir, k)
+      if (sum(in_sr[rk]) != ir$decls[[k]]$n_rows) return(NULL)
+      dk <- ir$decls[[k]]
+      if (identical(dk$type, "stoch") && isTRUE(ir$vars[[dk$target]]$data) &&
+          !identical(dk$dist, "dinterval") && any(!ir$row_obs[rk])) {
+        if (isTRUE(allow_random)) return(NULL)
+        obs_targets_na <- unique(c(obs_targets_na, dk$target))
+      }
     }
     other_n <- setdiff(unique(n_rows_k), n_unit)
     if (length(other_n) > 1L) return(NULL)
@@ -400,11 +408,21 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       val <- if (nm %in% names(ir$inputs)) ir$inputs[[nm]] else if (nm %in% names(ir$vars)) ir$values[[nm]] else NULL
       if (is.null(val)) next
       if (!is.null(dim(val))) {
+        if (anyNA(val)) return(NULL)
         if (dim(val)[1L] %in% c(n_unit, n_obs) && n_unit != 1L) return(NULL)
         next
       }
       len_v <- length(val)
-      if (!len_v %in% c(n_unit, n_obs)) next
+      if (!len_v %in% c(n_unit, n_obs)) {
+        if (anyNA(val)) return(NULL)
+        next
+      }
+      if (anyNA(val)) {
+        if (!(nm %in% obs_targets_na)) return(NULL)
+        ok_vals <- val[!is.na(val)]
+        if (length(ok_vals) == 0L) return(NULL)
+        val[is.na(val)] <- ok_vals[1L]
+      }
       # 求積變數的單位索引要依格點平移，不論長度是 n_obs 或 n_unit。以前只平移長度 n_obs 的索引，
       # 每人一列的結果（z ~ normal(b0 + b1 * theta[pid], s)）全部讀到第一個格點，-logLik 錯而且沒有警告（2026-12-13 探測 F 格）。
       # 同一個索引也拿去索引別的變數時無法同時平移，改走一般路徑
@@ -420,6 +438,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       } else {
         q_overrides[[nm]] <- jtp_arr(tt(rep(as.numeric(val), times = Q_chunk)), Q_chunk * len_v)
       }
+    }
+
+    for (nm_na in obs_targets_na) {
+      if (!(nm_na %in% names(q_overrides))) return(NULL)
     }
 
     const_env <- list2env(ir$inputs, parent = baseenv())
@@ -514,11 +536,18 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
             hi = if (is_empty_sym(hi_raw)) Inf else prep_q(hi_raw)
           )
         }
+        obs_mask_q_t <- NULL
+        if (isTRUE(ir$vars[[d$target]]$data) && !identical(d$dist, "dinterval")) {
+          obs_k <- as.logical(ir$row_obs[rows_k[active_k]])
+          if (any(!obs_k)) {
+            obs_mask_q_t <- torch::torch_tensor(rep(obs_k, times = Q_chunk), dtype = torch::torch_bool())$clone()
+          }
+        }
         q_steps[[length(q_steps) + 1L]] <- list(
           type = "stoch", target = d$target, dist = dist_name,
           lhs = prep_q(d$lhs, is_lhs = TRUE), args = args_v,
           trunc = trunc_spec, trunc_add = 0, n_active = n_q_rows,
-          u_idx_q_t = tl(u_q)
+          u_idx_q_t = tl(u_q), obs_mask_q_t = obs_mask_q_t
         )
       }
     }
@@ -768,6 +797,9 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
         }
         lp_rows <- torch_prog_eval_step(sp, q_env, eval_dists, ir)
         if (!is.null(lp_rows)) {
+          if (!is.null(sp$obs_mask_q_t)) {
+            lp_rows <- torch::torch_where(sp$obs_mask_q_t, lp_rows, ts(0))
+          }
           if (!is.null(rec)) rec$step_lp[[rec$cur_step]] <- lp_rows
           lp_all <- lp_all$index_add(1L, sp$u_idx_q_t, lp_rows)
         }

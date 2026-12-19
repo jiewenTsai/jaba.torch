@@ -10,8 +10,8 @@ test_that("Preconditioned Batched MALA (method = 'mala' / grid = 'mala') recover
   m <- jaba_model({
     a ~ lognormal(0, 0.5, dim = J)
     d ~ normal(0, 2, dim = J)
-    theta ~ normal(0, 1, dim = N) |> integrate()
-    y ~ bernoulli(logit = a[item] * theta[person] + d[item])
+    theta ~ normal(0, 1, dim = N) |> quadrature()
+    y ~ bernoulli(logit = a[item] * theta[person] + d[item], observed = TRUE)
   })
 
   # Frozen 200k-draw IS gold standard from test-torch-elgm-level.R
@@ -52,8 +52,8 @@ test_that("Preconditioned Batched MALA (method = 'mala' / grid = 'mala') recover
   m_cut <- jaba_model({
     psi ~ normal(0, 3) |> cut(from = z1, draws = 15)
     beta ~ normal(0, 3)
-    z1 ~ normal(psi, 0.4)
-    y2 ~ normal(psi + beta * xc, 0.6)
+    z1 ~ normal(psi, 0.4, observed = TRUE)
+    y2 ~ normal(psi + beta * xc, 0.6, observed = TRUE)
   })
   fc <- jaba_fit(m_cut, list(z1 = z1, y2 = y2, xc = xc), method = "mala",
     control = list(mala_chains = 4L, mala_warmup = 60L, mala_samples = 80L, mala_seed = 11L))
@@ -82,8 +82,8 @@ test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batc
     b ~ normal(0, 3, dim = J)
     sd_t ~ pc_sd(1, 0.01)
     tau ~ normal(0, sd_t, dim = Tt) |> laplace()
-    eta ~ normal(0, sd_e, dim = N) |> integrate(points = 7)
-    y ~ bernoulli(logit = eta[person] + gam * tt[occ] + tau[occ] - b[item])
+    eta ~ normal(0, sd_e, dim = N) |> quadrature(points = 7)
+    y ~ bernoulli(logit = eta[person] + gam * tt[occ] + tau[occ] - b[item], observed = TRUE)
   })
 
   f2 <- jaba_fit(m2, dat, method = "mala",
@@ -112,8 +112,8 @@ test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batc
     tau ~ half_normal(2)
     sw ~ half_normal(2)
     u ~ normal(0, tau, dim = n_school) |> laplace()
-    theta ~ normal(u[school], sw, dim = n_person) |> integrate(points = 7)
-    y ~ bernoulli(logit = theta[person] - b[item])
+    theta ~ normal(u[school], sw, dim = n_person) |> quadrature(points = 7)
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
   f3 <- jaba_fit(m3, dat3, method = "mala",
     control = list(mala_chains = 8L, mala_warmup = 100L, mala_samples = 150L, mala_seed = 23L))
@@ -134,8 +134,8 @@ test_that("Two-layer torch_laplace_quad activates self-verified cross-chain batc
     se_y ~ half_normal(2)
     su ~ half_normal(2)
     u ~ normal(0, su, dim = J4) |> laplace()
-    theta ~ normal(0, 1, dim = n_p4) |> integrate(points = 7)
-    y ~ normal(mu + theta[person] + u[item], se_y)
+    theta ~ normal(0, 1, dim = n_p4) |> quadrature(points = 7)
+    y ~ normal(mu + theta[person] + u[item], se_y, observed = TRUE)
   })
   f4 <- jaba_fit(m4, list(y = y4, person = g4$person, item = g4$item, n_p4 = n_p4, J4 = J4),
     method = "mala", control = list(mala_chains = 8L, mala_warmup = 60L, mala_samples = 80L, mala_seed = 29L))

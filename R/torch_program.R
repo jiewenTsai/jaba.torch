@@ -400,7 +400,7 @@ torch_prog_phi_spec <- function(ir, map = list()) {
         } else {
           integer(0)
         }
-        entries[[v]] <- list(kind = "ordered", n_tot = n_tot, dims = dims,
+        entries[[v]] <- list(kind = "ordered", positive = isTRUE(info$positive), n_tot = n_tot, dims = dims,
           blocks = info$blocks, blk_slices = blk_slices,
           out_ord_t = tl(order(c(out_pos_b, rem_ord))),
           rem_const_t = if (length(rem_c_idx) > 0L) tl(rem_c_idx) else NULL,
@@ -505,15 +505,19 @@ torch_prog_phi_spec <- function(ir, map = list()) {
       } else if (e$kind == "ordered") {
         th_all <- p_t$index_select(1L, e$free_pos_t)
         out_parts <- vector("list", length(e$blocks))
+        is_pos_o <- isTRUE(e$positive)
         for (bi_k in seq_along(e$blocks)) {
           th_b <- th_all$index_select(1L, e$blk_slices[[bi_k]])
           m_b <- th_b$numel()
+          first_raw <- th_b$narrow(1L, 1L, 1L)
+          first_val <- if (is_pos_o) torch::torch_exp(first_raw) else first_raw
+          if (is_pos_o && bayes) jac_t <- jac_t + torch::torch_sum(first_raw)
           if (m_b <= 1L) {
-            out_parts[[bi_k]] <- th_b
+            out_parts[[bi_k]] <- first_val
           } else {
             rest_b <- th_b$narrow(1L, 2L, m_b - 1L)
             out_parts[[bi_k]] <- torch::torch_cumsum(
-              torch::torch_cat(list(th_b$narrow(1L, 1L, 1L), torch::torch_exp(rest_b)), dim = 1L),
+              torch::torch_cat(list(first_val, torch::torch_exp(rest_b)), dim = 1L),
               dim = 1L
             )
             if (bayes) jac_t <- jac_t + torch::torch_sum(rest_b)
@@ -1329,6 +1333,9 @@ torch_prog_eval_step <- function(sp, var_env, dists, ir) {
     }
     val <- as_jtp_t(eval(sp$rhs, var_env))
     if (sp$full) {
+      if (val$numel() == 1L && sp$n_tot > 1L) {
+        val <- val$reshape(c(1L))$expand(sp$n_tot)$contiguous()
+      }
       var_env[[sp$target]] <- jtp_arr(val, dims)
     } else {
       if (val$ndim == 0L) val <- val$unsqueeze(1L)
@@ -1640,6 +1647,7 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   if (!inherits(dsl, "jaba_dsl")) {
     stop("jaba_torch_program: `dsl` must come from jaba_model()", call. = FALSE)
   }
+  user_init_vars <- if (!is.null(compiled)) (compiled$user_init_vars %||% names(inits)) else names(inits)
   if (!is.null(compiled)) {
     tr <- compiled$tr
     ir <- compiled$ir
@@ -1647,6 +1655,9 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
     dat_all <- compiled$dat_all
   } else {
     tr <- jaba.ir::dsl_translate(dsl, data, coords = coords, inference = inference)
+    tie_norm <- normalize_tie_inits(inits, tr, caller = "jaba_torch_program")
+    inits <- tie_norm$inits
+    user_init_vars <- unique(c(user_init_vars, tie_norm$mapped_free))
     constants <- tr$constants %||% list()
     for (v in names(tr$data)) {
       if (!is.null(constants[[v]])) constants[[v]] <- tr$data[[v]] else data[[v]] <- tr$data[[v]]
@@ -1672,7 +1683,7 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   fixed <- auto$fixed
   ordered_par <- tr$ordered %||% list()
   ord_names <- names(ordered_par) %||% character()
-  log_par <- setdiff(auto$log_par, ord_names)
+  log_par <- auto$log_par %||% character()
   pd_par <- setdiff(auto$pd_par, ord_names)
 
   roles <- prior_roles(tr$code, fixed)
@@ -1706,6 +1717,7 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
       }
     }
     x_v <- as.numeric(ir$values[[v]])
+    if ((v %in% user_init_vars) && !anyNA(x_v)) next
     need_fill <- FALSE
     for (blk in blks) {
       vals_b <- x_v[blk]

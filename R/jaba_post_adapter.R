@@ -25,6 +25,14 @@ elgm_nodes_and_weights <- function(fit) {
   list(phi_nodes = phi_mat, w = w_norm)
 }
 
+post_sir_weights <- function(w) {
+  w_num <- as.numeric(w)
+  if (length(w_num) == 0L || all(is.finite(w_num) & w_num >= 0)) return(NULL)
+  wp <- ifelse(is.finite(w_num) & w_num > 0, w_num, 0)
+  s <- sum(wp)
+  if (is.finite(s) && s > 0) wp / s else rep(1 / length(w_num), length(w_num))
+}
+
 jaba_post_from_cut <- function(fit) {
   md <- fit$modular
   if (!identical(md$method, "cut_elgm_deterministic")) {
@@ -34,7 +42,8 @@ jaba_post_from_cut <- function(fit) {
     phi_nodes = md$cond_mean,
     phi_weights = md$w1,
     phi_names = md$par_names,
-    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j])
+    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j]),
+    sir_weights = post_sir_weights(md$w1)
   )
 }
 
@@ -55,7 +64,8 @@ jaba_post_from_smi <- function(fit, eta) {
     phi_nodes = md$cond_mean,
     phi_weights = w_eta,
     phi_names = md$par_names,
-    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j])
+    phi_scales = lapply(seq_along(md$par_names), function(j) md$cond_sd[, j]),
+    sir_weights = post_sir_weights(w_eta)
   )
 }
 
@@ -135,7 +145,8 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
       phi_names = phi_names,
       psi_names = psi_names,
       psi_locs = psi_locs,
-      psi_scales = psi_scales
+      psi_scales = psi_scales,
+      sir_weights = post_sir_weights(w_norm)
     ))
   }
   if (!inherits(fit, "jaba_bayes") || is.null(fit$quad)) {
@@ -232,7 +243,8 @@ jaba_post <- function(fit, include_latent = FALSE, tmc = FALSE, eta = NULL) {
     psi_names = psi_names,
     psi_locs = psi_locs,
     psi_scales = psi_scales,
-    phi_scales = phi_scales
+    phi_scales = phi_scales,
+    sir_weights = post_sir_weights(w_norm)
   )
 }
 

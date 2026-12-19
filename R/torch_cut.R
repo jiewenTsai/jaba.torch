@@ -141,9 +141,11 @@ cut_feedback_table <- function(sum_cut, sum_full, sum_stage1 = NULL, psi = chara
   alpha <- getOption("jaba.torch.cut_feedback_alpha", 0.05)
   m <- sum(use)
   crit <- if (m > 0L) stats::qnorm(1 - alpha / (2 * m)) else NA_real_
+  st1_picked <- pick(sum_stage1, psi)
+  st1_keys <- if (is.null(st1_picked)) character(0) else st1_picked$key
   tab <- data.frame(
     par = common,
-    source = ifelse(common %in% pick(sum_stage1, psi)$key, "stage 1", "stage 2"),
+    source = ifelse(common %in% st1_keys, "stage 1", "stage 2"),
     mean_cut = a$mean,
     sd_cut = a$sd,
     mean_full = b$mean,
@@ -260,10 +262,14 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
         dims <- ir1$vars[[v]]$dims %||% length(ir1$values[[v]])
         env1[[v]] <- jtp_arr(up$ph[[v]], dims)
       }
+      lat_dep1 <- unique(c(ir1$layer$vars$sr, ir1$layer$vars$random, ir1$layer$vars$marginalize))
       for (k in ir1$order) {
         dk <- ir1$decls[[k]]
         if (!identical(dk$type, "determ")) next
-        if (!(dk$target %in% miss)) next
+        if (any(all.vars(dk$rhs) %in% lat_dep1)) {
+          lat_dep1 <- unique(c(lat_dep1, dk$target))
+          next
+        }
         sp_d <- torch_prog_compile_decl(dk, ir1, k, rep(FALSE, jaba.ir::ir_n_rows(ir1)), rep(TRUE, jaba.ir::ir_n_rows(ir1)))
         if (!is.null(sp_d)) torch_prog_eval_step(sp_d, env1, dists1, ir1)
       }
@@ -306,6 +312,14 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
 
   # 階段一點估計（ELGM 用後驗平均映射，其餘用眾數報告值；支援 |> tie() 目標陣列重建）
   prog1 <- fit1$objective$env$program
+  ties1 <- prog1$meta$tr$tie %||% list()
+  alias1 <- prog1$meta$tr$cut$alias %||% list()
+  psi_fb <- unique(c(
+    psi,
+    unlist(lapply(intersect(psi, names(ties1)), \(v) ties1[[v]]$free_var), use.names = FALSE),
+    unlist(alias1[intersect(psi, names(alias1))], use.names = FALSE),
+    paste0(psi, "_cpc")
+  ))
   par1_est <- if (identical(m1_method, "elgm") && !is.null(fit1$summary$mean) && all(is.finite(fit1$summary$mean))) {
     fit1$summary$mean
   } else {
@@ -446,8 +460,13 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
       fit_full <- jaba_fit(mods$full, data, method = method, inits = start_of(mods$full),
         points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
         coords = coords, inference = inf_of(mods$full), ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi_fb), full = fit_full)
     }
+  } else if (method %in% c("ml", "map") && do_feedback) {
+    fit_full <- jaba_fit(mods$full, data, method = method, inits = start_of(mods$full),
+      points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+      coords = coords, inference = inf_of(mods$full), ...)
+    feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi_fb), full = fit_full)
   } else if (method %in% c("gva", "gvem") && se_used != "naive") {
     warning("jaba_torch_cut: two-step cross-Hessian correction is not computed for `method = \"gva\"`; reporting Stage-2 `se = \"naive\"`",
       call. = FALSE)
@@ -576,7 +595,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
       fit_full <- jaba_fit(mods$full, data, method = "elgm", inits = start_of(mods$full),
         k = k, grid = grid, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
         coords = coords, inference = inf_of(mods$full), ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi_fb), full = fit_full)
     }
 
     se_used <- "cut_posterior"
@@ -723,7 +742,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
       fit_full <- jaba_fit(mods$full, data, method = "map", inits = start_of(mods$full),
         points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
         coords = coords, inference = inf_of(mods$full), ...)
-      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
+      feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi_fb), full = fit_full)
     }
   }
 

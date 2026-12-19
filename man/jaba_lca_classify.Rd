@@ -4,15 +4,19 @@
 \alias{jaba_lca_classify}
 \title{Classify units after a latent class fit (step 2 of the three-step approach)}
 \usage{
-jaba_lca_classify(fit)
+jaba_lca_classify(fit, var = NULL)
 }
 \arguments{
-\item{fit}{A \code{jaba_torch_fit} with one \verb{|> enumerate()} latent variable, or a \code{jaba_torch_cut} fit.}
+\item{fit}{A \code{jaba_torch_fit} with \verb{|> enumerate()} latent variable(s), or a \code{jaba_torch_cut} fit.}
+
+\item{var}{Optional character name of a specific \verb{|> enumerate()} variable when the model has multiple
+discrete latent variables (e.g. two-level hierarchical LCA or independent multi-factor LCA).}
 }
 \value{
-A list with \code{W} (integer modal class per unit), \code{dmat} (\verb{K x K}, row \code{c} is
-\eqn{P(W = \cdot \mid X = c)}), \code{post} (\verb{N x K} posterior class probabilities), \code{entropy_r2},
-\code{par} and \code{vcov} of the measurement fit.
+A list with \code{W} (integer modal class vector, or \verb{N x T} integer matrix for \code{markov()} LTA),
+\code{dmat} (\verb{K x K}, row \code{c} is \eqn{P(W = \cdot \mid X = c)}), \code{post} (posterior class probabilities),
+\code{entropy_r2}, \code{par} and \code{vcov} of the measurement fit (or a named list of such lists when \code{fit} has
+multiple independent \verb{|> enumerate()} variables and \code{var} is \code{NULL}).
 }
 \description{
 Takes a fit with one \verb{|> enumerate()} categorical latent variable (a latent class measurement model),

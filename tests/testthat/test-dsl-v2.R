@@ -464,3 +464,234 @@ test_that("Audit #11 & #12: crossed/multi-enum guards, indep multi-enum post_cla
   rf_u2 <- rf[rf$factor == "u2", ]
   expect_gt(mean(rf_u2$shrinkage), 0.95)
 })
+
+
+# --- Carbon Full-Stack Adversarial Audit Regressions (E35) ---
+
+test_that("Carbon P0-2 & P0-5: quadrature() Q-batching handles NA in y without NaN, and coords factor/character indices align", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # P0-2: 1D IRT with NA in y matches non-NA subset to machine precision
+  set.seed(201)
+  N <- 20L; J <- 4L
+  p_id <- rep(seq_len(N), each = J)
+  i_id <- rep(seq_len(J), times = N)
+  y_full <- rbinom(N * J, 1L, plogis(rnorm(N)[p_id] - c(-0.8, -0.2, 0.3, 0.9)[i_id]))
+  y_na <- y_full
+  na_idx <- c(2L, 7L, 19L, 44L)
+  y_na[na_idx] <- NA_integer_
+
+  m_irt <- jaba_model({
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    y ~ bernoulli(logit = theta[p] - b[it], observed = TRUE)
+  })
+  obj_na <- as_objective(m_irt, list(y = y_na, p = p_id, it = i_id, N = N, J = J), bayes = FALSE)
+  keep <- !is.na(y_na)
+  obj_sub <- as_objective(m_irt, list(y = y_na[keep], p = p_id[keep], it = i_id[keep], N = N, J = J), bayes = FALSE)
+  expect_true(is.finite(obj_na$fn(obj_na$par)))
+  expect_equal(obj_na$fn(obj_na$par), obj_sub$fn(obj_sub$par), tolerance = 1e-12)
+  expect_equal(obj_na$gr(obj_na$par), obj_sub$gr(obj_sub$par), tolerance = 1e-10)
+
+  # P0-5: non-alphabetical coords with factor vs character indices
+  coords <- list(person = c("Bob", "Alice", "Carol"), item = c("Q2", "Q1"))
+  grid <- expand.grid(p = coords$person, it = coords$item, stringsAsFactors = FALSE)
+  y_c <- c(1L, 1L, 0L, 1L, 0L, 0L)
+  m_c <- jaba_model({
+    b ~ normal(0, 2, dim = "item")
+    theta ~ normal(0, 1, dim = "person") |> quadrature(points = 7)
+    y ~ bernoulli(logit = theta[p] - b[it], observed = TRUE)
+  })
+  o_chr <- as_objective(m_c, list(p = grid$p, it = grid$it, y = y_c), coords = coords, bayes = FALSE)
+  o_fac <- as_objective(m_c, list(p = factor(grid$p), it = factor(grid$it), y = y_c), coords = coords, bayes = FALSE)
+  expect_equal(o_chr$fn(o_chr$par), o_fac$fn(o_fac$par), tolerance = 1e-13)
+})
+
+test_that("Carbon P0-3, P0-4, P1-6: single-parameter tie() (M=1), jaba_score_test on tie() release, and tie() user inits", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # P0-3: M = 1 tie() broadcasts scalar b_free across all J elements
+  set.seed(202)
+  J <- 4L
+  idx <- rep(seq_len(J), each = 12L)
+  y_m1 <- rnorm(length(idx), c(0.5, 0.5, 0.5, 1.4)[idx], 0.8)
+  m_tie1 <- jaba_model({
+    b ~ lognormal(0, 1, dim = J) |> tie(c(1, 1, 1, 1))
+    s ~ half_normal(2)
+    y ~ normal(b[idx], s, observed = TRUE)
+  })
+  fit_tie1 <- suppressWarnings(suppressMessages(
+    jaba_fit(m_tie1, list(y = y_m1, idx = idx, J = J), method = "ml")
+  ))
+  expect_equal(fit_tie1$convergence, 0L)
+  expect_length(fit_tie1$report$b_free, 1L)
+
+  # P0-4: jaba_score_test on releasing a positive (log-transformed) tie() constraint works without par_map and computes exact df & MI
+  m_tie2 <- jaba_model({
+    b ~ lognormal(0, 1, dim = J) |> tie(c(1, 1, 2, 3))
+    s ~ half_normal(2)
+    y ~ normal(b[idx], s, observed = TRUE)
+  })
+  m_alt <- jaba_model({
+    b ~ lognormal(0, 1, dim = J)
+    s ~ half_normal(2)
+    y ~ normal(b[idx], s, observed = TRUE)
+  })
+  fit_tie2 <- suppressWarnings(suppressMessages(
+    jaba_fit(m_tie2, list(y = y_m1, idx = idx, J = J), method = "ml")
+  ))
+  sc <- jaba_score_test(fit_tie2, m_alt, list(y = y_m1, idx = idx, J = J))
+  expect_s3_class(sc, "jaba_score_test")
+  expect_equal(sc$df, 1L)
+  expect_true(is.finite(sc$statistic) && sc$statistic >= 0)
+  # For a 1-df 2-element equality tie b[1] == b[2], releasing either b[1] or b[2] has 1-df MI == full LM statistic!
+  expect_equal(unname(sc$mi[1L]), sc$statistic, tolerance = 1e-6)
+  expect_equal(unname(sc$mi[2L]), sc$statistic, tolerance = 1e-6)
+
+  # P1-6: user inits supplied under declared tie() variable name b
+  chk_ok <- jaba_check(m_tie2, list(y = y_m1, idx = idx, J = J), inits = list(b = c(0.6, 0.6, 0.8, 1.2)))
+  expect_equal(chk_ok$inits$b_free, c(0.6, 0.8, 1.2))
+  expect_error(
+    jaba_check(m_tie2, list(y = y_m1, idx = idx, J = J), inits = list(b = c(-0.6, -0.6, 0.8, 1.2))),
+    "strictly positive"
+  )
+  expect_error(
+    jaba_check(m_tie2, list(y = y_m1, idx = idx, J = J), inits = list(b = c(0.5, 0.7, 0.8, 1.2))),
+    "different starting values"
+  )
+})
+
+test_that("Carbon P1-1, P1-3, P1-5, P2-1: positive ordered() transform + summary_orig, jaba_icc partial determ, mixture NA", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # P1-1 & P2-1: positive prior + ordered() enforces 0 < s[1] < s[2] and populates fit$summary_orig
+  y_pull <- c(-3.0, -2.5, -2.0, 0.5, 1.0)
+  m_po <- jaba_model({
+    s ~ lognormal(0, 1, dim = 2) |> ordered()
+    y ~ normal(s[grp], 0.5, observed = TRUE)
+  })
+  fit_po <- suppressWarnings(suppressMessages(
+    jaba_fit(m_po, list(y = y_pull, grp = c(1L, 1L, 1L, 2L, 2L)), method = "ml")
+  ))
+  expect_gt(fit_po$report$s[1L], 0)
+  expect_gt(fit_po$report$s[2L], fit_po$report$s[1L])
+  expect_false(is.null(fit_po$summary_orig))
+  expect_true(all(fit_po$summary_orig$transform == "positive_ordered"))
+  expect_equal(fit_po$summary_orig$mean, as.numeric(fit_po$report$s), tolerance = 1e-10)
+
+  # P1-3: jaba_icc handles partial tie(..., fixed = ...) deterministic assignments without recycling crash
+  set.seed(203)
+  G <- 8L; J <- 3L; N <- G * 6L
+  g_id <- rep(seq_len(G), each = 6L)
+  it_id <- rep(seq_len(J), times = N / J)
+  u_g <- rnorm(G, 0, 0.9)
+  y_icc <- rnorm(N, u_g[g_id] + c(0, 0.5, 0.5)[it_id], 0.6)
+  m_icc <- jaba_model({
+    b ~ normal(0, 3, dim = J) |> tie(c(NA, 1, 1)) |> fix(c(0, NA, NA))
+    su ~ half_normal(2)
+    se ~ half_normal(2)
+    u ~ normal(0, su, dim = G) |> quadrature(points = 7)
+    y ~ normal(u[g] + b[it], se, observed = TRUE)
+  })
+  fit_icc <- suppressWarnings(suppressMessages(
+    jaba_fit(m_icc, list(y = y_icc, g = g_id, it = it_id, G = G, J = J), method = "ml")
+  ))
+  icc_res <- jaba_icc(fit_icc)
+  expect_s3_class(icc_res, "jaba_icc")
+  expect_true(is.finite(icc_res$icc_total) && icc_res$var_fixed > 0)
+
+  # P1-5: mixture(..., observed = TRUE) with NA in y
+  y_mix <- c(-2.1, -1.8, NA_real_, 2.0, 2.3, NA_real_)
+  m_mix <- jaba_model({
+    w ~ dirichlet(c(2, 2))
+    mu ~ normal(0, 5, dim = 2) |> ordered()
+    y ~ mixture(w, normal(mu[1], 1), normal(mu[2], 1), observed = TRUE)
+  })
+  o_na <- as_objective(m_mix, list(y = y_mix), bayes = FALSE, inits = list(w = c(0.5, 0.5), mu = c(-2, 2)))
+  o_ok <- as_objective(m_mix, list(y = y_mix[!is.na(y_mix)]), bayes = FALSE, inits = list(w = c(0.5, 0.5), mu = c(-2, 2)))
+  expect_equal(o_na$fn(o_na$par), o_ok$fn(o_ok$par), tolerance = 1e-12)
+})
+
+test_that("Carbon P1-7, P1-8, P2-2, P2-4: lkj_corr() |> cut(), tie() |> cut(feedback=TRUE) stage-1 rows, multilevel & markov jaba_lca_classify", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # P1-8 & P2-2: lkj_corr() |> cut() (multi-hop R_cpc -> R_L -> R) + data symbol in cut() arg
+  set.seed(204)
+  Y2 <- matrix(rnorm(40), ncol = 2L)
+  y3 <- 0.5 * Y2[, 1L] + rnorm(20L, 0, 0.5)
+  m_lkj_cut <- jaba_model({
+    R ~ lkj_corr(2, dim = 2) |> cut(draws = D_cut, se = "naive", feedback = TRUE)
+    beta ~ normal(0, 2)
+    Y2 ~ multi_normal(c(0, 0), R, observed = TRUE)
+    y3 ~ normal(beta * R[1, 2], 1, observed = TRUE)
+  })
+  fit_lc <- suppressWarnings(suppressMessages(
+    jaba_fit(m_lkj_cut, list(Y2 = Y2, y3 = y3, D_cut = 6L), method = "map")
+  ))
+  expect_s3_class(fit_lc, "jaba_torch_cut")
+  expect_true(is.matrix(fit_lc$modular$psi_hat$R))
+  expect_equal(dim(fit_lc$modular$psi_hat$R), c(2L, 2L))
+  expect_true("stage 1" %in% fit_lc$modular$feedback$table$source)
+
+  # P1-7: tie() |> cut(feedback = TRUE) includes stage-1 b_free rows in feedback$table
+  m_tcut <- jaba_model({
+    b ~ normal(0, 3, dim = 2) |> tie(c(1, 1)) |> cut(se = "naive", feedback = TRUE)
+    g ~ normal(0, 3)
+    y1 ~ normal(b[idx], 1, observed = TRUE)
+    y2 ~ normal(b[1] + g, 1, observed = TRUE)
+  })
+  fit_tc <- suppressWarnings(suppressMessages(
+    jaba_fit(m_tcut, list(y1 = rnorm(12), idx = rep(1:2, 6), y2 = rnorm(12)), method = "ml")
+  ))
+  expect_true(any(fit_tc$modular$feedback$table$source == "stage 1"))
+
+  # P2-4: 2-level hierarchical LCA exposes post_class_lower & post_class_all, and jaba_lca_classify works on both levels & markov LTA
+  set.seed(205)
+  S <- 6L; Ns <- 24L; J <- 3L
+  sch <- rep(seq_len(S), each = Ns / S)
+  stu <- rep(seq_len(Ns), each = J)
+  itm <- rep(seq_len(J), times = Ns)
+  y_mlca <- rbinom(Ns * J, 1L, 0.5)
+  m_mlca <- jaba_model({
+    p_up ~ dirichlet(c(2, 2))
+    p_lo ~ dirichlet(c(2, 2), dim = 2)
+    eta ~ normal(0, 2, dim = c(2, J))
+    zu ~ categorical(p_up, dim = S) |> enumerate()
+    zl ~ categorical(p_lo[zu[sch], ], dim = Ns) |> enumerate()
+    y ~ bernoulli(logit = eta[zl[stu], itm], observed = TRUE)
+  })
+  fit_mlca <- suppressWarnings(suppressMessages(
+    jaba_fit(m_mlca, list(y = y_mlca, sch = sch, stu = stu, itm = itm, S = S, Ns = Ns, J = J),
+      method = "ml", se = FALSE)
+  ))
+  expect_equal(dim(fit_mlca$report$post_class), c(S, 2L))
+  expect_equal(dim(fit_mlca$report$post_class_lower), c(Ns, 2L))
+  expect_lt(max(abs(rowSums(fit_mlca$report$post_class_lower) - 1)), 1e-12)
+  cl_lo <- jaba_lca_classify(fit_mlca, var = "zl")
+  expect_length(cl_lo$W, Ns)
+
+  # markov() LTA jaba_lca_classify returns N x T modal class matrix
+  N_m <- 8L; T_m <- 3L
+  gr_m <- expand.grid(pid = seq_len(N_m), tid = seq_len(T_m))
+  m_lta <- jaba_model({
+    pi0 ~ dirichlet(c(2, 2))
+    A ~ dirichlet(c(2, 2), dim = 2)
+    mu ~ normal(0, 3, dim = 2) |> ordered()
+    z ~ markov(pi0, A, dim = c(N_m, T_m)) |> enumerate()
+    y ~ normal(mu[z[pid, tid]], 1, observed = TRUE)
+  })
+  fit_lta <- suppressWarnings(suppressMessages(
+    jaba_fit(m_lta, list(y = rnorm(nrow(gr_m)), pid = gr_m$pid, tid = gr_m$tid, N_m = N_m, T_m = T_m),
+      method = "ml", se = FALSE)
+  ))
+  cl_lta <- jaba_lca_classify(fit_lta)
+  expect_true(is.matrix(cl_lta$W) && identical(dim(cl_lta$W), c(N_m, T_m)))
+})

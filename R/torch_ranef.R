@@ -303,7 +303,18 @@ jaba_icc <- function(fit) {
   od <- obs_decls[[1L]]
 
   # 分配層級殘差／連結變異 sigma_dist^2（Gaussian 為 sigma_e^2；Logistic 為 pi^2/3；Probit 為 1；Cloglog 為 pi^2/6；Poisson-log 採 Nakagawa 對數正態近似 log(1 + 1/exp(beta0))）
-  eval_env0 <- list2env(c(ir$inputs, rep_est), parent = baseenv())
+  const_e <- list2env(ir$inputs, parent = baseenv())
+  icc_math_env <- list2env(list(
+    inprod = function(a, b) sum(as.numeric(a) * as.numeric(b)),
+    ilogit = stats::plogis,
+    expit = stats::plogis,
+    phi = stats::pnorm,
+    iprobit = stats::pnorm,
+    icloglog = function(x) -expm1(-exp(x)),
+    pow = function(a, b) a^b,
+    logfact = lfactorial
+  ), parent = baseenv())
+  eval_env0 <- list2env(c(ir$inputs, rep_est), parent = icc_math_env)
   for (lv in lat_vars) {
     dm <- ir$vars[[lv]]$dims %||% length(ir$values[[lv]])
     eval_env0[[lv]] <- if (length(dm) > 1L) array(0, dim = dm) else numeric(dm[1L])
@@ -311,48 +322,75 @@ jaba_icc <- function(fit) {
   for (k_ord in ir$order) {
     dk <- ir$decls[[k_ord]]
     if (identical(dk$type, "determ")) {
-      sub_i <- stats::setNames(list(seq_len(dk$n_rows)), colnames(dk$grid)[1L])
-      rhs_v <- vectorize_expr(expand_ranges(dk$rhs, list2env(ir$inputs, parent = baseenv())), sub_i)
-      val_d <- tryCatch(eval(rhs_v, envir = eval_env0), error = function(e) NULL)
-      if (!is.null(val_d)) eval_env0[[dk$target]] <- val_d
+      tg <- dk$target
+      if (!exists(tg, envir = eval_env0, inherits = FALSE)) {
+        dm_t <- ir$vars[[tg]]$dims %||% length(ir$values[[tg]])
+        init_t <- as.numeric(ir$values[[tg]])
+        init_t[is.na(init_t)] <- 0
+        eval_env0[[tg]] <- if (length(dm_t) > 1L) array(init_t, dim = dm_t) else init_t
+      }
+      stmt_k <- call("<-", expand_ranges(dk$lhs, const_e), expand_ranges(dk$rhs, const_e))
+      g_cols <- colnames(dk$grid)
+      n_gc <- ncol(dk$grid)
+      tryCatch({
+        for (rr in seq_len(dk$n_rows)) {
+          for (cc in seq_len(n_gc)) eval_env0[[g_cols[cc]]] <- dk$grid[rr, cc]
+          eval(stmt_k, envir = eval_env0)
+        }
+      }, error = function(e) NULL)
     }
   }
 
-  sub_obs <- stats::setNames(list(seq_len(od$n_rows)), colnames(od$grid)[1L])
-  const_e <- list2env(ir$inputs, parent = baseenv())
-  da_obs <- lapply(ir_dist_args(od), \(ex) vectorize_expr(expand_ranges(ex, const_e), sub_obs))
+  eval_obs_expr <- function(raw_ex) {
+    ex_exp <- expand_ranges(raw_ex, const_e)
+    if (ncol(od$grid) <= 1L) {
+      sub_obs <- if (ncol(od$grid) == 1L) stats::setNames(list(seq_len(od$n_rows)), colnames(od$grid)[1L]) else list()
+      ex_v <- if (length(sub_obs) > 0L) vectorize_expr(ex_exp, sub_obs) else ex_exp
+      out <- tryCatch(as.numeric(eval(ex_v, envir = eval_env0)), error = function(e) NULL)
+      if (!is.null(out)) return(out)
+    }
+    tryCatch({
+      g_cols <- colnames(od$grid)
+      n_gc <- ncol(od$grid)
+      vapply(seq_len(od$n_rows), function(rr) {
+        for (cc in seq_len(n_gc)) eval_env0[[g_cols[cc]]] <- od$grid[rr, cc]
+        as.numeric(eval(ex_exp, envir = eval_env0))[1L]
+      }, numeric(1))
+    }, error = function(e) NULL)
+  }
+  da_raw <- ir_dist_args(od)
 
   dist_nm <- od$dist
   eta_fixed <- NULL
   var_dist <- NA_real_
   if (dist_nm == "dnorm") {
-    eta_fixed <- tryCatch(as.numeric(eval(da_obs$mean %||% da_obs[[1L]], envir = eval_env0)), error = function(e) NULL)
-    sd_e <- tryCatch(as.numeric(eval(da_obs$sd %||% da_obs[[2L]], envir = eval_env0)), error = function(e) NA_real_)
+    eta_fixed <- eval_obs_expr(da_raw$mean %||% da_raw[[1L]])
+    sd_e <- eval_obs_expr(da_raw$sd %||% da_raw[[2L]]) %||% NA_real_
     var_dist <- mean(sd_e^2)
   } else if (dist_nm %in% c("dbern", "dbin")) {
-    p_expr <- da_obs$prob %||% da_obs[[length(da_obs)]]
+    p_expr <- da_raw$prob %||% da_raw[[length(da_raw)]]
     if (is.call(p_expr) && as.character(p_expr[[1L]]) %in% c("ilogit", "expit")) {
-      eta_fixed <- tryCatch(as.numeric(eval(p_expr[[2L]], envir = eval_env0)), error = function(e) NULL)
+      eta_fixed <- eval_obs_expr(p_expr[[2L]])
       var_dist <- (pi^2) / 3
     } else if (is.call(p_expr) && as.character(p_expr[[1L]]) %in% c("iprobit", "phi")) {
-      eta_fixed <- tryCatch(as.numeric(eval(p_expr[[2L]], envir = eval_env0)), error = function(e) NULL)
+      eta_fixed <- eval_obs_expr(p_expr[[2L]])
       var_dist <- 1.0
     } else if (is.call(p_expr) && identical(as.character(p_expr[[1L]]), "icloglog")) {
-      eta_fixed <- tryCatch(as.numeric(eval(p_expr[[2L]], envir = eval_env0)), error = function(e) NULL)
+      eta_fixed <- eval_obs_expr(p_expr[[2L]])
       var_dist <- (pi^2) / 6
     }
   } else if (dist_nm %in% c("dordlogit", "dpcm", "dtppcm")) {
-    eta_fixed <- tryCatch(as.numeric(eval(da_obs[[1L]], envir = eval_env0)), error = function(e) NULL)
+    eta_fixed <- eval_obs_expr(da_raw[[1L]])
     var_dist <- (pi^2) / 3
   } else if (dist_nm == "dordprobit") {
-    eta_fixed <- tryCatch(as.numeric(eval(da_obs[[1L]], envir = eval_env0)), error = function(e) NULL)
+    eta_fixed <- eval_obs_expr(da_raw[[1L]])
     var_dist <- 1.0
   } else if (dist_nm == "dpois") {
-    l_expr <- da_obs$lambda %||% da_obs[[1L]]
+    l_expr <- da_raw$lambda %||% da_raw[[1L]]
     if (is.call(l_expr) && identical(as.character(l_expr[[1L]]), "exp")) {
-      eta_fixed <- tryCatch(as.numeric(eval(l_expr[[2L]], envir = eval_env0)), error = function(e) NULL)
+      eta_fixed <- eval_obs_expr(l_expr[[2L]])
     } else {
-      lam_v <- tryCatch(as.numeric(eval(l_expr, envir = eval_env0)), error = function(e) NULL)
+      lam_v <- eval_obs_expr(l_expr)
       if (!is.null(lam_v) && all(lam_v > 0)) eta_fixed <- log(lam_v)
     }
     if (!is.null(eta_fixed)) var_dist <- log1p(1 / exp(mean(eta_fixed)))

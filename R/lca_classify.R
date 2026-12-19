@@ -12,28 +12,72 @@
 #' that). The BCH weighting (Bolck, Croon & Hagenaars 2004) needs negative case weights and is not
 #' available; the two-step `cut()` estimator (Bakk & Kuha 2018) is the recommended alternative.
 #'
-#' @param fit A `jaba_torch_fit` with one `|> enumerate()` latent variable, or a `jaba_torch_cut` fit.
-#' @return A list with `W` (integer modal class per unit), `dmat` (`K x K`, row `c` is
-#'   \eqn{P(W = \cdot \mid X = c)}), `post` (`N x K` posterior class probabilities), `entropy_r2`,
-#'   `par` and `vcov` of the measurement fit.
+#' @param fit A `jaba_torch_fit` with `|> enumerate()` latent variable(s), or a `jaba_torch_cut` fit.
+#' @param var Optional character name of a specific `|> enumerate()` variable when the model has multiple
+#'   discrete latent variables (e.g. two-level hierarchical LCA or independent multi-factor LCA).
+#' @return A list with `W` (integer modal class vector, or `N x T` integer matrix for `markov()` LTA),
+#'   `dmat` (`K x K`, row `c` is \eqn{P(W = \cdot \mid X = c)}), `post` (posterior class probabilities),
+#'   `entropy_r2`, `par` and `vcov` of the measurement fit (or a named list of such lists when `fit` has
+#'   multiple independent `|> enumerate()` variables and `var` is `NULL`).
 #' @export
-jaba_lca_classify <- function(fit) {
+jaba_lca_classify <- function(fit, var = NULL) {
   if (inherits(fit, "jaba_torch_cut")) fit <- fit$modular$stage1
   if (!inherits(fit, "jaba_torch_fit")) {
     stop("jaba_lca_classify: `fit` must be a `jaba_torch_fit` (a latent class fit) or a `jaba_torch_cut` fit", call. = FALSE)
   }
+  classify_one <- function(post_arr) {
+    if (length(dim(post_arr)) == 3L) {
+      d3 <- dim(post_arr)
+      K <- d3[3L]
+      if (K < 2L) stop("jaba_lca_classify: need at least 2 classes", call. = FALSE)
+      P2 <- matrix(post_arr, nrow = d3[1L] * d3[2L], ncol = K)
+      N <- nrow(P2)
+      W_flat <- max.col(P2, ties.method = "first")
+      W <- matrix(as.integer(W_flat), nrow = d3[1L], ncol = d3[2L])
+      hard <- matrix(0, N, K)
+      hard[cbind(seq_len(N), W_flat)] <- 1
+      dmat <- crossprod(P2, hard) / colSums(P2)
+      ent <- -sum(P2 * log(pmax(P2, 1e-300)))
+      return(list(W = W, dmat = unname(dmat), post = post_arr, entropy_r2 = 1 - ent / (N * log(K)),
+        par = fit$par, vcov = fit$vcov))
+    }
+    if (!is.matrix(post_arr) || ncol(post_arr) < 2L) {
+      stop(paste0("jaba_lca_classify: `fit` has no posterior class probabilities; it needs a categorical latent ",
+        "variable with |> enumerate() (a latent class model)"), call. = FALSE)
+    }
+    K <- ncol(post_arr)
+    N <- nrow(post_arr)
+    W <- max.col(post_arr, ties.method = "first")
+    hard <- matrix(0, N, K)
+    hard[cbind(seq_len(N), W)] <- 1
+    dmat <- crossprod(post_arr, hard) / colSums(post_arr)
+    ent <- -sum(post_arr * log(pmax(post_arr, 1e-300)))
+    list(W = as.integer(W), dmat = unname(dmat), post = post_arr, entropy_r2 = 1 - ent / (N * log(K)),
+      par = fit$par, vcov = fit$vcov)
+  }
+
+  if (!is.null(var)) {
+    if (!is.character(var) || length(var) != 1L || !nzchar(var)) {
+      stop("jaba_lca_classify: `var` must be a single non-empty variable name", call. = FALSE)
+    }
+    pc_map <- fit$report$post_class_all
+    if (is.null(pc_map) && is.list(fit$report$post_class)) pc_map <- fit$report$post_class
+    if (!is.null(pc_map) && var %in% names(pc_map)) {
+      return(classify_one(pc_map[[var]]))
+    }
+    stop(sprintf("jaba_lca_classify: discrete latent variable `%s` not found in `fit$report`", var), call. = FALSE)
+  }
+
   post <- fit$report$post_class
-  if (is.null(post) || !is.matrix(post) || ncol(post) < 2L) {
+  if (is.list(post) && !is.data.frame(post)) {
+    if (length(post) == 0L) {
+      stop("jaba_lca_classify: `fit` has no posterior class probabilities", call. = FALSE)
+    }
+    return(lapply(post, classify_one))
+  }
+  if (is.null(post)) {
     stop(paste0("jaba_lca_classify: `fit` has no posterior class probabilities; it needs one categorical latent ",
       "variable with |> enumerate() (a latent class model)"), call. = FALSE)
   }
-  K <- ncol(post)
-  N <- nrow(post)
-  W <- max.col(post, ties.method = "first")
-  hard <- matrix(0, N, K)
-  hard[cbind(seq_len(N), W)] <- 1
-  dmat <- crossprod(post, hard) / colSums(post)
-  ent <- -sum(post * log(pmax(post, 1e-300)))
-  list(W = as.integer(W), dmat = unname(dmat), post = post, entropy_r2 = 1 - ent / (N * log(K)),
-    par = fit$par, vcov = fit$vcov)
+  classify_one(post)
 }

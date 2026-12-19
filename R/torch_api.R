@@ -11,6 +11,54 @@ jaba.ir::jaba_model
 #' @export
 jaba.ir::dsl_set_inference
 
+# 將使用者針對 |> tie() 原宣告名稱提供的 inits[[v]] 驗證並轉寫為 inits[[free_var]]
+normalize_tie_inits <- function(inits, tr, caller = "jaba_check") {
+  ties <- tr$tie %||% list()
+  mapped_free <- character(0)
+  alias_of <- list()
+  if (length(ties) == 0L || length(inits) == 0L) {
+    return(list(inits = inits, mapped_free = mapped_free, alias_of = alias_of))
+  }
+  for (v in intersect(names(ties), names(inits))) {
+    ti <- ties[[v]]
+    iv <- inits[[v]]
+    if (!is.numeric(iv)) {
+      stop(sprintf("%s: `inits$%s` must be numeric", caller, v), call. = FALSE)
+    }
+    if (any(is.nan(iv) | is.infinite(iv))) {
+      stop(sprintf("%s: `inits$%s` contains NaN or Inf", caller, v), call. = FALSE)
+    }
+    if (length(iv) != length(ti$map)) {
+      stop(sprintf("%s: `inits$%s` has length %d, expected %d", caller, v, length(iv), length(ti$map)), call. = FALSE)
+    }
+    iv_num <- as.numeric(iv)
+    if (!is.null(ti$fixed)) {
+      fx <- as.numeric(ti$fixed)
+      chk_fx <- !is.na(fx) & !is.na(iv_num)
+      if (any(abs(iv_num[chk_fx] - fx[chk_fx]) > 1e-8)) {
+        stop(sprintf("%s: `inits$%s` conflicts with fixed values in fix()/tie()", caller, v), call. = FALSE)
+      }
+    }
+    if (is.null(inits[[ti$free_var]]) && ti$n_free > 0L) {
+      fv_init <- numeric(ti$n_free)
+      for (g in seq_len(ti$n_free)) {
+        idx_g <- which(!is.na(ti$map) & ti$map == g)
+        vg <- iv_num[idx_g]
+        vg_fin <- vg[!is.na(vg)]
+        if (length(vg_fin) > 1L && max(abs(vg_fin - vg_fin[1L])) > 1e-8) {
+          stop(sprintf("%s: `inits$%s` assigns different starting values to tied elements", caller, v), call. = FALSE)
+        }
+        fv_init[g] <- if (length(vg_fin) > 0L) vg_fin[1L] else NA_real_
+      }
+      inits[[ti$free_var]] <- fv_init
+      mapped_free <- c(mapped_free, ti$free_var)
+      alias_of[[ti$free_var]] <- v
+    }
+    inits[[v]] <- NULL
+  }
+  list(inits = inits, mapped_free = mapped_free, alias_of = alias_of)
+}
+
 #' Run 6 fail-fast static checks on a jaba_model() + data before fitting
 #'
 #' @param model A model from [jaba_model()].
@@ -69,6 +117,8 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
     x[!is.na(fv)] <- fv[!is.na(fv)]
     inits[[v]] <- x
   }
+  tie_norm <- normalize_tie_inits(inits, tr, caller = "jaba_check")
+  inits <- tie_norm$inits
   ir <- jaba.ir::ir_compile(tr$code, c(data_used, const_used), inits = inits)
 
   # 2. 缺漏先驗檢查（所有非觀測、非決定性變數都必須有 ~ 宣告）
@@ -79,7 +129,7 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
   }
 
   # 2b. 驗證使用者提供的 inits 名稱（攔截拼字錯誤）
-  valid_init_targets <- unique(c(names(ir$vars), names(tr$fix)))
+  valid_init_targets <- unique(c(names(ir$vars), names(tr$fix), names(tr$tie)))
   bad_inits <- setdiff(user_init_names, valid_init_targets)
   if (length(bad_inits) > 0L) {
     cand <- agrep(bad_inits[1L], valid_init_targets, max.distance = 0.3, value = TRUE)
@@ -122,34 +172,36 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
     var_support[[d$target]] <- sup
   }
 
-  # 檢查 inits 數值合法性、維度與支撐域
-  for (nm in intersect(user_init_names, names(ir$vars))) {
+  # 檢查 inits 數值合法性、維度與支撐域（已轉寫至 free_var 的原 tie 宣告名稱不再檢查，避免讀到 NULL）
+  chk_init_names <- intersect(unique(c(setdiff(user_init_names, names(tr$tie)), tie_norm$mapped_free)), names(ir$vars))
+  for (nm in chk_init_names) {
     if (isTRUE(ir$vars[[nm]]$data)) next
+    disp_nm <- tie_norm$alias_of[[nm]] %||% nm
     iv <- inits[[nm]]
     if (!is.numeric(iv)) {
-      stop(sprintf("jaba_check: `inits$%s` must be numeric", nm), call. = FALSE)
+      stop(sprintf("jaba_check: `inits$%s` must be numeric", disp_nm), call. = FALSE)
     }
     if (any(is.nan(iv) | is.infinite(iv))) {
-      stop(sprintf("jaba_check: `inits$%s` contains NaN or Inf", nm), call. = FALSE)
+      stop(sprintf("jaba_check: `inits$%s` contains NaN or Inf", disp_nm), call. = FALSE)
     }
     exp_dims <- ir$vars[[nm]]$dims
     if (!is.null(exp_dims) && length(iv) != prod(exp_dims)) {
       stop(sprintf("jaba_check: `inits$%s` has length %d, expected %d (%s)",
-        nm, length(iv), as.integer(prod(exp_dims)), paste(exp_dims, collapse = " x ")), call. = FALSE)
+        disp_nm, length(iv), as.integer(prod(exp_dims)), paste(exp_dims, collapse = " x ")), call. = FALSE)
     }
     iv_ok <- iv[!is.na(iv)]
     sup_nm <- var_support[[nm]] %||% "other"
     if (identical(sup_nm, "positive") && any(iv_ok <= 0)) {
-      stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly positive (> 0)", nm), call. = FALSE)
+      stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly positive (> 0)", disp_nm), call. = FALSE)
     }
     if (identical(sup_nm, "unit") && any(iv_ok <= 0 | iv_ok >= 1)) {
-      stop(sprintf("jaba_check: starting values in `inits$%s` must lie strictly in (0, 1)", nm), call. = FALSE)
+      stop(sprintf("jaba_check: starting values in `inits$%s` must lie strictly in (0, 1)", disp_nm), call. = FALSE)
     }
     if (identical(sup_nm, "pd") && length(exp_dims) == 2L && exp_dims[1L] == exp_dims[2L] && !anyNA(iv)) {
       m_iv <- matrix(as.numeric(iv), exp_dims[1L], exp_dims[2L])
       ch_ok <- tryCatch({ chol(0.5 * (m_iv + t(m_iv))); TRUE }, error = function(e) FALSE)
       if (!ch_ok) {
-        stop(sprintf("jaba_check: starting matrix `inits$%s` is not positive definite", nm), call. = FALSE)
+        stop(sprintf("jaba_check: starting matrix `inits$%s` is not positive definite", disp_nm), call. = FALSE)
       }
     }
     ord_entry <- (tr$ordered %||% list())[[nm]]
@@ -163,7 +215,7 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
       for (blk in blks_ord) {
         vb <- iv_num[blk]
         if (!anyNA(vb) && length(vb) > 1L && any(diff(vb) <= 0)) {
-          stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly increasing along the ordered axis", nm),
+          stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly increasing along the ordered axis", disp_nm),
             call. = FALSE)
         }
       }
@@ -473,7 +525,8 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
     layers = tr$latent,
     symmetry_inits = symmetry_inits,
     warnings = warn_msgs,
-    compiled = list(tr = tr, ir = ir, data_used = data_used, dat_all = c(data_used, const_used))
+    compiled = list(tr = tr, ir = ir, data_used = data_used, dat_all = c(data_used, const_used),
+      user_init_vars = unique(c(user_init_names, tie_norm$mapped_free)))
   ), class = "jaba_check_result"))
 }
 
@@ -689,6 +742,7 @@ as_objective <- function(model, data, inits = list(), bayes = TRUE, points = NUL
   he_mode <- match.arg(he_mode)
   inits <- lkj_inits(model, inits)
   chk <- jaba_check(model, data, inits = inits, coords = coords, inference = inference)
+  inits <- chk$inits
   compiled <- chk$compiled
   if (length(chk$symmetry_inits) > 0L) {
     for (nm in names(chk$symmetry_inits)) {
@@ -1082,35 +1136,112 @@ jaba_fit <- function(model, data, method = c("elgm", "mala", "map", "ml", "gva",
   elgm_diag <- NULL
   summary_orig <- NULL
 
-  # 計算受變換參數（log / logit）的原尺度摘要輔助器
+  # 計算受變換參數（log / logit / ordered）的原尺度摘要輔助器
+  weighted_q_orig <- function(xv, wv, probs = c(0.025, 0.5, 0.975)) {
+    ord <- order(xv)
+    xs <- xv[ord]
+    ws <- wv[ord]
+    cs <- pmin(1, pmax(0, cumsum(ws) / sum(ws)))
+    cs <- cummax(cs)
+    stats::approx(cs, xs, xout = probs, rule = 2, ties = "ordered")$y
+  }
   build_summary_orig <- function(sum_df, x_nodes = NULL, w_nodes = NULL) {
     orig_rows <- list()
+    seen_ordered <- character(0)
     for (j in seq_len(nrow(sum_df))) {
       v_nm <- names(par_hat)[j]
       k_tr <- tr_plan[[v_nm]]$kind %||% "identity"
-      if (!k_tr %in% c("log", "logit")) next
-      inv_fn <- if (k_tr == "log") exp else stats::plogis
-      d_inv <- if (k_tr == "log") function(x) exp(x) else function(x) { p <- stats::plogis(x); p * (1 - p) }
-      lbl <- make.unique(names(par_hat), sep = "_")[j]
-      if (!is.null(x_nodes) && !is.null(w_nodes)) {
-        gx <- inv_fn(x_nodes[, j])
-        m_o <- sum(w_nodes * gx)
-        v_o <- sum(w_nodes * (gx - m_o)^2)
-        sd_o <- if (is.finite(v_o) && v_o > 0) sqrt(v_o) else NA_real_
-      } else {
-        m_o <- inv_fn(sum_df$mean[j])
-        sd_o <- if (is.finite(sum_df$sd[j])) abs(d_inv(sum_df$mean[j])) * sum_df$sd[j] else NA_real_
+      if (k_tr %in% c("log", "logit")) {
+        inv_fn <- if (k_tr == "log") exp else stats::plogis
+        d_inv <- if (k_tr == "log") function(x) exp(x) else function(x) { p <- stats::plogis(x); p * (1 - p) }
+        lbl <- make.unique(names(par_hat), sep = "_")[j]
+        if (!is.null(x_nodes) && !is.null(w_nodes)) {
+          gx <- inv_fn(x_nodes[, j])
+          m_o <- sum(w_nodes * gx)
+          v_o <- sum(w_nodes * (gx - m_o)^2)
+          sd_o <- if (is.finite(v_o) && v_o > 0) sqrt(v_o) else NA_real_
+        } else {
+          m_o <- inv_fn(sum_df$mean[j])
+          sd_o <- if (is.finite(sum_df$sd[j])) abs(d_inv(sum_df$mean[j])) * sum_df$sd[j] else NA_real_
+        }
+        orig_rows[[length(orig_rows) + 1L]] <- data.frame(
+          par = lbl,
+          transform = k_tr,
+          mean = m_o,
+          sd = sd_o,
+          q025 = inv_fn(sum_df$q025[j]),
+          q500 = inv_fn(sum_df$q500[j]),
+          q975 = inv_fn(sum_df$q975[j]),
+          stringsAsFactors = FALSE
+        )
+      } else if (identical(k_tr, "ordered") && !(v_nm %in% seen_ordered)) {
+        seen_ordered <- c(seen_ordered, v_nm)
+        info_o <- tr_plan[[v_nm]]$info
+        is_pos_o <- isTRUE(info_o$positive)
+        tr_lbl <- if (is_pos_o) "positive_ordered" else "ordered"
+        pos_v <- which(names(par_hat) == v_nm)
+        out_idx <- unlist(info_o$blocks, use.names = FALSE)
+        val0_v <- as.numeric(ir$values[[v_nm]])
+        lbls_v <- if (length(val0_v) == 1L) v_nm else sprintf("%s[%d]", v_nm, out_idx)
+        if (!is.null(x_nodes) && !is.null(w_nodes)) {
+          G_mat <- t(apply(x_nodes[, pos_v, drop = FALSE], 1L, function(th_r) {
+            value_tr$ordered$backward(as.numeric(th_r), val0_v, info_o)$x[out_idx]
+          }))
+          if (length(out_idx) == 1L) G_mat <- matrix(G_mat, ncol = 1L)
+          for (ii in seq_along(out_idx)) {
+            gx <- G_mat[, ii]
+            m_o <- sum(w_nodes * gx)
+            v_o <- sum(w_nodes * (gx - m_o)^2)
+            sd_o <- if (is.finite(v_o) && v_o > 0) sqrt(v_o) else NA_real_
+            qs_o <- weighted_q_orig(gx, w_nodes)
+            orig_rows[[length(orig_rows) + 1L]] <- data.frame(
+              par = lbls_v[ii], transform = tr_lbl, mean = m_o, sd = sd_o,
+              q025 = qs_o[1L], q500 = qs_o[2L], q975 = qs_o[3L],
+              stringsAsFactors = FALSE
+            )
+          }
+        } else {
+          th_v <- as.numeric(sum_df$mean[pos_v])
+          x_o <- value_tr$ordered$backward(th_v, val0_v, info_o)$x[out_idx]
+          J_o <- matrix(0.0, nrow = length(out_idx), ncol = length(pos_v))
+          off_o <- 0L
+          for (blk in info_o$blocks) {
+            mb <- length(blk)
+            th_b <- th_v[off_o + seq_len(mb)]
+            Jb <- matrix(0.0, nrow = mb, ncol = mb)
+            Jb[, 1L] <- if (is_pos_o) exp(th_b[1L]) else 1.0
+            if (mb > 1L) {
+              for (kk in 2L:mb) Jb[kk:mb, kk] <- exp(th_b[kk])
+            }
+            J_o[off_o + seq_len(mb), off_o + seq_len(mb)] <- Jb
+            off_o <- off_o + mb
+          }
+          sd_vec_o <- if (!is.null(vcov_mat) && all(pos_v <= nrow(vcov_mat))) {
+            V_sub <- vcov_mat[pos_v, pos_v, drop = FALSE]
+            vo <- diag(J_o %*% V_sub %*% t(J_o))
+            ifelse(!is.na(vo) & vo > 0, sqrt(vo), NA_real_)
+          } else {
+            rep(NA_real_, length(out_idx))
+          }
+          for (ii in seq_along(out_idx)) {
+            m_o <- x_o[ii]
+            sd_o <- sd_vec_o[ii]
+            if (is_pos_o && is.finite(m_o) && m_o > 0 && is.finite(sd_o)) {
+              se_log <- sd_o / m_o
+              q_lo <- m_o * exp(-stats::qnorm(0.975) * se_log)
+              q_hi <- m_o * exp(stats::qnorm(0.975) * se_log)
+            } else {
+              q_lo <- m_o - stats::qnorm(0.975) * sd_o
+              q_hi <- m_o + stats::qnorm(0.975) * sd_o
+            }
+            orig_rows[[length(orig_rows) + 1L]] <- data.frame(
+              par = lbls_v[ii], transform = tr_lbl, mean = m_o, sd = sd_o,
+              q025 = q_lo, q500 = m_o, q975 = q_hi,
+              stringsAsFactors = FALSE
+            )
+          }
+        }
       }
-      orig_rows[[length(orig_rows) + 1L]] <- data.frame(
-        par = lbl,
-        transform = k_tr,
-        mean = m_o,
-        sd = sd_o,
-        q025 = inv_fn(sum_df$q025[j]),
-        q500 = inv_fn(sum_df$q500[j]),
-        q975 = inv_fn(sum_df$q975[j]),
-        stringsAsFactors = FALSE
-      )
     }
     if (length(orig_rows) == 0L) NULL else do.call(rbind, orig_rows)
   }
