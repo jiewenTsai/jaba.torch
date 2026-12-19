@@ -6,7 +6,8 @@
 #   ψ：Var(ψ̂) ≈ H⁻¹ + J V_θ Jᵀ，J = dψ̂/dθ，直接用同一批求值回傳的 ψ̂ 做差分，不用多算
 # 回傳的 vcov 是 (θ, ψ) 的聯合共變數，順序是 advb_pack(par[c(th, psi)])
 # side："forward"（預設，使用者 2026-12-19 決定）是前向差分，P + 1 次求值，誤差是步長的一次方。"central" 是中央差分，2P + 1 次求值。實驗記錄 TE284：兩者的標準誤相差約 1e-4，前向的時間是一半
-advb_psi_se <- function(lay, par, th, psi, h = 1e-4, side = c("forward", "central")) {
+# free：只對自由的外層元素差分（剖面概似用）。keep：給一個 environment 時把外層 Hessian 存在 keep$H，不是正定也存（弱識別診斷用）
+advb_psi_se <- function(lay, par, th, psi, h = 1e-4, side = c("forward", "central"), free = NULL, keep = NULL) {
   side <- match.arg(side)
   # 引擎內部外層參數的順序是 setdiff(names(par), psi)。th 的順序不同時差分出來的矩陣列與行對不上（對抗審查 M5）
   if (!identical(th, setdiff(names(par), psi))) stop("advb: th must be setdiff(names(par), psi), in that order", call. = FALSE)
@@ -20,10 +21,11 @@ advb_psi_se <- function(lay, par, th, psi, h = 1e-4, side = c("forward", "centra
     list(g = r$g, s = advb_pack(r$par[psi]))
   }
   base <- if (side == "forward") list(g = r0$g, s = advb_pack(par[psi]))
+  if (is.null(free)) free <- rep(TRUE, length(x))
   P <- length(x)
   Hh <- matrix(0, P, P)
   J <- matrix(0, length(advb_pack(par[psi])), P)
-  for (i in seq_len(P)) {
+  for (i in which(free)) {
     hi <- h * (1 + abs(x[i]))
     up <- at(replace(x, i, x[i] + hi))
     if (side == "forward") {
@@ -35,14 +37,235 @@ advb_psi_se <- function(lay, par, th, psi, h = 1e-4, side = c("forward", "centra
     Hh[, i] <- (up$g - dn$g) / (2 * hi)
     J[, i] <- (up$s - dn$s) / (2 * hi)
   }
-  asym <- max(abs(Hh - t(Hh))) / max(abs(Hh))
+  Hh <- Hh[free, free, drop = FALSE]
+  J <- J[, free, drop = FALSE]
+  denom <- max(abs(Hh))
+  asym <- if (is.finite(denom) && denom > 0) max(abs(Hh - t(Hh))) / denom else 0
   Hs <- 0.5 * (Hh + t(Hh))
+  if (!is.null(keep)) keep$H <- Hs
   if (!all(is.finite(Hs)) || min(eigen(Hs, symmetric = TRUE, only.values = TRUE)$values) <= 0) stop("advb: the information matrix of the outer parameters is not positive definite", call. = FALSE)
   V <- solve(Hs)
   Hi <- solve(as.matrix(r0$H))
   Vs <- Hi + J %*% V %*% t(J)
   list(par = par, vcov = rbind(cbind(V, V %*% t(J)), cbind(J %*% V, Vs)), se_th = sqrt(diag(V)), se_psi = sqrt(diag(Vs)),
-    se_psi_cond = sqrt(diag(Hi)), asym = asym, n_eval = (if (side == "forward") P else 2L * P) + 1L)
+    se_psi_cond = sqrt(diag(Hi)), asym = asym, n_eval = (if (side == "forward") sum(free) else 2L * sum(free)) + 1L)
+}
+
+# 把只含自由元素的共變數放回全尺寸：固定的列與行是 0。idx 是自由元素在全尺寸裡的位置
+advb_embed_vcov <- function(V, idx, size) {
+  if (is.null(V)) return(NULL)
+  out <- matrix(0, size, size)
+  out[idx, idx] <- V
+  out
+}
+
+# 弱識別診斷：外層 Hessian（目標是負的對數邊際概似，參數在未受限尺度上）的特徵分解
+# 不是正定時 advb_fit 也會保留 H，所以沒有標準誤的擬合也能看。k 是要列出的最小特徵值個數
+# 回傳：全部特徵值（由小到大）、條件數、每個最小方向的前幾個參數（載荷絕對值由大到小）
+advb_weak <- function(fit, k = 3L, top = 5L) {
+  if (!inherits(fit, "advb_fit")) stop("advb: advb_weak() needs an advb_fit object", call. = FALSE)
+  H <- fit$hessian
+  if (is.null(H)) stop("advb: advb_weak() needs advb_fit(se = TRUE)", call. = FALSE)
+  if (!all(is.finite(H))) stop("advb: the retained Hessian contains non-finite values", call. = FALSE)
+  e <- eigen(0.5 * (H + t(H)), symmetric = TRUE)
+  o <- order(e$values)
+  val <- e$values[o]
+  vec <- e$vectors[, o, drop = FALSE]
+  nm <- rownames(H) %||% paste0("p", seq_len(nrow(H)))
+  k <- min(as.integer(k), length(val))
+  top <- as.integer(top)
+  dirs <- lapply(seq_len(k), \(i) {
+    v <- vec[, i]
+    j <- order(-abs(v))[seq_len(min(top, length(v)))]
+    data.frame(par = nm[j], loading = round(v[j], 3))
+  })
+  structure(list(values = val, condition = if (val[1L] > 0) max(val) / val[1L] else Inf, n_nonpositive = sum(val <= 0),
+    directions = dirs, hessian_kind = fit$records$hessian %||% NA_character_,
+    H_source = fit$records$H_source %||% NA_character_), class = "advb_weak")
+}
+
+print.advb_weak <- function(x, ...) {
+  cat(sprintf("eigenvalues of the outer Hessian: %d, smallest %.3g, largest %.3g, condition %.3g, not above zero %d\n",
+    length(x$values), x$values[1L], max(x$values), x$condition, x$n_nonpositive))
+  for (i in seq_along(x$directions)) {
+    cat(sprintf("direction %d (eigenvalue %.3g):\n", i, x$values[i]))
+    print(x$directions[[i]], row.names = FALSE)
+  }
+  invisible(x)
+}
+
+# 剖面概似（Profile Likelihood）：固定單一外層參數元素在一組格點上，重新最佳化其餘自由參數
+# 若 natural = TRUE 且模式具 fixed_meta，grid 視為自然尺度；否則視為未受限尺度
+advb_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95,
+                         natural = FALSE, maxit = 500L, threads = NULL) {
+  if (!inherits(fit, "advb_fit")) stop("advb: advb_profile() needs an advb_fit object", call. = FALSE)
+  if (!identical(fit$spec$embedding, "solved") || !identical(fit$spec$objective, "mml")) {
+    stop("advb: advb_profile() is available with solved embeddings and objective = \"mml\" only", call. = FALSE)
+  }
+  psi <- fit$spec$psi
+  th <- setdiff(names(fit$par), psi)
+  if (!is.character(par) || length(par) != 1L || !(par %in% th)) {
+    stop("advb: `par` must name an outer parameter in the fit", call. = FALSE)
+  }
+  index <- as.integer(index)
+  k_par <- fit$par[[par]]$numel()
+  if (is.na(index) || index < 1L || index > k_par) {
+    stop(sprintf("advb: `index` for `%s` must be between 1 and %d", par, k_par), call. = FALSE)
+  }
+  if (!is.finite(level) || level <= 0 || level >= 1) stop("advb: `level` must be in (0, 1)", call. = FALSE)
+
+  x_mle <- advb_pack(fit$par[th])
+  at_par <- 0L
+  for (nm in th) {
+    if (identical(nm, par)) break
+    at_par <- at_par + fit$par[[nm]]$numel()
+  }
+  pos_u <- at_par + index
+  est_u <- x_mle[pos_u]
+  md <- fit$spec$module
+  has_meta <- advb_is_fun_model(md) && !is.null(md$fixed_meta) && !is.null(md$fixed_meta[[par]])
+  if (is.null(grid)) {
+    if (is.null(fit$vcov)) stop("advb: `grid` is required when `fit` has no vcov", call. = FALSE)
+    se_u <- sqrt(fit$vcov[pos_u, pos_u])
+    if (!is.finite(se_u) || se_u <= 0) stop("advb: selected parameter has non-positive SE; supply `grid` explicitly", call. = FALSE)
+    n_points <- max(3L, as.integer(n_points))
+    u_grid <- seq(est_u - span * se_u, est_u + span * se_u, length.out = n_points)
+  } else {
+    g_in <- as.numeric(grid)
+    if (length(g_in) == 0L || any(!is.finite(g_in))) stop("advb: `grid` must be finite numeric values", call. = FALSE)
+    if (isTRUE(natural) && has_meta) {
+      u_grid <- vapply(g_in, \(val) {
+        tmp <- rep(NA_real_, k_par)
+        tmp[index] <- val
+        advb_fixed_to_unconstrained(stats::setNames(list(tmp), par), md$fixed_meta, psi = psi)[[par]][index]
+      }, numeric(1))
+    } else {
+      u_grid <- g_in
+    }
+  }
+  u_grid <- sort(unique(u_grid))
+
+  # 保留原始 fit 已經固定住的其他元素
+  base_fixed <- list()
+  if (!is.null(fit$records$fixed_mask) && any(fit$records$fixed_mask)) {
+    fm_all <- as.logical(fit$records$fixed_mask)
+    off <- 0L
+    for (nm in th) {
+      k_nm <- fit$par[[nm]]$numel()
+      m_nm <- fm_all[off + seq_len(k_nm)]
+      if (any(m_nm)) {
+        v_nm <- rep(NA_real_, k_nm)
+        v_nm[m_nm] <- as.numeric(fit$par[[nm]]$reshape(-1L))[m_nm]
+        base_fixed[[nm]] <- v_nm
+      }
+      off <- off + k_nm
+    }
+  }
+
+  # 準備單點擬合用的 spec 副本（不改動原本 fit$par）
+  make_spec_from <- function(cur_par) {
+    sp <- fit$spec
+    if (advb_is_fun_model(sp$module)) {
+      sp$module <- fit$spec$module
+      sp$module$par <- lapply(cur_par, \(t) t$detach()$clone())
+    } else {
+      lj_m <- advb_functional(fit$module)
+      pr_m <- advb_functional_prior(fit$module)
+      sp$module <- list(lj = lj_m, prior = pr_m, data = fit$data,
+        par = lapply(cur_par, \(t) t$detach()$clone()))
+    }
+    sp
+  }
+  to_nat <- function(cur_par, u_val) {
+    if (isTRUE(natural) && advb_is_fun_model(md) && is.function(md$natural)) {
+      nv <- torch::with_no_grad(md$natural(cur_par))
+      if (!is.null(nv[[par]]) && nv[[par]]$numel() >= index) {
+        return(as.numeric(nv[[par]]$reshape(-1L)[index]$item()))
+      }
+    }
+    u_val
+  }
+  run_pt <- function(u_val, warm_par) {
+    fx_pt <- base_fixed
+    v_nm <- if (!is.null(fx_pt[[par]])) fx_pt[[par]] else rep(NA_real_, k_par)
+    v_nm[index] <- u_val
+    fx_pt[[par]] <- v_nm
+    sp_pt <- make_spec_from(warm_par)
+    f_pt <- advb_fit(sp_pt, data = fit$data, chunk = fit$chunk %||% 1000L, maxit = maxit,
+      se = FALSE, units = FALSE, threads = threads, fixed = fx_pt)
+    list(par = f_pt$par, value = f_pt$value, conv = f_pt$convergence, nat = to_nat(f_pt$par, u_val))
+  }
+
+  # 從 MLE 向右、向左依序暖啟動展開
+  m_len <- length(u_grid)
+  vals <- rep(NA_real_, m_len)
+  convs <- rep(NA_integer_, m_len)
+  nats <- rep(NA_real_, m_len)
+  right_i <- which(u_grid >= est_u)
+  warm <- fit$par
+  for (ii in right_i) {
+    rp <- run_pt(u_grid[ii], warm)
+    vals[ii] <- rp$value
+    convs[ii] <- rp$conv
+    nats[ii] <- rp$nat
+    warm <- rp$par
+  }
+  left_i <- rev(which(u_grid < est_u))
+  warm <- fit$par
+  for (ii in left_i) {
+    rp <- run_pt(u_grid[ii], warm)
+    vals[ii] <- rp$value
+    convs[ii] <- rp$conv
+    nats[ii] <- rp$nat
+    warm <- rp$par
+  }
+
+  delta <- 2 * (vals - fit$value)
+  cutoff <- stats::qchisq(level, df = 1)
+  est_out <- to_nat(fit$par, est_u)
+  x_axis <- if (isTRUE(natural)) nats else u_grid
+
+  interp_side <- function(xs, ds) {
+    if (length(xs) == 0L) return(NA_real_)
+    hit <- which(ds >= cutoff)
+    if (length(hit) == 0L) return(NA_real_)
+    k_hit <- hit[1L]
+    if (k_hit == 1L) return(xs[1L])
+    d1 <- ds[k_hit - 1L]
+    d2 <- ds[k_hit]
+    if (!is.finite(d1) || !is.finite(d2) || d2 == d1) return(xs[k_hit])
+    xs[k_hit - 1L] + (cutoff - d1) / (d2 - d1) * (xs[k_hit] - xs[k_hit - 1L])
+  }
+  ri_ord <- which(u_grid > est_u)
+  li_ord <- rev(which(u_grid < est_u))
+  ci_lo <- interp_side(c(est_out, x_axis[li_ord]), c(0, delta[li_ord]))
+  ci_hi <- interp_side(c(est_out, x_axis[ri_ord]), c(0, delta[ri_ord]))
+  if (is.finite(ci_lo) && is.finite(ci_hi) && ci_lo > ci_hi) {
+    tmp <- ci_lo
+    ci_lo <- ci_hi
+    ci_hi <- tmp
+  }
+  par_label <- if (k_par == 1L) par else sprintf("%s[%d]", par, index)
+  tab <- data.frame(u_value = u_grid, par_value = nats, value = vals, delta = delta, convergence = convs)
+  structure(list(
+    par = par_label,
+    estimate = est_out,
+    u_estimate = est_u,
+    mle_value = fit$value,
+    level = level,
+    cutoff = cutoff,
+    lower = ci_lo,
+    upper = ci_hi,
+    natural = isTRUE(natural),
+    table = tab
+  ), class = "advb_profile")
+}
+
+print.advb_profile <- function(x, digits = 4L, ...) {
+  cat(sprintf("advb_profile for %s (est = %.*f, %g%% CI = [%.*f, %.*f], cutoff = %.3f)\n",
+    x$par, digits, x$estimate, 100 * x$level, digits, x$lower, digits, x$upper, x$cutoff))
+  print(x$table, digits = digits, row.names = FALSE)
+  invisible(x)
 }
 
 # 每個單位的後驗平均與標準差（經驗貝氏，參數代入估計值），逐塊算。一組節點（M = 1）

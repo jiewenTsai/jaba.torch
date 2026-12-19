@@ -939,6 +939,19 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # 自然尺度：外層參數換回模式裡的尺度（exp、logistic 等，同 prog$unpack()），只留要估計的元素。給 advb_report() 用
   # 另外加上由外層參數算出來的決定性變數（例如 lkj_corr 的相關矩陣 R）：不依賴 ψ、元素不超過 400 個的才列
   phi_entries <- prog$meta$phi_entries %||% prog$entries
+  tr_plan_all <- ir$layer$transform %||% list()
+  fixed_meta <- lapply(stats::setNames(fx, fx), \(v) {
+    e <- phi_entries[[v]]
+    tr <- tr_plan_all[[v]]
+    kind <- e$kind %||% tr$kind %||% "identity"
+    list(
+      kind = kind,
+      dims = as.integer(dims_of(v)),
+      est_idx = as.integer(e$est_idx %||% seq_len(prod(dims_of(v)))),
+      n_par = par0[[v]]$numel(),
+      tr_info = if (!is.null(tr) && kind %in% c("simplex", "ordered", "pd")) tr$info else NULL
+    )
+  })
   nat_idx <- lapply(stats::setNames(fx, fx), \(v) {
     ix <- phi_entries[[v]]$est_idx
     if (is.null(ix) || length(ix) == 0L) seq_len(prod(dims_of(v))) else as.integer(ix)
@@ -990,11 +1003,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     full = if (length(stoch_k) > 0L) vapply(ctxs[as.character(stoch_k)], \(cx) cx$full, logical(1)) else logical(0),
     cells = if (length(dat_t) > 0L) sum(vapply(dat_t, \(t) t$numel(), numeric(1))) else 0)
   # 釋放閉包環境中的大型長格式 IR 與舊引擎物件，避免記憶體隨 N × J 殘留
-  rm(ir, child, row_unit, ru, ul, uc, ctxs, static_env, store, const_env, fun_env, sv, prog, phi_entries)
+  rm(ir, child, row_unit, ru, ul, uc, ctxs, static_env, store, const_env, fun_env, sv, prog, phi_entries, tr_plan_all)
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
     lj = lj, prior = prior, natural = natural, natural_names = nat_names, natural_kind = nat_kind,
     natural_shape = nat_shape, natural_order = "col", n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    info = info_out)
+    fixed_meta = fixed_meta, info = info_out)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
       gen_stop("the outer part of the objective is not finite at the starting values")
@@ -1031,6 +1044,79 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         if (!all(is.finite(b))) gen_stop("the generated function is not finite at the starting values (give `inits`)")
         if (length(a) != length(b) || !isTRUE(max(abs(a - b) / (1 + abs(b))) < 1e-9)) gen_stop("the recording replayed at another size differs from the function")
       }
+    }
+  }
+  out
+}
+
+# 將自然尺度的 fixed 具名 list 轉成未受限尺度（給 jaba_fit(..., fixed = ...) 用）
+advb_fixed_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
+  if (is.null(fixed_nat) || length(fixed_nat) == 0L) return(NULL)
+  if (!is.list(fixed_nat) || is.null(names(fixed_nat)) || any(names(fixed_nat) == "")) {
+    stop("advb: fixed must be a named list", call. = FALSE)
+  }
+  th_nm <- names(fixed_meta)
+  bad <- setdiff(names(fixed_nat), th_nm)
+  if (length(bad)) {
+    stop("advb: fixed names that are not outer parameters (psi cannot be fixed): ",
+      paste(bad, collapse = ", "), call. = FALSE)
+  }
+  out <- list()
+  for (nm in names(fixed_nat)) {
+    v_in <- fixed_nat[[nm]]
+    if (is.null(v_in)) next
+    fm <- fixed_meta[[nm]]
+    v <- as.numeric(v_in)
+    kind <- fm$kind %||% "identity"
+    if (kind %in% c("identity", "log", "logit")) {
+      n_full <- prod(fm$dims)
+      if (length(v) == fm$n_par) {
+        vv <- v
+      } else if (length(v) == n_full && length(fm$est_idx) == fm$n_par) {
+        vv <- v[fm$est_idx]
+      } else {
+        stop("advb: fixed$", nm, " must have ", fm$n_par, " values (NA for free elements)", call. = FALSE)
+      }
+      sel <- !is.na(vv)
+      if (any(sel)) {
+        if (any(!is.finite(vv[sel]))) {
+          stop("advb: fixed$", nm, " contains non-finite values", call. = FALSE)
+        }
+        if (kind == "log") {
+          if (any(vv[sel] <= 0)) {
+            stop("advb: fixed$", nm, " is on a positive (log) scale; values must be > 0", call. = FALSE)
+          }
+          vv[sel] <- log(vv[sel])
+        } else if (kind == "logit") {
+          if (any(vv[sel] <= 0 | vv[sel] >= 1)) {
+            stop("advb: fixed$", nm, " is on a probability (logit) scale; values must be strictly in (0, 1)", call. = FALSE)
+          }
+          vv[sel] <- stats::qlogis(vv[sel])
+        }
+      }
+      out[[nm]] <- vv
+    } else if (kind %in% c("simplex", "ordered", "pd")) {
+      if (all(is.na(v))) {
+        out[[nm]] <- rep(NA_real_, fm$n_par)
+      } else if (any(is.na(v))) {
+        stop("advb: partial elementwise `fixed` on `", nm, "` (", kind,
+          " constraint) is not supported; fix the entire variable or parameterize elementwise", call. = FALSE)
+      } else {
+        if (length(v) != prod(fm$dims)) {
+          stop("advb: fixed$", nm, " must have ", prod(fm$dims), " natural-scale values to fix the entire ", kind, " parameter", call. = FALSE)
+        }
+        if (any(!is.finite(v))) stop("advb: fixed$", nm, " contains non-finite values", call. = FALSE)
+        raw_th <- value_tr[[kind]]$forward(array(v, fm$dims), fm$tr_info, nm)
+        if (length(raw_th) != fm$n_par) {
+          stop("advb: fixed$", nm, " transformed length (", length(raw_th), ") does not match parameter length (", fm$n_par, ")", call. = FALSE)
+        }
+        out[[nm]] <- as.numeric(raw_th)
+      }
+    } else if (kind == "fixed_const") {
+      if (fm$n_par == 0L) next
+      stop("advb: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
+    } else {
+      stop("advb: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
     }
   }
   out

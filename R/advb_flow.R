@@ -82,7 +82,10 @@ advb_callback_quad_check <- function(extra = 2L) {
     r2 <- ctx$make_more(extra)$eval(ctx$fit$par)
     shift <- -as.numeric(ctx$vcov_th %*% r2$g)
     ctx$records$quad_check <- list(nodes = ctx$node_kind, points = c(ctx$node_count(), ctx$node_count(extra)), value = c(ctx$fit$value, r2$f),
-      shift = shift, shift_se = max(abs(shift) / sqrt(diag(ctx$vcov_th))),
+      shift = shift, shift_se = local({
+        dv <- diag(ctx$vcov_th)
+        if (any(dv > 0)) max(abs(shift[dv > 0]) / sqrt(dv[dv > 0])) else 0
+      }),
       # 整個位移向量以共變數為尺度的長度 sqrt(gᵀ V g)。逐參數的最大值比它小 1.5 到 2 倍，一步估計又比真的重新擬合小 10% 到 40%（對抗審查 M3）
       shift_maha = sqrt(max(sum(r2$g * as.numeric(ctx$vcov_th %*% r2$g)), 0)))
   })
@@ -156,7 +159,10 @@ advb_cores <- function() {
   max(1L, min(as.integer(phys), avail))
 }
 # threads：NULL 是自動（advb_cores()）。多執行緒是一塊一個執行緒，所以塊的大小不超過 單位數 / 執行緒數
-advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(), se = FALSE, units = FALSE, threads = NULL) {
+# fixed：具名 list，每個元素是和該參數等長的數值向量（未受限尺度），NA 是自由、其他值是固定在那個值。
+#   例：fixed = list(a = c(NA, 0.5, NA)) 把 a 的第 2 個元素固定在 0.5。只給解的 embedding 與 objective = "mml"；ψ 參數不能固定
+#   固定的元素標準誤是 0，vcov 維持原本尺寸，Hessian 只含自由元素
+advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(), se = FALSE, units = FALSE, threads = NULL, fixed = NULL) {
   threads <- as.integer(threads %||% advb_cores())
   if (advb_is_fun_model(spec$module)) {
     m <- NULL
@@ -182,9 +188,39 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   psi <- spec$psi
   th <- setdiff(names(par), psi)
   if (length(setdiff(psi, names(par)))) stop("advb: psi names that are not parameters of the module: ", paste(setdiff(psi, names(par)), collapse = ", "), call. = FALSE)
-  n_th <- length(advb_pack(par[th]))
+  free <- rep(TRUE, length(advb_pack(par[th])))
+  if (length(fixed)) {
+    if (!is.list(fixed) || is.null(names(fixed)) || any(names(fixed) == "")) stop("advb: fixed must be a named list", call. = FALSE)
+    bad <- setdiff(names(fixed), th)
+    if (length(bad)) stop("advb: fixed names that are not outer parameters (psi cannot be fixed): ", paste(bad, collapse = ", "), call. = FALSE)
+    if (spec$embedding != "solved") stop("advb: fixed is available with solved embeddings only", call. = FALSE)
+    at <- 0L
+    for (nm in th) {
+      k <- par[[nm]]$numel()
+      if (!is.null(fixed[[nm]])) {
+        v <- as.numeric(fixed[[nm]])
+        if (length(v) != k) stop("advb: fixed$", nm, " must have ", k, " values (NA for free elements)", call. = FALSE)
+        set <- !is.na(v)
+        if (any(!is.finite(v[set]))) stop("advb: fixed$", nm, " contains non-finite values", call. = FALSE)
+        free[at + which(set)] <- FALSE
+        cur <- as.numeric(par[[nm]]$reshape(-1L))
+        cur[set] <- v[set]
+        par[[nm]] <- torch_tensor(cur, dtype = dt64())$reshape(par[[nm]]$shape)
+      }
+      at <- at + k
+    }
+    if (!any(free)) stop("advb: fixed leaves no free outer parameter", call. = FALSE)
+  }
+  n_th <- length(free)
+  i_free <- which(free)
   if (is.null(lo_th) || length(lo_th) != n_th) lo_th <- rep(-Inf, n_th)
   if (is.null(hi_th) || length(hi_th) != n_th) hi_th <- rep(Inf, n_th)
+  if (length(fixed)) {
+    x_init <- advb_pack(par[th])
+    if (any(x_init[!free] < lo_th[!free]) || any(x_init[!free] > hi_th[!free])) {
+      stop("advb: fixed parameter value lies outside the parameter bounds [lower, upper]", call. = FALSE)
+    }
+  }
   # 學的 embedding 配 MML 在任何維度都不合法（需先在跑起點前擋下，避免 d <= 3 白跑 Laplace、d >= 4 靜默改走 IWVI）
   if (spec$embedding == "learned" && spec$objective == "mml") {
     stop("advb: learned embeddings cannot use objective = \"mml\" (no upper bound with fixed nodes); use embedding = \"solved\" for MML, or objective = \"elbo\" / \"iwae\"", call. = FALSE)
@@ -263,6 +299,14 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
     ctx$records$hessian <- "exact"
     eng$hess(par)
   }
+  # 外層 Hessian 只留自由元素
+  hess_free <- function(eng, par, k_eff = NULL) as.matrix(hess_mml(eng, par, k_eff = k_eff))[i_free, i_free, drop = FALSE]
+  # 保留 Hessian（不是正定也留），advb_weak() 用。欄位名 H_source 避免 R $ 部分比對撞到 records$hessian
+  keep_H <- function(H, kind) {
+    ctx$H <- as.matrix(H)
+    ctx$records$H_source <- kind
+    ctx$H
+  }
   ctx$module <- m
   ctx$lj <- lj
   ctx$data <- data
@@ -293,7 +337,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   }
   if (spec$embedding == "solved") {
     eng <- make()
-    fit <- advb_optim_cpp(eng, par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th)
+    fit <- advb_optim_cpp(eng, par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th, free = free)
     # halton 而且使用者沒有給 K：自動加節點。在估計值上把 K 加倍，用梯度差 (g2 - g1) 估計「估計值會移動幾個 SE」（取逐參數最大值，
     # 與 3 維以下 quad_check 一致，並同步記錄聯合長度 shift_maha）。超過 k_tol 就用 2K 接著擬合，直到 k_max
     if (halton_mml && is.null(spec$K)) {
@@ -301,22 +345,24 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
       V0 <- NULL
       while (K_now < spec$k_max) {
         if (is.null(V0)) {
-          V0 <- tryCatch(if (length(psi)) advb_psi_se(eng, fit$par, th, psi, side = "forward")$vcov else solve(as.matrix(hess_mml(eng, fit$par, k_eff = K_now))), error = \(e) NULL)
+          V0 <- tryCatch(if (length(psi)) advb_psi_se(eng, fit$par, th, psi, side = "forward", free = free)$vcov else solve(hess_free(eng, fit$par, k_eff = K_now)), error = \(e) NULL)
           if (is.null(V0)) break
-          V0 <- V0[seq_along(advb_pack(fit$par[th])), seq_along(advb_pack(fit$par[th])), drop = FALSE]
+          V0 <- advb_embed_vcov(V0[seq_along(i_free), seq_along(i_free), drop = FALSE], i_free, n_th)
         }
         g1 <- eng$eval(fit$par)$g
         e2 <- make(2L * K_now)
         g2 <- e2$eval(fit$par)$g
         dg <- g2 - g1
+        dg[!free] <- 0
         step_v <- as.numeric(V0 %*% dg)
-        sh_se <- max(abs(step_v) / sqrt(pmax(diag(V0), 1e-30)))
+        dv0 <- diag(V0)
+        sh_se <- if (any(dv0 > 0)) max(abs(step_v[dv0 > 0]) / sqrt(dv0[dv0 > 0])) else 0
         mh <- sqrt(max(sum(dg * step_v), 0))
         path <- rbind(path, data.frame(K = K_now, shift = sh_se, shift_maha = mh, value = fit$value))
         if (!is.finite(sh_se) || sh_se <= spec$k_tol) break
         K_now <- 2L * K_now
         eng <- e2
-        fit <- advb_optim_cpp(eng, fit$par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th)
+        fit <- advb_optim_cpp(eng, fit$par, maxit = maxit, on_eval = on_eval("main"), lower = lo_th, upper = hi_th, free = free)
       }
       ctx$records$nodes_auto <- list(K = K_now, path = path, reached_max = K_now >= spec$k_max)
       if (K_now >= spec$k_max && !is.null(path) && utils::tail(path$shift, 1L) > spec$k_tol) {
@@ -327,8 +373,8 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
     if (fit$convergence != 0L) warning("advb: the optimiser did not converge (code ", fit$convergence, ")", call. = FALSE)
     if (se || units) {
       # 訊息矩陣不是正定時不給標準誤，擬合結果照樣回傳（第二次審查，缺陷 3）
-      pd_inv <- function(H) {
-        H <- as.matrix(H)
+      pd_inv <- function(H, kind = "mml") {
+        H <- keep_H(H, kind)
         ev <- if (all(is.finite(H))) eigen(0.5 * (H + t(H)), symmetric = TRUE, only.values = TRUE)$values else NA_real_
         if (anyNA(ev) || min(ev) <= 1e-10 * max(abs(ev))) {
           warning("advb: the information matrix is not positive definite (", sum(ev <= 0, na.rm = TRUE), " eigenvalues not above zero); no standard errors", call. = FALSE)
@@ -337,22 +383,27 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         solve(H)
       }
       if (length(psi)) {
-        s <- tryCatch(advb_psi_se(eng, fit$par, th, psi), error = \(e) {
+        kp <- new.env(parent = emptyenv())
+        s <- tryCatch(advb_psi_se(eng, fit$par, th, psi, free = free, keep = kp), error = \(e) {
           if (!grepl("not positive definite", conditionMessage(e), fixed = TRUE)) stop(e)
           warning(conditionMessage(e), "; no standard errors", call. = FALSE)
           NULL
         })
+        if (!is.null(kp$H)) keep_H(kp$H, "psi layer, forward differences")
         if (!is.null(s)) {
           fit$par <- s$par
           ctx$fit <- fit
-          ctx$vcov <- s$vcov
+          n_psi <- nrow(s$vcov) - length(i_free)
+          ctx$vcov <- advb_embed_vcov(s$vcov, c(i_free, n_th + seq_len(n_psi)), n_th + n_psi)
         }
       } else if (spec$objective == "mml") {
-        ctx$vcov <- pd_inv(hess_mml(eng, fit$par))
+        ctx$vcov <- advb_embed_vcov(pd_inv(hess_free(eng, fit$par)), i_free, n_th)
+      } else if (length(fixed)) {
+        stop("advb: fixed with a ", spec$objective, " objective needs the sandwich, which is not done yet", call. = FALSE)
       } else {
         # 只算一次 Hessian，避免重複計算
         H_eval <- eng$hess(fit$par)
-        if (is.null(pd_inv(H_eval))) {
+        if (is.null(pd_inv(H_eval, spec$objective))) {
           ctx$vcov <- NULL
         } else {
           # 目標不是邊際概似：三明治（對抗審查 M5）。每個單位的值由 R 引擎給
@@ -362,7 +413,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         }
       }
       if (length(psi) && spec$objective != "mml") warning("advb: with a psi layer the standard errors of a ", spec$objective, " objective have no sandwich correction yet", call. = FALSE)
-      if (!is.null(ctx$vcov)) ctx$vcov_th <- ctx$vcov[seq_along(advb_pack(fit$par[th])), seq_along(advb_pack(fit$par[th])), drop = FALSE]
+      if (!is.null(ctx$vcov)) ctx$vcov_th <- ctx$vcov[seq_len(n_th), seq_len(n_th), drop = FALSE]
     }
     if (units && is.null(ctx$vcov)) {
       warning("advb: no unit posteriors without a positive definite information matrix", call. = FALSE)
@@ -400,6 +451,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         if (!is.null(os) && os$left <= 0.1) {
           fit$par <- os$par
           fit$value <- os$value
+          if (!is.null(os$H)) keep_H(os$H, "one step to the MLE")
           ctx$vcov <- os$vcov
           ctx$records$se_kind <- "one step to the MLE"
         } else {
@@ -408,7 +460,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
           fit$value <- f2$value
           fit$convergence <- f2$convergence
           if (f2$convergence != 0L) warning("advb: the optimiser did not converge (code ", f2$convergence, ")", call. = FALSE)
-          H <- as.matrix(hess_mml(eng, f2$par, k_eff = k_ref))
+          H <- keep_H(hess_mml(eng, f2$par, k_eff = k_ref), "MML optimiser after IWVI")
           ev <- if (all(is.finite(H))) eigen(0.5 * (H + t(H)), symmetric = TRUE, only.values = TRUE)$values else NA_real_
           if (anyNA(ev) || min(ev) <= 1e-10 * max(abs(ev))) {
             warning("advb: the information matrix is not positive definite; no standard errors", call. = FALSE)
@@ -482,6 +534,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
         NULL
       })
       if (!is.null(Hl)) {
+        Hl <- keep_H(Hl, "linear response")
         ev <- eigen(Hl, symmetric = TRUE, only.values = TRUE)$values
         if (min(ev) <= 1e-10 * max(abs(ev))) {
           warning("advb: the information matrix is not positive definite; no standard errors", call. = FALSE)
@@ -504,8 +557,16 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
   # 把估計值寫回模組，之後可以照平常的 nn_module 使用
   if (!is.null(m)) with_no_grad(for (nm in names(fit$par)) m$parameters[[nm]]$copy_(fit$par[[nm]]))
   nm_all <- unlist(lapply(c(th, psi), \(k) rep(k, fit$par[[k]]$numel())))
+  # 元素名稱：a[1]、a[2]……（只有一個元素時就是名稱本身）
+  nm_el <- unlist(lapply(th, \(k) if (fit$par[[k]]$numel() == 1L) k else sprintf("%s[%d]", k, seq_len(fit$par[[k]]$numel()))))
+  H_out <- ctx$H
+  if (!is.null(H_out) && nrow(H_out) == length(i_free)) dimnames(H_out) <- list(nm_el[i_free], nm_el[i_free])
+  if (length(fixed)) {
+    ctx$records$fixed <- nm_el[-i_free]
+    ctx$records$fixed_mask <- !free
+  }
   structure(list(module = m, spec = spec, par = fit$par, emb = fit$emb, value = fit$value, convergence = fit$convergence, backend = backend,
-    backend_why = why, engine = eng, records = ctx$records, vcov = ctx$vcov,
+    backend_why = why, engine = eng, records = ctx$records, vcov = ctx$vcov, hessian = H_out,
     se = if (!is.null(ctx$vcov)) stats::setNames(sqrt(diag(ctx$vcov)), nm_all[seq_len(nrow(ctx$vcov))]), units = unit_out,
     data = data, chunk = chunk), class = "advb_fit")
 }
@@ -673,6 +734,6 @@ vcov.advb_fit <- function(object, ...) {
 
 logLik.advb_fit <- function(object, ...) {
   val <- -as.numeric(object$value)
-  df <- length(advb_pack(object$par[setdiff(names(object$par), object$spec$psi)]))
+  df <- length(advb_pack(object$par[setdiff(names(object$par), object$spec$psi)])) - length(object$records$fixed)
   structure(val, df = df, class = "logLik")
 }

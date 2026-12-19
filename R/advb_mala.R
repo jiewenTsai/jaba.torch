@@ -15,9 +15,18 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
   spec <- fit$spec
   psi <- spec$psi
   th <- setdiff(names(fit$par), psi)
-  x0 <- advb_pack(fit$par[th])
-  D <- length(x0)
-  if (D == 0L) stop("advb_mala: no outer parameters to sample", call. = FALSE)
+  x0_full <- advb_pack(fit$par[th])
+  n_full <- length(x0_full)
+  free_mask <- if (!is.null(fit$records$fixed_mask) && length(fit$records$fixed_mask) == n_full) {
+    !as.logical(fit$records$fixed_mask)
+  } else {
+    rep(TRUE, n_full)
+  }
+  i_free <- which(free_mask)
+  D <- length(i_free)
+  if (D == 0L) stop("advb_mala: no free outer parameters to sample", call. = FALSE)
+  x0 <- x0_full[i_free]
+  full_x <- function(zf) replace(x0_full, i_free, zf)
 
   # 取出模式與資料，並重建與 fit 相同節點設定的獨立每鏈引擎
   if (advb_is_fun_model(spec$module)) {
@@ -57,15 +66,17 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
     }
   }
 
-  # 預條件矩陣：預設取 fit$vcov 的外層參數區塊（Cholesky 白化）
+  # 預條件矩陣：預設取 fit$vcov 的自由外層參數區塊（Cholesky 白化）
   pc <- precond
   if (is.null(pc) && !is.null(fit$vcov)) {
-    pc <- fit$vcov[seq_len(D), seq_len(D), drop = FALSE]
+    pc <- fit$vcov[i_free, i_free, drop = FALSE]
+  } else if (!is.null(pc) && nrow(pc) == n_full && ncol(pc) == n_full && D < n_full) {
+    pc <- pc[i_free, i_free, drop = FALSE]
   }
   par_names <- unlist(lapply(th, \(nm) {
     k <- fit$par[[nm]]$numel()
     if (k == 1L) nm else sprintf("%s[%d]", nm, seq_len(k))
-  }))
+  }))[i_free]
   n_chains <- as.integer(n_chains)
 
   # 每條鏈獨立引擎：各自持有 Comp::u 與 ψ 層暖啟動起點，互不干擾
@@ -99,9 +110,9 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
   chain_par <- lapply(seq_len(n_chains), \(i) lapply(fit$par, \(t) t$detach()$clone()))
   if (use_batch && !all(vapply(chain_eng, \(e) is.function(e$um_fn), logical(1)))) use_batch <- FALSE
 
-  # 邊界（只對外層參數 th 檢查）
-  lo_v <- if (!is.null(lo) && length(lo) == D) as.numeric(lo) else rep(-Inf, D)
-  hi_v <- if (!is.null(hi) && length(hi) == D) as.numeric(hi) else rep(Inf, D)
+  # 邊界（只對自由外層參數檢查）
+  lo_v <- if (!is.null(lo) && length(lo) == n_full) as.numeric(lo)[i_free] else rep(-Inf, D)
+  hi_v <- if (!is.null(hi) && length(hi) == n_full) as.numeric(hi)[i_free] else rep(Inf, D)
 
   if (use_batch) {
     um_fns <- lapply(chain_eng, `[[`, "um_fn")
@@ -120,7 +131,7 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
         zc <- as.numeric(z_mat[c, ])
         if (any(!is.finite(zc)) || any(zc < lo_v) || any(zc > hi_v)) next
         cur <- chain_par[[c]]
-        cur[th] <- advb_unpack(zc, fit$par[th])
+        cur[th] <- advb_unpack(full_x(zc), fit$par[th])
         cur_list[[c]] <- cur
         p_list[[c]] <- vec_fn(cur[th])
         valid[c] <- TRUE
@@ -136,9 +147,9 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
           if (is.null(rk) || length(rk) < 2L) next
           fv <- num_t(rk[[1L]])
           gv <- num_t(rk[[2L]])
-          if (!is.finite(fv) || any(!is.finite(gv))) next
+          if (!is.finite(fv) || any(!is.finite(gv[i_free]))) next
           lp[c] <- -fv
-          gr[c, ] <- -gv
+          gr[c, ] <- -gv[i_free]
           chain_par[[c]] <- cur_list[[c]]
         }
         return(list(lp = lp, grad = gr))
@@ -260,9 +271,9 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
         cb <- cr_b[[m]]
         if (is.null(cb) || length(cb) < 1L) next
         gv <- num_t(out_b[[k]][[1L]] - cb[[1L]])
-        if (!is.finite(f_lap[c]) || any(!is.finite(gv))) next
+        if (!is.finite(f_lap[c]) || any(!is.finite(gv[i_free]))) next
         lp[c] <- -f_lap[c]
-        gr[c, ] <- -gv
+        gr[c, ] <- -gv[i_free]
         cur <- cur_list[[c]]
         cur[psi] <- advb_unpack(num_t(s_list[[c]]), like_s)
         chain_par[[c]] <- cur
@@ -278,11 +289,11 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
         zc <- as.numeric(z_mat[c, ])
         if (any(!is.finite(zc)) || any(zc < lo_v) || any(zc > hi_v)) next
         cur <- chain_par[[c]]
-        cur[th] <- advb_unpack(zc, fit$par[th])
+        cur[th] <- advb_unpack(full_x(zc), fit$par[th])
         r <- tryCatch(chain_eng[[c]]$eval(cur, grad = TRUE), error = \(e) NULL)
-        if (is.null(r) || !is.finite(r$f) || any(!is.finite(r$g))) next
+        if (is.null(r) || !is.finite(r$f) || any(!is.finite(r$g[i_free]))) next
         lp[c] <- -as.numeric(r$f)
-        gr[c, ] <- -as.numeric(r$g)
+        gr[c, ] <- -as.numeric(r$g)[i_free]
         if (!is.null(r$par)) chain_par[[c]] <- r$par else chain_par[[c]] <- cur
       }
       list(lp = lp, grad = gr)
@@ -317,7 +328,7 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
     S <- dim(res$draws)[1L]
     C <- dim(res$draws)[2L]
     first_p <- fit$par
-    first_p[th] <- advb_unpack(res$draws[1L, 1L, ], fit$par[th])
+    first_p[th] <- advb_unpack(full_x(res$draws[1L, 1L, ]), fit$par[th])
     y1 <- torch::with_no_grad(torch_cat(lapply(unname(nat_fn(first_p)), \(t) t$reshape(-1L))))
     K_nat <- y1$numel()
     nat_draws <- array(NA_real_, dim = c(S, C, K_nat))
@@ -325,7 +336,7 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
       for (s in seq_len(S)) {
         for (c in seq_len(C)) {
           cur <- fit$par
-          cur[th] <- advb_unpack(res$draws[s, c, ], fit$par[th])
+          cur[th] <- advb_unpack(full_x(res$draws[s, c, ]), fit$par[th])
           y <- torch_cat(lapply(unname(nat_fn(cur)), \(t) t$reshape(-1L)))
           nat_draws[s, c, ] <- as.numeric(y$cpu())
         }
@@ -367,7 +378,7 @@ advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_w
       torch::torch_manual_seed(as.integer(seed) + 777L)
       for (idx_m in seq_len(M_u)) {
         cur <- fit$par
-        cur[th] <- advb_unpack(flat[pick[idx_m], ], fit$par[th])
+        cur[th] <- advb_unpack(full_x(flat[pick[idx_m], ]), fit$par[th])
         for (a in seq(1L, n, by = chunk)) {
           len <- min(chunk, n - a + 1L)
           dat_c <- lapply(data, \(t) t$narrow(1L, a, len))
