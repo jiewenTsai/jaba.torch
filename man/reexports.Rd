@@ -4,6 +4,7 @@
 \name{reexports}
 \alias{reexports}
 \alias{jaba_model}
+\alias{dsl_set_inference}
 \alias{fit}
 \title{Objects exported from other packages}
 \keyword{internal}

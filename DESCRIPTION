@@ -1,48 +1,36 @@
 Package: jaba.torch
-Title: jaba on an R torch Compute Backend
-Version: 0.3.0.9000
+Title: Unified SEAD / ADVB and Batched MALA Latent-Variable Engine on R torch
+Version: 0.4.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
-Description: Pure R torch hierarchical latent-variable modeling engine built on
-    jaba.ir and lumos (jaba(), jaba_check(), jaba_fit(), jaba_gva(),
-    as_objective()), supporting exact outer ELGM, adaptive quadrature, discrete
-    enumeration, closed-form/bipartite-Schur/IFT Laplace (CCREM), Gaussian
-    variational approximation (LRVB/sandwich SE), and deterministic Cut /
-    Semi-Modular Inference (jaba_smi()). The RTMB engine lives in the jaba
-    package.
+Description: Unified R torch hierarchical latent-variable modeling engine built
+    on jaba.ir and lumos. Supports unit-level adaptive Gauss-Hermite quadrature,
+    shifted-Halton quasi-Monte Carlo (4D+), IWVI, row-by-row fixed-node outer
+    Hessian, shared-effect Laplace (psi layer), two-stage Cut inference with
+    corrected standard errors, and preconditioned batched MALA / ChEES-HMC
+    outer sampling.
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends:
     R (>= 4.4.0)
 Imports:
     generics,
-    jaba.ir,
+    jaba.ir (>= 0.2.0),
     torch,
-    lumos (>= 0.5.15),
+    lumos (>= 0.6.1),
     Matrix,
     parallel,
     stats,
     utils
 Suggests:
-    RTMB,
-    aghq,
-    coda,
     loo,
     mvQuad,
+    parallelly,
     posterior,
-    strucchange,
-    lavaan,
-    mirt,
-    numDeriv,
-    statmod,
-    CDM,
-    lme4,
-    poLCA,
-    testthat (>= 3.0.0),
-    withr
+    testthat (>= 3.0.0)
 Remotes:
     jiewenTsai/jaba.ir,
     jiewenTsai/lumos
 Config/testthat/edition: 3
-Config/testthat/parallel: true
+Config/testthat/parallel: false
 Roxygen: list(markdown = TRUE)
 Config/roxygen2/version: 8.1.0
