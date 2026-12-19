@@ -96,5 +96,5 @@ advb_one_step <- function(eng, eng_h, par, tol = 0.05, max_steps = 3L) {
     left <- max(abs(as.numeric(V %*% r$g)) / sqrt(diag(V)))
     if (left < tol) break
   }
-  list(par = par, value = r$f, vcov = V, moved = path, left = left, steps = k)
+  list(par = par, value = r$f, vcov = V, H = H, moved = path, left = left, steps = k)
 }

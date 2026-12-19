@@ -150,8 +150,19 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
   out
 }
 
-# optim 走非 ψ 的參數，給 C++ 引擎用（有沒有 ψ 都可以）；支援下界 lower 與上界 upper
-advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf, upper = Inf) {
+# optim 走非 ψ 的參數，給 C++ 引擎用（有沒有 ψ 都可以）；支援下界 lower、上界 upper 與 free 遮罩（FALSE 固定在 par 的值）
+advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf, upper = Inf, free = NULL) {
+  x0 <- advb_pack(par[eng$th])
+  P <- length(x0)
+  if (is.null(free)) free <- rep(TRUE, P)
+  if (length(free) != P) stop("advb: `free` must match the number of outer parameters", call. = FALSE)
+  lo <- if (is.null(lower) || length(lower) == 0L) rep(-Inf, P) else rep_len(as.numeric(lower), P)
+  hi <- if (is.null(upper) || length(upper) == 0L) rep(Inf, P) else rep_len(as.numeric(upper), P)
+  if (any(!free) && (any(x0[!free] < lo[!free]) || any(x0[!free] > hi[!free]))) {
+    stop("advb: fixed parameter value lies outside the parameter bounds [lower, upper]", call. = FALSE)
+  }
+  idx_f <- which(free)
+  full <- function(z) replace(x0, idx_f, z)
   st <- new.env()
   st$par <- par
   both <- function(x) {
@@ -167,14 +178,10 @@ advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf,
     }
     st$r
   }
-  x0 <- advb_pack(par[eng$th])
-  lo <- if (is.null(lower) || length(lower) == 0L) -Inf else lower
-  hi <- if (is.null(upper) || length(upper) == 0L) Inf else upper
-  if (length(lo) > 1L && length(lo) != length(x0)) lo <- -Inf
-  if (length(hi) > 1L && length(hi) != length(x0)) hi <- Inf
-  # 確保起點落在 [lo, hi] 內
-  x0 <- pmin(pmax(x0, lo), hi)
-  o <- optim(x0, \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", lower = lo, upper = hi, control = list(maxit = maxit, factr = 1e5))
-  both(o$par)
+  # 確保自由參數起點落在 [lo, hi] 內
+  x0_f <- pmin(pmax(x0[idx_f], lo[idx_f]), hi[idx_f])
+  o <- optim(x0_f, \(z) both(full(z))$f, \(z) both(full(z))$g[idx_f], method = "L-BFGS-B",
+    lower = lo[idx_f], upper = hi[idx_f], control = list(maxit = maxit, factr = 1e5))
+  both(full(o$par))
   list(par = st$par, value = o$value, convergence = o$convergence, counts = o$counts, H = st$r$H, emb = NULL)
 }

@@ -8,6 +8,8 @@
 \alias{advb_cut}
 \alias{advb_natural}
 \alias{advb_report}
+\alias{advb_weak}
+\alias{advb_profile}
 \alias{advb_callback}
 \alias{advb_callback_log}
 \alias{advb_callback_quad_check}
@@ -22,6 +24,8 @@
 \alias{logLik.advb_fit}
 \alias{print.advb_mala}
 \alias{summary.advb_mala}
+\alias{print.advb_weak}
+\alias{print.advb_profile}
 \title{Unified SEAD / ADVB estimation and Preconditioned Batched MALA}
 \usage{
 advb_from_jaba(model, data = NULL, inits = list(), bayes = FALSE,
@@ -39,7 +43,7 @@ advb_setup(module, embedding = c("solved", "learned"),
 advb_set_hparams(spec, ...)
 
 advb_fit(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(),
-  se = FALSE, units = FALSE, threads = NULL)
+  se = FALSE, units = FALSE, threads = NULL, fixed = NULL)
 
 advb_mala(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L,
   n_samples = 100L, step_size = 0.25, target_accept = NULL, precond = NULL,
@@ -51,6 +55,11 @@ advb_cut(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ..
 advb_natural(fit)
 
 advb_report(fit, level = 0.95)
+
+advb_weak(fit, k = 3L, top = 5L)
+
+advb_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
+  level = 0.95, natural = FALSE, maxit = 500L, threads = NULL)
 
 advb_callback(name, ...)
 
@@ -101,7 +110,15 @@ jaba_report(fit, level = 0.95)
 \item{se}{Logical (compute standard errors) or character (\code{"corrected"} / \code{"naive"} for Cut).}
 \item{units}{Logical: compute unit-level posterior summaries / SIR draws.}
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
+\item{fixed}{Optional named list of outer parameter elements fixed on the unconstrained scale (\code{NA} for free elements).}
 \item{fit}{An \code{advb_fit} object.}
+\item{k}{Number of smallest eigenvalues / flattest directions to display.}
+\item{top}{Number of largest loadings to display per direction.}
+\item{par}{Outer parameter name to profile.}
+\item{index}{Element index within \code{par} (default \code{1L}).}
+\item{grid}{Optional numeric vector of grid values.}
+\item{n_points}{Number of profile grid points when \code{grid} is \code{NULL}.}
+\item{span}{Half-width in unconstrained SEs when \code{grid} is \code{NULL}.}
 \item{sampler}{Outer MCMC sampler: \code{"mala"} or \code{"chees_hmc"}.}
 \item{n_chains}{Number of parallel chains.}
 \item{n_warmup}{Number of warmup iterations.}

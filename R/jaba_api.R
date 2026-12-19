@@ -58,6 +58,7 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param points Optional integer quadrature points per dimension (grid for d <= 3).
 #' @param K Optional integer node count (Halton for d >= 4, or IWVI importance draws).
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`.
+#' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations.
 #' @param seed Integer random seed.
@@ -68,7 +69,7 @@ jaba_fit <- function(model, data = NULL,
                      method = c("mml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
                      inits = list(), coords = NULL, se = TRUE, units = FALSE,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
-                     threads = NULL, maxit = 500L, seed = 1L, ...) {
+                     fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, ...) {
   method <- match.arg(method)
   hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
@@ -107,11 +108,18 @@ jaba_fit <- function(model, data = NULL,
   )
   spec <- do.call(advb_setup, setup_args)
 
+  fixed_unc <- if (!is.null(fixed)) {
+    if (advb_is_fun_model(gm) && !is.null(gm$fixed_meta)) {
+      advb_fixed_to_unconstrained(fixed, gm$fixed_meta, psi = gm$psi)
+    } else {
+      fixed
+    }
+  }
   need_se <- isTRUE(se) || method %in% c("mala", "chees_hmc")
   fit_units <- isTRUE(units) && !(method %in% c("mala", "chees_hmc"))
   fit_args <- c(
-    list(spec = spec, se = need_se, units = fit_units, threads = threads, maxit = maxit),
-    dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit")))]
+    list(spec = spec, se = need_se, units = fit_units, threads = threads, maxit = maxit, fixed = fixed_unc),
+    dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed")))]
   )
   res_fit <- do.call(advb_fit, fit_args)
 
@@ -181,4 +189,31 @@ jaba_report <- function(fit, level = 0.95) {
 jaba_ranef <- function(fit) {
   if (is.null(fit$units)) stop("jaba_ranef: refit with units = TRUE", call. = FALSE)
   fit$units
+}
+
+#' Weak-identification diagnostics via outer Hessian eigendecomposition
+#'
+#' @param fit An `advb_fit` object fitted with `se = TRUE` (works even when the Hessian is not positive definite).
+#' @param k Number of smallest eigenvalues / flattest directions to show.
+#' @param top Number of largest parameter loadings to show per direction.
+#' @return An `advb_weak` object.
+#' @export
+jaba_weak <- function(fit, k = 3L, top = 5L) {
+  advb_weak(fit, k = k, top = top)
+}
+
+#' Profile likelihood over a single outer parameter element
+#'
+#' @param fit An `advb_fit` object fitted with solved embeddings and `objective = "mml"`.
+#' @param par Outer parameter name.
+#' @param index Element index within `par` (default `1L`).
+#' @param grid Optional numeric vector of fixed values on the **natural** scale.
+#' @param n_points Number of grid points when `grid` is `NULL`.
+#' @param span Half-width in unconstrained SEs when `grid` is `NULL`.
+#' @param level Confidence level for the profile likelihood interval (default `0.95`).
+#' @param ... Additional arguments passed to [advb_profile()].
+#' @return An `advb_profile` object.
+#' @export
+jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, ...) {
+  advb_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = TRUE, ...)
 }
