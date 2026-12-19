@@ -7,6 +7,10 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
                            he_max_d = 30L, allow_random = FALSE) {
   ir <- prog$meta$ir
   sr_vars <- ir$layer$vars$sr
+  if (length(ir$layer$mz_list %||% list()) > 1L) {
+    stop("torch_quad_obj: combining multiple |> enumerate() variables with |> quadrature() is not supported yet",
+      call. = FALSE)
+  }
   mz <- ir$layer$mz
   if (length(sr_vars) == 0L) {
     stop("torch_quad_obj: the model has no `sr` (|> integrate() / |> quadrature()) variable", call. = FALSE)
@@ -548,7 +552,7 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       nc <- eval_nc_prior(class_env)
       z_vec <- u_t$reshape(c(-1L))
       child_env[[sr_v]] <- jtp_arr(nc$mu + nc$sd * z_vec, sr_dims)
-      lp_u <- -ts(0.5) * z_vec * z_vec - ts(half_log2pi_nc)
+      lp_u <- torch::torch_where(nc$sd > ts(0), -ts(0.5) * z_vec * z_vec - ts(half_log2pi_nc), ts(-Inf))
     } else {
       if (length(sr_vars) == 1L && d_u == 1L && sr_specs[[1L]]$full) {
         child_env[[sr_v]] <- jtp_arr(u_t$reshape(c(-1L)), sr_dims)
@@ -771,7 +775,8 @@ torch_quad_obj <- function(prog, points = NULL, adaptive = TRUE, he_mode = "auto
       lp_mat_ci <- lp_all$view(c(Qc, n_unit))$t()
       if (!is.null(nc_prior)) {
         z_ci <- z_all_nc[q_idx, , 1L]$t()
-        lp_mat_ci <- lp_mat_ci + (-ts(0.5) * z_ci * z_ci - ts(half_log2pi_nc))
+        lp_z_ci <- -ts(0.5) * z_ci * z_ci - ts(half_log2pi_nc)
+        lp_mat_ci <- torch::torch_where(nc$sd$unsqueeze(2L) > ts(0), lp_mat_ci + lp_z_ci, ts(-Inf))
       }
       part_list[[ci]] <- lp_mat_ci
     }

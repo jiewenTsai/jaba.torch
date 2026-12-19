@@ -1681,7 +1681,9 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
   })
   ir <- fill_inits(ir, fixed, mult = product_factors(tr$code, names(dat_all)), roles = roles, scale = scale)
 
-  # 為 ordered() 參數自動填入嚴格遞增起始值（若使用者未提供嚴格遞增 inits）
+  # 為 ordered() 參數自動填入嚴格遞增起始值（若先驗為正值支撐域，則使用正數遞增起點）
+  pos_dists_ord <- c("dgamma", "dexp", "dlnorm", "dinvgamma", "dweib", "dchisq", "dpar",
+    "dhalfflat", "dpc_sd", "dpc_prec")
   for (v in intersect(ord_names, fixed)) {
     entry <- ordered_par[[v]]
     dims_v <- ir$vars[[v]]$dims
@@ -1690,12 +1692,30 @@ jaba_torch_program <- function(dsl, data, inits = list(), bayes = FALSE, compile
     } else {
       jaba.ir::ordered_blocks(dims_v, axis = if (is.list(entry)) entry$axis else NULL)
     }
+    is_pos_ord <- FALSE
+    for (rr in jaba.ir::ir_var_rows(ir, v)) {
+      dd_o <- ir$decls[[ir$row_decl[rr]]]
+      if (identical(dd_o$type, "stoch")) {
+        if (dd_o$dist %in% pos_dists_ord) { is_pos_ord <- TRUE; break }
+        if (isTRUE(dd_o$truncated)) {
+          lo_e <- as.list(dd_o$rhs)[["lower_"]]
+          if (is.numeric(lo_e) && length(lo_e) == 1L && is.finite(lo_e) && lo_e >= 0) {
+            is_pos_ord <- TRUE; break
+          }
+        }
+      }
+    }
     x_v <- as.numeric(ir$values[[v]])
     need_fill <- FALSE
     for (blk in blks) {
       vals_b <- x_v[blk]
-      if (anyNA(vals_b) || (length(vals_b) > 1L && any(diff(vals_b) <= 0))) {
-        x_v[blk] <- seq(-1, 1, length.out = length(blk))
+      bad_pos <- is_pos_ord && any(!is.na(vals_b) & vals_b <= 0)
+      if (anyNA(vals_b) || bad_pos || (length(vals_b) > 1L && any(diff(vals_b) <= 0))) {
+        x_v[blk] <- if (is_pos_ord) {
+          seq(0.5, by = 0.5, length.out = length(blk))
+        } else {
+          seq(-1, 1, length.out = length(blk))
+        }
         need_fill <- TRUE
       }
     }

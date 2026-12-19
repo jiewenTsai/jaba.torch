@@ -274,3 +274,193 @@ test_that("Non-centered AGHQ (nc_prior) eliminates aliasing on 3-level nested IR
   expect_true(is.finite(fit$nll))
   expect_equal(fit$convergence, 0L)
 })
+
+# --- Adversarial Audit Regression Tests (E34) ---
+
+test_that("Audit #2: NA observations in enumerate(), markov(), and multi-var enumerate() do not produce NaN", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # LTA markov() with NA at (pid=2, tid=2)
+  set.seed(19)
+  N <- 12L; Tt <- 3L; K <- 2L; J <- 3L
+  pi0 <- c(0.6, 0.4)
+  A <- matrix(c(0.8, 0.2, 0.3, 0.7), K, K, byrow = TRUE)
+  eta <- matrix(c(-1.0, -0.5, -0.8, 1.0, 0.7, 1.1), K, J, byrow = TRUE)
+  grid <- expand.grid(pid = seq_len(N), tid = seq_len(Tt), item = seq_len(J))
+  y <- rbinom(nrow(grid), 1L, 0.5)
+  y[grid$pid == 2L & grid$tid == 2L] <- NA_integer_
+  dat <- list(y = y, pid = grid$pid, tid = grid$tid, item = grid$item,
+    N = N, Tt = Tt, K = K, J = J, alpha = c(2, 2))
+  m <- jaba_model({
+    pi0 ~ dirichlet(alpha)
+    A ~ dirichlet(alpha, dim = K)
+    eta ~ normal(0, 2, dim = c(K, J))
+    z ~ markov(pi0, A, dim = c(N, Tt)) |> enumerate()
+    y ~ bernoulli(logit = eta[z[pid, tid], item], observed = TRUE)
+  })
+  obj <- as_objective(m, dat, bayes = FALSE, inits = list(pi0 = pi0, A = A, eta = eta))
+  nll <- obj$fn(obj$par)
+  expect_true(is.finite(nll))
+  rep <- obj$report(obj$par)
+  expect_true(all(is.finite(rep$post_class)))
+  expect_lt(max(abs(apply(rep$post_class, c(1, 2), sum) - 1)), 1e-12)
+})
+
+test_that("Audit #4: nc_prior returns Inf NLL when sd <= 0 instead of finite asymmetric value", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  set.seed(41)
+  N <- 20L; J <- 3L
+  p <- rep(seq_len(N), each = J)
+  it <- rep(seq_len(J), times = N)
+  y <- rbinom(N * J, 1L, 0.5)
+  dat <- list(y = y, p = p, it = it, N = N, J = J)
+  m <- jaba_model({
+    s ~ uniform(-1, 2)
+    b ~ normal(0, 3, dim = J)
+    theta ~ normal(0, s, dim = N) |> quadrature(points = 7)
+    y ~ bernoulli(logit = theta[p] - b[it], observed = TRUE)
+  })
+  obj <- as_objective(m, dat, bayes = FALSE, inits = list(s = 0.5, b = rep(0, J)))
+  p_neg <- obj$par
+  p_neg["s"] <- -0.5
+  expect_true(is.infinite(obj$fn(p_neg)) && obj$fn(p_neg) > 0)
+})
+
+test_that("Audit #5, #6, #7: tie() |> cut() with coords, feedback=TRUE, and Stage-2-only inference works", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  set.seed(51)
+  G <- 4L; N <- 32L; J <- 4L
+  sch <- rep(seq_len(G), each = N / G)
+  th <- rnorm(N)
+  b <- c(-0.6, -0.6, 0.2, 0.8)
+  p <- rep(seq_len(N), each = J)
+  it <- rep(seq_len(J), times = N)
+  y <- rbinom(N * J, 1L, plogis(th[p] - b[it]))
+  coords <- list(person = paste0("P", 1:N), item = paste0("I", 1:J), group = paste0("G", 1:G))
+  dat <- list(y = y, p = p, it = it, sch = sch, tie_b = c(1L, 1L, 2L, 3L))
+  m <- jaba_model({
+    b ~ normal(0, 3, dim = "item") |> tie(tie_b) |> cut(se = "corrected", feedback = TRUE)
+    su ~ half_normal(2)
+    sw ~ half_normal(2)
+    u ~ normal(0, su, dim = "group") |> latent()
+    theta ~ normal(u[sch], sw, dim = "person") |> latent()
+    y ~ bernoulli(logit = theta[p] - b[it], observed = TRUE)
+  })
+  fit <- suppressWarnings(suppressMessages(
+    jaba_fit(m, dat, method = "ml", coords = coords,
+      inference = list(u = "laplace", theta = list("quadrature", points = 5L)))
+  ))
+  expect_s3_class(fit, "jaba_torch_cut")
+  expect_true(all(is.finite(fit$par)))
+  expect_false(is.null(fit$modular$feedback))
+})
+
+test_that("Audit #8, #9, #13: 3D ordered(axis=2) k_max check, positive ordered inits, non-ascending inits guard, and wishart symmetry guard", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # #8: 3D cut[item, , group] with Km1 = 3, G = 2, y in 1..4
+  dat_3d <- list(y = rep(1:4, 4), it = rep(1:2, 8), grp = rep(1:2, each = 8))
+  m_3d <- jaba_model({
+    cut ~ normal(0, 5, dim = c(2, 3, 2)) |> ordered(axis = 2)
+    y ~ ordered_logistic(0, cut[it, , grp], observed = TRUE)
+  })
+  chk_3d <- jaba_check(m_3d, dat_3d)
+  expect_true(isTRUE(chk_3d$ok))
+
+  # #9: positive prior + ordered() gets positive ascending default inits
+  m_pos <- jaba_model({
+    cut ~ gamma(2, 1, dim = 3) |> ordered()
+    y ~ ordered_logistic(0, cut, observed = TRUE)
+  })
+  obj_pos <- as_objective(m_pos, list(y = rep(1:4, 5)), bayes = TRUE)
+  expect_true(is.finite(obj_pos$fn(obj_pos$par)))
+
+  # #13a: non-ascending user inits for ordered() is rejected by jaba_check()
+  expect_error(
+    jaba_check(m_pos, list(y = rep(1:4, 5)), inits = list(cut = c(3, 2, 1))),
+    "strictly increasing"
+  )
+
+  # #13c: wishart in K=2 markov() does not get non-PD symmetry_inits
+  set.seed(61)
+  N <- 8L; Tt <- 3L; K <- 2L; P <- 2L
+  grid <- expand.grid(pid = seq_len(N), tid = seq_len(Tt))
+  Y <- matrix(rnorm(nrow(grid) * P), nrow(grid), P)
+  m_w <- jaba_model({
+    pi0 ~ dirichlet(alpha)
+    A ~ dirichlet(alpha, dim = K)
+    mu ~ normal(0, 3, dim = c(K, P))
+    Sig ~ inv_wishart(P + 2, S0)
+    z ~ markov(pi0, A, dim = c(N, Tt)) |> enumerate()
+    Y ~ multi_normal(mu[z[pid, tid], ], Sig, observed = TRUE)
+  })
+  obj_w <- as_objective(m_w, list(Y = Y, pid = grid$pid, tid = grid$tid,
+    N = N, Tt = Tt, K = K, P = P, alpha = c(2, 2), S0 = diag(P)), bayes = TRUE)
+  expect_true(is.finite(obj_w$fn(obj_w$par)))
+})
+
+test_that("Audit #11 & #12: crossed/multi-enum guards, indep multi-enum post_class, and multi_sr_1d jaba_ranef", {
+  skip_if_not_installed("torch")
+  old_opt <- options(jaba.ir.strict = TRUE, jaba.torch.fallback = "silent")
+  on.exit(options(old_opt), add = TRUE)
+
+  # #11: independent 2-var enumerate() exposes post_class and unit_ll_t
+  set.seed(71)
+  N <- 16L; J <- 2L; K <- 2L
+  p <- rep(seq_len(N), each = J); it <- rep(seq_len(J), times = N)
+  dat_ind <- list(y1 = rbinom(N * J, 1L, 0.5), y2 = rbinom(N * J, 1L, 0.5),
+    p = p, it = it, N = N, J = J, K = K, a = c(2, 2))
+  m_ind <- jaba_model({
+    w1 ~ dirichlet(a); w2 ~ dirichlet(a)
+    e1 ~ normal(0, 2, dim = c(K, J)); e2 ~ normal(0, 2, dim = c(K, J))
+    z1 ~ categorical(w1, dim = N) |> enumerate()
+    z2 ~ categorical(w2, dim = N) |> enumerate()
+    y1 ~ bernoulli(logit = e1[z1[p], it], observed = TRUE)
+    y2 ~ bernoulli(logit = e2[z2[p], it], observed = TRUE)
+  })
+  obj_ind <- as_objective(m_ind, dat_ind, bayes = FALSE)
+  rep_ind <- obj_ind$report(obj_ind$par)
+  expect_true(is.list(rep_ind$post_class) && all(c("z1", "z2") %in% names(rep_ind$post_class)))
+  expect_true(is.function(obj_ind$env$unit_ll_t))
+
+  # #11: crossed 2-var enumerate() throws clear build-time error
+  m_cross <- jaba_model({
+    w1 ~ dirichlet(a); w2 ~ dirichlet(a)
+    e ~ normal(0, 2, dim = c(K, K, J))
+    z1 ~ categorical(w1, dim = N) |> enumerate()
+    z2 ~ categorical(w2, dim = N) |> enumerate()
+    y1 ~ bernoulli(logit = e[z1[p], z2[p], it], observed = TRUE)
+  })
+  expect_error(as_objective(m_cross, dat_ind, bayes = FALSE), "crossed or shared-likelihood")
+
+  # #12: multi_sr_1d jaba_ranef uses per-variable factor names and prior SDs
+  set.seed(72)
+  N2 <- 20L; J2 <- 3L
+  p2 <- rep(seq_len(N2), each = J2); it2 <- rep(seq_len(J2), times = N2)
+  u1_t <- rnorm(N2, 0, 1); u2_t <- rnorm(N2, 0, 3)
+  y1_2 <- rnorm(N2 * J2, u1_t[p2], 0.8); y2_2 <- rnorm(N2 * J2, 0.5 * u1_t[p2] + u2_t[p2], 0.8)
+  m_ms <- jaba_model({
+    s1 ~ half_normal(2); s2 ~ half_normal(2)
+    u1 ~ normal(0, 1, dim = N2) |> quadrature(points = 7)
+    u2 ~ normal(0, 3, dim = N2) |> quadrature(points = 7)
+    y1 ~ normal(u1[p2], s1, observed = TRUE)
+    y2 ~ normal(0.5 * u1[p2] + u2[p2], s2, observed = TRUE)
+  })
+  fit_ms <- suppressWarnings(suppressMessages(
+    jaba_fit(m_ms, list(y1 = y1_2, y2 = y2_2, p2 = p2, N2 = N2), method = "map")
+  ))
+  rf <- jaba_ranef(fit_ms)
+  expect_setequal(unique(rf$factor), c("u1", "u2"))
+  rf_u2 <- rf[rf$factor == "u2", ]
+  expect_gt(mean(rf_u2$shrinkage), 0.95)
+})

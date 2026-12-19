@@ -175,15 +175,22 @@ jaba_ranef <- function(fit, tmc = TRUE, outer_uncertainty = TRUE) {
       )
     }
   } else if (!is.null(rep$eap)) {
-    lat_nm <- if (!is.null(ir) && length(ir$layer$vars$sr) > 0L) ir$layer$vars$sr[1L] else "theta"
+    sr_vars_ir <- if (!is.null(ir) && length(ir$layer$vars$sr) > 0L) ir$layer$vars$sr else "theta"
+    lat_nm <- sr_vars_ir[1L]
     eap_m <- if (is.matrix(rep$eap)) rep$eap else matrix(as.numeric(rep$eap), ncol = 1L)
     psd_m <- if (!is.null(rep$post_sd)) {
       if (is.matrix(rep$post_sd)) rep$post_sd else matrix(as.numeric(rep$post_sd), ncol = 1L)
     } else {
       matrix(NA_real_, nrow = nrow(eap_m), ncol = ncol(eap_m))
     }
-    pr_sd <- prior_sds[[lat_nm]]
-    fac_nms <- if (ncol(eap_m) == 1L) lat_nm else paste0(lat_nm, "[", seq_len(ncol(eap_m)), "]")
+    is_multi_sr <- length(sr_vars_ir) == ncol(eap_m) && ncol(eap_m) > 1L
+    fac_nms <- if (is_multi_sr) {
+      sr_vars_ir
+    } else if (ncol(eap_m) == 1L) {
+      lat_nm
+    } else {
+      paste0(lat_nm, "[", seq_len(ncol(eap_m)), "]")
+    }
     ks_vars <- if (isTRUE(outer_uncertainty)) {
       ranef_ks_outer_var(fit, fac_nms, tmc = tmc, kind = "eap")
     } else {
@@ -198,7 +205,17 @@ jaba_ranef <- function(fit, tmc = TRUE, outer_uncertainty = TRUE) {
       } else {
         sd_cond_v
       }
-      rel_v <- if (!is.null(pr_sd)) pmax(0, pmin(1, 1 - (sd_cond_v^2) / (pr_sd[min(col_j, length(pr_sd))]^2))) else rep(NA_real_, length(mn_v))
+      pr_sd_j <- if (is_multi_sr) prior_sds[[sr_vars_ir[col_j]]] else prior_sds[[lat_nm]]
+      sd_prior_col <- if (!is.null(pr_sd_j)) {
+        if (is_multi_sr) pr_sd_j[1L] else pr_sd_j[min(col_j, length(pr_sd_j))]
+      } else {
+        NA_real_
+      }
+      rel_v <- if (is.finite(sd_prior_col) && sd_prior_col > 0) {
+        pmax(0, pmin(1, 1 - (sd_cond_v^2) / (sd_prior_col^2)))
+      } else {
+        rep(NA_real_, length(mn_v))
+      }
       rows[[length(rows) + 1L]] <- data.frame(
         factor = fnm, level = seq_along(mn_v), mode = mn_v, mean = mn_v,
         sd = sd_v, sd_cond = sd_cond_v,

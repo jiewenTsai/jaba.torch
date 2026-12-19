@@ -239,6 +239,50 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     st
   }
 
+  inf_of <- function(m) {
+    if (is.null(inference) || !is.list(inference)) return(inference)
+    keep <- intersect(names(inference), all.vars(m$expr))
+    if (length(keep) > 0L) inference[keep] else NULL
+  }
+
+  # 萃取階段一參數值（包含 |> tie() 經確定性步驟重建出的目標陣列，例如 b <- b_free[...]）
+  extract_psi_vals <- function(prog1, par_vec, psi_nms) {
+    pl <- prog1$par_list(par_vec)
+    miss <- setdiff(psi_nms, names(pl))
+    if (length(miss) == 0L) return(pl[psi_nms])
+    ir1 <- prog1$meta$ir
+    sp_parent <- prog1$meta$static_parent %||% list2env(prog1$meta$static_env, parent = prog1$meta$math_env %||% torch_prog_math_env())
+    dists1 <- prog1$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
+    torch::with_no_grad({
+      up <- prog1$unpack(tt(unname(as.numeric(par_vec))))
+      env1 <- new.env(parent = sp_parent)
+      for (v in names(up$ph)) {
+        dims <- ir1$vars[[v]]$dims %||% length(ir1$values[[v]])
+        env1[[v]] <- jtp_arr(up$ph[[v]], dims)
+      }
+      for (k in ir1$order) {
+        dk <- ir1$decls[[k]]
+        if (!identical(dk$type, "determ")) next
+        if (!(dk$target %in% miss)) next
+        sp_d <- torch_prog_compile_decl(dk, ir1, k, rep(FALSE, jaba.ir::ir_n_rows(ir1)), rep(TRUE, jaba.ir::ir_n_rows(ir1)))
+        if (!is.null(sp_d)) torch_prog_eval_step(sp_d, env1, dists1, ir1)
+      }
+      out <- vector("list", length(psi_nms))
+      names(out) <- psi_nms
+      for (nm in psi_nms) {
+        if (nm %in% names(pl)) {
+          out[[nm]] <- pl[[nm]]
+        } else if (exists(nm, envir = env1, inherits = FALSE)) {
+          val_t <- as_jtp_t(get(nm, envir = env1, inherits = FALSE))$to(device = "cpu")
+          dims_nm <- ir1$vars[[nm]]$dims
+          raw_v <- as.numeric(val_t)
+          out[[nm]] <- if (length(dims_nm) > 1L) array(raw_v, dim = dims_nm) else raw_v
+        }
+      }
+      out
+    })
+  }
+
   # 若為 method == "elgm" 且可能採確定性 ELGM Cut，先在階段一檢查維度並直接執行真實 ELGM！
   use_det_elgm <- FALSE
   if (method == "elgm" && !identical(grid, "mala")) {
@@ -247,7 +291,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     } else if (cut_mode == "auto") {
       obj1_peek <- as_objective(mods$m1, cut_data1(mods, data), inits = start_of(mods$m1),
         bayes = TRUE, points = points, adaptive = adaptive, he_mode = "none",
-        coords = coords, inference = inference)
+        coords = coords, inference = inf_of(mods$m1))
       use_det_elgm <- length(obj1_peek$par) <= 8L &&
         requireNamespace("aghq", quietly = TRUE) &&
         requireNamespace("mvQuad", quietly = TRUE)
@@ -258,21 +302,23 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
   fit1 <- jaba_fit(mods$m1, cut_data1(mods, data), method = m1_method,
     inits = start_of(mods$m1), k = k, grid = grid, points = points,
     adaptive = adaptive, lower = lower, upper = upper, control = control,
-    coords = coords, inference = inference, ...)
+    coords = coords, inference = inf_of(mods$m1), ...)
 
-  # 階段一點估計（ELGM 用後驗平均映射，其餘用眾數報告值）
-  vals1 <- if (identical(m1_method, "elgm") && !is.null(fit1$summary$mean) && all(is.finite(fit1$summary$mean))) {
-    fit1$objective$env$program$par_list(fit1$summary$mean)[psi]
+  # 階段一點估計（ELGM 用後驗平均映射，其餘用眾數報告值；支援 |> tie() 目標陣列重建）
+  prog1 <- fit1$objective$env$program
+  par1_est <- if (identical(m1_method, "elgm") && !is.null(fit1$summary$mean) && all(is.finite(fit1$summary$mean))) {
+    fit1$summary$mean
   } else {
-    fit1$report[psi]
+    fit1$par
   }
+  vals1 <- extract_psi_vals(prog1, par1_est, psi)
 
   data2 <- c(data, vals1)
   m2_method <- if (method == "elgm") "map" else method
   fit2 <- jaba_fit(mods$m2, data2, method = m2_method,
     inits = start_of(mods$m2), k = k, grid = grid, points = points,
     adaptive = adaptive, lower = lower, upper = upper, control = control,
-    coords = coords, inference = inference, ...)
+    coords = coords, inference = inf_of(mods$m2), ...)
   # 第一步的邊界旗標（不正定、條件數大於 1e8、中心沒收斂等）也要出現在回傳的 fit 上（第八輪）
   if (isTRUE(fit1$boundary_flag) && nzchar(fit1$boundary_reason %||% "")) {
     fit2$boundary_flag <- TRUE
@@ -300,14 +346,16 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
   if (method %in% c("ml", "map") && se_used != "naive") {
     obj_joint <- as_objective(mods$joint, data, inits = start_of(mods$joint),
       bayes = (method != "ml"), points = points, adaptive = adaptive, he_mode = "none",
-      coords = coords, inference = inference)
+      coords = coords, inference = inf_of(mods$joint))
     jn <- names(obj_joint$par)
     n1 <- names(fit1$par)
     n2 <- names(fit2$par)
+    # 若 psi 含 |> tie()，自由參數名稱會是 <psi>_free（存在於 fit1$par 而非 fit2$par）
+    psi_pars <- intersect(unique(c(psi, setdiff(n1, n2))), unique(jn))
     par_joint <- numeric(length(jn))
     names(par_joint) <- jn
     for (v in unique(jn)) {
-      src <- if (v %in% psi) fit1$par[n1 == v] else fit2$par[n2 == v]
+      src <- if (v %in% psi_pars) fit1$par[n1 == v] else fit2$par[n2 == v]
       if (length(src) != sum(jn == v)) {
         stop(sprintf("jaba_torch_cut: `%s` has %d elements in joint model vs %d in module fit",
           v, sum(jn == v), length(src)), call. = FALSE)
@@ -318,7 +366,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     H_sym <- 0.5 * (H + t(H))
 
     k_joint <- make_var_keys(jn)
-    k_m1_psi <- make_var_keys(n1)[n1 %in% psi]
+    k_m1_psi <- make_var_keys(n1)[n1 %in% psi_pars]
     k_m2 <- make_var_keys(n2)
     i_psi <- match(k_m1_psi, k_joint)
     i_beta <- match(k_m2, k_joint)
@@ -329,7 +377,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     if (length(i_psi) > 0L && length(i_beta) > 0L) {
       H21 <- H_sym[i_beta, i_psi, drop = FALSE]
       V2 <- cov_naive
-      idx_1 <- which(n1 %in% psi)
+      idx_1 <- which(n1 %in% psi_pars)
       S11 <- fit1$vcov[idx_1, idx_1, drop = FALSE]
 
       did_sand <- FALSE
@@ -396,7 +444,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     }
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = method, inits = start_of(mods$full),
-        points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+        points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+        coords = coords, inference = inf_of(mods$full), ...)
       feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
   } else if (method %in% c("gva", "gvem") && se_used != "naive") {
@@ -424,7 +473,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     inits2_warm <- fit2$report[intersect(names(fit2$report), m2_vars)]
     solve_st2 <- build_fast_stage2_solver(
       m2_dsl = mods$m2, data_base = data, psi_vals0 = vals1, inits2 = inits2_warm,
-      bayes = TRUE, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control
+      bayes = TRUE, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+      coords = coords, inference = inf_of(mods$m2)
     )
 
     n_g <- nrow(x1_mat)
@@ -442,7 +492,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     st2_memo <- list()
     for (g in seq_len(n_g)) {
       th1_g <- stats::setNames(as.numeric(x1_mat[g, ]), names(fit1$par))
-      v1_g <- fit1$objective$env$program$par_list(th1_g)[psi]
+      v1_g <- extract_psi_vals(prog1, th1_g, psi)
       psi_flat_list[[g]] <- unlist(v1_g)
       psi_vals_list[[g]] <- v1_g
       if (!w_pos[g]) next
@@ -524,7 +574,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
 
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = "elgm", inits = start_of(mods$full),
-        k = k, grid = grid, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+        k = k, grid = grid, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+        coords = coords, inference = inf_of(mods$full), ...)
       feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
 
@@ -609,7 +660,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     inits2_warm <- fit2$report[intersect(names(fit2$report), m2_vars)]
     solve_st2 <- build_fast_stage2_solver(
       m2_dsl = mods$m2, data_base = data, psi_vals0 = vals1, inits2 = inits2_warm,
-      bayes = TRUE, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control
+      bayes = TRUE, points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+      coords = coords, inference = inf_of(mods$m2)
     )
     warm_p <- as.numeric(fit2$par)
     ok_r <- logical(n_draws)
@@ -622,7 +674,7 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
         as.numeric(fit1$par + L1 %*% stats::rnorm(d1))
       }
       names(draw_r) <- names(fit1$par)
-      v1_r <- fit1$objective$env$program$par_list(draw_r)[psi]
+      v1_r <- extract_psi_vals(prog1, draw_r, psi)
       res_r <- tryCatch(solve_st2(v1_r, warm_par = warm_p), error = function(e) list(ok = FALSE))
       st2_r_list[[r]] <- res_r
       if (isTRUE(res_r$ok)) {
@@ -669,7 +721,8 @@ jaba_torch_cut <- function(model, data, method = c("elgm", "mala", "map", "ml", 
     )
     if (do_feedback) {
       fit_full <- jaba_fit(mods$full, data, method = "map", inits = start_of(mods$full),
-        points = points, adaptive = adaptive, lower = lower, upper = upper, control = control, ...)
+        points = points, adaptive = adaptive, lower = lower, upper = upper, control = control,
+        coords = coords, inference = inf_of(mods$full), ...)
       feedback_info <- list(table = cut_feedback_table(fit2$summary, fit_full$summary, fit1$summary, psi), full = fit_full)
     }
   }

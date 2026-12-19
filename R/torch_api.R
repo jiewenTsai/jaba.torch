@@ -152,6 +152,22 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
         stop(sprintf("jaba_check: starting matrix `inits$%s` is not positive definite", nm), call. = FALSE)
       }
     }
+    ord_entry <- (tr$ordered %||% list())[[nm]]
+    if (!is.null(ord_entry)) {
+      blks_ord <- if (is.list(ord_entry) && !is.null(ord_entry$blocks)) {
+        ord_entry$blocks
+      } else {
+        jaba.ir::ordered_blocks(exp_dims, axis = if (is.list(ord_entry)) ord_entry$axis else NULL)
+      }
+      iv_num <- as.numeric(iv)
+      for (blk in blks_ord) {
+        vb <- iv_num[blk]
+        if (!anyNA(vb) && length(vb) > 1L && any(diff(vb) <= 0)) {
+          stop(sprintf("jaba_check: starting values in `inits$%s` must be strictly increasing along the ordered axis", nm),
+            call. = FALSE)
+        }
+      }
+    }
   }
 
   extract_sym <- function(e) {
@@ -275,7 +291,24 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
             cv <- extract_sym(args$cut)
             if (!is.null(cv) && !is.null(ir$vars[[cv]]$dims)) {
               cdm <- ir$vars[[cv]]$dims
-              k_max <- cdm[length(cdm)] + 1L
+              ord_ax <- NULL
+              ord_tr <- tr$ordered %||% list()
+              if (!is.null(ord_tr[[cv]]) && !is.null(ord_tr[[cv]]$axis)) {
+                ord_ax <- as.integer(ord_tr[[cv]]$axis)
+              } else {
+                for (oe in ord_tr) {
+                  if (is.list(oe) && identical(oe$source, cv) && !is.null(oe$axis)) {
+                    ord_ax <- as.integer(oe$axis); break
+                  }
+                }
+              }
+              if (is.null(ord_ax) && is.call(args$cut) && identical(args$cut[[1L]], as.name("["))) {
+                idx_args <- as.list(args$cut)[-(1:2)]
+                empty_ax <- which(vapply(idx_args, \(a) is.symbol(a) && !nzchar(as.character(a)), logical(1)))
+                if (length(empty_ax) == 1L) ord_ax <- empty_ax
+              }
+              if (is.null(ord_ax) || ord_ax < 1L || ord_ax > length(cdm)) ord_ax <- length(cdm)
+              k_max <- cdm[ord_ax] + 1L
               if (any(y_fin > k_max)) {
                 stop(sprintf("jaba_check: observed category in `%s` (%d) exceeds K = %d implied by cutpoints `%s`",
                   v_tgt, as.integer(max(y_fin)), as.integer(k_max), cv), call. = FALSE)
@@ -339,15 +372,16 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
   need_sym <- setdiff(names(Filter(\(v) !isTRUE(v$data), ir$vars)),
     c(names(inits), marg_vars))
   if (length(marg_vars) > 0L && length(need_sym) > 0L) {
-    mz <- jaba.ir::marg_setup(ir, marg_vars[1L])
-    if (!isTRUE(mz$multi)) {
+    for (mv in marg_vars) {
+      mz <- tryCatch(jaba.ir::marg_setup(ir, mv), error = function(e) NULL)
+      if (is.null(mz) || isTRUE(mz$multi)) next
       C <- mz$n_class
       make_sym_seq <- function(v) {
         sup <- var_support[[v]] %||% "real"
+        if (identical(sup, "pd")) return(NULL)
         raw_s <- seq(-0.4, 0.4, length.out = C)
         if (identical(sup, "positive")) return(exp(raw_s))
         if (identical(sup, "unit")) {
-          # 若為 ddirch 單純形，回傳正且和為 1 的微擾向量；若為 dbeta，回傳 (0, 1) 內微擾值
           v_decls <- Filter(\(dd) dd$type == "stoch" && identical(dd$target, v), ir$decls)
           if (length(v_decls) > 0L && all(vapply(v_decls, \(dd) identical(dd$dist, "ddirch"), logical(1)))) {
             p0 <- exp(raw_s * 0.2)
@@ -373,14 +407,19 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, inference = N
         d <- ir$decls[[k]]
         for (r in d$refs) {
           v <- r$var
-          if (v %in% names(inits) || isTRUE(ir$vars[[v]]$data)) next
+          if (v %in% names(inits) || v %in% names(symmetry_inits) || v %in% marg_vars || isTRUE(ir$vars[[v]]$data)) next
+          if (identical(var_support[[v]], "pd")) next
           dims <- ir$vars[[v]]$dims
           s_vec <- make_sym_seq(v)
+          if (is.null(s_vec)) next
           if (length(dims) == 1L && dims[1L] == C) {
             symmetry_inits[[v]] <- s_vec
           } else if (length(dims) == 2L && dims[2L] == C) {
             symmetry_inits[[v]] <- matrix(rep(s_vec, each = dims[1L]),
               nrow = dims[1L], ncol = C)
+          } else if (length(dims) == 2L && dims[1L] == C) {
+            symmetry_inits[[v]] <- matrix(rep(s_vec, times = dims[2L]),
+              nrow = C, ncol = dims[2L])
           }
         }
       }
