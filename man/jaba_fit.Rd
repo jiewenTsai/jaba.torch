@@ -11,7 +11,7 @@
 jaba_check(model, data, inits = list(), coords = NULL, bayes = FALSE)
 
 jaba_fit(model, data = NULL,
-  method = c("mml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
+  method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
   inits = list(), coords = NULL, se = TRUE, units = FALSE,
   points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
   fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, ...)
@@ -33,7 +33,7 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{inits}{Optional named list of starting values.}
 \item{coords}{Optional named list of coordinate labels (DSL v2).}
 \item{bayes}{Logical: include priors and Jacobians?}
-\item{method}{Estimation method: \code{"mml"}, \code{"map"}, \code{"laplace"}, \code{"elbo"}, \code{"iwvi"}, \code{"mala"}, or \code{"chees_hmc"}.}
+\item{method}{Estimation method: \code{"mml"} (default; \code{"ml"} is the same), \code{"map"}, \code{"laplace"}, \code{"elbo"} or \code{"iwvi"}. \code{"mala"} and \code{"chees_hmc"} are deprecated: they warn and call \code{jaba_draws()}.}
 \item{se}{Logical: compute standard errors (default \code{TRUE}).}
 \item{units}{Logical: compute unit-level posterior summaries / SIR draws.}
 \item{points}{Optional integer quadrature points per dimension.}
@@ -54,11 +54,11 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{level}{Confidence level for profile likelihood interval (default \code{0.95}).}
 \item{natural}{Logical: is \code{grid} (and the reported interval) on the natural scale? Default \code{TRUE}.}
 \item{object}{A \code{jaba_dsl} or \code{jaba_check_result} object.}
-\item{...}{Additional arguments forwarded to \code{lumos::lumos_setup()}, \code{lumos::lumos_fit()}, or \code{lumos::lumos_draws()}.}
+\item{...}{Additional arguments forwarded to \code{lumos::lumos_setup()} or \code{lumos::lumos_fit()}.}
 }
 \value{
-A \code{lumos_fit}, \code{lumos_draws}, \code{jaba_check_result}, or unit-level posterior list.
+\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list.
 }
 \description{
-Unified high-level interface to compile, check, fit, and sample hierarchical latent-variable models on \pkg{torch} and \pkg{lumos}.
+Compile, check and fit hierarchical latent-variable models with \pkg{lumos}. \code{jaba_fit()} only optimizes (or fits a variational approximation); sampling is done by \code{jaba_draws()}.
 }
