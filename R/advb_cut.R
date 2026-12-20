@@ -6,7 +6,8 @@
 #
 # 標準誤（se = "corrected"，Murphy-Topel 不含兩步的交叉項）：
 #   V = V2 + V2 C V1 Cᵀ V2，C = d(第二步的梯度)/d(ψc)，V1 是 ψc 的共變數，V2 是第二步外層參數的共變數
-#   C 用前向差分：每個 ψc 的元素把代入的值移一小步，重建第二步的模式，在第二步的估計值上算梯度
+#   C 用前向差分：每個 ψc 的元素移一小步，在第二步的估計值上算梯度。第二步的模式另外編譯一次、把 ψc 當成
+#   參數（ψc ~ flat()，不進最佳化），移動 ψc 只是換一個輸入值，不必每次重建模式
 #   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
 # 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
 advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
@@ -62,12 +63,33 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
     node_args <- list(points = if (isTRUE(sp_f2$points_given)) sp_f2$points, K = k_used, M = sp_f2$M, nodes = sp_f2$nodes, node_scale = sp_f2$node_scale,
       seed = sp_f2$seed)
     node_args <- node_args[intersect(names(Filter(Negate(is.null), node_args)), names(formals(advb_setup)))]
-    grad2 <- function(v) {
-      g <- build(mods$m2, c(data, v), start_of(mods$m2))
-      sp2 <- setup(g, node_args)
-      e <- suppressWarnings(do.call(advb_fit, c(list(sp2, maxit = 0L), fit_args[setdiff(names(fit_args), "maxit")])))$engine
-      e$eval(f2$par)$g
+    engine_of <- function(g) {
+      suppressWarnings(do.call(advb_fit, c(list(setup(g, node_args), maxit = 0L), fit_args[setdiff(names(fit_args), "maxit")])))$engine
     }
+    # 只編譯一次：第二步的模式加上 ψc ~ flat(dim = )。梯度的元素照第二步外層參數的順序取出
+    grad2 <- tryCatch({
+      m2c <- mods$m2
+      m2c$expr <- as.call(c(as.list(m2c$expr), lapply(psi_c, function(v) {
+        d <- dim(vals[[v]]) %||% length(vals[[v]])
+        call("~", as.name(v), if (identical(as.integer(d), 1L)) quote(flat()) else bquote(flat(dim = .(as.integer(d)))))
+      })))
+      gc2 <- build(m2c, data, c(start_of(mods$m2), vals))
+      th_c <- setdiff(names(gc2$par), gc2$psi)
+      n_c <- vapply(gc2$par[th_c], \(t) t$numel(), numeric(1))
+      if (!all(th2 %in% th_c) || !all(psi_c %in% th_c) || any(n_c[psi_c] != lengths(vals[psi_c])) ||
+        any(n_c[th2] != vapply(f2$par[th2], \(t) t$numel(), numeric(1)))) stop("layout")
+      ends <- cumsum(n_c)
+      keep <- unlist(lapply(th2, \(nm) ends[[nm]] - n_c[[nm]] + seq_len(n_c[[nm]])), use.names = FALSE)
+      ec <- engine_of(gc2)
+      shape_c <- lapply(gc2$par[psi_c], \(t) t$shape)
+      function(v) {
+        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) advb_t(as.numeric(v[[nm]]))$reshape(shape_c[[nm]])))
+        ec$eval(par[names(gc2$par)])$g[keep]
+      }
+    }, error = function(e) NULL)
+    single <- !is.null(grad2)
+    # 編譯不出來（ψc 不能當成沒有限制的參數）時退回逐次重建
+    if (!single) grad2 <- function(v) engine_of(build(mods$m2, c(data, v), start_of(mods$m2)))$eval(f2$par)$g
     g0 <- grad2(vals)
     C <- vapply(seq_along(x1), \(i) {
       hi <- h * (1 + abs(x1[i]))
@@ -95,6 +117,7 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
       out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] <- out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] + J2 %*% dV2 %*% t(J2)
     }
     out$cross_hessian <- C
+    out$cross_single_compile <- single
     out$se_kind <- "corrected"
   }
   out$se <- sqrt(diag(out$vcov))

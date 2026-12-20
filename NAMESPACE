@@ -1,6 +1,5 @@
 # Unified jaba.torch v0.4.0 NAMESPACE
 
-S3method("[",jtp_arr)
 S3method(coef,advb_fit)
 S3method(fit,jaba_check_result)
 S3method(fit,jaba_dsl)
