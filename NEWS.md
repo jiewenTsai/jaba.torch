@@ -1,3 +1,27 @@
+# jaba.torch 0.4.4
+
+* `jaba_draws()` / `advb_mala()` now supports `units = TRUE` on models with a `psi` (`|> laplace()`) layer, solving conditional `psi_hat(phi)` per outer draw and returning both unit-level SIR draws and conditional `psi` summaries (`psi_draws`, `psi_mean`, `psi_sd`).
+* Updated `README.md` and `NEWS.md` to match the unified v0.4.x SEAD / ADVB + Batched ChEES-HMC architecture.
+* Requires `lumos (>= 0.6.3)` (CRAN-clean C++ logging with 0 `R CMD check` NOTEs).
+
+# jaba.torch 0.4.3
+
+* Changed the default outer MCMC sampler in `jaba_draws()` and `advb_mala()` to `"chees_hmc"` (retaining `"mala"` as an option) after 12/12 Tier 1 + Tier 2 benchmarks showed 1.35x–5.92x higher ESS/sec.
+* Fixed `chunk_orig` reuse and zero-unpack fast path in `advb_mala()`, plus universal `cell_cap` memory guard and few-chain batching guard (1.48x–2.42x faster outer MCMC).
+
+# jaba.torch 0.4.2
+
+* Wired `lumos` v0.6.2 C++ independent per-chain `laplace_psi` / `laplace_psi_f` damped Newton solver into `advb_engine_cpp()` and `advb_mala()`.
+
+# jaba.torch 0.4.1
+
+* Retained `fit$hessian` (even when non-PD) and added `jaba_weak()` / `advb_weak()` weak-identifiability diagnostics.
+* Added natural-scale `fixed = list(...)` support in `jaba_fit()` and profile-likelihood CIs via `jaba_profile()` / `advb_profile()`.
+
+# jaba.torch 0.4.0
+
+* Unified the package around the SEAD / ADVB engine (`R/advb_*.R`, `R/jaba_api.R`) with `gauss_s1.3` shifted-Halton for `d >= 4`, `hessian = "auto"`, `d = 0` single-pass Laplace, two-stage Cut (`jaba_cut()`), and preconditioned batched MALA / ChEES-HMC (`jaba_draws()`). Archived v0.1–v0.3 legacy solvers to `jiewenTsai/jaba.torch-legacy`.
+
 # jaba.torch 0.3.0.9000
 
 ## Speed of the generic path (`options(jaba.torch.sead = TRUE)`, 2026-12-18)
