@@ -9,8 +9,8 @@ test_that("jaba_draws runs preconditioned batched MALA accurately on conjugate n
   y <- rnorm(n, 0.7, sqrt(tau^2 + sigma^2))
   mod <- list(
     d = 1L,
-    par = list(mu = jaba.torch:::advb_t(0)),
-    data = list(y = jaba.torch:::advb_t(matrix(y, n, 1L))),
+    par = list(mu = lumos:::um_t(0)),
+    data = list(y = lumos:::um_t(matrix(y, n, 1L))),
     lj = function(par, u, dat) {
       th <- u$squeeze(3L)
       -0.5 * (dat$y - th)$pow(2) / sigma^2 - 0.5 * log(2 * pi * sigma^2) -
@@ -24,11 +24,11 @@ test_that("jaba_draws runs preconditioned batched MALA accurately on conjugate n
     -0.5 * (dat$y - th)$pow(2) / sigma^2 - 0.5 * log(2 * pi * sigma^2) -
       0.5 * (th - par$mu)$pow(2) / tau^2 - 0.5 * log(2 * pi * tau^2)
   }
-  f <- mod |> advb_setup(points = 9L) |> advb_fit(se = TRUE, threads = 1L)
+  f <- mod |> lumos_setup(points = 9L) |> lumos_fit(se = TRUE, threads = 1L)
   old_t <- as.integer(torch::torch_get_rng_state()$cpu())
   res <- jaba_draws(f, n_chains = 8L, n_warmup = 80L, n_samples = 100L, seed = 1L, threads = 2L, units = TRUE, unit_draws = 80L)
   expect_identical(as.integer(torch::torch_get_rng_state()$cpu()), old_t)
-  expect_s3_class(res, "advb_mala")
+  expect_s3_class(res, "lumos_draws")
   v_post <- 1 / (n / (tau^2 + sigma^2) + 1 / 4)
   m_post <- v_post * (sum(y) / (tau^2 + sigma^2))
   expect_lt(abs(res$summary$mean[1] - m_post), 0.05)

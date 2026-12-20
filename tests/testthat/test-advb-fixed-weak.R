@@ -1,4 +1,4 @@
-test_that("retained fit$hessian, records$H_source, and advb_weak work on identified and non-identified 2PL", {
+test_that("retained fit$hessian, records$H_source, and lumos_weak work on identified and non-identified 2PL", {
   skip_if_no_torch()
   skip_if_not(lumos::lumos_ad_available())
   torch::torch_set_num_threads(1L)
@@ -9,8 +9,8 @@ test_that("retained fit$hessian, records$H_source, and advb_weak work on identif
   y <- matrix(rbinom(n * j, 1L, plogis(outer(rnorm(n), runif(j, 0.8, 1.8)) - rep(rnorm(j), each = n))), n)
   mod <- list(
     d = 1L,
-    par = list(a = jaba.torch:::advb_t(rep(0, j)), b = jaba.torch:::advb_t(rep(0, j))),
-    data = list(y = jaba.torch:::advb_t(y)),
+    par = list(a = lumos:::um_t(rep(0, j)), b = lumos:::um_t(rep(0, j))),
+    data = list(y = lumos:::um_t(y)),
     lj = function(par, u, dat) {
       eta <- u * par$a$exp() - par$b
       (dat$y$unsqueeze(2L) * eta - torch::nnf_softplus(eta))$sum(dim = 3L) - 0.5 * u$pow(2)$sum(dim = 3L)
@@ -18,18 +18,18 @@ test_that("retained fit$hessian, records$H_source, and advb_weak work on identif
   )
 
   fit_with <- function(..., be = "auto") {
-    mod |> advb_setup(points = 21L, backend = be) |> advb_fit(se = TRUE, ...)
+    mod |> lumos_setup(points = 21L, backend = be) |> lumos_fit(se = TRUE, ...)
   }
 
   ref <- fit_with()
-  x <- jaba.torch:::advb_pack(ref$par)
+  x <- lumos::lumos_pack(ref$par)
   expect_lt(max(abs(ref$hessian %*% ref$vcov - diag(2L * j))), 1e-8)
   expect_identical(rownames(ref$hessian)[c(1L, j + 1L)], c("a[1]", "b[1]"))
   expect_equal(ref$records$H_source, "mml")
   expect_equal(ref$records$hessian, "fixed")
 
   w <- jaba_weak(ref)
-  expect_s3_class(w, "advb_weak")
+  expect_s3_class(w, "lumos_weak")
   expect_equal(w$n_nonpositive, 0L)
   expect_true(is.finite(w$condition))
   expect_output(print(w), "eigenvalues of the outer Hessian")
@@ -38,7 +38,7 @@ test_that("retained fit$hessian, records$H_source, and advb_weak work on identif
   v <- rep(NA_real_, j)
   v[3L] <- x[j + 3L]
   f1 <- fit_with(fixed = list(b = v))
-  d1 <- max(abs(jaba.torch:::advb_pack(f1$par) - x)[-(j + 3L)] / ref$se[-(j + 3L)])
+  d1 <- max(abs(lumos::lumos_pack(f1$par) - x)[-(j + 3L)] / ref$se[-(j + 3L)])
   expect_lt(d1, 0.01)
   expect_lt(abs(f1$value - ref$value), 1e-6)
   expect_equal(unname(f1$se[j + 3L]), 0)
@@ -49,39 +49,39 @@ test_that("retained fit$hessian, records$H_source, and advb_weak work on identif
 
   # R backend matches C++ backend
   f1r <- fit_with(fixed = list(b = v), be = "r")
-  expect_lt(max(abs(jaba.torch:::advb_pack(f1r$par) - jaba.torch:::advb_pack(f1$par))), 1e-5)
+  expect_lt(max(abs(lumos::lumos_pack(f1r$par) - lumos::lumos_pack(f1$par))), 1e-5)
   expect_lt(max(abs(f1r$se - f1$se)), 1e-5)
 
   # Non-identified model: b[1] + c only identified as sum
   mod_bad <- list(
     d = 1L,
-    par = list(a = jaba.torch:::advb_t(rep(0, j)), b = jaba.torch:::advb_t(rep(0, j)), c = jaba.torch:::advb_t(0)),
-    data = list(y = jaba.torch:::advb_t(y)),
+    par = list(a = lumos:::um_t(rep(0, j)), b = lumos:::um_t(rep(0, j)), c = lumos:::um_t(0)),
+    data = list(y = lumos:::um_t(y)),
     lj = function(par, u, dat) {
       eta <- u * par$a$exp() - par$b - torch::torch_cat(list(par$c$reshape(1L), torch::torch_zeros(j - 1L, dtype = par$c$dtype)))
       (dat$y$unsqueeze(2L) * eta - torch::nnf_softplus(eta))$sum(dim = 3L) - 0.5 * u$pow(2)$sum(dim = 3L)
     }
   )
-  fb <- suppressWarnings(mod_bad |> advb_setup(points = 21L) |> advb_fit(se = TRUE))
+  fb <- suppressWarnings(mod_bad |> lumos_setup(points = 21L) |> lumos_fit(se = TRUE))
   expect_null(fb$vcov)
   expect_true(!is.null(fb$hessian))
-  wb <- advb_weak(fb)
+  wb <- lumos_weak(fb)
   top <- wb$directions[[1L]]
   expect_setequal(top$par[1:2], c("b[1]", "c"))
   expect_true(all(abs(abs(top$loading[1:2]) - sqrt(0.5)) < 0.01))
   expect_lt(abs(wb$values[1L]), 1e-6 * max(wb$values))
 
   # Fixing c at 0 restores identifiability and matches 2PL
-  fbf <- mod_bad |> advb_setup(points = 21L) |> advb_fit(se = TRUE, fixed = list(c = 0))
+  fbf <- mod_bad |> lumos_setup(points = 21L) |> lumos_fit(se = TRUE, fixed = list(c = 0))
   expect_true(!is.null(fbf$vcov))
-  expect_lt(max(abs(jaba.torch:::advb_pack(fbf$par[c("a", "b")]) - x)), 1e-4)
+  expect_lt(max(abs(lumos::lumos_pack(fbf$par[c("a", "b")]) - x)), 1e-4)
   expect_equal(unname(fbf$se[length(fbf$se)]), 0)
 
   # Profile check on a[1]: +-1 SE gives delta ~ 1
-  pr <- advb_profile(ref, par = "a", index = 1L, grid = x[1L] + c(-1, 0, 1) * ref$se[1L], threads = 1L)
-  expect_s3_class(pr, "advb_profile")
+  pr <- lumos_profile(ref, par = "a", index = 1L, grid = x[1L] + c(-1, 0, 1) * ref$se[1L], threads = 1L)
+  expect_s3_class(pr, "lumos_profile")
   expect_true(all(pr$table$delta[c(1L, 3L)] > 0.85 & pr$table$delta[c(1L, 3L)] < 1.15))
-  expect_output(print(pr), "advb_profile for a\\[1\\]")
+  expect_output(print(pr), "lumos_profile for a\\[1\\]")
 })
 
 test_that("fixed works on psi layer and rejects unsupported combinations", {
@@ -96,33 +96,33 @@ test_that("fixed works on psi layer and rejects unsupported combinations", {
   mod_p <- list(
     d = 1L,
     par = list(
-      a = jaba.torch:::advb_t(rep(0, j)),
-      mu = jaba.torch:::advb_t(0),
-      ls = jaba.torch:::advb_t(0),
-      b = jaba.torch:::advb_t(rep(0, j))
+      a = lumos:::um_t(rep(0, j)),
+      mu = lumos:::um_t(0),
+      ls = lumos:::um_t(0),
+      b = lumos:::um_t(rep(0, j))
     ),
-    data = list(y = jaba.torch:::advb_t(y)),
+    data = list(y = lumos:::um_t(y)),
     lj = function(par, u, dat) {
       eta <- u * par$a$exp() - par$b
       (dat$y$unsqueeze(2L) * eta - torch::nnf_softplus(eta))$sum(dim = 3L) - 0.5 * u$pow(2)$sum(dim = 3L)
     },
     prior = function(par) -((-0.5 * ((par$b - par$mu) / par$ls$exp())$pow(2) - par$ls)$sum())
   )
-  p0 <- mod_p |> advb_setup(points = 15L, psi = "b") |> advb_fit(se = TRUE, threads = 1L)
-  xp <- jaba.torch:::advb_pack(p0$par[c("a", "mu", "ls")])
+  p0 <- mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(se = TRUE, threads = 1L)
+  xp <- lumos::lumos_pack(p0$par[c("a", "mu", "ls")])
   vp <- rep(NA_real_, j)
   vp[2L] <- xp[2L]
-  p1 <- mod_p |> advb_setup(points = 15L, psi = "b") |> advb_fit(se = TRUE, threads = 1L, fixed = list(a = vp))
-  dp <- max(abs(jaba.torch:::advb_pack(p1$par[c("a", "mu", "ls")]) - xp)[-2L] / p0$se[seq_along(xp)][-2L])
+  p1 <- mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(se = TRUE, threads = 1L, fixed = list(a = vp))
+  dp <- max(abs(lumos::lumos_pack(p1$par[c("a", "mu", "ls")]) - xp)[-2L] / p0$se[seq_along(xp)][-2L])
   expect_lt(dp, 0.01)
   expect_equal(unname(p1$se[2L]), 0)
   expect_equal(nrow(p1$vcov), nrow(p0$vcov))
   expect_equal(nrow(p1$hessian), length(xp) - 1L)
 
-  expect_error(mod_p |> advb_setup(points = 15L, psi = "b") |> advb_fit(fixed = list(b = rep(0, j))), "psi cannot be fixed")
-  expect_error(mod_p |> advb_setup(points = 15L, psi = "b") |> advb_fit(fixed = list(a = 1)), "must have 6 values")
-  expect_error(mod_p |> advb_setup(embedding = "learned", objective = "elbo", K = 4L) |> advb_fit(fixed = list(mu = 0)), "solved embeddings only")
-  expect_error(mod_p |> advb_setup(objective = "laplace") |> advb_fit(se = TRUE, fixed = list(mu = 0)), "sandwich")
+  expect_error(mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(fixed = list(b = rep(0, j))), "psi cannot be fixed")
+  expect_error(mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(fixed = list(a = 1)), "must have 6 values")
+  expect_error(mod_p |> lumos_setup(embedding = "learned", objective = "elbo", K = 4L) |> lumos_fit(fixed = list(mu = 0)), "solved embeddings only")
+  expect_error(mod_p |> lumos_setup(objective = "laplace") |> lumos_fit(se = TRUE, fixed = list(mu = 0)), "sandwich")
 })
 
 test_that("jaba_fit uses natural-scale fixed, enforces bounds, supports d=0, jaba_profile, and jaba_draws", {
@@ -231,18 +231,18 @@ test_that("d = 0 + laplace() supports fixed and IWVI one-step retains fit$hessia
   j <- 8L
   dim_of <- rep(seq_len(d), each = 4L)
   y2 <- matrix(rbinom(n * j, 1L, plogis(sweep(matrix(rnorm(n * d), n)[, dim_of] %*% diag(runif(j, 0.8, 1.8)), 2L, rnorm(j)))), n, j)
-  load_t <- jaba.torch:::advb_t(outer(seq_len(j), seq_len(d), \(i, k) as.numeric(dim_of[i] == k)))
+  load_t <- lumos:::um_t(outer(seq_len(j), seq_len(d), \(i, k) as.numeric(dim_of[i] == k)))
   mod_iw <- list(
     d = d,
-    par = list(a = jaba.torch:::advb_t(rep(0, j)), b = jaba.torch:::advb_t(rep(0, j))),
-    data = list(y = jaba.torch:::advb_t(y2)),
+    par = list(a = lumos:::um_t(rep(0, j)), b = lumos:::um_t(rep(0, j))),
+    data = list(y = lumos:::um_t(y2)),
     lj = function(par, u, dat) {
       eta <- torch::torch_matmul(u, load_t$t()) * par$a$exp() - par$b
       (dat$y$unsqueeze(2L) * eta - torch::nnf_softplus(eta))$sum(dim = 3L) - 0.5 * u$pow(2)$sum(dim = 3L) - 0.5 * d * log(2 * pi)
     }
   )
-  fi <- mod_iw |> advb_setup(embedding = "learned", objective = "iwae", K = 16L, points = 11L,
-    iwvi = list(batch = 150L, steps = 400L, lr = 0.05)) |> advb_fit(se = TRUE, threads = 1L)
+  fi <- mod_iw |> lumos_setup(embedding = "learned", objective = "iwae", K = 16L, points = 11L,
+    iwvi = list(batch = 150L, steps = 400L, lr = 0.05)) |> lumos_fit(se = TRUE, threads = 1L)
   expect_equal(fi$records$se_kind, "one step to the MLE")
   expect_equal(fi$records$H_source, "one step to the MLE")
   expect_true(!is.null(fi$hessian))

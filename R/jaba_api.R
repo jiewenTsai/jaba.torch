@@ -4,7 +4,7 @@
 #   fit <- jaba_fit(model, data, method = "map")      # 貝氏 MAP（含 Jacobian）
 #   fit <- jaba_fit(model, data, method = "iwvi")     # 4D+ 學的 IWVI + 一步 Newton 到 MLE
 #   res <- jaba_fit(model, data, method = "mala")     # MAP 預條件 + lumos Preconditioned Batched MALA
-#   res <- jaba_draws(fit)                            # 從既有 advb_fit 直接抽外層 MALA / ChEES-HMC
+#   res <- jaba_draws(fit)                            # 從既有 lumos_fit 直接抽外層 MALA / ChEES-HMC
 #   cut <- jaba_cut(model, data)                      # 兩階段 Cut / 修正標準誤
 
 #' @rawNamespace import(jaba.ir, except = c(jaba))
@@ -38,8 +38,8 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
   if (is.data.frame(data)) data <- as.list(data)
   if (!is.list(data)) stop("jaba_check: `data` must be a named list or data.frame", call. = FALSE)
   if (!is.list(inits)) stop("jaba_check: `inits` must be a named list", call. = FALSE)
-  gm <- advb_from_jaba(model, data, inits = inits, bayes = bayes, coords = coords, check = TRUE)
-  if (!advb_gen_ok(gm)) {
+  gm <- gen_model(model, data, inits = inits, bayes = bayes, coords = coords, check = TRUE)
+  if (!gen_ok(gm)) {
     stop("jaba_check: ", attr(gm, "why"), call. = FALSE)
   }
   invisible(structure(list(model = model, data = data, inits = inits, coords = coords,
@@ -48,7 +48,7 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 
 #' Fit a jaba_model() with the unified SEAD / ADVB engine or Batched MALA
 #'
-#' @param model A model created with [jaba_model()], or a functional model from [advb_from_jaba()].
+#' @param model A model created with [jaba_model()], or a functional model from [gen_model()].
 #' @param data Named list or data.frame of observed data and sizes (optional if `model` already carries data).
 #' @param method Estimation method: `"mml"` (default), `"map"`, `"laplace"`, `"elbo"`, `"iwvi"`, `"mala"`, or `"chees_hmc"`.
 #' @param inits Optional named list of starting values.
@@ -62,8 +62,8 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations.
 #' @param seed Integer random seed.
-#' @param ... Additional arguments passed to [advb_setup()], [advb_fit()], or [advb_mala()].
-#' @return An `advb_fit` object (for optimization methods) or an `advb_mala` object (for `"mala"` / `"chees_hmc"`).
+#' @param ... Additional arguments passed to `lumos::lumos_setup()`, `lumos::lumos_fit()`, or `lumos::lumos_draws()`.
+#' @return An `lumos_fit` object (for optimization methods) or an `lumos_draws` object (for `"mala"` / `"chees_hmc"`).
 #' @export
 jaba_fit <- function(model, data = NULL,
                      method = c("mml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
@@ -76,18 +76,18 @@ jaba_fit <- function(model, data = NULL,
   is_bayes <- method %in% c("map", "mala", "chees_hmc")
 
   gm <- if (inherits(model, "jaba_dsl")) {
-    advb_from_jaba(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords)
+    gen_model(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords)
   } else {
     model
   }
-  if (inherits(gm, "advb_refused")) {
+  if (inherits(gm, "gen_refused")) {
     stop("jaba_fit: ", attr(gm, "why"), call. = FALSE)
   }
 
   dots <- list(...)
-  setup_formals <- names(formals(advb_setup))
-  fit_formals <- names(formals(advb_fit))
-  mala_formals <- names(formals(advb_mala))
+  setup_formals <- names(formals(lumos_setup))
+  fit_formals <- names(formals(lumos_fit))
+  mala_formals <- names(formals(lumos_draws))
 
   emb <- if (method %in% c("elbo", "iwvi")) "learned" else "solved"
   obj <- switch(method,
@@ -106,11 +106,11 @@ jaba_fit <- function(model, data = NULL,
          seed = seed, hessian = hessian),
     dots[intersect(names(dots), setdiff(setup_formals, c("module", "embedding", "objective", "points", "K", "seed", "hessian")))]
   )
-  spec <- do.call(advb_setup, setup_args)
+  spec <- do.call(lumos_setup, setup_args)
 
   fixed_unc <- if (!is.null(fixed)) {
-    if (advb_is_fun_model(gm) && !is.null(gm$fixed_meta)) {
-      advb_fixed_to_unconstrained(fixed, gm$fixed_meta, psi = gm$psi)
+    if (is.list(gm) && is.function(gm$transform$to_unconstrained)) {
+      gm$transform$to_unconstrained(fixed)
     } else {
       fixed
     }
@@ -121,14 +121,14 @@ jaba_fit <- function(model, data = NULL,
     list(spec = spec, se = need_se, units = fit_units, threads = threads, maxit = maxit, fixed = fixed_unc),
     dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed")))]
   )
-  res_fit <- do.call(advb_fit, fit_args)
+  res_fit <- do.call(lumos_fit, fit_args)
 
   if (method %in% c("mala", "chees_hmc")) {
     mala_args <- c(
       list(fit = res_fit, sampler = method, seed = seed, threads = threads, units = isTRUE(units)),
       dots[intersect(names(dots), setdiff(mala_formals, c("fit", "sampler", "seed", "threads", "units", "...")))]
     )
-    res_mcmc <- do.call(advb_mala, mala_args)
+    res_mcmc <- do.call(lumos_draws, mala_args)
     res_mcmc$map_fit <- res_fit
     return(res_mcmc)
   }
@@ -151,39 +151,39 @@ fit.jaba_check_result <- function(object, ...) {
 #' @param data Named list or data.frame of observed data.
 #' @param inits Optional named list of starting values.
 #' @param se Either `"corrected"` (default) or `"naive"`.
-#' @param ... Additional arguments passed to [advb_cut()].
+#' @param ... Additional arguments passed to [cut_fit()].
 #' @return A list with stage 1 and stage 2 fits and corrected covariance matrix.
 #' @export
 jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), ...) {
   if (is.data.frame(data)) data <- as.list(data)
-  advb_cut(model, data, inits = inits, se = match.arg(se), ...)
+  cut_fit(model, data, inits = inits, se = match.arg(se), ...)
 }
 
 #' Draw posterior samples of outer parameters via Preconditioned Batched MALA / ChEES-HMC
 #'
-#' @param fit An `advb_fit` object fitted with `se = TRUE`.
+#' @param fit An `lumos_fit` object fitted with `se = TRUE`.
 #' @param sampler Either `"chees_hmc"` (default) or `"mala"`.
-#' @param ... Additional arguments passed to [advb_mala()].
-#' @return An `advb_mala` object.
+#' @param ... Additional arguments passed to [lumos_draws()].
+#' @return An `lumos_draws` object.
 #' @export
 jaba_draws <- function(fit, sampler = c("chees_hmc", "mala"), ...) {
-  advb_mala(fit, sampler = match.arg(sampler), ...)
+  lumos_draws(fit, sampler = match.arg(sampler), ...)
 }
 
 #' Natural-scale parameter summary table
 #'
-#' @param fit An `advb_fit` or `advb_mala` object.
+#' @param fit An `lumos_fit` or `lumos_draws` object.
 #' @param level Confidence / credible level (default `0.95`).
 #' @return A data.frame of estimates, standard errors, and intervals.
 #' @export
 jaba_report <- function(fit, level = 0.95) {
-  if (inherits(fit, "advb_mala")) return(summary(fit))
-  advb_report(fit, level = level)
+  if (inherits(fit, "lumos_draws")) return(summary(fit))
+  lumos_report(fit, level = level)
 }
 
 #' Extract unit-level posterior summaries
 #'
-#' @param fit An `advb_fit` or `advb_mala` object fitted with `units = TRUE`.
+#' @param fit An `lumos_fit` or `lumos_draws` object fitted with `units = TRUE`.
 #' @return A list containing unit-level posterior means and SDs (or draws).
 #' @export
 jaba_ranef <- function(fit) {
@@ -193,18 +193,18 @@ jaba_ranef <- function(fit) {
 
 #' Weak-identification diagnostics via outer Hessian eigendecomposition
 #'
-#' @param fit An `advb_fit` object fitted with `se = TRUE` (works even when the Hessian is not positive definite).
+#' @param fit An `lumos_fit` object fitted with `se = TRUE` (works even when the Hessian is not positive definite).
 #' @param k Number of smallest eigenvalues / flattest directions to show.
 #' @param top Number of largest parameter loadings to show per direction.
-#' @return An `advb_weak` object.
+#' @return An `lumos_weak` object.
 #' @export
 jaba_weak <- function(fit, k = 3L, top = 5L) {
-  advb_weak(fit, k = k, top = top)
+  lumos_weak(fit, k = k, top = top)
 }
 
 #' Profile likelihood over a single outer parameter element
 #'
-#' @param fit An `advb_fit` object fitted with solved embeddings and `objective = "mml"`.
+#' @param fit An `lumos_fit` object fitted with solved embeddings and `objective = "mml"`.
 #' @param par Outer parameter name.
 #' @param index Element index within `par` (default `1L`).
 #' @param grid Optional numeric vector of fixed values on the **natural** scale.
@@ -212,9 +212,9 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #' @param span Half-width in unconstrained SEs when `grid` is `NULL`.
 #' @param level Confidence level for the profile likelihood interval (default `0.95`).
 #' @param natural Logical: is `grid` (and the reported interval) on the natural scale? Default `TRUE`.
-#' @param ... Additional arguments passed to [advb_profile()].
-#' @return An `advb_profile` object.
+#' @param ... Additional arguments passed to [lumos_profile()].
+#' @return An `lumos_profile` object.
 #' @export
 jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, natural = TRUE, ...) {
-  advb_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
+  lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
 }
