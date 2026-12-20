@@ -6,7 +6,7 @@
 #   3. 引擎最小化負對數目標 f，傳給 MALA 時取反為對數後驗 lp = -f、梯度 grad = -g；跨出 lower/upper 邊界時回傳 -Inf 拒絕。
 #   4. 單位層若需抽樣（units = TRUE），在抽出的外層參數上以現成節點權重做一次重要性重抽樣（SIR），不對每個單位跑 MCMC。
 
-advb_mala <- function(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L, n_samples = 100L,
+advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_warmup = 100L, n_samples = 100L,
                       step_size = 0.25, target_accept = NULL, precond = NULL, init_sd = 0.2,
                       seed = 1L, threads = NULL, natural = TRUE, units = FALSE, unit_draws = 100L, trace = FALSE, ...) {
   if (!inherits(fit, "advb_fit")) stop("advb_mala: `fit` must be an advb_fit object from advb_fit()", call. = FALSE)
