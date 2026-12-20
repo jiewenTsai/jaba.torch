@@ -1,3 +1,11 @@
+# jaba.torch 0.5.1
+
+* `jaba_draws(sampler = )` takes `"ghmc"` and `"meads"` (lumos 0.7.1's `lumos_ghmc()`) besides `"chees_hmc"` and
+  `"mala"`.
+* `mixture()` works again. When the compilers were merged in 0.4.6 the `lpdf_<dist>()` components that jaba.ir's
+  `mixture()` writes were left out, so every mixture model stopped with "function `lpdf_dnorm` is not supported". They
+  now use lumos's elementwise densities; a test checks the log-likelihood against the closed-form mixture.
+
 # jaba.torch 0.5.0
 
 Phase 2, step 2.1 of the 2026-12-20 refactor: the engines moved to lumos.
