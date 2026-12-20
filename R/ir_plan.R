@@ -661,3 +661,55 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   prog$meta$vi <- tr$vi
   prog
 }
+
+# ---- 單位與外層的列（原 R/torch_program.R）----
+# 每個潛在變數宣告列所屬的單位（支援 N x K 矩陣）
+ir_lat_row_units <- function(ir, lat_vars, ul) {
+  elem_to_unit <- list()
+  off <- 0L
+  for (v in lat_vars) {
+    idx_v <- as.integer(ir$layer$idx[[v]])
+    u_map <- rep(NA_integer_, length(ir$values[[v]]))
+    if (length(idx_v) > 0L) u_map[idx_v] <- ul$elem_unit[off + seq_along(idx_v)]
+    elem_to_unit[[v]] <- u_map
+    off <- off + length(idx_v)
+  }
+  lat_rows <- ir_var_rows(ir, lat_vars)
+  row_unit <- rep(NA_integer_, ir_n_rows(ir))
+  for (r in lat_rows) {
+    u_r <- unique(stats::na.omit(elem_to_unit[[ir$decls[[ir$row_decl[r]]]$target]][ir_row_elems(ir, r)]))
+    if (length(u_r) >= 1L) row_unit[r] <- u_r[1L]
+  }
+  list(lat_rows = lat_rows, row_unit = row_unit)
+}
+
+# 有潛在變數的宣告 d 裡，哪些列算進單位的聯合密度。資料變數只算有觀測的列，加上缺失元素自己的先驗那一列
+# （部分缺失的共變量：缺失元素是潛在變數，lat_rows 是它們的列，不是觀測列）
+unit_obj_rows <- function(ir, d, in_lat, lat_rows) {
+  if (identical(d$type, "stoch") && isTRUE(ir$vars[[d$target]]$data) && !identical(d$dist, "dinterval")) {
+    in_lat & (ir$row_obs | seq_along(in_lat) %in% lat_rows)
+  } else {
+    in_lat
+  }
+}
+
+# 不屬於任何單位的敘述與它們要算的列：list(k = 宣告, keep = 列的遮罩)，照計算順序。宣告整個不碰潛在變數的照舊；
+# 宣告只有部分列碰潛在變數時（例如共變量有觀測到的人），其餘的列也算外層的。block_k：有潛在變數的宣告
+outer_plan <- function(ir, block_k, in_lat, skip = integer(0)) {
+  obj <- ir$layer$row_in_obj
+  for (k in seq_along(ir$decls)) {
+    if (identical(ir$decls[[k]]$dist, "dinterval")) {
+      rr <- ir_decl_rows(ir, k)
+      obj[rr] <- obj[rr] | ir$row_obs[rr]
+    }
+  }
+  rest <- obj & !in_lat & ir$row_stoch
+  has_rest <- any(rest[unlist(lapply(block_k, \(k) ir_decl_rows(ir, k)), use.names = FALSE)])
+  ks <- setdiff(if (has_rest) ir$order else ir$order[!ir$order %in% block_k], skip)
+  lapply(ks, function(k) {
+    stoch <- identical(ir$decls[[k]]$type, "stoch")
+    list(k = k, keep = if (k %in% block_k) {
+      if (stoch) rest else ir$layer$need_det & !in_lat
+    } else if (stoch) obj else ir$layer$need_det)
+  })
+}

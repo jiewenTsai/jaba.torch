@@ -1,3 +1,22 @@
+# jaba.torch 0.4.6
+
+Closes the four gaps left by 0.4.5 against the 2026-12-20 handoff.
+
+* One compiler. Outer (non-unit) statements are compiled by the same node compiler as the unit rows (all outer rows
+  are one pseudo-unit), so the separate outer evaluator (`R/gen_outer.R`, `R/gen_dists.R`, about 1,300 lines) is gone.
+  The density and link tables moved to lumos (`lumos::lumos_lpdf()`, `lumos::lumos_links()`). `R/` is 7,539 -> 5,929
+  lines. On the 436 golden cases every previously supported case gives the same `f0` and `f1` (relative difference 0),
+  and two more are supported (g154, g407).
+* Saved fits are small and no longer grow with N: generated closures keep only the variables they use
+  (2PL, J = 10, N = 2000: 18.6 MB in 0.4.4, 9.8 MB in 0.4.5, 0.33 MB now).
+* `jaba_cut()` compiles the second stage once for the cross term: the cut parameters enter as `flat()` parameters of
+  one extra compile and each finite-difference step only changes their values (`fit$cross_single_compile`). The
+  per-step rebuild remains as the fallback. Standard errors are unchanged.
+* ChEES-HMC is not slower by the earlier benchmarks' own measure (time to min ESS 400). On flagship c (N = 300) the
+  fixed 60 + 80 iterations take longer than in 0.4.4 (387 s against 237 s) because trajectories are longer (L = 4
+  against 2), but min ESS is 1280 against 332, so the time to ESS 400 is about 121 s against 285 s.
+* Requires `lumos (>= 0.6.5)`.
+
 # jaba.torch 0.4.5
 
 Phase 1 of the 2026-12-20 refactor (HANDOFF_REFACTOR_2026-12-20.md; adversarial audit of the same day).

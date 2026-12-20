@@ -96,33 +96,34 @@ test_that("P0-4: the fitted model does not carry the IR or a second copy of the 
   torch::torch_set_num_threads(1L)
   x <- p0_2pl(N = 200L, J = 10L)
   f <- jaba_fit(x$model, x$data, se = TRUE, threads = 1L)
+  # 產生的函數（lj、prior、natural）搬到只裝它們用到的變數的小環境：走遍它們碰得到的環境，不該有 IR、
+  # 產生器的框架，也不該有長度隨 N x J 成長的 R 向量（資料只在 module$data 的張量裡有一份）
   found <- character()
   seen <- new.env()
   walk <- function(e, depth = 0L) {
-    if (depth > 40L || is.null(e) || isNamespace(e) || identical(e, globalenv()) || identical(e, emptyenv()) ||
+    if (depth > 200L || is.null(e) || isNamespace(e) || identical(e, globalenv()) || identical(e, emptyenv()) ||
       identical(e, baseenv())) return(invisible())
     key <- format(e)
     if (exists(key, envir = seen, inherits = FALSE)) return(invisible())
     assign(key, TRUE, envir = seen)
-    for (nm in ls(e, all.names = TRUE)) {
-      v <- get(nm, envir = e)
-      if (is.list(v) && !is.null(v$reads) && !is.null(v$edges)) found <<- c(found, nm)
+    look <- function(v, nm) {
+      if (inherits(v, "torch_tensor")) return(invisible())
+      if (is.list(v) && !is.null(v$reads) && !is.null(v$edges)) found <<- c(found, paste0("ir:", nm))
+      if (is.atomic(v) && length(v) >= 500L) found <<- c(found, paste0("long:", nm))
       if (is.function(v)) walk(environment(v), depth + 1L)
       if (is.environment(v)) walk(v, depth + 1L)
+      if (is.list(v)) for (z in v) look(z, nm)
+    }
+    for (nm in ls(e, all.names = TRUE)) {
+      if (nm %in% c("build_decl", "static_env")) found <<- c(found, paste0("frame:", nm))
+      look(get(nm, envir = e), nm)
     }
     walk(parent.env(e), depth + 1L)
   }
-  walk(environment(f$spec$module$lj))
-  expect_length(found, 0L)
-  # 產生器的框架不留輸入的長格式資料與第二份資料張量
-  e <- environment(f$spec$module$lj)
-  while (!exists("build_decl", envir = e, inherits = FALSE)) e <- parent.env(e)
-  expect_false(exists("data", envir = e, inherits = FALSE))
-  expect_false(exists("dat_t", envir = e, inherits = FALSE))
-  # 外層步驟的環境只放步驟讀的東西（這個模式沒有外層的決定性步驟）
-  sp <- get("static_parent", envir = e)
-  expect_false(any(c("y", "person", "item") %in% ls(sp, all.names = TRUE)))
-  expect_lt(length(serialize(f, NULL)), 4 * 2^20)
+  md <- f$spec$module
+  for (fn in c(list(md$lj, md$prior, md$natural))) if (is.function(fn)) walk(environment(fn))
+  expect_identical(found, character())
+  expect_lt(length(serialize(f, NULL)), 1.5 * 2^20)
 })
 
 test_that("P0-5: nobs(), BIC() for MML, and logLik() warns for MAP", {

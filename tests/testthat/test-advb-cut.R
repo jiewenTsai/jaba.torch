@@ -17,6 +17,8 @@ test_that("jaba_cut runs two-stage Cut with corrected SEs for scalar and 2D matr
   expect_equal(cf$se_kind, "corrected")
   expect_true(all(is.finite(diag(cf$vcov))))
   expect_gt(cf$vcov[1, 1], cf$vcov_naive[1, 1])
+  # 交叉項只編譯一次（ψc 當成第二步模式的參數）
+  expect_true(cf$cross_single_compile)
 
   # 2D matrix cut parameter reconstruction
   set.seed(13)
