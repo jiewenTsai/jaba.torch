@@ -45,7 +45,7 @@ advb_set_hparams(spec, ...)
 advb_fit(spec, data, chunk = 1000L, maxit = 500L, callbacks = list(),
   se = FALSE, units = FALSE, threads = NULL, fixed = NULL)
 
-advb_mala(fit, sampler = c("mala", "chees_hmc"), n_chains = 16L, n_warmup = 100L,
+advb_mala(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_warmup = 100L,
   n_samples = 100L, step_size = 0.25, target_accept = NULL, precond = NULL,
   init_sd = 0.2, seed = 1L, threads = NULL, natural = TRUE, units = FALSE,
   unit_draws = 100L, trace = FALSE, ...)
@@ -71,7 +71,7 @@ advb_callback_mode_check(spread = 2, mass = 1e-3, chunk = 1000L)
 
 jaba_cut(model, data, inits = list(), se = c("corrected", "naive"), ...)
 
-jaba_draws(fit, sampler = c("mala", "chees_hmc"), ...)
+jaba_draws(fit, sampler = c("chees_hmc", "mala"), ...)
 
 jaba_report(fit, level = 0.95)
 }
@@ -119,7 +119,7 @@ jaba_report(fit, level = 0.95)
 \item{grid}{Optional numeric vector of grid values.}
 \item{n_points}{Number of profile grid points when \code{grid} is \code{NULL}.}
 \item{span}{Half-width in unconstrained SEs when \code{grid} is \code{NULL}.}
-\item{sampler}{Outer MCMC sampler: \code{"mala"} or \code{"chees_hmc"}.}
+\item{sampler}{Outer MCMC sampler: \code{"chees_hmc"} (default) or \code{"mala"}.}
 \item{n_chains}{Number of parallel chains.}
 \item{n_warmup}{Number of warmup iterations.}
 \item{n_samples}{Number of post-warmup draws per chain.}
@@ -130,7 +130,6 @@ jaba_report(fit, level = 0.95)
 \item{natural}{Logical: also transform draws to natural parameter scale.}
 \item{unit_draws}{Number of outer draws used for SIR unit resampling when \code{units = TRUE}.}
 \item{trace}{Logical: print sampler progress.}
-\item{space}{Sampling space: \code{"marginal"} (default, unit-level integration + outer MCMC) or \code{"joint"} (joint \code{(phi, psi, u)} sampling via C++ \code{"joint_fg"} without inner mode solving or quadrature).}
 \item{h}{Finite-difference step size for Cut cross-Hessian.}
 \item{level}{Confidence / credible interval level.}
 \item{name}{Callback name.}

@@ -166,7 +166,7 @@ jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
 #' @param ... Additional arguments passed to [advb_mala()].
 #' @return An `advb_mala` object.
 #' @export
-jaba_draws <- function(fit, sampler = c("mala", "chees_hmc"), ...) {
+jaba_draws <- function(fit, sampler = c("chees_hmc", "mala"), ...) {
   advb_mala(fit, sampler = match.arg(sampler), ...)
 }
 
