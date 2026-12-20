@@ -1,6 +1,6 @@
 # exp-advb：從 jaba 的 IR 產生新引擎要的模式函數（2026-12-18）。設計與限制見 notes/gen_design.md
 #
-#   m <- advb_from_jaba(model, data)        # model：jaba({...}) 的物件，或已經建好的 prog（jaba.torch:::jaba_torch_program()）
+#   m <- advb_from_jaba(model, data)        # model：jaba({...}) 的物件，或已經建好的外層規格（jaba.torch:::gen_plan() 或 gen_program(ir)）
 #   m$lj(par, u, dat)、m$prior(par)、m$par、m$data、m$psi、m$d、m$points    # 和 bench/models.R 的 advb_model() 同一種物件
 #
 # 資料的排法（TD240）：補齊加遮罩。每個宣告的觀測列排成 [單位, 最多列數(, 每列的長度)]，節點是另一維，靠廣播對齊成
@@ -37,12 +37,25 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   ir_decl_rows <- jaba.ir::ir_decl_rows
   ir_dist_args <- jaba.ir::ir_dist_args
 
-  prog <- if (inherits(model, "jaba_dsl")) jaba_torch_program(model, data, inits = inits, bayes = bayes, coords = coords) else model
+  prog <- if (inherits(model, "jaba_dsl")) {
+    gen_plan(model, data, inits = inits, bayes = bayes, coords = coords)
+  } else if (is.list(model) && !is.null(model$decls) && !is.null(model$layer)) {
+    gen_program(model)
+  } else {
+    model
+  }
   ir <- prog$meta$ir
   if (is.null(ir)) gen_stop("`model` is neither a jaba model nor a compiled program")
   lay <- ir$layer$vars
   mz <- ir$layer$mz
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
+  # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
+  # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
+  if (isTRUE(mz$is_markov)) gen_stop("markov() |> enumerate() (HMM/LTA forward algorithm) is not supported yet")
+  if (length(lay$marginalize) > 1L) {
+    gen_stop("multiple enumerate() variables in one model are not supported yet (",
+      paste(lay$marginalize, collapse = ", "), ")")
+  }
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
 
@@ -129,12 +142,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   par0 <- c(lapply(stats::setNames(fx, fx), \(v) gen_t(unname(prog$par[names(prog$par) == v]))),
     lapply(stats::setNames(psi, psi), \(v) {
       x <- as.numeric(ir$values[[v]])
-      x[is.na(x)] <- 0
+      x[is.na(x)] <- psi_start(ir, v)
       gen_t(x)
     }))
-  static_parent <- prog$meta$static_parent
-  math_env <- prog$meta$math_env
-  dists <- prog$meta$dists
+  math_env <- prog$meta$math_env %||% torch_prog_math_env()
+  dists <- prog$meta$dists %||% make_t_dist(list(n_x = 0L, xcache = list()))
+  # 外層步驟只讀得到它們式子裡出現的資料與常數（不把整份長格式資料留在閉包裡）
+  static_parent <- gen_static_parent(ir, outer_steps, math_env)
   # R 的 torch 把一元負號算成 zeros_like(x) − x，錄下來就成了固定大小的常數（換一組人數或節點數重播會錯）。
   # 借用 jaba.torch 的密度與函數時，在它們的環境前面墊一層，把一元負號換成 $neg()
   safe_minus <- function(e1, e2) {
@@ -228,8 +242,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     unit <- unit[o]
     grid <- dk$grid[act, , drop = FALSE]
     per <- tabulate(unit, nbins = n_unit)
-    list(n = length(act), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)),
-      per = per, sub = stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[, j])), colnames(grid)))
+    ctx_env(list(n = length(act), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)),
+      per = per, sub = stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[, j])), colnames(grid))))
   }
   # 補齊：val 是 [列, C] 的矩陣，回傳 [單位, R, C]。補的格子抄同一單位的第一列（沒有列的單位抄第一列），值有限，之後被遮罩乘掉
   pad <- function(ctx, val) {
@@ -452,7 +466,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     d2 <- ir$decls[[k2]]
     if (anyDuplicated(stats::na.omit(ir$def[[v]])) > 0L) gen_stop("`", v, "` is defined as a vector per row")
     loc <- g - ir$gid0[k2]
-    ctx2 <- ctx
+    ctx2 <- ctx_env(as.list(ctx))
     ctx2$sub <- stats::setNames(lapply(seq_len(ncol(d2$grid)), \(j) as.integer(d2$grid[loc, j])), colnames(d2$grid))
     cmp(expand_ranges(d2$rhs, const_env), ctx2, depth + 1L)
   }
@@ -666,8 +680,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   sub_ctx <- function(ctx, keep) {
     unit <- ctx$unit[keep]
     per <- tabulate(unit, nbins = n_unit)
-    list(n = length(keep), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)), per = per,
-      sub = lapply(ctx$sub, `[`, keep))
+    ctx_env(list(n = length(keep), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)), per = per,
+      sub = lapply(ctx$sub, `[`, keep)))
   }
   # 一個宣告的對數密度節點 → 每個單位的和 [n 或 1, S 或 1]
   finish <- function(lp, ctx, target) {
@@ -1002,12 +1016,16 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   info_out <- list(rows_max = rows_per,
     full = if (length(stoch_k) > 0L) vapply(ctxs[as.character(stoch_k)], \(cx) cx$full, logical(1)) else logical(0),
     cells = if (length(dat_t) > 0L) sum(vapply(dat_t, \(t) t$numel(), numeric(1))) else 0)
+  # 觀測數（nobs()、BIC() 用）：有觀測的隨機列數；bayes：目標含先驗與 Jacobian（MAP），logLik() 據此警告
+  n_obs <- as.integer(sum(ir$row_stoch & ir$row_obs))
+  bayes_out <- isTRUE(prog$bayes)
   # 釋放閉包環境中的大型長格式 IR 與舊引擎物件，避免記憶體隨 N × J 殘留
-  rm(ir, child, row_unit, ru, ul, uc, ctxs, static_env, store, const_env, fun_env, sv, prog, phi_entries, tr_plan_all)
+  rm(ir, child, row_unit, ru, ul, uc, ctxs, static_env, store, const_env, fun_env, sv, prog, phi_entries, tr_plan_all,
+    in_sr, lat_unit, lat_k, is_data)
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
     lj = lj, prior = prior, natural = natural, natural_names = nat_names, natural_kind = nat_kind,
     natural_shape = nat_shape, natural_order = "col", n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    fixed_meta = fixed_meta, info = info_out)
+    fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
       gen_stop("the outer part of the objective is not finite at the starting values")
@@ -1046,6 +1064,10 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       }
     }
   }
+  # 產生的函數的閉包環境就是這個框架：輸入的 data（R 長格式）、dat_t（已放進 out$data）與上面檢查用的暫存
+  # 不留著，存檔的 fit 才不背兩份長格式資料（2026-12-20 審查 P0-4）
+  rm(list = intersect(c("data", "dat_t", "tp", "x", "a", "b", "flat", "inp", "d_chk", "u_chk", "rs", "tot", "r", "np",
+    "n_chk", "sh", "model", "inits"), ls(environment(), all.names = TRUE)))
   out
 }
 
@@ -1121,3 +1143,33 @@ advb_fixed_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()
   }
   out
 }
+
+# laplace() 變數（ψ 層，原尺度）的起點：0 落在支撐外時（正值分配、截斷區間）改用內點，否則起點的對數密度就是 -Inf。
+# 正值支撐取 1；T(., lo, hi) 取 (lo + hi) / 2，單邊取 lo + 1 或 hi - 1（2026-12-20 審查 P0-6）
+psi_start <- function(ir, v) {
+  ks <- unique(ir$row_decl[jaba.ir::ir_var_rows(ir, v)])
+  ks <- ks[vapply(ks, \(k) identical(ir$decls[[k]]$type, "stoch"), logical(1))]
+  if (length(ks) == 0L) return(0)
+  d <- ir$decls[[ks[1L]]]
+  if (isTRUE(d$truncated)) {
+    rl <- as.list(d$rhs)
+    num <- function(z) {
+      if (is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))) return(NA_real_)
+      out <- tryCatch(as.numeric(eval(z, c(ir$inputs, ir$values), baseenv()))[1L], error = \(e) NA_real_)
+      if (length(out) == 1L) out else NA_real_
+    }
+    lo <- num(rl[["lower_"]])
+    hi <- num(rl[["upper_"]])
+    if (is.finite(lo) && is.finite(hi)) return((lo + hi) / 2)
+    if (is.finite(lo)) return(if (lo < 0) 0 else lo + 1)
+    if (is.finite(hi)) return(if (hi > 0) 0 else hi - 1)
+    return(0)
+  }
+  if (d$dist %in% positive_dists) return(1)
+  if (identical(d$dist, "dbeta")) return(0.5)
+  0
+}
+
+# 一個宣告的列與單位的對照（n、unit、pos、R、full、per、sub）。放在環境裡而不是 list：編譯出的節點閉包有幾十個框架
+# 都拿著它，list 會在存檔時每個框架各寫一份長度 N x J 的索引，環境只寫一份（2026-12-20 審查 P0-4）。唯讀；要改就先複製
+ctx_env <- function(x) list2env(x, parent = emptyenv())

@@ -6,10 +6,10 @@
 #' ```r
 #' m <- jaba({
 #'   b ~ normal(0, 3, dim = J)
-#'   theta ~ normal(0, 1, dim = N) |> integrate()
+#'   theta ~ normal(0, 1, dim = N) |> quadrature()
 #'   y ~ bernoulli(logit = theta[person] - b[item])
 #' })
-#' f <- m |> fit(dat, method = "ml")
+#' f <- m |> fit(dat, method = "mml")
 #' ```
 #'
 #' jaba.torch estimates models with its torch engine only. The RTMB engine (`jaba()` with data, `jaba_ml()`,

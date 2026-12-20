@@ -1,8 +1,0 @@
-[D y =  2.0] truth (grid) 8.017503
-[D y =  3.0] truth (grid) 12.931207
-[D y =  4.0] truth (grid) 19.810171
-[D y =  5.0] truth (grid) 28.654172
-[D y =  6.0] truth (grid) 39.462917
-[D y =  8.0] truth (grid) 66.973102
-[D y = 10.0] truth (grid) 102.336828
-[E] truth (grid) at s = 0.3: 15.316258 | mass on u > 0 only: 17.040842 | mass on u < 0 only: 19.521749

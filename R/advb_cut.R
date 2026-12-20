@@ -14,12 +14,29 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
   mods <- cut_modules(model, data)
   psi_c <- mods$psi
   start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
-  run <- function(m, dat, st, ...) {
-    g <- advb_from_jaba(m, dat, inits = st)
+  # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 advb_from_jaba()，
+  # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 advb_setup()，其餘（threads、maxit、chunk……）給 advb_fit()
+  dots <- list(...)
+  gen_keys <- c("points", "coords", "latent", "share")
+  setup_keys <- setdiff(names(formals(advb_setup)), c("module", "points"))
+  fit_keys <- setdiff(names(formals(advb_fit)), c("spec", "data", "se"))
+  bad <- setdiff(names(dots), c(gen_keys, setup_keys, fit_keys))
+  if (length(bad)) stop("advb_cut: unknown argument(s): ", paste(bad, collapse = ", "), call. = FALSE)
+  gen_args <- dots[intersect(names(dots), gen_keys)]
+  setup_args <- dots[intersect(names(dots), setup_keys)]
+  fit_args <- dots[intersect(names(dots), fit_keys)]
+  if (!is.null(dots$points)) setup_args$points <- dots$points
+  build <- function(m, dat, st) {
+    g <- do.call(advb_from_jaba, c(list(m, dat, inits = st), gen_args))
     if (!advb_gen_ok(g)) stop("advb_cut: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
-    list(gen = g, fit = g |> advb_setup() |> advb_fit(se = TRUE, ...))
+    g
   }
-  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), ...)
+  setup <- function(g, extra = list()) do.call(advb_setup, c(list(g), utils::modifyList(setup_args, extra)))
+  run <- function(m, dat, st) {
+    g <- build(m, dat, st)
+    list(gen = g, fit = do.call(advb_fit, c(list(setup(g), se = TRUE), fit_args)))
+  }
+  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1))
   # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
   nat <- advb_natural(s1$fit)
   if (!all(psi_c %in% nat$var)) stop("advb_cut: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
@@ -31,7 +48,7 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
   }
   vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
   v1 <- nat$vcov[pick_idx, pick_idx, drop = FALSE]
-  s2 <- run(mods$m2, c(data, vals), start_of(mods$m2), ...)
+  s2 <- run(mods$m2, c(data, vals), start_of(mods$m2))
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
   k2 <- length(advb_pack(f2$par[th2]))
@@ -40,10 +57,15 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
     x1 <- nat$est[pick_idx]
     # 固定沿用第二步實際擬合完的節點數與後端算梯度，不重跑自動加節點迴圈或最佳化器
     k_used <- if (!is.null(f2$records$nodes_auto)) f2$records$nodes_auto$K else f2$spec$K
+    # 第二步的節點設定全部照搬（points、K、M、nodes、node_scale、seed），只換代入的 ψc
+    sp_f2 <- f2$spec
+    node_args <- list(points = if (isTRUE(sp_f2$points_given)) sp_f2$points, K = k_used, M = sp_f2$M, nodes = sp_f2$nodes, node_scale = sp_f2$node_scale,
+      seed = sp_f2$seed)
+    node_args <- node_args[intersect(names(Filter(Negate(is.null), node_args)), names(formals(advb_setup)))]
     grad2 <- function(v) {
-      g <- advb_from_jaba(mods$m2, c(data, v), inits = start_of(mods$m2))
-      sp2 <- g |> advb_setup(K = k_used, seed = f2$spec$seed)
-      e <- suppressWarnings(advb_fit(sp2, maxit = 0L, ...))$engine
+      g <- build(mods$m2, c(data, v), start_of(mods$m2))
+      sp2 <- setup(g, node_args)
+      e <- suppressWarnings(do.call(advb_fit, c(list(sp2, maxit = 0L), fit_args[setdiff(names(fit_args), "maxit")])))$engine
       e$eval(f2$par)$g
     }
     g0 <- grad2(vals)

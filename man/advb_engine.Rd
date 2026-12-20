@@ -89,7 +89,7 @@ jaba_report(fit, level = 0.95)
 \item{module}{Functional model from \code{advb_from_jaba()} or \code{torch::nn_module}.}
 \item{embedding}{Either \code{"solved"} or \code{"learned"}.}
 \item{objective}{One of \code{"mml"}, \code{"laplace"}, \code{"elbo"}, \code{"iwae"}.}
-\item{d}{Latent dimension per unit (\code{0} for models without \code{integrate()}/\code{quadrature()}).}
+\item{d}{Latent dimension per unit (\code{0} for models without \code{quadrature()}).}
 \item{K}{Node count for Halton (d >= 4) or IWVI.}
 \item{M}{Number of node groups.}
 \item{seed}{Integer random seed.}

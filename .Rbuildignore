@@ -1,11 +1,6 @@
-^lab$
 ^lab-log$
-^design$
-^knowledge$
-^checks$
-^START_PROMPT\.md$
-^HANDOFF\.md$
-^reports$
 ^README\.md$
 ^\.claude$
-^exp-advb$
+^\.git$
+^\.gitignore$
+^LICENSE\.md$

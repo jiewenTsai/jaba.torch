@@ -1,6 +1,0 @@
-lib42 | N 20000 | missing | 2 evaluations 9.5 s | obj 157193.3365 | GB: after data 0.315, end 0.444, retained beyond data 0.129 (6.77 KB per unit), peak 0.459
-lib42 | N 60000 | missing | 2 evaluations 29.0 s | obj 472712.2429 | GB: after data 0.308, end 0.632, retained beyond data 0.324 (5.66 KB per unit), peak 0.645
-lib42 | N 60000 | complete | 2 evaluations 26.7 s | obj 522725.2976 | GB: after data 0.308, end 0.447, retained beyond data 0.139 (2.42 KB per unit), peak 0.450
-lib43 | N 20000 | missing | 2 evaluations 9.2 s | obj 157193.3365 | GB: after data 0.315, end 0.368, retained beyond data 0.053 (2.79 KB per unit), peak 0.388
-lib43 | N 60000 | missing | 2 evaluations 26.6 s | obj 472712.2429 | GB: after data 0.308, end 0.424, retained beyond data 0.116 (2.03 KB per unit), peak 0.447
-lib43 | N 60000 | complete | 2 evaluations 28.2 s | obj 522725.2976 | GB: after data 0.308, end 0.425, retained beyond data 0.116 (2.03 KB per unit), peak 0.450

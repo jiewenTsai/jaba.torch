@@ -21,7 +21,7 @@ jaba_ranef(fit)
 jaba_weak(fit, k = 3L, top = 5L)
 
 jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
-  level = 0.95, ...)
+  level = 0.95, natural = TRUE, ...)
 
 \method{fit}{jaba_dsl}(object, data = NULL, ...)
 
@@ -52,6 +52,7 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{n_points}{Number of profile grid points when \code{grid} is \code{NULL}.}
 \item{span}{Half-width in unconstrained SEs when \code{grid} is \code{NULL}.}
 \item{level}{Confidence level for profile likelihood interval (default \code{0.95}).}
+\item{natural}{Logical: is \code{grid} (and the reported interval) on the natural scale? Default \code{TRUE}.}
 \item{object}{A \code{jaba_dsl} or \code{jaba_check_result} object.}
 \item{...}{Additional arguments forwarded to \code{advb_setup()}, \code{advb_fit()}, or \code{advb_mala()}.}
 }

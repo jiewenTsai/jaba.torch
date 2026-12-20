@@ -20,26 +20,12 @@ test_that("Layer 2 (lumos) operates independently of jaba.torch", {
   g_norm <- torch::autograd_grad(ll_norm$sum(), list(x))[[1L]]
   expect_true(all(is.finite(torch::as_array(g_norm))))
 
-  nlj <- function(z, phi) {
-    (z - phi[1L])^2 * lumos::td_scalar(0.5) + z^4 * lumos::td_scalar(0.05)
-  }
-  phi_t <- lumos::td_as_f64(0.3)$requires_grad_(TRUE)
-  lap <- lumos::lumos_laplace_normal(phi = phi_t, neg_log_joint = nlj, z_hat = c(0, 0), solve_mode = TRUE, tmc = TRUE)
-  expect_true(inherits(lap, "jaba_laplace_normal"))
-  rs <- lap$rsample(4L)
-  expect_true(rs$dtype == torch::torch_float64())
-  g_rs <- torch::autograd_grad(rs$sum(), list(phi_t))[[1L]]
-  expect_true(is.finite(as.numeric(g_rs$item())))
-
-  sm <- lumos::lumos_signed_mixture(weights = c(0.6, 0.6, -0.2), locs = c(-0.5, 0.4, 1.2), scales = c(0.5, 0.6, 0.4))
-  expect_lt(max(abs(torch::as_array(sm$cdf(sm$icdf(c(0.1, 0.5, 0.9)))) - c(0.1, 0.5, 0.9))), 1e-10)
-
-  post <- lumos::lumos_posterior(
-    phi_nodes = matrix(c(-0.2, 0.2), ncol = 1L),
-    phi_weights = c(0.5, 0.5),
-    phi_names = "mu",
-    phi_scales = list(c(0.3, 0.3))
-  )
-  expect_true(inherits(post, "jaba_posterior"))
-  expect_length(lumos::lumos_rpost(post, n = 10L), 10L)
+  # 0.6.4 起 lumos 只留基本運算：bijector、求積與單位邊際引擎（封存的 Laplace 常態／事後分布類別不再測）
+  th <- lumos::td_as_f64(c(-1, 0, 2))
+  b <- lumos::lumos_bijector_bounds(th, -1, 3)
+  expect_true(all(torch::as_array(b$x) > -1 & torch::as_array(b$x) < 3))
+  expect_true(is.finite(as.numeric(b$jac$item())))
+  q <- lumos::lumos_ghq_nd(2L, 5L)
+  expect_equal(sum(q$weights), 1, tolerance = 1e-10)
+  expect_equal(sum(q$weights * q$nodes[, 1L]^2), 1, tolerance = 1e-10)
 })

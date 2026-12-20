@@ -2,9 +2,11 @@
 #
 # 接 lumos::lumos_batched_mala() 或 lumos::lumos_chees_hmc()：
 #   1. 以 advb_fit(se = TRUE) 的外層參數估計值為起點、vcov 為預條件矩陣（Cholesky 白化）。
-#   2. 每條鏈各自維護獨立的引擎與眾數快取（避免多條鏈互相覆蓋 Comp::u 與 ψ 層暖啟動起點）。
+#   2. 每條鏈各自維護獨立的眾數快取（避免多條鏈互相覆蓋 Comp::u 與 ψ 層暖啟動起點）。C++ 引擎只錄一次帶：
+#      第 1 條鏈建引擎，其餘用 lumos_unit_marginal_clone() 複製（共用步驟與資料，各自一份快取）。
 #   3. 引擎最小化負對數目標 f，傳給 MALA 時取反為對數後驗 lp = -f、梯度 grad = -g；跨出 lower/upper 邊界時回傳 -Inf 拒絕。
 #   4. 單位層若需抽樣（units = TRUE），在抽出的外層參數上以現成節點權重做一次重要性重抽樣（SIR），不對每個單位跑 MCMC。
+#      有 ψ 層時先從條件後驗 ψ | φ ~ N(ψ̂(φ), H_ψ(φ)^{-1}) 抽 ψ（Cholesky），再在抽出的 ψ 上做 SIR。
 
 advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_warmup = 100L, n_samples = 100L,
                       step_size = 0.25, target_accept = NULL, precond = NULL, init_sd = 0.2,
@@ -115,7 +117,8 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
       list(f = r$f, g = if (grad) advb_pack(r$g_par))
     })
   }
-  chain_eng <- lapply(seq_len(n_chains), \(i) make_one())
+  eng1 <- make_one()
+  chain_eng <- c(list(eng1), lapply(seq_len(n_chains - 1L), \(i) if (is.function(eng1$clone)) eng1$clone() else make_one()))
   chain_par <- lapply(seq_len(n_chains), \(i) lapply(fit$par, \(t) t$detach()$clone()))
   if (use_batch && !all(vapply(chain_eng, \(e) is.function(e$um_fn), logical(1)))) use_batch <- FALSE
 
@@ -227,39 +230,49 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
   if (length(extra_dots) > 0L) args <- utils::modifyList(args, extra_dots)
   res <- do.call(sampler_fn, args)
 
-  # 自然尺度轉換（若有 natural(par)）
+  # 摘要表欄位統一成 (par, mean, sd, q025, q500, q975, rhat, ess)
+  tidy_summ <- function(tab) {
+    names(tab)[names(tab) == "param"] <- "par"
+    names(tab)[names(tab) == "q50"] <- "q500"
+    rownames(tab) <- NULL
+    tab
+  }
+  res$summary <- tidy_summ(res$summary)
+
+  # 自然尺度轉換（若有 natural(par)）：全部抽樣一次批次算（vmap 不行時逐抽，但只在張量上做），
+  # 常數與重複的衍生項（lkj_corr 的對角 1、對稱矩陣的上三角）不列，rhat／ess 用 lumos 的診斷
   nat_out <- NULL
   if (isTRUE(natural) && advb_is_fun_model(spec$module) && is.function(spec$module$natural)) {
     nat_fn <- spec$module$natural
     S <- dim(res$draws)[1L]
     C <- dim(res$draws)[2L]
-    first_p <- fit$par
-    first_p[th] <- advb_unpack(full_x(res$draws[1L, 1L, ]), fit$par[th])
-    y1 <- torch::with_no_grad(torch_cat(lapply(unname(nat_fn(first_p)), \(t) t$reshape(-1L))))
-    K_nat <- y1$numel()
-    nat_draws <- array(NA_real_, dim = c(S, C, K_nat))
-    torch::with_no_grad({
-      for (s in seq_len(S)) {
-        for (c in seq_len(C)) {
-          cur <- fit$par
-          cur[th] <- advb_unpack(full_x(res$draws[s, c, ]), fit$par[th])
-          y <- torch_cat(lapply(unname(nat_fn(cur)), \(t) t$reshape(-1L)))
-          nat_draws[s, c, ] <- as.numeric(y$cpu())
-        }
+    flat_u <- matrix(res$draws, nrow = S * C, ncol = D)
+    full_mat <- matrix(x0_full, nrow = S * C, ncol = n_full, byrow = TRUE)
+    full_mat[, i_free] <- flat_u
+    nat_one <- function(xv) {
+      cur <- fit$par
+      at <- 0L
+      for (nm in th) {
+        k <- cur[[nm]]$numel()
+        cur[[nm]] <- xv$narrow(1L, at + 1L, k)$reshape(cur[[nm]]$shape)
+        at <- at + k
       }
-    })
+      torch_cat(lapply(unname(nat_fn(cur)), \(t) t$reshape(-1L)))
+    }
+    X <- advb_t(full_mat)
+    Y <- torch::with_no_grad(tryCatch(lumos::lumos_vmap(nat_one)(X), error = \(e) NULL))
+    if (is.null(Y)) Y <- torch::with_no_grad(torch_stack(lapply(seq_len(S * C), \(i) nat_one(X[i, ]))))
+    Ym <- as.matrix(Y$cpu())
+    K_nat <- ncol(Ym)
     nm_nat <- if (length(spec$module$natural_names) == K_nat) spec$module$natural_names else paste0("nat", seq_len(K_nat))
-    flat <- matrix(nat_draws, nrow = S * C, ncol = K_nat)
+    kind_nat <- if (length(spec$module$natural_kind) == K_nat) spec$module$natural_kind else rep("outer", K_nat)
+    const <- apply(Ym, 2L, \(v) all(v == v[1L]))
+    key <- apply(Ym, 2L, \(v) paste(signif(v, 12), collapse = " "))
+    keep <- !(kind_nat == "derived" & (const | duplicated(key)))
+    nat_draws <- array(Ym[, keep, drop = FALSE], dim = c(S, C, sum(keep)))
     nat_out <- list(
       draws = nat_draws,
-      summary = data.frame(
-        par = nm_nat,
-        mean = colMeans(flat),
-        sd = apply(flat, 2L, stats::sd),
-        q025 = apply(flat, 2L, stats::quantile, probs = 0.025, names = FALSE),
-        q500 = apply(flat, 2L, stats::quantile, probs = 0.500, names = FALSE),
-        q975 = apply(flat, 2L, stats::quantile, probs = 0.975, names = FALSE)
-      )
+      summary = tidy_summ(lumos:::mcmc_diagnostics(nat_draws, par_names = nm_nat[keep]))
     )
   }
 
@@ -285,17 +298,36 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
     advb_with_seed(as.integer(seed) + 777L, {
       torch::torch_manual_seed(as.integer(seed) + 777L)
       psi_cur <- if (has_psi) lapply(fit$par[psi], \(t) t$detach()$clone()) else NULL
+      n_bad_psi <- 0L
       for (idx_m in seq_len(M_u)) {
         cur <- fit$par
         cur[th] <- advb_unpack(full_x(flat[pick[idx_m], ]), fit$par[th])
         if (has_psi) {
+          # ψ | φ ~ N(ψ̂(φ), H^{-1})：H 是 ψ 的條件負對數 Hessian，H = L Lᵀ，ψ = ψ̂ + L^{-T} ε。
+          # 解不出 ψ̂ 或 H 不正定的那一抽記 NA（不沿用上一抽）；psi_cur 只當下一次 Newton 的暖啟動起點
           cur[psi] <- psi_cur
           r_psi <- tryCatch(chain_eng[[1L]]$eval(cur, grad = FALSE), error = \(e) NULL)
-          if (!is.null(r_psi) && !is.null(r_psi$par)) {
-            cur[psi] <- r_psi$par[psi]
-            psi_cur <- lapply(cur[psi], \(t) t$detach()$clone())
+          ok <- !is.null(r_psi) && !is.null(r_psi$par) && is.finite(r_psi$f) && !is.null(r_psi$H)
+          if (ok) {
+            psi_cur <- lapply(r_psi$par[psi], \(t) t$detach()$clone())
+            H <- r_psi$H$to(dtype = dt64())
+            H <- 0.5 * (H + H$t())
+            ch <- torch::linalg_cholesky_ex(H)
+            ok <- as.integer(ch$info$item()) == 0L
           }
-          psi_draws[idx_m, ] <- advb_pack(cur[psi])
+          if (!ok) {
+            n_bad_psi <- n_bad_psi + 1L
+            next
+          }
+          eps <- torch_randn(c(q_psi_u, 1L), dtype = dt64())
+          delta <- torch::linalg_solve_triangular(ch$L$t(), eps, upper = TRUE)$reshape(-1L)
+          psi_vec <- advb_pack(r_psi$par[psi]) + as.numeric(delta)
+          if (any(!is.finite(psi_vec))) {
+            n_bad_psi <- n_bad_psi + 1L
+            next
+          }
+          cur[psi] <- advb_unpack(psi_vec, fit$par[psi])
+          psi_draws[idx_m, ] <- psi_vec
         }
         for (a in seq(1L, n, by = chunk)) {
           len <- min(chunk, n - a + 1L)
@@ -321,10 +353,14 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
         }
       }
     })
+    if (has_psi && n_bad_psi > 0L) {
+      warning(sprintf("advb_mala: %d of %d psi draws failed (no conditional mode or Hessian not positive definite); they are NA",
+        n_bad_psi, M_u), call. = FALSE)
+    }
     unit_out <- list(
       draws = u_draws,
-      mean = apply(u_draws, c(2L, 3L), mean),
-      sd = apply(u_draws, c(2L, 3L), stats::sd)
+      mean = apply(u_draws, c(2L, 3L), mean, na.rm = TRUE),
+      sd = apply(u_draws, c(2L, 3L), stats::sd, na.rm = TRUE)
     )
     if (has_psi) {
       psi_nm <- unlist(lapply(psi, \(nm) {
@@ -333,8 +369,8 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
       }))
       colnames(psi_draws) <- psi_nm
       unit_out$psi_draws <- psi_draws
-      unit_out$psi_mean <- stats::setNames(colMeans(psi_draws), psi_nm)
-      unit_out$psi_sd <- stats::setNames(apply(psi_draws, 2L, stats::sd), psi_nm)
+      unit_out$psi_mean <- stats::setNames(colMeans(psi_draws, na.rm = TRUE), psi_nm)
+      unit_out$psi_sd <- stats::setNames(apply(psi_draws, 2L, stats::sd, na.rm = TRUE), psi_nm)
     }
   }
 

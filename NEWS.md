@@ -1,3 +1,43 @@
+# jaba.torch 0.4.5
+
+Phase 1 of the 2026-12-20 refactor (HANDOFF_REFACTOR_2026-12-20.md; adversarial audit of the same day).
+
+## Correctness (audit P0)
+
+* `jaba_draws(units = TRUE)` with a `|> laplace()` layer now draws psi from its conditional posterior
+  `N(psi_hat(phi), H(phi)^-1)` by Cholesky for each outer draw (it used the mode, so `psi_sd` was about 4x too small).
+  Failed draws are `NA` with one warning instead of repeating the previous draw.
+* `coef(fit, natural = TRUE)` and `summary(fit)` no longer need `vcov`: `se = FALSE` fits give the same natural-scale
+  estimates and names as `se = TRUE` fits (`summary()` then has `NA` standard errors).
+* One-sided zero-truncated outer parameters (`half_normal()`, `half_t()`, `half_cauchy()`, `T(., 0, Inf)`) use the log
+  transform. `jaba_profile()` clips its grid to the parameter bounds; the unit posteriors (`units = TRUE`) skip fixed
+  parameters and use one-sided differences next to a bound.
+* Saved fits no longer carry the model IR, the input data or a second copy of the data tensors (about half the size
+  at N = 2000, J = 10).
+* New `nobs()` method; `logLik()` carries `nobs` (so `BIC()` works) and warns for MAP or variational objectives.
+* `markov() |> enumerate()` and more than one `enumerate()` variable are refused with a clear message (they were silently
+  wrong). `|> laplace()` variables with positive or truncated support start inside their support.
+
+## Stability and speed
+
+* The outer optimizer survives a trial step where the inner Newton fails (large penalty, zero gradient).
+* `jaba_draws()` records the C++ unit-marginal engine once and clones it for the other chains
+  (`lumos::lumos_unit_marginal_clone()`).
+* Natural-scale draw summaries are computed in one batch and have the same columns as the unconstrained summary:
+  `par, mean, sd, q025, q500, q975, rhat, ess`; constant and duplicated derived entries are dropped.
+* Delta-method Jacobians in `jaba_report()` use one batched backward pass.
+* `jaba_cut()` routes `...` to the generator (`points`, `coords`, `latent`, `share`), `advb_setup()` and `advb_fit()`
+  separately (unknown names are an error), and the cross term reuses all of the second stage's node settings.
+* Because lumos 0.6.4 adapts the ChEES step size from `log(2 * step)` with a preconditioner, chains take somewhat
+  smaller steps with a higher acceptance rate than in 0.4.4.
+
+## Removed
+
+* The old compile layer (`torch_program()` and its step compiler, the tape helpers, BUGS-code `cut()`): about 900 lines.
+  The outer prior and deterministic evaluator that the generator still needs now lives in `R/gen_outer.R`,
+  `R/gen_dists.R` and `R/ir_plan.R`. Old notes, experiments and reports moved to `jaba.torch-legacy`.
+* Requires `jaba.ir (>= 0.2.1)` and `lumos (>= 0.6.4)`.
+
 # jaba.torch 0.4.4
 
 * `jaba_draws()` / `advb_mala()` now supports `units = TRUE` on models with a `psi` (`|> laplace()`) layer, solving conditional `psi_hat(phi)` per outer draw and returning both unit-level SIR draws and conditional `psi` summaries (`psi_draws`, `psi_mean`, `psi_sd`).

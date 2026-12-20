@@ -4,121 +4,11 @@
 # cut() 的設定：se（method = "ml"）；draws、feedback、seed、mode（method = "bayes"）
 # from：模組 1 只用哪些觀測（jaba.torch 任務 2，TD28 語法 (b)；jaba 沒有。lab/jaba_torch/eng_U1_cut_from.md）
 cut_args <- c("se", "draws", "feedback", "seed", "from", "mode")
-# 切好的（攤平）敘述 → BUGS 碼：原本的敘述換上新的右邊，包回原本的迴圈；jaba 加的參數是純量
-bugs_cut_emit <- function(stmts, meta) {
-  out <- lapply(stmts, \(s) {
-    nm <- as.character(s[[2]])
-    en <- meta[[nm]]
-    if (is.null(en)) return(s)
-    e <- en$stmt
-    e[[3]] <- s[[3]]
-    for (h in rev(en$loops)) e <- call("for", h$var, h$range, call("{", e))
-    e
-  })
-  as.call(c(list(as.name("{")), out))
-}
-# BUGS 碼裡的 cut()（WinBUGS／OpenBUGS 的函數，doc3 §4.5）：x 的每一處使用都包了 cut(x) 時，等同內嵌語法的
-# x ~ dist() |> cut()。敘述攤平成「變數名 → 敘述」（迴圈另外記下），切好模組後再包回原本的迴圈。
-# 第一版要求每個變數只由一個敘述定義
-bugs_cut_parse <- function(code) {
-  entries <- list()
-  walk <- function(e, loops) {
-    if (is.call(e) && identical(e[[1]], as.name("{"))) {
-      for (s in as.list(e)[-1]) walk(s, loops)
-      return(invisible())
-    }
-    if (is.call(e) && identical(e[[1]], as.name("for"))) {
-      walk(e[[4]], c(loops, list(list(var = e[[2]], range = e[[3]]))))
-      return(invisible())
-    }
-    if (!is.call(e) || !as.character(e[[1]]) %in% c("~", "<-")) {
-      stop("jaba: cut() in BUGS code: cannot read the statement ", deparse1(e), call. = FALSE)
-    }
-    lhs <- e[[2]]
-    if (is.call(lhs) && !identical(lhs[[1]], as.name("["))) lhs <- lhs[[2]]
-    nm <- if (is.call(lhs)) as.character(lhs[[2]]) else as.character(lhs)
-    entries[[length(entries) + 1]] <<- list(name = nm, stmt = e, loops = loops)
-  }
-  walk(code, list())
-  nms <- vapply(entries, `[[`, character(1), "name")
-  dup <- unique(nms[duplicated(nms)])
-  # cut(x) 的 x：名稱或 x[...]
-  cut_targets <- function(e) {
-    if (!is.call(e)) return(character())
-    if (identical(e[[1]], as.name("cut"))) {
-      a <- e[[2]]
-      if (is.call(a) && identical(a[[1]], as.name("["))) a <- a[[2]]
-      if (!is.name(a)) stop("jaba: write cut(x) or cut(x[...]) with a variable x: ", deparse1(e), call. = FALSE)
-      return(as.character(a))
-    }
-    unlist(lapply(as.list(e)[-1], cut_targets))
-  }
-  strip <- function(e) {
-    if (!is.call(e)) return(e)
-    if (identical(e[[1]], as.name("cut"))) return(strip(e[[2]]))
-    for (i in seq_along(e)[-1]) if (!is.null(e[[i]])) e[[i]] <- strip(e[[i]])
-    e
-  }
-  hits <- unlist(lapply(entries, \(en) cut_targets(en$stmt[[3]])))
-  psi <- unique(hits)
-  # 每一處使用都要包 cut()：右邊出現 x 的次數等於 cut() 裡 x 的次數
-  for (v in psi) {
-    n_all <- sum(unlist(lapply(entries, \(en) sum(all.names(en$stmt[[3]]) == v))))
-    if (n_all != sum(hits == v)) {
-      stop(sprintf(paste0("jaba: `%s` is wrapped in cut() at some uses but not at others. jaba cuts a variable at ",
-        "all its uses: wrap every use in cut(), or write the model with jaba_model() and `%s ~ dist() |> cut()`"), v, v),
-        call. = FALSE)
-    }
-  }
-  if (length(dup) > 0) {
-    stop(sprintf(paste0("jaba: cut() in BUGS code needs each variable defined by one statement, but `%s` has several. ",
-      "Write the model with jaba_model() (fix() marks fixed elements)"), dup[1]), call. = FALSE)
-  }
-  stmts <- list()
-  meta <- list()
-  for (en in entries) {
-    rhs <- strip(en$stmt[[3]])
-    stmts[[en$name]] <- call(as.character(en$stmt[[1]]), as.name(en$name), rhs)
-    meta[[en$name]] <- en
-  }
-  list(stmts = stmts, meta = meta, psi = psi)
-}
 # 模組 1 的資料：寫了 cut(from = y[cond]) 時加上切好的列（沒寫時原樣回傳 data，不經過 c()）
 cut_data1 <- function(mods, data) {
   if (!is.null(mods$from)) data <- c(data, mods$from$data1)
   if (!is.null(mods$data1_extra)) data <- c(data, mods$data1_extra)
   data
-}
-# 由帶號/正權重與條件常態 (cond_mean, cond_sd) 解析合成邊際摘要與 between_share
-cut_det_mixture_summary <- function(w, cond_mean, cond_sd, par_names) {
-  p <- length(par_names)
-  has_neg <- any(w < 0)
-  ctor <- if (has_neg) lumos_signed_mixture else lumos_latent_marginal
-  m_out <- numeric(p)
-  sd_out <- numeric(p)
-  q025 <- numeric(p)
-  q500 <- numeric(p)
-  q975 <- numeric(p)
-  share <- numeric(p)
-  names(share) <- par_names
-  for (j in seq_len(p)) {
-    mix_j <- ctor(weights = w, locs = cond_mean[, j], scales = cond_sd[, j])
-    mj <- as.numeric(mix_j$mean$item())
-    sj <- as.numeric(mix_j$stddev$item())
-    m_out[j] <- mj
-    sd_out[j] <- sj
-    q025[j] <- as.numeric(mix_j$icdf(0.025)$item())
-    q500[j] <- as.numeric(mix_j$icdf(0.5)$item())
-    q975[j] <- as.numeric(mix_j$icdf(0.975)$item())
-    bvar <- sum(w * (cond_mean[, j] - mj)^2)
-    share[j] <- if (sj > 0) max(0, min(1, bvar / (sj^2))) else 0
-  }
-  sm <- data.frame(
-    par = par_names, mean = m_out, sd = sd_out,
-    q025 = q025, q500 = q500, q975 = q975,
-    row.names = NULL
-  )
-  list(summary = sm, between_share = share)
 }
 # cut(from =) 的檢查：來源是觀測、用到 ψ，每個 ψ 至少被一個來源用到；選列的條件對 data 求值
 cut_from_check <- function(e, psi, name_of, is_stoch, is_obs, rhs_of, data, env) {
@@ -241,34 +131,24 @@ cut_inside <- function(e) {
   if (identical(e[[1]], as.name("cut"))) return(TRUE)
   any(vapply(as.list(e)[-1], cut_inside, logical(1)))
 }
-# 從一份模式碼切出兩步需要的三個模式（doc3 §4.2）。model 是內嵌語法（jaba_dsl），
-# 或含 cut() 的 BUGS 碼（`{` 呼叫；latent_arg 是 jaba(latent = ) 的值）
+# 從一份模式碼切出兩步需要的三個模式（doc3 §4.2）。model 是內嵌語法（jaba_dsl）；BUGS 碼的 cut() 已不支援
+# （2026-12-20 封存至 jaba.torch-legacy）
 cut_modules <- function(model, data, latent_arg = NULL) {
-  bugs <- !inherits(model, "jaba_dsl")
-  meta <- NULL
-  if (bugs) {
-    pb <- bugs_cut_parse(model)
-    stmts <- pb$stmts
-    meta <- pb$meta
-    name_of <- names(stmts)
-    psi <- pb$psi
-    sp <- list()
-    is_cut <- logical()
-    model <- list(expr = model, env = globalenv())
-  } else {
-    raw <- as.list(model$expr)[-1]
-    sp <- lapply(raw, cut_split)
-    stmts <- lapply(sp, `[[`, "stmt")
-    is_cut <- vapply(sp, \(x) !is.null(x$cut), logical(1))
-    name_of <- vapply(stmts, \(s) {
-      if (!is.call(s) || length(s) < 3 || !is.name(s[[2]])) {
-        stop("jaba_model: each statement is `x ~ dist(...)` or `x <- expression`: ", deparse1(s), call. = FALSE)
-      }
-      as.character(s[[2]])
-    }, character(1))
-    names(stmts) <- name_of
-    psi <- name_of[is_cut]
+  if (!inherits(model, "jaba_dsl")) {
+    stop("jaba_cut: the model must come from jaba_model() (BUGS code with cut() is not supported)", call. = FALSE)
   }
+  raw <- as.list(model$expr)[-1]
+  sp <- lapply(raw, cut_split)
+  stmts <- lapply(sp, `[[`, "stmt")
+  is_cut <- vapply(sp, \(x) !is.null(x$cut), logical(1))
+  name_of <- vapply(stmts, \(s) {
+    if (!is.call(s) || length(s) < 3 || !is.name(s[[2]])) {
+      stop("jaba_model: each statement is `x ~ dist(...)` or `x <- expression`: ", deparse1(s), call. = FALSE)
+    }
+    as.character(s[[2]])
+  }, character(1))
+  names(stmts) <- name_of
+  psi <- name_of[is_cut]
   setting <- function(a, default) {
     vals <- unique(lapply(sp[is_cut], \(x) {
       v <- x$cut[[a]]
@@ -310,16 +190,11 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   bad <- psi[psi %in% names(data)]
   if (length(bad) > 0) stop(sprintf("jaba_model: `%s` is in `data`, so cut() does not apply", bad[1]), call. = FALSE)
   rhs_of <- lapply(stmts, \(s) s[[3]])
-  peeled <- if (bugs) lapply(rhs_of, \(r) list(dist = r, wraps = list())) else lapply(rhs_of, cut_peel)
+  peeled <- lapply(rhs_of, cut_peel)
   wrap_names <- lapply(peeled, \(p) vapply(p$wraps, \(w) as.character(w[[1]]), character(1)))
   integ <- c("quadrature", "grid", "laplace", "enumerate", "vi", "integrate")
-  is_latent_marked <- if (bugs) {
-    stats::setNames(name_of %in% unlist(latent_arg), name_of)
-  } else {
-    vapply(wrap_names, \(w) any(w %in% integ), logical(1))
-  }
-  # BUGS 碼的 cut(mx) 只是包住使用處：mx 沒有自己的分配時，下面按名稱取值會拿到 NA（內嵌語法的 |> cut()
-  # 接在敘述上，ψ 一定有敘述）
+  is_latent_marked <- vapply(wrap_names, \(w) any(w %in% integ), logical(1))
+  # cut() 的變數要有自己的分配敘述（下面按名稱取值）
   no_decl <- setdiff(psi, name_of[vapply(stmts, \(s) identical(s[[1]], as.name("~")), logical(1))])
   if (length(no_decl) > 0) {
     stop(sprintf(paste0("jaba: `%s` is wrapped in cut() but has no distribution of its own; declare one, for ",
@@ -359,7 +234,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   structural <- vapply(unknown, \(v) !v %in% psi && uses_any(peeled[[v]]$dist, setdiff(name_of, v)), logical(1))
   # 離散潛在變項 cls ~ categorical(p)，p 是自由的比例參數（p 自己的分配不含其他未知數，例如 dirichlet(alpha)）：
   # 已經是飽和的類別比例，模組 1 照原樣保留（Bakk & Kuha 2018 第一步的 π），不算有結構部分
-  is_cat <- function(v) !bugs && identical(peeled[[v]]$dist[[1]], as.name("categorical"))
+  is_cat <- function(v) identical(peeled[[v]]$dist[[1]], as.name("categorical"))
   free_par <- function(nm) {
     nm %in% unknown && !nm %in% psi && !uses_any(peeled[[nm]]$dist, setdiff(name_of, nm))
   }
@@ -391,7 +266,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
       call. = FALSE)
   }
   cat_latent <- latent[vapply(latent, is_cat, logical(1))]
-  fam <- if (bugs) "dnorm" else "normal"
+  fam <- "normal"
   bad_family <- setdiff(latent[vapply(latent, \(v) !identical(peeled[[v]]$dist[[1]], as.name(fam)), logical(1))], cat_latent)
   if (length(bad_family) > 0) {
     stop(sprintf(paste0("jaba_model: cut() needs the latent variable `%s` to be normal() or categorical() for now (its ",
@@ -439,15 +314,14 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     add_free <- add[!vapply(add, has_fix, logical(1))]
     need_loc <- length(add_free) > 0
     need_scale <- fix_scale && all(mult_free %in% psi)
-    la <- cut_normal_args(peeled[[v]]$dist, v, bugs)
+    la <- cut_normal_args(peeled[[v]]$dist, v)
     new_stmts <- list()
     if (fix_scale) {
       d1 <- la$rebuild(0, 1, "sd")
     } else {
       sd_name <- fresh(paste0("cut_sd_", v))
       d1 <- la$rebuild(0, as.name(sd_name), "sd")
-      new_stmts[[sd_name]] <- call("~", as.name(sd_name), if (bugs) quote(T(dnorm(0, sd = 1), 0, Inf)) else
-        quote(half_normal(1)))
+      new_stmts[[sd_name]] <- call("~", as.name(sd_name), quote(half_normal(1)))
     }
     m1 <- c(m1, new_stmts)
     m1[[v]] <- call("~", as.name(v), cut_wrap(d1, peeled[[v]]$wraps))
@@ -458,14 +332,14 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     if (need_loc) {
       loc <- fresh(paste0("cut_loc_", v))
       mu2 <- call("+", as.name(loc), mu2)
-      st2[[loc]] <- call("~", as.name(loc), if (bugs) quote(dnorm(0, sd = 5)) else quote(normal(0, 5)))
+      st2[[loc]] <- call("~", as.name(loc), quote(normal(0, 5)))
       added <- c(added, loc)
     }
     if (need_scale && !uses_any(la$scale, c(unknown, name_of[!is_stoch]))) {
       sc <- fresh(paste0("cut_scale_", v))
       sc2 <- call("*", as.name(sc), as.name(sc))
       s2 <- switch(la$kind, tau = call("/", s2, sc2), var = call("*", s2, sc2), call("*", as.name(sc), s2))
-      st2[[sc]] <- call("~", as.name(sc), if (bugs) quote(T(dnorm(0, sd = 1), 0, Inf)) else quote(half_normal(1)))
+      st2[[sc]] <- call("~", as.name(sc), quote(half_normal(1)))
       added <- c(added, sc)
     }
     d2 <- la$rebuild(mu2, s2, la$kind)
@@ -491,7 +365,6 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   # 回饋檢查（F）用的完整模式：原模式拿掉 cut()，不加位置、尺度
   body_full <- as.call(c(list(as.name("{")), unname(stmts_full)))
   mk <- function(b) {
-    if (bugs) return(structure(list(expr = bugs_cut_emit(as.list(b)[-1], meta)), class = "jaba_cut_bugs"))
     structure(list(expr = b, env = model$env), class = "jaba_dsl")
   }
   out <- list(m1 = mk(body1), m2 = mk(body2), joint = mk(body_joint), full = mk(body_full), psi = psi,
@@ -562,45 +435,22 @@ cut_name_roles <- function(e) {
   walk(e)
   list(base = unique(base), bare = unique(bare))
 }
-# 常態潛在變項的平均數與尺度，以及換掉它們重建分配的函數。
-#   內嵌語法：normal(mu, sigma, ...)；BUGS：dnorm(mean, tau) 或 dnorm(mean, sd = ) / dnorm(mean, var = )
-cut_normal_args <- function(d, v, bugs) {
+# 常態潛在變項的平均數與尺度，以及換掉它們重建分配的函數（內嵌語法：normal(mu, sigma, ...)）
+cut_normal_args <- function(d, v) {
   a <- as.list(d)[-1]
   an <- names(a) %||% rep("", length(a))
   names(a) <- an
-  if (!bugs) {
-    pos <- which(an == "")
-    if (is.null(a$mu) && length(pos) >= 1) names(a)[pos[1]] <- "mu"
-    pos <- which(names(a) == "")
-    if (is.null(a$sigma) && length(pos) >= 1) names(a)[pos[1]] <- "sigma"
-    if (is.null(a$mu) || is.null(a$sigma)) stop(sprintf("jaba_model: write `%s ~ normal(mu, sigma, ...)`", v), call. = FALSE)
-    rebuild <- function(mu, s, kind) {
-      a$mu <- mu
-      a$sigma <- s
-      as.call(c(list(as.name("normal")), a))
-    }
-    return(list(mu = a$mu, scale = a$sigma, kind = "sigma", rebuild = rebuild))
-  }
   pos <- which(an == "")
-  mu <- a$mean %||% (if (length(pos) >= 1) a[[pos[1]]] else NULL)
-  if (is.null(a$mean) && length(pos) >= 1) pos <- pos[-1]
-  kind <- intersect(c("sd", "tau", "var"), an)
-  if (length(kind) == 0 && length(pos) >= 1) {
-    kind <- "tau"
-    s <- a[[pos[1]]]
-  } else if (length(kind) == 1) {
-    s <- a[[kind]]
-  } else {
-    s <- NULL
-  }
-  if (is.null(mu) || is.null(s)) stop(sprintf("jaba: write `%s ~ dnorm(mean, tau)` or dnorm(mean, sd = )", v), call. = FALSE)
+  if (is.null(a$mu) && length(pos) >= 1) names(a)[pos[1]] <- "mu"
+  pos <- which(names(a) == "")
+  if (is.null(a$sigma) && length(pos) >= 1) names(a)[pos[1]] <- "sigma"
+  if (is.null(a$mu) || is.null(a$sigma)) stop(sprintf("jaba_model: write `%s ~ normal(mu, sigma, ...)`", v), call. = FALSE)
   rebuild <- function(mu, s, kind) {
-    if (kind == "tau") return(call("dnorm", mu, s))
-    out <- call("dnorm", mu)
-    out[[kind]] <- s
-    out
+    a$mu <- mu
+    a$sigma <- s
+    as.call(c(list(as.name("normal")), a))
   }
-  list(mu = mu, scale = s, kind = kind, rebuild = rebuild)
+  list(mu = a$mu, scale = a$sigma, kind = "sigma", rebuild = rebuild)
 }
 # 敘述右邊的分配呼叫（拿掉 quadrature()、laplace()、fix() 等管線）與包在外面的管線
 cut_peel <- function(rhs) {
@@ -650,12 +500,6 @@ cut_wrap <- function(dist, wraps) {
     dist <- w
   }
   dist
-}
-# 模式裡有沒有 |> cut()
-dsl_has_cut <- function(model) {
-  body <- model$expr
-  if (!is.call(body) || !identical(body[[1]], as.name("{"))) return(FALSE)
-  any(vapply(as.list(body)[-1], \(s) !is.null(cut_split(s)$cut), logical(1)))
 }
 # 式子裡 op（"*" 或 "+"/"-"）的兩邊：一邊含 a 的名稱、另一邊含 b 的名稱時，回傳 b 那一邊的名稱
 paired_names <- function(e, ops, a, b) {
