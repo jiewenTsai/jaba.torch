@@ -1,4 +1,0 @@
-R/tape.R check: backend r | why: recording failed: lumos_tape: cannot replay: the value of an input-dependent tensor was read in R (aten::item), so the control flow may depend on it; pass it as an input or keep it as a tensor 
-lumos_unit_marginal_data check: refused: lumos_tape: cannot replay: the value of an input-dependent tensor was read in R (aten::item), so the control flow may depend on it; pass it as an input or keep it as a tensor 
-eager R function             | objective 1995.1132 | conv 0 | sigma 0.8874 | max |b - b(eager R)| 0.0000 = 0.0 SE
-replayed (R/tape.R)          | objective 1995.1132 | conv 0 | sigma 0.8874 | max |b - b(eager R)| 0.0000 = 0.0 SE

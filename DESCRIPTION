@@ -1,6 +1,6 @@
 Package: jaba.torch
 Title: Unified SEAD / ADVB and Batched MALA Latent-Variable Engine on R torch
-Version: 0.4.4
+Version: 0.4.5
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
 Description: Unified R torch hierarchical latent-variable modeling engine built
     on jaba.ir and lumos. Supports unit-level adaptive Gauss-Hermite quadrature,
@@ -14,16 +14,14 @@ Depends:
     R (>= 4.4.0)
 Imports:
     generics,
-    jaba.ir (>= 0.2.0),
+    jaba.ir (>= 0.2.1),
     torch,
-    lumos (>= 0.6.3),
-    Matrix,
+    lumos (>= 0.6.4),
     parallel,
     stats,
     utils
 Suggests:
     loo,
-    mvQuad,
     parallelly,
     posterior,
     testthat (>= 3.0.0)

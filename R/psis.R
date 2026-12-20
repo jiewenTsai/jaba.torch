@@ -58,3 +58,32 @@ jaba_psis <- function(log_ratios, r_eff = 1) {
   list(pareto_k = as.numeric(k), n_eff = as.numeric(n_eff), log_weights = lw,
     k_threshold = k_threshold, S = S, engine = engine)
 }
+
+# jaba_psis() 在沒有 loo 與 posterior 時的備援（平時不用）。
+# PSIS 的 Pareto k：最大的 M = min(0.2 S, 3 sqrt(S)) 個權重，超過門檻的部分配廣義 Pareto 分配
+# （Zhang & Stephens, 2009 的估計，加上 Vehtari et al., 2024 的弱資訊修正 (M k + 5) / (M + 10)）
+pareto_k <- function(lw) {
+  n <- length(lw)
+  m <- ceiling(min(0.2 * n, 3 * sqrt(n)))
+  if (n < 10 || m < 5) return(NA_real_)
+  lw <- sort(lw - max(lw))
+  cutoff <- lw[n - m]
+  x <- exp(lw[(n - m + 1):n]) - exp(cutoff)
+  if (all(x <= 0)) return(NA_real_)
+  x <- sort(x)
+  n_x <- length(x)
+  n_grid <- 30 + floor(sqrt(n_x))
+  jj <- seq_len(n_grid)
+  xstar <- x[floor(n_x / 4 + 0.5)]
+  theta <- 1 / x[n_x] + (1 - sqrt(n_grid / (jj - 0.5))) / 3 / xstar
+  prof <- vapply(theta, \(th) {
+    k <- mean(log1p(-th * x))
+    log(-th / k) - k - 1
+  }, numeric(1))
+  l_theta <- n_x * prof
+  w_theta <- exp(l_theta - max(l_theta))
+  w_theta <- w_theta / sum(w_theta)
+  theta_hat <- sum(theta * w_theta)
+  k <- mean(log1p(-theta_hat * x))
+  (n_x * k + 10 * 0.5) / (n_x + 10)
+}

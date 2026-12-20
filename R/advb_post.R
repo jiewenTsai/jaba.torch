@@ -143,6 +143,12 @@ advb_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span 
       u_grid <- g_in
     }
   }
+  # 格點夾在參數界限內（identity 尺度、有界的參數：[lo + 1e-7, hi - 1e-7]），避免跨過 0 或踏出支撐（P0-3）
+  lo_p <- (md$lower %||% rep(-Inf, length(x_mle)))[pos_u]
+  hi_p <- (md$upper %||% rep(Inf, length(x_mle)))[pos_u]
+  if (is.null(lo_p) || is.na(lo_p)) lo_p <- -Inf
+  if (is.null(hi_p) || is.na(hi_p)) hi_p <- Inf
+  u_grid <- pmin(pmax(u_grid, lo_p + 1e-7), hi_p - 1e-7)
   u_grid <- sort(unique(u_grid))
 
   # 保留原始 fit 已經固定住的其他元素
@@ -313,19 +319,35 @@ advb_units <- function(lj, par, data, d, nodes, chunk = 2000L) {
 # names：vcov 的參數順序（par 裡的名稱）。2 × (參數個數) 次走訪
 # nodes_jac：算 J_i 用的節點，預設和 nodes 相同。抽樣的節點下每個單位自己的後驗要比參數估計多很多節點才穩（實驗記錄 TE289），
 #   但 J_i 是同一批節點上的差分，節點少也平滑，所以可以只有 base 用多的節點
-advb_units_total <- function(lj, par, data, d, nodes, vcov, names, chunk = 2000L, h = 1e-4, nodes_jac = nodes) {
+advb_units_total <- function(lj, par, data, d, nodes, vcov, names, chunk = 2000L, h = 1e-4, nodes_jac = nodes,
+                             lower = NULL, upper = NULL) {
   base <- advb_units(lj, par, data, d, nodes, chunk)
   x <- advb_pack(par[names])
   P <- length(x)
+  lo <- rep(-Inf, P)
+  hi <- rep(Inf, P)
+  if (length(lower)) lo[seq_len(min(P, length(lower)))] <- lower[seq_len(min(P, length(lower)))]
+  if (length(upper)) hi[seq_len(min(P, length(upper)))] <- upper[seq_len(min(P, length(upper)))]
   one <- function(xx) {
     cur <- par
     cur[names] <- advb_unpack(xx, par[names])
     advb_units(lj, cur, data, d, nodes_jac, chunk)$mean
   }
+  # 固定的參數（vcov 那一列全 0）不必微分；靠近界限時改用單邊差分，不踏出 [lower, upper]（2026-12-20 審查 P0-3）
+  vd <- diag(as.matrix(vcov))
+  zero <- base$mean * 0
+  m0 <- NULL
   Jm <- torch_stack(lapply(seq_len(P), \(i) {
-    hi <- h * (1 + abs(x[i]))
-    (one(replace(x, i, x[i] + hi)) - one(replace(x, i, x[i] - hi))) / (2 * hi)
+    if (i <= length(vd) && vd[i] <= 0) return(zero)
+    step <- h * (1 + abs(x[i]))
+    up_ok <- x[i] + step < hi[i]
+    dn_ok <- x[i] - step > lo[i]
+    if (up_ok && dn_ok) return((one(replace(x, i, x[i] + step)) - one(replace(x, i, x[i] - step))) / (2 * step))
+    if (is.null(m0)) m0 <<- one(x)
+    if (up_ok) return((one(replace(x, i, x[i] + step)) - m0) / step)
+    if (dn_ok) return((m0 - one(replace(x, i, x[i] - step))) / step)
+    zero
   }), dim = 3L)
   extra <- torch_einsum("ndp,pq,ndq->nd", list(Jm, advb_t(vcov), Jm))
-  list(mean = base$mean, sd_plugin = base$sd, sd = (base$sd$pow(2) + extra)$sqrt(), J = Jm)
+  list(mean = base$mean, sd_plugin = base$sd, sd = (base$sd$pow(2) + extra$clamp(min = 0))$sqrt(), J = Jm)
 }

@@ -21,10 +21,10 @@ Estimate it with \code{\link[=jaba_fit]{jaba_fit()}} or \code{fit()}:
 \details{
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{m <- jaba(\{
   b ~ normal(0, 3, dim = J)
-  theta ~ normal(0, 1, dim = N) |> integrate()
+  theta ~ normal(0, 1, dim = N) |> quadrature()
   y ~ bernoulli(logit = theta[person] - b[item])
 \})
-f <- m |> fit(dat, method = "ml")
+f <- m |> fit(dat, method = "mml")
 }\if{html}{\out{</div>}}
 
 jaba.torch estimates models with its torch engine only. The RTMB engine (\code{jaba()} with data, \code{jaba_ml()},

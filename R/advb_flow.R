@@ -422,7 +422,7 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
       if (nodes(spec$objective)$M != 1L) stop("advb: units = TRUE needs one node set", call. = FALSE)
       # halton：每個單位自己的後驗用 k_units 個節點（只多一趟），參數不確定性那一項沿用擬合的 K
       unit_out <- advb_units_total(lj, fit$par, data, spec$d, if (halton_mml) nodes(spec$objective, max(K_now, spec$k_units)) else nodes(spec$objective), ctx$vcov, c(th, psi),
-        chunk = chunk, nodes_jac = nodes(spec$objective))
+        chunk = chunk, nodes_jac = nodes(spec$objective), lower = lo_th, upper = hi_th)
     }
   } else {
     if (length(psi)) stop("advb: the psi layer needs solved embeddings", call. = FALSE)
@@ -490,7 +490,8 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
               tmp$objective <- "mml"
               tmp
             }
-            unit_out <- advb_units_total(lj, fit$par, data, spec$d, nd_u, ctx$vcov, th, chunk = chunk, nodes_jac = nd_j)
+            unit_out <- advb_units_total(lj, fit$par, data, spec$d, nd_u, ctx$vcov, th, chunk = chunk, nodes_jac = nd_j,
+              lower = lo_th, upper = hi_th)
           }
         }
       } else {
@@ -572,18 +573,17 @@ advb_fit <- function(spec, data, chunk = 1000L, maxit = 500L, callbacks = list()
     data = data, chunk = chunk, chunk_orig = chunk_orig), class = "advb_fit")
 }
 
-# 外層參數在自然尺度的值與共變數，加上 ψ 層變數（照原樣）。var 是每個元素所屬的變數名稱，shape 是每個變數的形狀。給 advb_cut() 用
-advb_natural <- function(fit) {
-  if (is.null(fit$vcov)) stop("advb: advb_natural() needs advb_fit(se = TRUE)", call. = FALSE)
+# ---- 自然尺度：點估計、Jacobian、報告 ----
+# 外層參數（未受限尺度）→ 自然尺度的函數與它的標示。點估計只要這個函數，不需要 vcov（coef()、summary() 在 se = FALSE 時也用它）
+# 模式可以帶 natural(par)：回傳具名的張量 list（外層參數在自然尺度的值，加上算出來的量）。沒有就照參數本身報告
+advb_nat_core <- function(fit) {
   md <- fit$spec$module
   psi <- fit$spec$psi
   th <- setdiff(names(fit$par), psi)
-  nat <- if (advb_is_fun_model(md) && is.function(md$natural)) md$natural else function(par) par[th]
+  gen <- advb_is_fun_model(md)
+  nat <- if (gen && is.function(md$natural)) md$natural else function(par) par[th]
   x0 <- advb_pack(fit$par[th])
-  k <- length(x0)
-  shapes <- list()
-  var <- character()
-  at_x <- function(x, keep = FALSE) {
+  at_x <- function(x, keep = NULL) {
     par <- fit$par
     at <- 0L
     for (nm in th) {
@@ -592,54 +592,99 @@ advb_natural <- function(fit) {
       at <- at + n
     }
     out <- nat(par)
-    if (keep) {
-      shapes <<- lapply(out, \(t) t$shape)
-      var <<- unlist(lapply(names(out), \(nm) rep(nm, out[[nm]]$numel())))
+    if (is.environment(keep)) {
+      keep$shapes <- lapply(out, \(t) t$shape)
+      keep$var <- unlist(lapply(names(out), \(nm) rep(nm, out[[nm]]$numel())))
     }
+    if (length(out) == 0L) return(torch_zeros(0L, dtype = dt64()))
     torch_cat(lapply(unname(out), \(t) t$reshape(-1L)))
   }
-  x <- advb_t(x0)$requires_grad_(TRUE)
-  y <- with_enable_grad(at_x(x, keep = TRUE))
-  J <- as.matrix(torch_stack(lapply(seq_len(y$numel()), \(i) advb_grad(y[i], list(x))[[1L]])))
+  kp <- new.env(parent = emptyenv())
+  est <- as.numeric(with_no_grad(at_x(advb_t(x0), keep = kp)))
+  nm <- if (gen && length(md$natural_names) == length(est)) md$natural_names else {
+    unlist(lapply(names(kp$shapes), \(v) {
+      n <- prod(as.integer(kp$shapes[[v]]))
+      if (n == 1L) v else sprintf("%s[%d]", v, seq_len(n))
+    }))
+  }
+  kind <- if (gen && length(md$natural_kind) == length(est)) md$natural_kind else rep("outer", length(est))
+  # 算出來的量：常數（例如 lkj_corr 相關矩陣的對角 1）與重複的元素（對稱矩陣的另一半）不列。
+  # 不必求 Jacobian：沿一個固定方向移一小步，不動的是常數，估計值與變化量都相同的是重複
+  keep <- rep(TRUE, length(est))
+  if (any(kind == "derived") && length(x0) > 0L) {
+    dir <- sin(seq_along(x0) * 1.37 + 0.3)
+    moved <- as.numeric(with_no_grad(at_x(advb_t(x0 + 1e-3 * dir))))
+    ch <- moved - est
+    key <- paste(signif(est, 12), signif(ch, 8))
+    keep <- !(kind == "derived" & (ch == 0 | duplicated(key)))
+  }
+  list(md = md, psi = psi, th = th, x0 = x0, k = length(x0), at_x = at_x, est = est, names = nm, kind = kind,
+    keep = keep, shapes = kp$shapes, var = kp$var %||% character())
+}
+
+# 自然尺度向量 fn(x) 對未受限尺度 x0 的 Jacobian [m, k]：lumos::lumos_jacrev()（一次 vmap 的反向傳播）。
+# 做不到（fn 裡有不能 vmap 的運算）時逐列反傳
+advb_jacobian <- function(fn, x0) {
+  k <- length(x0)
+  J <- tryCatch(lumos::lumos_jacrev(fn)(advb_t(x0)), error = \(e) NULL)
+  if (is.null(J)) {
+    x <- advb_t(x0)$requires_grad_(TRUE)
+    y <- with_enable_grad(fn(x))
+    m <- y$numel()
+    if (m == 0L || k == 0L) return(matrix(0, m, k))
+    if (!y$requires_grad) return(matrix(0, m, k))
+    J <- torch_stack(lapply(seq_len(m), \(i) advb_grad(y[i], list(x))[[1L]]))
+  }
+  m <- if (J$dim() == 0L) 1L else as.integer(J$numel() / max(k, 1L))
+  matrix(as.numeric(J$detach()$cpu()), m, k)
+}
+
+# 自然尺度的點估計，不需要 vcov（se = FALSE 或 Hessian 非正定時 coef()／summary() 也用它）。ψ 層變數照原樣列在後面
+advb_natural_est <- function(object) {
+  nc <- advb_nat_core(object)
+  out <- data.frame(par = nc$names, layer = nc$kind, estimate = nc$est)[nc$keep, , drop = FALSE]
+  if (length(nc$psi)) {
+    ep <- advb_pack(object$par[nc$psi])
+    np <- unlist(lapply(nc$psi, \(v) sprintf("%s[%d]", v, seq_len(object$par[[v]]$numel()))))
+    out <- rbind(out, data.frame(par = np, layer = "psi", estimate = ep))
+  }
+  rownames(out) <- NULL
+  out
+}
+
+# 外層參數在自然尺度的值與共變數，加上 ψ 層變數（照原樣）。var 是每個元素所屬的變數名稱，shape 是每個變數的形狀。給 advb_cut() 用
+advb_natural <- function(fit) {
+  if (is.null(fit$vcov)) stop("advb: advb_natural() needs advb_fit(se = TRUE)", call. = FALSE)
+  nc <- advb_nat_core(fit)
+  psi <- nc$psi
+  k <- nc$k
+  J <- if (k > 0L && length(nc$est) > 0L) advb_jacobian(nc$at_x, nc$x0) else matrix(0, length(nc$est), k)
   np <- nrow(fit$vcov) - k
   # ψ 層變數接在後面，Jacobian 是單位矩陣
   Jall <- rbind(cbind(J, matrix(0, nrow(J), np)), cbind(matrix(0, np, k), diag(np)))
-  est <- c(as.numeric(y$detach()), if (np > 0L) advb_pack(fit$par[psi]))
+  est <- c(nc$est, if (np > 0L) advb_pack(fit$par[psi]))
+  shapes <- nc$shapes
   for (nm in psi) shapes[[nm]] <- fit$par[[nm]]$shape
+  md <- nc$md
   # 若模式由產生器建立，保留原始多維形狀與行優先順序（給 advb_cut() 還原矩陣用）
   if (advb_is_fun_model(md) && is.list(md$natural_shape)) {
     for (nm in intersect(names(md$natural_shape), names(shapes))) shapes[[nm]] <- md$natural_shape[[nm]]
   }
   ord <- if (advb_is_fun_model(md) && is.character(md$natural_order)) md$natural_order else "row"
-  list(est = est, vcov = Jall %*% fit$vcov %*% t(Jall), var = c(var, unlist(lapply(psi, \(nm) rep(nm, fit$par[[nm]]$numel())))), shape = shapes, order = ord)
+  list(est = est, vcov = Jall %*% fit$vcov %*% t(Jall), var = c(nc$var, unlist(lapply(psi, \(nm) rep(nm, fit$par[[nm]]$numel())))), shape = shapes, order = ord)
 }
 
 # 自然尺度的報告：估計值、標準誤（delta method，Jacobian 用自動微分）、區間。需要 advb_fit(se = TRUE)
-# 模式可以帶 natural(par)：回傳具名的張量 list（外層參數在自然尺度的值）。沒有就照參數本身報告。ψ 層的變數照原樣列在後面
 # 區間：轉換是逐元素的（Jacobian 是對角的）就把未受限尺度的區間端點換過去，否則用 估計值 ± z·SE
 advb_report <- function(fit, level = 0.95) {
   if (is.null(fit$vcov)) stop("advb: advb_report() needs advb_fit(se = TRUE)", call. = FALSE)
-  md <- fit$spec$module
-  psi <- fit$spec$psi
-  th <- setdiff(names(fit$par), psi)
-  nat <- if (advb_is_fun_model(md) && is.function(md$natural)) md$natural else function(par) par[th]
-  x0 <- advb_pack(fit$par[th])
-  k <- length(x0)
-  at_x <- function(x) {
-    par <- fit$par
-    at <- 0L
-    for (nm in th) {
-      n <- par[[nm]]$numel()
-      par[[nm]] <- x$narrow(1L, at + 1L, n)$reshape(par[[nm]]$shape)
-      at <- at + n
-    }
-    torch_cat(lapply(unname(nat(par)), \(t) t$reshape(-1L)))
-  }
-  x <- advb_t(x0)$requires_grad_(TRUE)
-  y <- with_enable_grad(at_x(x))
-  J <- if (y$numel() > 0L) as.matrix(torch_stack(lapply(seq_len(y$numel()), \(i) advb_grad(y[i], list(x))[[1L]]))) else matrix(0, 0L, k)
+  nc <- advb_nat_core(fit)
+  psi <- nc$psi
+  k <- nc$k
+  x0 <- nc$x0
+  J <- if (k > 0L && length(nc$est) > 0L) advb_jacobian(nc$at_x, x0) else matrix(0, length(nc$est), k)
   V <- fit$vcov[seq_len(k), seq_len(k), drop = FALSE]
-  est <- as.numeric(y$detach())
+  est <- nc$est
   se <- sqrt(pmax(diag(J %*% V %*% t(J)), 0))
   z <- stats::qnorm(0.5 + level / 2)
   se_x <- sqrt(diag(V))
@@ -648,16 +693,15 @@ advb_report <- function(fit, level = 0.95) {
   lower <- est - z * se
   upper <- est + z * se
   if (nrow(J) > 0L && k > 0L) {
-    kind_pre <- if (advb_is_fun_model(md) && length(md$natural_kind) == length(est)) md$natural_kind else rep("outer", length(est))
     nz_cnt <- rowSums(J != 0)
-    one_dep <- which(kind_pre == "outer" & nz_cnt == 1L)
+    one_dep <- which(nc$kind == "outer" & nz_cnt == 1L)
     if (length(one_dep) > 0L) {
       # 按所依賴的未受限參數 j 分組，避免重複計算
       j_of <- vapply(one_dep, \(i) which(J[i, ] != 0)[1L], integer(1))
       for (j in unique(j_of)) {
         rows_j <- one_dep[j_of == j]
-        e1 <- as.numeric(with_no_grad(at_x(advb_t(replace(x0, j, x0[j] - z * se_x[j])))))[rows_j]
-        e2 <- as.numeric(with_no_grad(at_x(advb_t(replace(x0, j, x0[j] + z * se_x[j])))))[rows_j]
+        e1 <- as.numeric(with_no_grad(nc$at_x(advb_t(replace(x0, j, x0[j] - z * se_x[j])))))[rows_j]
+        e2 <- as.numeric(with_no_grad(nc$at_x(advb_t(replace(x0, j, x0[j] + z * se_x[j])))))[rows_j]
         lo_j <- pmin(e1, e2)
         hi_j <- pmax(e1, e2)
         ok_mono <- !is.na(lo_j) & !is.na(hi_j) & (lo_j <= est[rows_j]) & (est[rows_j] <= hi_j) & (hi_j > lo_j)
@@ -668,25 +712,14 @@ advb_report <- function(fit, level = 0.95) {
       }
     }
   }
-  nm <- if (advb_is_fun_model(md) && length(md$natural_names) == length(est)) md$natural_names else {
-    unlist(lapply(names(nat(fit$par)), \(v) {
-      n <- nat(fit$par)[[v]]$numel()
-      if (n == 1L) v else sprintf("%s[%d]", v, seq_len(n))
-    }))
-  }
-  kind <- if (advb_is_fun_model(md) && length(md$natural_kind) == length(est)) md$natural_kind else rep("outer", length(est))
-  out <- data.frame(par = nm, layer = kind, estimate = est, se = se, lower = lower, upper = upper)
-  # 算出來的量：常數（Jacobian 全 0）與重複的元素（對稱矩陣的另一半）不列
-  if (any(kind == "derived")) {
-    key <- apply(cbind(est, J), 1L, \(r) paste(signif(r, 12), collapse = " "))
-    out <- out[!(kind == "derived" & (rowSums(J != 0) == 0 | duplicated(key))), ]
-  }
+  out <- data.frame(par = nc$names, layer = nc$kind, estimate = est, se = se, lower = lower, upper = upper)[nc$keep, , drop = FALSE]
   if (length(psi) && nrow(fit$vcov) > k) {
     ep <- advb_pack(fit$par[psi])
     sp <- sqrt(diag(fit$vcov))[k + seq_along(ep)]
     np <- unlist(lapply(psi, \(v) sprintf("%s[%d]", v, seq_len(fit$par[[v]]$numel()))))
     out <- rbind(out, data.frame(par = np, layer = "psi", estimate = ep, se = sp, lower = ep - z * sp, upper = ep + z * sp))
   }
+  rownames(out) <- NULL
   out
 }
 
@@ -694,30 +727,27 @@ print.advb_fit <- function(x, digits = 4L, ...) {
   cat(sprintf("advb_fit (%s / %s, d = %d, backend = %s): obj = %.4f, conv = %d\n",
     x$spec$embedding, x$spec$objective, x$spec$d, x$backend,
     if (is.finite(x$value)) x$value else NA_real_, as.integer(x$convergence)))
-  if (!is.null(x$vcov)) {
-    tab <- advb_report(x)
-    print(utils::head(tab, 20L), digits = digits, row.names = FALSE)
-    if (nrow(tab) > 20L) cat(sprintf("... (%d more parameters; use summary() or advb_report())\n", nrow(tab) - 20L))
-  } else {
-    est <- advb_pack(x$par)
-    cat(sprintf("Parameters: %d (refit with se = TRUE for standard errors and intervals)\n", length(est)))
-  }
+  tab <- summary(x)
+  print(utils::head(tab, 20L), digits = digits, row.names = FALSE)
+  if (nrow(tab) > 20L) cat(sprintf("... (%d more parameters; use summary() or jaba_report())\n", nrow(tab) - 20L))
+  if (is.null(x$vcov)) cat("(refit with se = TRUE for standard errors and intervals)\n")
   invisible(x)
 }
 
+# 有 vcov：完整報告（估計值、SE、區間）。沒有：自然尺度的點估計，se／lower／upper 為 NA（欄位與有 vcov 時相同）
 summary.advb_fit <- function(object, level = 0.95, ...) {
   if (!is.null(object$vcov)) return(advb_report(object, level = level))
-  est <- advb_pack(object$par)
-  nm <- unlist(lapply(names(object$par), \(v) {
-    k <- object$par[[v]]$numel()
-    if (k == 1L) v else sprintf("%s[%d]", v, seq_len(k))
-  }))
-  data.frame(par = nm, estimate = est)
+  out <- advb_natural_est(object)
+  out$se <- NA_real_
+  out$lower <- NA_real_
+  out$upper <- NA_real_
+  out
 }
 
+# natural = TRUE：自然尺度的點估計（不論有沒有 vcov，名稱與長度一致）。FALSE：未受限尺度的參數向量
 coef.advb_fit <- function(object, natural = TRUE, ...) {
-  if (isTRUE(natural) && !is.null(object$vcov)) {
-    r <- advb_report(object)
+  if (isTRUE(natural)) {
+    r <- advb_natural_est(object)
     return(stats::setNames(r$estimate, r$par))
   }
   est <- advb_pack(object$par)
@@ -733,8 +763,25 @@ vcov.advb_fit <- function(object, ...) {
   object$vcov
 }
 
+# 觀測數：產生器記下的觀測列數（資料的隨機敘述有觀測的列），沒有時用單位數
+nobs.advb_fit <- function(object, ...) {
+  md <- object$spec$module
+  n <- object$nobs %||% md$n_obs %||% md$n_unit
+  if (is.null(n) || !is.finite(n) || n <= 0) NA_integer_ else as.integer(n)
+}
+
+# 只有純 MML（邊際概似、沒有先驗與 Jacobian）的目標值才是對數概似。MAP 含先驗、ELBO／IWAE／Laplace 是近似或下界：
+# 照樣回傳但發警告，丟進 AIC()／BIC()／LRT 要自己負責
 logLik.advb_fit <- function(object, ...) {
+  if (is.null(object$value) || !is.finite(object$value)) {
+    warning("logLik: the fit has no finite objective value (e.g. IWVI without the Newton refinement); returning NA", call. = FALSE)
+    return(structure(NA_real_, df = NA_integer_, nobs = nobs(object), class = "logLik"))
+  }
+  md <- object$spec$module
+  if (isTRUE(md$bayes) || !identical(object$spec$objective, "mml")) {
+    warning("logLik: fit is penalized (MAP) or variational bound, not pure marginal log-likelihood", call. = FALSE)
+  }
   val <- -as.numeric(object$value)
   df <- length(advb_pack(object$par[setdiff(names(object$par), object$spec$psi)])) - length(object$records$fixed)
-  structure(val, df = df, class = "logLik")
+  structure(val, df = df, nobs = nobs(object), class = "logLik")
 }

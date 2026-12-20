@@ -126,23 +126,3 @@ advb_psi <- function(eng, psi, hess = c("exact", "fixed")) {
   list(eval = eval, inner = inner, gh = gh, psi = psi, hess = hess)
 }
 
-# 擬合：optim 走 θ，ψ 每次從上一次的解出發
-advb_psi_fit <- function(lay, par, maxit = 200L) {
-  th <- setdiff(names(par), lay$psi)
-  st <- new.env()
-  st$par <- par
-  both <- function(x) {
-    if (!identical(x, st$x)) {
-      cur <- st$par
-      cur[th] <- advb_unpack(x, par[th])
-      r <- lay$eval(cur)
-      st$x <- x
-      st$r <- r
-      st$par <- r$par
-    }
-    st$r
-  }
-  o <- optim(advb_pack(par[th]), \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", control = list(maxit = maxit, factr = 1e5))
-  r <- both(o$par)
-  list(par = r$par, value = o$value, convergence = o$convergence, counts = o$counts, H = r$H)
-}

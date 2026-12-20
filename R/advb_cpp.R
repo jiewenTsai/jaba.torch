@@ -62,61 +62,71 @@ advb_engine_cpp <- function(lj, data, d, nodes, par, psi = character(), chunk = 
     args$shift <- shift
     if ("shift_scale" %in% names(formals(um))) args$shift_scale <- nodes$scale %||% 1
   }
-  f <- do.call(um, args)
   num <- function(t) as.numeric(t$detach())
   q <- length(advb_pack(like_s))
-  out <- list(psi = psi, th = th, backend = "lumos_cpp", objective = nodes$objective)
-  if (embed == "learned") {
-    out$embed <- "learned"
-    out$eval <- function(par, emb = NULL, grad = TRUE) {
-      r <- f(if (grad) "learned" else "learned_f", vec(par[th]), M = list(emb$m, emb$s))
-      list(f = num(r[[1L]]), g_par = if (grad) advb_unpack(num(r[[2L]]), like_p), g_emb = if (grad) list(m = r[[3L]], s = r[[4L]]))
+  # 包裝一個 C++ 把手 f。clone(threads)：共用同一份錄好的步驟與資料、自己一份眾數快取的副本
+  # （lumos_unit_marginal_clone()；多條鏈只錄一次帶）
+  wrap <- function(f) {
+    out <- list(psi = psi, th = th, backend = "lumos_cpp", objective = nodes$objective)
+    if (embed == "learned") {
+      out$embed <- "learned"
+      out$eval <- function(par, emb = NULL, grad = TRUE) {
+        r <- f(if (grad) "learned" else "learned_f", vec(par[th]), M = list(emb$m, emb$s))
+        list(f = num(r[[1L]]), g_par = if (grad) advb_unpack(num(r[[2L]]), like_p), g_emb = if (grad) list(m = r[[3L]], s = r[[4L]]))
+      }
+      out$clone <- function(threads = NULL) wrap(lumos::lumos_unit_marginal_clone(f, threads = threads))
+      return(out)
     }
-    return(out)
-  }
-  if (!q) {
+    if (!q) {
+      out$eval <- function(par, grad = TRUE) {
+        p <- vec(par[th])
+        if (grad) {
+          r <- f("fgp", p)
+          list(f = num(r[[1L]]), g = num(r[[2L]]))
+        } else {
+          list(f = num(f("f", p)[[1L]]), g = NULL)
+        }
+      }
+      # fixed = TRUE：節點固定、逐列的 Hessian（需要有 "hess_fixed" 模式的 lumos 副本。做不到的塊自動退回一般算法）
+      # 較新的副本另外回傳「用了節點固定算法的塊數、總塊數」，由 hess_used() 取得（上一次 fixed = TRUE 的呼叫）
+      used <- NULL
+      out$hess <- function(par, fixed = FALSE) {
+        r <- f(if (fixed) "hess_fixed" else "hess", vec(par[th]))
+        used <<- if (fixed && length(r) > 1L) as.numeric(r[[2L]])
+        r[[1L]]
+      }
+      out$hess_used <- function() used
+      out$um_fn <- f
+      out$vec <- vec
+      out$like_p <- like_p
+      out$like_s <- like_s
+      out$clone <- function(threads = NULL) wrap(lumos::lumos_unit_marginal_clone(f, threads = threads))
+      return(out)
+    }
+    # ψ 層：直接呼叫 C++ 端的阻尼 Newton Laplace（"laplace_psi" / "laplace_psi_f"），零 R/C++ 來回
     out$eval <- function(par, grad = TRUE) {
       p <- vec(par[th])
+      s <- vec(par[psi])
+      rk <- f(if (grad) "laplace_psi" else "laplace_psi_f", p, s)
       if (grad) {
-        r <- f("fgp", p)
-        list(f = num(r[[1L]]), g = num(r[[2L]]))
+        par[psi] <- advb_unpack(num(rk[[3L]]), like_s)
+        list(f = num(rk[[1L]]), g = num(rk[[2L]]), par = par, H = rk[[4L]])
       } else {
-        list(f = num(f("f", p)[[1L]]), g = NULL)
+        par[psi] <- advb_unpack(num(rk[[2L]]), like_s)
+        list(f = num(rk[[1L]]), par = par, H = rk[[3L]])
       }
     }
-    # fixed = TRUE：節點固定、逐列的 Hessian（需要有 "hess_fixed" 模式的 lumos 副本。做不到的塊自動退回一般算法）
-    # 較新的副本另外回傳「用了節點固定算法的塊數、總塊數」，由 hess_used() 取得（上一次 fixed = TRUE 的呼叫）
-    used <- NULL
-    out$hess <- function(par, fixed = FALSE) {
-      r <- f(if (fixed) "hess_fixed" else "hess", vec(par[th]))
-      used <<- if (fixed && length(r) > 1L) as.numeric(r[[2L]])
-      r[[1L]]
-    }
-    out$hess_used <- function() used
     out$um_fn <- f
     out$vec <- vec
     out$like_p <- like_p
     out$like_s <- like_s
-    return(out)
+    out$clone <- function(threads = NULL) wrap(lumos::lumos_unit_marginal_clone(f, threads = threads))
+    out
   }
-  # ψ 層：直接呼叫 C++ 端的阻尼 Newton Laplace（"laplace_psi" / "laplace_psi_f"），零 R/C++ 來回
-  out$eval <- function(par, grad = TRUE) {
-    p <- vec(par[th])
-    s <- vec(par[psi])
-    rk <- f(if (grad) "laplace_psi" else "laplace_psi_f", p, s)
-    if (grad) {
-      par[psi] <- advb_unpack(num(rk[[3L]]), like_s)
-      list(f = num(rk[[1L]]), g = num(rk[[2L]]), par = par, H = rk[[4L]])
-    } else {
-      par[psi] <- advb_unpack(num(rk[[2L]]), like_s)
-      list(f = num(rk[[1L]]), par = par, H = rk[[3L]])
-    }
-  }
-  out$um_fn <- f
-  out$vec <- vec
-  out$like_p <- like_p
-  out$like_s <- like_s
-  out
+  f0 <- do.call(um, args)
+  # 閉包只需要 f 與參數的形狀；資料已在 C++ 把手裡，不留 R 端的 args（存檔時少一份資料）
+  rm(args, zq, lw, shift)
+  wrap(f0)
 }
 
 # optim 走非 ψ 的參數，給 C++ 引擎用（有沒有 ψ 都可以）；支援下界 lower、上界 upper 與 free 遮罩（FALSE 固定在 par 的值）
@@ -138,7 +148,14 @@ advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf,
     if (!identical(x, st$x)) {
       cur <- st$par
       cur[eng$th] <- advb_unpack(x, par[eng$th])
-      r <- eng$eval(cur)
+      # 試探步讓內層 Newton 出錯或目標不是有限值時，回大懲罰值與零梯度，L-BFGS-B 自己縮步長，不中斷整場擬合
+      r <- tryCatch(eng$eval(cur), error = \(e) NULL)
+      if (is.null(r) || !is.finite(r$f) || any(!is.finite(r$g))) {
+        st$n_bad <- (st$n_bad %||% 0L) + 1L
+        st$x <- x
+        st$r <- list(f = advb_penalty, g = numeric(P), par = NULL, H = st$r$H)
+        return(st$r)
+      }
       st$x <- x
       st$r <- r
       if (!is.null(r$par)) st$par <- r$par else st$par <- cur
@@ -151,6 +168,10 @@ advb_optim_cpp <- function(eng, par, maxit = 500L, on_eval = NULL, lower = -Inf,
   x0_f <- pmin(pmax(x0[idx_f], lo[idx_f]), hi[idx_f])
   o <- optim(x0_f, \(z) both(full(z))$f, \(z) both(full(z))$g[idx_f], method = "L-BFGS-B",
     lower = lo[idx_f], upper = hi[idx_f], control = list(maxit = maxit, factr = 1e5))
-  both(full(o$par))
+  r_end <- both(full(o$par))
+  if (identical(r_end$f, advb_penalty)) stop("advb: the outer optimizer ended at a point where the objective cannot be evaluated", call. = FALSE)
   list(par = st$par, value = o$value, convergence = o$convergence, counts = o$counts, H = st$r$H, emb = NULL)
 }
+
+# 試探步失敗時給 optim 的目標值（有限的大數：L-BFGS-B 不接受 Inf）
+advb_penalty <- 1e100

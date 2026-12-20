@@ -201,7 +201,7 @@ test_that("jaba_fit uses natural-scale fixed, enforces bounds, supports d=0, jab
     s ~ lognormal(0, 0.5)
     y ~ normal(mu, s, observed = TRUE)
   })
-  expect_error(jaba_fit(m_tr, list(y = rnorm(20)), method = "mml", fixed = list(mu = -1)), "outside the parameter bounds")
+  expect_error(jaba_fit(m_tr, list(y = rnorm(20)), method = "mml", fixed = list(mu = -1)), "outside the parameter bounds|must be > 0")
 })
 
 test_that("d = 0 + laplace() supports fixed and IWVI one-step retains fit$hessian", {

@@ -1,1 +1,0 @@
-N 200000 | cpp psi | chunk 2000 | threads 1 | build 0.1 s | fit 304.9 s (19 evals) | se NA s | conv 0 | obj 1740133.1726 | sigma 1.2048 | max |b - true| 0.0153 | GB: after data 0.394, end 0.395, peak 0.415

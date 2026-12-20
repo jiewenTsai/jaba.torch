@@ -248,8 +248,6 @@ advb_unit <- function(lj, par, emb, dat, nodes) {
   }
   (torch_logsumexp(v, dim = 3L) * nodes$wm$unsqueeze(1L))$sum(dim = 2L) + emb$logdet
 }
-# 一塊單位的目標（加總，取負號）
-advb_chunk <- function(lj, par, emb, dat, nodes) -advb_unit(lj, par, emb, dat, nodes)$sum()
 
 # 學的 embedding 沒有上界的組合（對抗審查 C4）：log 裡面有多個節點而組數少；或組數不超過維度（含 Laplace），
 # 這時有方向可以把尺度無限放大
@@ -524,10 +522,18 @@ advb_optim <- function(eng, par, emb = NULL, maxit = 500L, on_eval = NULL, lower
   both <- function(x) {
     if (!identical(x, last$x)) {
       al <- advb_unpack(x, like)
-      r <- eng$eval(al[seq_len(k)], if (eng$embed == "learned") al[-seq_len(k)], grad = TRUE)
+      # 試探步出錯或不是有限值：大懲罰值、零梯度，讓 L-BFGS-B 縮步長（同 advb_optim_cpp()）
+      r <- tryCatch(eng$eval(al[seq_len(k)], if (eng$embed == "learned") al[-seq_len(k)], grad = TRUE), error = \(e) NULL)
+      g <- if (!is.null(r)) advb_pack(c(r$g_par, r$g_emb))
+      if (is.null(r) || !is.finite(r$f) || length(g) != length(x) || any(!is.finite(g))) {
+        last$x <- x
+        last$f <- advb_penalty
+        last$g <- numeric(length(x))
+        return(last)
+      }
       last$x <- x
       last$f <- r$f
-      last$g <- advb_pack(c(r$g_par, r$g_emb))
+      last$g <- g
       last$n <- (if (is.null(last$n)) 0L else last$n) + 1L
       if (!is.null(on_eval)) on_eval(r$f, last$n)
     }
@@ -542,6 +548,9 @@ advb_optim <- function(eng, par, emb = NULL, maxit = 500L, on_eval = NULL, lower
   hi <- c(hi_p, rep(Inf, ne))
   x0 <- pmin(pmax(x0, lo), hi)
   o <- optim(x0, \(x) both(x)$f, \(x) both(x)$g, method = "L-BFGS-B", lower = lo, upper = hi, control = list(maxit = maxit, factr = 1e5))
+  if (identical(both(o$par)$f, advb_penalty)) {
+    stop("advb: the outer optimizer ended at a point where the objective cannot be evaluated", call. = FALSE)
+  }
   al <- advb_unpack(o$par, like)
   list(par = al[seq_len(k)], emb = if (eng$embed == "learned") al[-seq_len(k)], value = o$value, convergence = o$convergence,
     counts = o$counts)
@@ -563,16 +572,6 @@ advb_sandwich <- function(eng, par, H, h = 1e-4) {
   list(vcov = V, se = sqrt(diag(V)), B = B, g_sum = colSums(G), se_naive = sqrt(diag(Hi)))
 }
 
-# 標準誤：觀察訊息矩陣的反矩陣。回傳 list(H, vcov, se)，se 的順序和 advb_pack(par) 相同
-advb_se <- function(eng, par) {
-  # 目標不是邊際概似時，Hessian 的反矩陣不是正確的共變數，要用 advb_sandwich()。對抗審查 M5
-  if (!is.null(eng$objective) && eng$objective != "mml") warning("advb: standard errors from a ", eng$objective, " objective are not valid without a sandwich correction; use advb_sandwich()", call. = FALSE)
-  H <- eng$hess(par)
-  ch <- linalg_cholesky_ex(H)
-  if (as.integer(ch$info$item()) != 0L) stop("advb: the information matrix is not positive definite", call. = FALSE)
-  V <- torch_cholesky_inverse(ch$L)
-  list(H = H, vcov = V, se = as.numeric(torch_diagonal(V)$sqrt()))
-}
 
 # d = 0 引擎（無 integrate() 層）：涵蓋純外層 MLE/MAP、純 laplace()（透過 pass() 接 advb_psi），
 # 以及純離散潛在類別 enumerate()（lj 為類別函數 list，各回傳 [n_unit, 1]）。

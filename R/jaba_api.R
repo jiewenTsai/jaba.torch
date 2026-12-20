@@ -162,7 +162,7 @@ jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
 #' Draw posterior samples of outer parameters via Preconditioned Batched MALA / ChEES-HMC
 #'
 #' @param fit An `advb_fit` object fitted with `se = TRUE`.
-#' @param sampler Either `"mala"` (default) or `"chees_hmc"`.
+#' @param sampler Either `"chees_hmc"` (default) or `"mala"`.
 #' @param ... Additional arguments passed to [advb_mala()].
 #' @return An `advb_mala` object.
 #' @export
@@ -211,9 +211,10 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #' @param n_points Number of grid points when `grid` is `NULL`.
 #' @param span Half-width in unconstrained SEs when `grid` is `NULL`.
 #' @param level Confidence level for the profile likelihood interval (default `0.95`).
+#' @param natural Logical: is `grid` (and the reported interval) on the natural scale? Default `TRUE`.
 #' @param ... Additional arguments passed to [advb_profile()].
 #' @return An `advb_profile` object.
 #' @export
-jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, ...) {
-  advb_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = TRUE, ...)
+jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, natural = TRUE, ...) {
+  advb_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
 }
