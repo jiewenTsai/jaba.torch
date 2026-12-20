@@ -263,12 +263,11 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
     )
   }
 
-  # 單位層後驗抽樣（SIR：在抽出的外層參數上依節點權重做一次重抽樣）
+  # 單位層後驗抽樣（SIR：在抽出的外層參數上依節點權重做一次重抽樣；有 ψ 層時先解條件眾數 ψ̂(φ)）
   unit_out <- NULL
   if (isTRUE(units)) {
     if (spec$d == 0L) stop("advb_mala: units = TRUE requires unit-level integrate() variables (d >= 1)", call. = FALSE)
     if (!is.function(lj)) stop("advb_mala: units = TRUE is not available with latent classes yet", call. = FALSE)
-    if (length(psi) > 0L) stop("advb_mala: units = TRUE with a psi layer is not implemented yet", call. = FALSE)
     if (nd$M != 1L) stop("advb_mala: units = TRUE needs one node set (M = 1)", call. = FALSE)
     S <- dim(res$draws)[1L]
     C <- dim(res$draws)[2L]
@@ -277,14 +276,27 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
     pick <- unique(as.integer(round(seq(1, nrow(flat), length.out = M_u))))
     M_u <- length(pick)
     u_draws <- array(NA_real_, dim = c(M_u, n, spec$d))
+    has_psi <- length(psi) > 0L
+    q_psi_u <- if (has_psi) length(advb_pack(fit$par[psi])) else 0L
+    psi_draws <- if (has_psi) matrix(NA_real_, nrow = M_u, ncol = q_psi_u) else NULL
     pu <- isTRUE(nd$per_unit)
     z_g <- if (!pu) nd$z$reshape(c(nd$K, spec$d))
     lw_g <- if (!pu) nd$logw$reshape(-1L)
     advb_with_seed(as.integer(seed) + 777L, {
       torch::torch_manual_seed(as.integer(seed) + 777L)
+      psi_cur <- if (has_psi) lapply(fit$par[psi], \(t) t$detach()$clone()) else NULL
       for (idx_m in seq_len(M_u)) {
         cur <- fit$par
         cur[th] <- advb_unpack(full_x(flat[pick[idx_m], ]), fit$par[th])
+        if (has_psi) {
+          cur[psi] <- psi_cur
+          r_psi <- tryCatch(chain_eng[[1L]]$eval(cur, grad = FALSE), error = \(e) NULL)
+          if (!is.null(r_psi) && !is.null(r_psi$par)) {
+            cur[psi] <- r_psi$par[psi]
+            psi_cur <- lapply(cur[psi], \(t) t$detach()$clone())
+          }
+          psi_draws[idx_m, ] <- advb_pack(cur[psi])
+        }
         for (a in seq(1L, n, by = chunk)) {
           len <- min(chunk, n - a + 1L)
           dat_c <- lapply(data, \(t) t$narrow(1L, a, len))
@@ -314,6 +326,16 @@ advb_mala <- function(fit, sampler = c("chees_hmc", "mala"), n_chains = 16L, n_w
       mean = apply(u_draws, c(2L, 3L), mean),
       sd = apply(u_draws, c(2L, 3L), stats::sd)
     )
+    if (has_psi) {
+      psi_nm <- unlist(lapply(psi, \(nm) {
+        k <- fit$par[[nm]]$numel()
+        if (k == 1L) nm else sprintf("%s[%d]", nm, seq_len(k))
+      }))
+      colnames(psi_draws) <- psi_nm
+      unit_out$psi_draws <- psi_draws
+      unit_out$psi_mean <- stats::setNames(colMeans(psi_draws), psi_nm)
+      unit_out$psi_sd <- stats::setNames(apply(psi_draws, 2L, stats::sd), psi_nm)
+    }
   }
 
   structure(list(
