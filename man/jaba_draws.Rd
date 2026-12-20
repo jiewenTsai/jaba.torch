@@ -6,7 +6,7 @@
 \usage{
 jaba_cut(model, data, inits = list(), se = c("corrected", "naive"), ...)
 
-jaba_draws(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...)
+jaba_draws(fit, data = NULL, sampler = c("chees_hmc", "mala", "ghmc", "meads"), ...)
 
 jaba_report(fit, level = 0.95)
 }
@@ -16,7 +16,7 @@ jaba_report(fit, level = 0.95)
 \item{inits}{Optional named list of starting values.}
 \item{se}{Either \code{"corrected"} (default) or \code{"naive"}.}
 \item{fit}{For \code{jaba_draws()}: a fit from \code{jaba_fit()} with standard errors, or a model from \code{jaba_model()} / \code{jaba_check()}; a model is first fitted by MAP (with priors and Jacobians) and its covariance preconditions the sampler. For \code{jaba_report()}: a fit or draws.}
-\item{sampler}{Outer sampler: \code{"chees_hmc"} (default) or \code{"mala"}.}
+\item{sampler}{Outer sampler: \code{"chees_hmc"} (default), \code{"mala"}, \code{"ghmc"} (generalized HMC: one leapfrog step, partial momentum refresh, dual-averaging step size) or \code{"meads"} (generalized HMC with MEADS adaptation across chain folds).}
 \item{level}{Confidence / credible interval level.}
 \item{...}{For \code{jaba_cut()}: generator arguments (\code{points}, \code{coords}, \code{latent}, \code{share}) and arguments of \code{lumos::lumos_setup()} and \code{lumos::lumos_fit()}. For \code{jaba_draws()}: arguments of \code{lumos::lumos_draws()} (\code{n_chains}, \code{n_warmup}, \code{n_samples}, \code{units}, ...); with a model also arguments of \code{jaba_fit()} for the MAP fit. \code{seed} and \code{threads} go to both.}
 }

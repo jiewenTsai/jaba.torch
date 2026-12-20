@@ -159,3 +159,31 @@ test_that("half_normal() truncation defaults strictly inside (0, Inf)", {
   expect_equal(f$convergence, 0L)
   expect_gt(coef(f)[["s"]], 0.5)
 })
+
+test_that("mixture() (lpdf_<dist> components) fits and equals the closed-form mixture log-likelihood", {
+  # 0.4.6 合併編譯器時漏掉了 lpdf_<分配>，mixture() 一律報「function `lpdf_dnorm` is not supported」（2026-12-21 補回）
+  skip_if_no_torch()
+  set.seed(77)
+  N <- 120L
+  z <- rbinom(N, 1L, 0.65)
+  x <- ifelse(z == 1L, rnorm(N, 2.0, 0.5), rnorm(N, -1.0, 0.6))
+  m_mix <- jaba_model({
+    w ~ uniform(0, 1)
+    m1 ~ normal(0, 10)
+    m2 ~ normal(0, 10)
+    s1 ~ uniform(0, 10)
+    s2 ~ uniform(0, 10)
+    x ~ mixture(w, normal(m1, s1), normal(m2, s2), observed = TRUE)
+  })
+  fit <- jaba_fit(m_mix, list(x = x), inits = list(w = 0.6, m1 = 1.8, m2 = -0.8, s1 = 0.6, s2 = 0.6), method = "ml")
+  r <- as.list(coef(fit))
+  ll_mix <- function(p) sum(log(p[1] * dnorm(x, p[2], p[4]) + (1 - p[1]) * dnorm(x, p[3], p[5])))
+  est <- c(r$w, r$m1, r$m2, r$s1, r$s2)
+  # 對數概似就是兩個常態的混合；估計值是它的極大值（optim 從這裡出發改進不到 1e-6）
+  expect_equal(as.numeric(logLik(fit)), ll_mix(est), tolerance = 1e-8)
+  opt <- stats::optim(est, \(p) -ll_mix(p), method = "L-BFGS-B", lower = c(1e-3, -Inf, -Inf, 1e-3, 1e-3),
+    upper = c(1 - 1e-3, Inf, Inf, Inf, Inf), control = list(factr = 1e2))
+  expect_lt(-opt$value - ll_mix(est), 1e-6)
+  expect_equal(r$m1, 2, tolerance = 0.15)
+  expect_equal(r$m2, -1, tolerance = 0.25)
+})

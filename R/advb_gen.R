@@ -610,6 +610,17 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       return(node(\(E) do.call(mix, lapply(fs, \(f) f(E))), any(vapply(nd, `[[`, logical(1), "rowd")), FALSE, any(vapply(nd, `[[`, logical(1), "u"))))
     }
     if (fn %in% names(links)) return(nary(links[[fn]], nd))
+    # jaba.ir 的 mixture() 把每個成分寫成 lpdf_<分配>(觀測值, 引數 = ...)（再交給 log_mix／log_mix_k）：
+    # 用 lumos 的逐元素密度表。0.4.6 合併編譯器時漏掉了（原本在 gen_outer.R），2026-12-21 補回
+    if (startsWith(fn, "lpdf_") && sub("^lpdf_", "", fn) %in% names(row_dists)) {
+      dfun <- row_dists[[sub("^lpdf_", "", fn)]]
+      an <- names(a) %||% rep("", length(a))
+      an[1L] <- "x"
+      free <- setdiff(names(formals(dfun)), an)
+      if (sum(an == "") > length(free)) gen_stop("too many arguments to `", fn, "`")
+      an[an == ""] <- free[seq_len(sum(an == ""))]
+      return(nary(dfun, nd, names = an))
+    }
     if (length(nd) == 1L && fn %in% c("sum", "prod", "mean")) {
       return(reduce_last(nd[[1L]], switch(fn, sum = \(t, rowd) t$sum(-1L, keepdim = !rowd), prod = \(t, rowd) t$prod(-1L, keepdim = !rowd),
         mean = \(t, rowd) t$mean(-1L, keepdim = !rowd))))

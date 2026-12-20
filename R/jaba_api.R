@@ -157,14 +157,15 @@ jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
 #' @param fit A fit from [jaba_fit()] with standard errors, or a model from [jaba_model()] / [jaba_check()]:
 #'   a model is first fitted by MAP (with priors and Jacobians) and its covariance preconditions the sampler.
 #' @param data Data for a model (not used with a fit).
-#' @param sampler Either `"chees_hmc"` (default) or `"mala"`.
+#' @param sampler `"chees_hmc"` (default), `"mala"`, `"ghmc"` (generalized HMC: one leapfrog step, partial momentum
+#'   refresh, dual-averaging step size) or `"meads"` (generalized HMC with MEADS adaptation across chain folds).
 #' @param ... Arguments of `lumos::lumos_draws()` (`n_chains`, `n_warmup`, `n_samples`, `units`, ...); with a model
 #'   also arguments of [jaba_fit()] for the MAP fit. `seed` and `threads` go to both.
 #' @return A `lumos_draws` object; with a model, `$map_fit` holds the MAP fit.
 #' @export
-jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) {
+jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala", "ghmc", "meads"), ...) {
   # 舊的位置引數寫法 jaba_draws(fit, "mala")
-  if (is.character(data) && length(data) == 1L && data %in% c("chees_hmc", "mala") && missing(sampler)) {
+  if (is.character(data) && length(data) == 1L && data %in% c("chees_hmc", "mala", "ghmc", "meads") && missing(sampler)) {
     sampler <- data
     data <- NULL
   }
