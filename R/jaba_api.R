@@ -1,11 +1,12 @@
 # jaba.torch 統一使用者介面（v0.4.0）：SEAD / ADVB 單一引擎 + lumos Batched MALA / ChEES-HMC
 #
-#   fit <- jaba_fit(model, data, method = "mml")      # 預設：解的 MML（3D 以下格點、4D+ gauss_s1.3 Halton、auto 逐列 Hessian）
+#   fit <- jaba_fit(model, data)                      # 預設：解的 MML（"ml" 同義；3D 以下格點、4D+ Halton）
 #   fit <- jaba_fit(model, data, method = "map")      # 貝氏 MAP（含 Jacobian）
 #   fit <- jaba_fit(model, data, method = "iwvi")     # 4D+ 學的 IWVI + 一步 Newton 到 MLE
-#   res <- jaba_fit(model, data, method = "mala")     # MAP 預條件 + lumos Preconditioned Batched MALA
-#   res <- jaba_draws(fit)                            # 從既有 lumos_fit 直接抽外層 MALA / ChEES-HMC
+#   dr  <- jaba_draws(model, data)                    # 先算 MAP，再用它的共變數當預條件跑 ChEES-HMC
+#   dr  <- jaba_draws(fit)                            # 從既有的 fit 直接抽外層（ChEES-HMC 或 MALA）
 #   cut <- jaba_cut(model, data)                      # 兩階段 Cut / 修正標準誤
+# jaba_fit() 只做最佳化與變分，永遠回傳 lumos_fit；抽樣只走 jaba_draws()
 
 #' @rawNamespace import(jaba.ir, except = c(jaba))
 #' @import lumos
@@ -46,11 +47,12 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
     gen = gm, d = gm$d, psi = gm$psi, n_unit = gm$n_unit), class = "jaba_check_result"))
 }
 
-#' Fit a jaba_model() with the unified SEAD / ADVB engine or Batched MALA
+#' Fit a jaba_model() by marginal maximum likelihood, MAP or a variational objective
 #'
-#' @param model A model created with [jaba_model()], or a functional model from [gen_model()].
+#' @param model A model created with [jaba_model()], or a compiled model from [jaba_check()].
 #' @param data Named list or data.frame of observed data and sizes (optional if `model` already carries data).
-#' @param method Estimation method: `"mml"` (default), `"map"`, `"laplace"`, `"elbo"`, `"iwvi"`, `"mala"`, or `"chees_hmc"`.
+#' @param method Estimation method: `"mml"` (default; `"ml"` is the same), `"map"`, `"laplace"`, `"elbo"` or `"iwvi"`.
+#'   `"mala"` and `"chees_hmc"` are deprecated: they warn and call [jaba_draws()].
 #' @param inits Optional named list of starting values.
 #' @param coords Optional named list of coordinate labels (DSL v2).
 #' @param se Logical: compute observed-information / sandwich standard errors (default `TRUE`).
@@ -62,18 +64,25 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations.
 #' @param seed Integer random seed.
-#' @param ... Additional arguments passed to `lumos::lumos_setup()`, `lumos::lumos_fit()`, or `lumos::lumos_draws()`.
-#' @return An `lumos_fit` object (for optimization methods) or an `lumos_draws` object (for `"mala"` / `"chees_hmc"`).
+#' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`.
+#' @return A `lumos_fit` object.
 #' @export
 jaba_fit <- function(model, data = NULL,
-                     method = c("mml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
+                     method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
                      inits = list(), coords = NULL, se = TRUE, units = FALSE,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
                      fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, ...) {
   method <- match.arg(method)
+  if (method == "ml") method <- "mml"
+  if (method %in% c("mala", "chees_hmc")) {
+    warning(sprintf("jaba_fit: method = \"%s\" is deprecated; use jaba_draws(model, data, sampler = \"%s\")", method, method),
+      call. = FALSE)
+    return(jaba_draws(model, data, sampler = method, inits = inits, coords = coords, units = units, points = points, K = K,
+      hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, ...))
+  }
   hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
-  is_bayes <- method %in% c("map", "mala", "chees_hmc")
+  is_bayes <- method == "map"
 
   gm <- if (inherits(model, "jaba_dsl")) {
     gen_model(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords)
@@ -87,14 +96,11 @@ jaba_fit <- function(model, data = NULL,
   dots <- list(...)
   setup_formals <- names(formals(lumos_setup))
   fit_formals <- names(formals(lumos_fit))
-  mala_formals <- names(formals(lumos_draws))
 
   emb <- if (method %in% c("elbo", "iwvi")) "learned" else "solved"
   obj <- switch(method,
     mml = "mml",
     map = "mml",
-    mala = "mml",
-    chees_hmc = "mml",
     laplace = "laplace",
     elbo = "elbo",
     iwvi = "iwae"
@@ -115,24 +121,11 @@ jaba_fit <- function(model, data = NULL,
       fixed
     }
   }
-  need_se <- isTRUE(se) || method %in% c("mala", "chees_hmc")
-  fit_units <- isTRUE(units) && !(method %in% c("mala", "chees_hmc"))
   fit_args <- c(
-    list(spec = spec, se = need_se, units = fit_units, threads = threads, maxit = maxit, fixed = fixed_unc),
+    list(spec = spec, se = isTRUE(se), units = isTRUE(units), threads = threads, maxit = maxit, fixed = fixed_unc),
     dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed")))]
   )
-  res_fit <- do.call(lumos_fit, fit_args)
-
-  if (method %in% c("mala", "chees_hmc")) {
-    mala_args <- c(
-      list(fit = res_fit, sampler = method, seed = seed, threads = threads, units = isTRUE(units)),
-      dots[intersect(names(dots), setdiff(mala_formals, c("fit", "sampler", "seed", "threads", "units", "...")))]
-    )
-    res_mcmc <- do.call(lumos_draws, mala_args)
-    res_mcmc$map_fit <- res_fit
-    return(res_mcmc)
-  }
-  res_fit
+  do.call(lumos_fit, fit_args)
 }
 
 #' @export
@@ -159,15 +152,45 @@ jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
   cut_fit(model, data, inits = inits, se = match.arg(se), ...)
 }
 
-#' Draw posterior samples of outer parameters via Preconditioned Batched MALA / ChEES-HMC
+#' Draw posterior samples of outer parameters via Preconditioned Batched ChEES-HMC / MALA
 #'
-#' @param fit An `lumos_fit` object fitted with `se = TRUE`.
+#' @param fit A fit from [jaba_fit()] with standard errors, or a model from [jaba_model()] / [jaba_check()]:
+#'   a model is first fitted by MAP (with priors and Jacobians) and its covariance preconditions the sampler.
+#' @param data Data for a model (not used with a fit).
 #' @param sampler Either `"chees_hmc"` (default) or `"mala"`.
-#' @param ... Additional arguments passed to [lumos_draws()].
-#' @return An `lumos_draws` object.
+#' @param ... Arguments of `lumos::lumos_draws()` (`n_chains`, `n_warmup`, `n_samples`, `units`, ...); with a model
+#'   also arguments of [jaba_fit()] for the MAP fit. `seed` and `threads` go to both.
+#' @return A `lumos_draws` object; with a model, `$map_fit` holds the MAP fit.
 #' @export
-jaba_draws <- function(fit, sampler = c("chees_hmc", "mala"), ...) {
-  lumos_draws(fit, sampler = match.arg(sampler), ...)
+jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) {
+  # 舊的位置引數寫法 jaba_draws(fit, "mala")
+  if (is.character(data) && length(data) == 1L && data %in% c("chees_hmc", "mala") && missing(sampler)) {
+    sampler <- data
+    data <- NULL
+  }
+  sampler <- match.arg(sampler)
+  if (inherits(fit, "lumos_fit")) {
+    if (!is.null(data)) stop("jaba_draws: `data` is only used with a model; a fit already has its data", call. = FALSE)
+    return(lumos_draws(fit, sampler = sampler, ...))
+  }
+  # 模式：先算 MAP（含先驗與 Jacobian）與 SE。units 只給抽樣（單位層 SIR），seed、threads 兩邊都給
+  dots <- list(...)
+  if (inherits(fit, "jaba_check_result")) {
+    data <- data %||% fit$data
+    if (is.null(dots$inits)) dots$inits <- fit$inits
+    if (is.null(dots$coords)) dots$coords <- fit$coords
+    fit <- fit$model
+  }
+  draw_keys <- setdiff(names(formals(lumos_draws)), c("fit", "sampler", "..."))
+  fit_keys <- setdiff(names(formals(jaba_fit)), c("model", "data", "method", "se", "units", "..."))
+  fit_keys <- c(fit_keys, setdiff(c(names(formals(lumos_setup)), names(formals(lumos_fit))), c(draw_keys, "module", "spec", "data", "se", "units")))
+  bad <- setdiff(names(dots), c(draw_keys, fit_keys))
+  if (length(bad)) stop("jaba_draws: unknown argument(s): ", paste(bad, collapse = ", "), call. = FALSE)
+  both <- intersect(c("seed", "threads"), names(dots))
+  map_fit <- do.call(jaba_fit, c(list(fit, data, method = "map", se = TRUE), dots[intersect(names(dots), c(fit_keys, both))]))
+  out <- do.call(lumos_draws, c(list(map_fit, sampler = sampler), dots[intersect(names(dots), draw_keys)]))
+  out$map_fit <- map_fit
+  out
 }
 
 #' Natural-scale parameter summary table
@@ -218,3 +241,46 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, natural = TRUE, ...) {
   lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
 }
+
+#' Write a jaba model
+#'
+#' `jaba({ ... })` writes a model in the jaba language and returns it unestimated, the same as [jaba_model()].
+#' Estimate it with [jaba_fit()] or `fit()`:
+#'
+#' ```r
+#' m <- jaba({
+#'   b ~ normal(0, 3, dim = J)
+#'   theta ~ normal(0, 1, dim = N) |> quadrature()
+#'   y ~ bernoulli(logit = theta[person] - b[item])
+#' })
+#' f <- m |> fit(dat, method = "mml")
+#' ```
+#'
+#' jaba.torch estimates models with its torch engine only. The RTMB engine (`jaba()` with data, `jaba_ml()`,
+#' `jaba_elgm()`, `jaba_mcmc()`) is in the jaba package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
+#' jabaBugs package: <https://github.com/jiewenTsai/jabaBugs>.
+#'
+#' @param code A model block `{ ... }`.
+#' @param data,... Not used here; giving them is an error that points to [jaba_fit()].
+#' @return An object of class `jaba_dsl`.
+#' @export
+jaba <- function(code, data = list(), ...) {
+  expr_sub <- substitute(code)
+  is_block <- is.call(expr_sub) && identical(expr_sub[[1L]], as.name("{"))
+  if (is_block && missing(data) && ...length() == 0L) {
+    return(structure(list(expr = expr_sub, env = parent.frame()), class = "jaba_dsl"))
+  }
+  if (is_block || inherits(tryCatch(code, error = function(e) NULL), c("jaba_dsl", "jaba_model"))) {
+    stop("jaba: jaba.torch does not build models from data any more; estimate with jaba_fit(model, data) ",
+      "or model |> fit(data). The RTMB engine (jaba(model, data), jaba_ml(), jaba_elgm(), jaba_mcmc()) is in ",
+      "the jaba package", call. = FALSE)
+  }
+  stop("jaba: write the model as a block, jaba({ ... }) or jaba_model({ ... }); BUGS code goes through the ",
+    "jabaBugs package (https://github.com/jiewenTsai/jabaBugs)", call. = FALSE)
+}
+
+#' @importFrom stats anova coef fitted logLik nobs residuals setNames simulate vcov
+NULL
+
+# ..: torch's ellipsis index (x[s, ..])
+utils::globalVariables("..")

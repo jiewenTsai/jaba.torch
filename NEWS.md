@@ -14,6 +14,16 @@ Phase 2, step 2.1 of the 2026-12-20 refactor: the engines moved to lumos.
   cases both support).
 * Requires `lumos (>= 0.7.0)`.
 
+Phase 2, step 2.2: one `jaba_*` family.
+
+* `jaba_fit()` only optimizes or fits a variational approximation. `method = "ml"` is the same as `"mml"`.
+  `method = "mala"` and `"chees_hmc"` still work but warn and call `jaba_draws()`.
+* `jaba_draws(fit_or_model, data = NULL, sampler = c("chees_hmc", "mala"), ...)`: with a model it first fits the MAP
+  (with `se = TRUE`) and uses its covariance; the MAP fit is kept in `$map_fit`. The old `jaba_draws(fit, "mala")`
+  still works.
+* Messages say `quadrature()`, not `integrate()`.
+* Requires `jaba.ir (>= 0.3.0)` (43 exports instead of 121).
+
 # jaba.torch 0.4.6
 
 Closes the four gaps left by 0.4.5 against the 2026-12-20 handoff.

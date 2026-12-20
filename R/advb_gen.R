@@ -7,8 +7,6 @@
 # [n, S, R]，列的加總是那一維上的遮罩加總。沒有 index_add，沒有依節點平移的索引。
 # 不支援的模式回傳長度 0 的 list，原因在 attr(, "why")（R 的 NULL 不能掛屬性）。用 gen_ok() 判斷
 
-gen_t <- function(x) torch::torch_tensor(x, dtype = dt64())$clone()
-gen_l <- function(x) torch::torch_tensor(as.integer(x), dtype = torch::torch_long())$clone()
 gen_stop <- function(...) stop(structure(class = c("gen_refuse", "error", "condition"), list(message = paste0(...), call = NULL)))
 gen_refuse <- function(why) structure(list(), why = why, class = "gen_refused")
 gen_ok <- function(m) {
@@ -121,7 +119,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
 
-  # ---- 單位：d >= 1（有 integrate() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
+  # ---- 單位：d >= 1（有 quadrature() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
   has_sr <- length(lay$sr) > 0L
   uc <- prog$meta$unit_cache %||% new.env(parent = emptyenv())
   ul <- NULL
@@ -132,7 +130,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (has_sr) {
     ul <- uc$ul %||% unit_labels(ir, lay$sr, if (!is.null(mz)) mz$z else character(), ir$layer$idx[lay$sr])
     n_unit <- ul$n_unit
-    if (anyNA(ul$elem_unit)) gen_stop("some elements of the integrate() variable have no distribution")
+    if (anyNA(ul$elem_unit)) gen_stop("some elements of the quadrature() variable have no distribution")
     cnt <- tabulate(ul$elem_unit, nbins = n_unit)
     d_u <- as.integer(cnt[1L])
     if (any(cnt != d_u)) gen_stop("units have different numbers of latent elements")
@@ -201,11 +199,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       gen_stop("laplace() variable `", v, "` is only partly estimated")
     }
   }
-  par0 <- c(lapply(stats::setNames(fx, fx), \(v) gen_t(unname(prog$par[names(prog$par) == v]))),
+  par0 <- c(lapply(stats::setNames(fx, fx), \(v) tt(unname(prog$par[names(prog$par) == v]))),
     lapply(stats::setNames(psi, psi), \(v) {
       x <- as.numeric(ir$values[[v]])
       x[is.na(x)] <- psi_start(ir, v)
-      gen_t(x)
+      tt(x)
     }))
   # 逐元素的密度與函數：lumos 的表（可錄製，換一組人數或節點數重播仍然正確）
   row_dists <- lumos::lumos_lpdf()
@@ -213,7 +211,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   lndtr <- lumos::t_log_ndtr
   log1mexp <- lumos::td_log1mexp
   none <- torch::torch_zeros(0L, dtype = dt64())
-  zero_t <- gen_t(0)
+  zero_t <- tt(0)
   dims_map <- stats::setNames(lapply(names(ir$vars), \(v) as.integer(ir$vars[[v]]$dims %||% length(ir$values[[v]]))), names(ir$vars))
   dims_of <- function(v) dims_map[[v]]
   unpack_fn <- prog$unpack
@@ -297,13 +295,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     val <- as.matrix(val)
     if (anyNA(val)) gen_stop("data used by the rows of a unit contain NA")
     if (all(val == val[rep(1L, nrow(val)), , drop = FALSE])) {
-      t <- gen_t(as.numeric(val[1L, ]))
+      t <- tt(as.numeric(val[1L, ]))
       return(node(\(E) t, FALSE, vec, num = val, cnum = as.numeric(val[1L, ]), cdim = if (vec) ncol(val)))
     }
     arr <- pad(ctx, val)
     if (!vec) dim(arr) <- dim(arr)[1:2]
     if (same_units(ctx, arr)) {
-      t <- gen_t(if (vec) arr[1L, , , drop = FALSE] else arr[1L, , drop = FALSE])$unsqueeze(2L)
+      t <- tt(if (vec) arr[1L, , , drop = FALSE] else arr[1L, , drop = FALSE])$unsqueeze(2L)
       return(node(\(E) t, TRUE, vec, num = val, cdim = if (vec) ncol(val)))
     }
     key <- add_data(arr)
@@ -321,7 +319,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       if (length(lv) == 0L) {
         v <- eval(e, base_env)
         if (is.matrix(v) && all(dim(v) > 1L)) return(local({
-          t <- gen_t(unclass(v) + 0)
+          t <- tt(unclass(v) + 0)
           node(\(E) t, FALSE, FALSE, mat = TRUE)
         }))
         matrix(as.numeric(v), 1L)
@@ -432,7 +430,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (nrow(unique(el$mat)) == 1L) {
       ic <- as.integer(el$mat[1L, ])
       whole <- identical(ic, seq_len(prod(dims_of(v))))
-      it <- gen_l(ic)
+      it <- tl(ic)
       if (el$ns == 2L) {
         k1 <- el$sd[1L]
         k2 <- el$sd[2L]
@@ -444,15 +442,15 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (el$ns > 1L) gen_stop("`", v, "` is read as a matrix that changes from row to row")
     arr <- pad(ctx, full_rows(el, ctx))
     if (same_units(ctx, arr)) {
-      it <- gen_l(aperm(arr[1L, , , drop = FALSE], c(3L, 2L, 1L)))
+      it <- tl(aperm(arr[1L, , , drop = FALSE], c(3L, 2L, 1L)))
       shp <- if (vec) c(1L, 1L, ctx$R, dim(arr)[3L]) else c(1L, 1L, ctx$R)
       return(node(\(E) E$flat(v)$index_select(1L, it)$reshape(shp), TRUE, vec))
     }
     # 各單位不同：索引是資料（浮點數），在式子裡和「用到的元素」比對成 one-hot 再乘。R 的 torch 不能用輸入當索引
     #（轉成從 0 起算時會讀值，錄不起來），留住的只有索引本身
     used <- sort(unique(as.integer(arr)))
-    ut <- gen_l(used)
-    ar <- gen_t(seq_along(used))
+    ut <- tl(used)
+    ar <- tt(seq_along(used))
     arr[] <- match(arr, used)
     if (!vec) dim(arr) <- dim(arr)[1:2]
     key <- add_data(arr + 0)
@@ -478,7 +476,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       oh[cbind(seq_len(ctx$n), kk[, 1L])] <- 1
       arr <- aperm(pad(ctx, oh), c(1L, 3L, 2L))
       if (same_units(ctx, arr)) {
-        lt <- gen_t(arr[1L, , ])$reshape(c(d_u, ctx$R))
+        lt <- tt(arr[1L, , ])$reshape(c(d_u, ctx$R))
         return(node(\(E) torch::torch_matmul(E$th, lt), TRUE, FALSE, u = TRUE))
       }
       key <- add_data(arr)
@@ -491,7 +489,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     arr <- pad(ctx, matrix(oh, ctx$n))
     dim(arr) <- c(n_unit, ctx$R, cc, d_u)
     if (same_units(ctx, arr)) {
-      wt <- gen_t(arr[1L, , , , drop = FALSE])
+      wt <- tt(arr[1L, , , , drop = FALSE])
       return(node(\(E) (E$th$unsqueeze(3L)$unsqueeze(4L) * wt$unsqueeze(2L))$sum(5L), TRUE, TRUE, u = TRUE))
     }
     key <- add_data(arr)
@@ -625,7 +623,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # ---- 類別型的分配：觀測值是資料，在式子裡和類別編號比對成 one-hot ----
   y_onehot <- function(x, k, shift = 0) {
     if (is.null(x$num) || x$vec) gen_stop("a categorical outcome must be observed data")
-    ar <- gen_t(seq_len(k) + shift)
+    ar <- tt(seq_len(k) + shift)
     fx <- x$f
     slim(\(E) (fx(E)$unsqueeze(-1L) == ar)$to(dtype = dt64()))
   }
@@ -658,9 +656,9 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     fc <- cut$f
     fe <- eta$f
     cut_scalar <- !cut$vec
-    one <- gen_t(-1)
-    ninf <- gen_t(-Inf)
-    zero <- gen_t(0)
+    one <- tt(-1)
+    ninf <- tt(-Inf)
+    zero <- tt(0)
     node(function(E) {
       xv <- fx(E)
       cv <- fc(E)
@@ -899,7 +897,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         ch <- torch::linalg_cholesky(if (guard) torch::torch_where(bad, torch::torch_eye(cv$shape[1L], dtype = dt64()), cv) else cv)
         q <- (torch::torch_matmul(dv, torch::torch_cholesky_inverse(ch)) * dv)$sum(-1L)
         lp <- q * (-0.5) - ch$diag()$log()$sum() - 0.5 * log(2 * pi) * cv$shape[1L]
-        if (guard) torch::torch_where(bad, gen_t(-Inf), lp) else lp
+        if (guard) torch::torch_where(bad, tt(-Inf), lp) else lp
       }, x$rowd || args$mean$rowd, FALSE, df$u)
     } else if (dist %in% c("dwish", "dinvwish")) {
       if (!isTRUE(x$mat) || !isTRUE(args$scale$mat) || args$df$rowd || args$df$vec) gen_stop("`", dist, "` needs a matrix, a scalar df and a scale matrix")
@@ -916,7 +914,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         ls <- torch::linalg_cholesky(sv)
         ldx <- lx$diag()$log()$sum() * 2
         lds <- ls$diag()$log()$sum() * 2
-        lmg <- torch::torch_lgamma(dfv * 0.5 + gen_t((1 - seq_len(p)) / 2))$sum() + p * (p - 1) / 4 * log(pi)
+        lmg <- torch::torch_lgamma(dfv * 0.5 + tt((1 - seq_len(p)) / 2))$sum() + p * (p - 1) / 4 * log(pi)
         if (inv) {
           dfv * lds * 0.5 - (dfv + (p + 1)) * ldx * 0.5 - torch::torch_cholesky_solve(sv, lx)$diag()$sum() * 0.5 - dfv * (0.5 * p * log(2)) - lmg
         } else {
@@ -1000,7 +998,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       shp <- if (isTRUE(nd$mat) || (nd$vec && !nd$rowd)) c(1L, -1L) else if (nd$vec) c(n, -1L) else if (nd$rowd) c(n, 1L) else c(1L, 1L)
       is_mat <- isTRUE(nd$mat)
       whole <- identical(as.integer(t(pos)), seq_len(n_tot))
-      pt <- gen_l(t(pos))
+      pt <- tl(t(pos))
       slim(function(E) {
         val <- f(E)
         if (is_mat) val <- val$t()
@@ -1042,7 +1040,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   prior <- if (length(outer_f) > 0L || isTRUE(prog$bayes)) {
     slim(function(par) {
       E <- new_E(par)
-      ll <- gen_t(0)
+      ll <- tt(0)
       for (f in outer_f) ll <- ll + f(E)
       if (!is.null(E$jac)) ll <- ll + E$jac
       ll$neg()
@@ -1067,7 +1065,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (has_sr && latent == "std") {
       # θ = 平均 + 尺度 × u，u 是標準常態。只在潛在變項自己的宣告是 normal 或 multi_normal、而且參數不含 u 時能用
       lk <- Filter(\(k) ir$decls[[k]]$target %in% lay$sr, stoch_k)
-      if (length(lk) != 1L || length(lay$sr) != 1L) gen_stop("latent = \"std\" needs one integrate() variable with one distribution statement")
+      if (length(lk) != 1L || length(lay$sr) != 1L) gen_stop("latent = \"std\" needs one quadrature() variable with one distribution statement")
       dl <- ir$decls[[lk]]
       cl <- ctxs[[as.character(lk)]]
       if (isTRUE(dl$truncated) || !dl$dist %in% c("dnorm", "dmnorm")) gen_stop("latent = \"std\" needs a normal or multi_normal latent variable")
@@ -1137,7 +1135,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }
     if (length(decl_f) == 0L && is.null(std_term)) gen_stop("no rows belong to the units")
 
-    ninf_t <- gen_t(-Inf)
+    ninf_t <- tt(-Inf)
     lj_of <- function(decl_f, mask_key = NULL) slim(function(par, u, dat) {
       E <- new_E(par, dat)
       E$th <- theta_f(E, u)
@@ -1187,7 +1185,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       }, det_all)
     }, error = \(e) character())
   }
-  nat_it <- lapply(nat_idx, gen_l)
+  nat_it <- lapply(nat_idx, tl)
   natural <- slim(function(par) {
     val <- new_E(par)$val
     c(lapply(stats::setNames(fx, fx), \(v) val[[v]]$index_select(1L, nat_it[[v]])), val[derived])
@@ -1204,7 +1202,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     lapply(stats::setNames(derived, derived), \(v) as.integer(dims_of(v))),
     lapply(stats::setNames(psi, psi), \(v) as.integer(dims_of(v)))
   )
-  dat_t <- lapply(store$data, gen_t)
+  dat_t <- lapply(store$data, tt)
   if (n_unit > 0L && length(dat_t) == 0L) dat_t <- list(x0 = torch::torch_ones(c(n_unit, 1L), dtype = dt64()))
   rows_per <- if (length(stoch_k) > 0L) vapply(ctxs[as.character(stoch_k)], \(cx) cx$R, numeric(1)) else numeric(0)
   pts_out <- if (d_u > 0L) as.integer(points %||% prog$meta$sr_adaptive %||% default_quad_points(d_u)) else 1L
@@ -1268,12 +1266,12 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
 gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
   if (is.null(fixed_nat) || length(fixed_nat) == 0L) return(NULL)
   if (!is.list(fixed_nat) || is.null(names(fixed_nat)) || any(names(fixed_nat) == "")) {
-    stop("advb: fixed must be a named list", call. = FALSE)
+    stop("jaba: fixed must be a named list", call. = FALSE)
   }
   th_nm <- names(fixed_meta)
   bad <- setdiff(names(fixed_nat), th_nm)
   if (length(bad)) {
-    stop("advb: fixed names that are not outer parameters (psi cannot be fixed): ",
+    stop("jaba: fixed names that are not outer parameters (psi cannot be fixed): ",
       paste(bad, collapse = ", "), call. = FALSE)
   }
   out <- list()
@@ -1290,21 +1288,21 @@ gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
       } else if (length(v) == n_full && length(fm$est_idx) == fm$n_par) {
         vv <- v[fm$est_idx]
       } else {
-        stop("advb: fixed$", nm, " must have ", fm$n_par, " values (NA for free elements)", call. = FALSE)
+        stop("jaba: fixed$", nm, " must have ", fm$n_par, " values (NA for free elements)", call. = FALSE)
       }
       sel <- !is.na(vv)
       if (any(sel)) {
         if (any(!is.finite(vv[sel]))) {
-          stop("advb: fixed$", nm, " contains non-finite values", call. = FALSE)
+          stop("jaba: fixed$", nm, " contains non-finite values", call. = FALSE)
         }
         if (kind == "log") {
           if (any(vv[sel] <= 0)) {
-            stop("advb: fixed$", nm, " is on a positive (log) scale; values must be > 0", call. = FALSE)
+            stop("jaba: fixed$", nm, " is on a positive (log) scale; values must be > 0", call. = FALSE)
           }
           vv[sel] <- log(vv[sel])
         } else if (kind == "logit") {
           if (any(vv[sel] <= 0 | vv[sel] >= 1)) {
-            stop("advb: fixed$", nm, " is on a probability (logit) scale; values must be strictly in (0, 1)", call. = FALSE)
+            stop("jaba: fixed$", nm, " is on a probability (logit) scale; values must be strictly in (0, 1)", call. = FALSE)
           }
           vv[sel] <- stats::qlogis(vv[sel])
         }
@@ -1314,24 +1312,24 @@ gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
       if (all(is.na(v))) {
         out[[nm]] <- rep(NA_real_, fm$n_par)
       } else if (any(is.na(v))) {
-        stop("advb: partial elementwise `fixed` on `", nm, "` (", kind,
+        stop("jaba: partial elementwise `fixed` on `", nm, "` (", kind,
           " constraint) is not supported; fix the entire variable or parameterize elementwise", call. = FALSE)
       } else {
         if (length(v) != prod(fm$dims)) {
-          stop("advb: fixed$", nm, " must have ", prod(fm$dims), " natural-scale values to fix the entire ", kind, " parameter", call. = FALSE)
+          stop("jaba: fixed$", nm, " must have ", prod(fm$dims), " natural-scale values to fix the entire ", kind, " parameter", call. = FALSE)
         }
-        if (any(!is.finite(v))) stop("advb: fixed$", nm, " contains non-finite values", call. = FALSE)
+        if (any(!is.finite(v))) stop("jaba: fixed$", nm, " contains non-finite values", call. = FALSE)
         raw_th <- value_tr[[kind]]$forward(array(v, fm$dims), fm$tr_info, nm)
         if (length(raw_th) != fm$n_par) {
-          stop("advb: fixed$", nm, " transformed length (", length(raw_th), ") does not match parameter length (", fm$n_par, ")", call. = FALSE)
+          stop("jaba: fixed$", nm, " transformed length (", length(raw_th), ") does not match parameter length (", fm$n_par, ")", call. = FALSE)
         }
         out[[nm]] <- as.numeric(raw_th)
       }
     } else if (kind == "fixed_const") {
       if (fm$n_par == 0L) next
-      stop("advb: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
+      stop("jaba: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
     } else {
-      stop("advb: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
+      stop("jaba: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
     }
   }
   out
@@ -1365,3 +1363,211 @@ psi_start <- function(ir, v) {
 
 # 一個宣告的列與單位的對照（n、unit、pos、R、full、per、nu、outer、sub）。只在建立時用，產生的閉包不拿它
 ctx_env <- function(x) list2env(x, parent = emptyenv())
+
+# 外層參數：未受限尺度的參數向量 par、自然支撐的界限 lower／upper，與把 par 拆回各變數自然尺度值的 unpack()。
+# 轉換的種類照 ir$layer$transform：identity、log、logit、simplex、ordered、pd；|> fix() 的遮罩在 map。
+# 轉換本身用 lumos 的 bijector。torch 的小建構子（dt64、tt、tl）也放這裡，全套件共用。
+
+`%||%` <- function(x, y) if (is.null(x)) y else x
+dt64 <- function() torch_float64()
+# 一律 $clone()：R torch 的 torch_tensor(<矩陣>) 有一維是 1 時借用 R 的記憶體，暫存被回收後張量變成垃圾值
+tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
+tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
+
+# IR → 外層參數規格：par、lower、upper、bayes、unpack、entries，與 meta$ir
+gen_program <- function(ir, map = list()) {
+  tr_plan <- ir$layer$transform %||% list()
+  fixed <- names(tr_plan)
+  bayes <- isTRUE(ir$layer$bayes)
+  par_vec <- numeric(0)
+  par_names <- character(0)
+  entries <- list()
+  const_vals <- numeric(0)
+  add_const <- function(x) {
+    if (length(x) == 0L) return(integer(0))
+    const_vals <<- c(const_vals, x)
+    length(const_vals) - length(x) + seq_along(x)
+  }
+  add_par <- function(v, x) {
+    pos <- length(par_vec) + seq_along(x)
+    par_vec <<- c(par_vec, x)
+    par_names <<- c(par_names, rep(v, length(x)))
+    pos
+  }
+  for (v in fixed) {
+    kind <- tr_plan[[v]]$kind
+    info <- tr_plan[[v]]$info
+    val0 <- ir$values[[v]]
+    dims <- ir$vars[[v]]$dims %||% length(val0)
+    n_tot <- length(val0)
+    fm <- map[[v]]
+    if (kind %in% c("identity", "log", "logit")) {
+      est_idx <- as.integer(info$idx)
+      raw_th <- value_tr[[kind]]$forward(val0, info, v)
+      if (is.null(fm)) {
+        pos <- add_par(v, raw_th)
+        e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, free_pos_t = tl(pos), unique_pos = pos,
+          unique_pos_t = tl(pos), free_elem_idx = est_idx)
+      } else {
+        # |> fix() 的 factor 遮罩：NA 是固定值，相同的水準綁成一個參數（Jacobian 只算一次）
+        sel <- !is.na(fm)
+        lev <- as.integer(factor(fm[sel]))
+        n_free <- if (length(lev) > 0L) max(lev) else 0L
+        first <- vapply(seq_len(n_free), \(k) which(sel)[which(lev == k)[1L]], integer(1))
+        pos <- add_par(v, raw_th[first])
+        fix_local <- which(!sel)
+        fix_c <- add_const(as.numeric(val0)[est_idx[fix_local]])
+        e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, sel = sel, unique_pos = pos,
+          free_pos_t = if (any(sel)) tl(pos[lev]), unique_pos_t = if (n_free > 0L) tl(pos),
+          fix_const_t = if (length(fix_c) > 0L) tl(fix_c), ord_t = tl(order(c(which(sel), fix_local))),
+          free_elem_idx = est_idx[first])
+      }
+      rem <- setdiff(seq_len(n_tot), est_idx)
+      if (length(rem) > 0L) {
+        e$rem_const_t <- tl(add_const(as.numeric(val0)[rem]))
+        e$rem_ord_t <- tl(order(c(est_idx, rem)))
+      }
+      entries[[v]] <- e
+    } else if (kind %in% c("simplex", "pd", "ordered")) {
+      if (!is.null(fm)) {
+        if (!all(is.na(fm))) {
+          stop("jaba.torch: partial elementwise `fix()` on `", v, "` (", kind,
+            " constraint) is not supported; fix the entire variable or parameterize elementwise", call. = FALSE)
+        }
+        entries[[v]] <- list(kind = "fixed_const", n_tot = n_tot, dims = dims, const_t = tl(add_const(as.numeric(val0))))
+        next
+      }
+      pos <- add_par(v, value_tr[[kind]]$forward(val0, info, v))
+      # 每一塊在這個變數的參數裡佔的位置，與塊的元素在變數裡的位置
+      n_th <- switch(kind, simplex = lengths(info$blocks) - 1L, ordered = lengths(info$blocks),
+        pd = vapply(info$blocks, \(b) length(b$lt), integer(1)))
+      out_pos <- unlist(if (kind == "pd") lapply(info$blocks, `[[`, "pos") else info$blocks)
+      rem <- if (kind == "ordered") setdiff(seq_len(n_tot), out_pos) else integer(0)
+      rem_c <- add_const(as.numeric(val0)[rem])
+      ends <- cumsum(n_th)
+      entries[[v]] <- list(kind = kind, positive = isTRUE(info$positive), n_tot = n_tot, dims = dims, blocks = info$blocks,
+        blk_slices = lapply(seq_along(n_th), \(i) tl(ends[i] - n_th[i] + seq_len(n_th[i]))),
+        out_ord_t = tl(order(c(out_pos, rem))), rem_const_t = if (length(rem_c) > 0L) tl(rem_c), free_pos_t = tl(pos))
+    } else {
+      stop("jaba.torch: unsupported transform kind `", kind, "` on `", v, "`", call. = FALSE)
+    }
+  }
+  names(par_vec) <- par_names
+  bounds <- gen_bounds(ir, entries, length(par_vec))
+  list(par = par_vec, lower = stats::setNames(bounds$lower, par_names), upper = stats::setNames(bounds$upper, par_names),
+    bayes = bayes, entries = entries,
+    unpack = gen_unpack(fixed, entries, if (length(const_vals) > 0L) tt(const_vals), bayes),
+    meta = list(ir = ir, map = map))
+}
+
+# identity 尺度的自由參數的自然支撐（正值分配、dbeta、dunif、T(L, U)）：界限往內縮 1e-8
+gen_bounds <- function(ir, entries, n_par) {
+  lower <- rep(-Inf, n_par)
+  upper <- rep(Inf, n_par)
+  empty <- function(z) is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))
+  for (v in names(entries)) {
+    e <- entries[[v]]
+    if (!identical(e$kind, "identity")) next
+    for (ii in seq_along(e$unique_pos)) {
+      p <- e$unique_pos[ii]
+      g <- ir$def[[v]][e$free_elem_idx[ii]]
+      if (is.null(g) || is.na(g) || !isTRUE(ir$row_stoch[g])) next
+      dk <- ir$row_decl[g]
+      d <- ir$decls[[dk]]
+      r <- g - ir$gid0[dk]
+      env <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+      if (ncol(d$grid) > 0L && r >= 1L && r <= nrow(d$grid)) {
+        for (ax in seq_len(ncol(d$grid))) env[[colnames(d$grid)[ax]]] <- as.integer(d$grid[r, ax])
+      }
+      num <- function(z) tryCatch(as.numeric(eval(z, env))[1L], error = function(err) NA_real_)
+      if (d$dist %in% c(positive_dists, "dbeta")) lower[p] <- max(lower[p], 1e-8)
+      if (identical(d$dist, "dbeta")) upper[p] <- min(upper[p], 1 - 1e-8)
+      if (identical(d$dist, "dunif")) {
+        da <- ir_dist_args(d)
+        lo <- num(da$min)
+        hi <- num(da$max)
+        if (is.finite(lo) && is.finite(hi) && hi > lo) {
+          lower[p] <- max(lower[p], lo + 1e-8 * (hi - lo))
+          upper[p] <- min(upper[p], hi - 1e-8 * (hi - lo))
+        }
+      }
+      if (isTRUE(d$truncated)) {
+        va <- as.list(d$rhs)
+        lo <- if (empty(va[["lower_"]])) NA_real_ else num(va[["lower_"]])
+        hi <- if (empty(va[["upper_"]])) NA_real_ else num(va[["upper_"]])
+        if (is.finite(lo)) lower[p] <- max(lower[p], lo + 1e-8)
+        if (is.finite(hi)) upper[p] <- min(upper[p], hi - 1e-8)
+      }
+    }
+  }
+  list(lower = lower, upper = upper)
+}
+
+# 外層參數向量 p_t（未受限尺度）→ 各變數的值（自然尺度，行優先攤平）與 bayes 時的 log|Jacobian|。
+# 工廠函數：回傳的閉包只帶 fixed、entries、const_t、bayes，不帶 IR
+gen_unpack <- function(fixed, entries, const_t, bayes) {
+  force(fixed)
+  force(entries)
+  force(const_t)
+  force(bayes)
+  # 逐元素的轉換：回傳值與 log|Jacobian|
+  scalar_tr <- function(kind, th) {
+    if (kind == "log") return(list(x = torch::torch_exp(th), jac = torch::torch_sum(th)))
+    if (kind == "logit") return(lumos::lumos_bijector_unit(th))
+    list(x = th, jac = NULL)
+  }
+  function(p_t) {
+    ph <- list()
+    jac_t <- if (bayes) tt(0) else NULL
+    add_jac <- function(j) if (bayes && !is.null(j)) jac_t <<- jac_t + j
+    for (v in fixed) {
+      e <- entries[[v]]
+      if (e$kind == "fixed_const") {
+        ph[[v]] <- const_t$index_select(1L, e$const_t)
+      } else if (e$kind %in% c("identity", "log", "logit")) {
+        if (is.null(e$sel)) {
+          res <- scalar_tr(e$kind, p_t$index_select(1L, e$free_pos_t))
+          vals <- res$x
+          add_jac(res$jac)
+        } else {
+          parts <- list()
+          if (any(e$sel)) {
+            parts <- list(scalar_tr(e$kind, p_t$index_select(1L, e$free_pos_t))$x)
+            add_jac(scalar_tr(e$kind, p_t$index_select(1L, e$unique_pos_t))$jac)
+          }
+          if (!is.null(e$fix_const_t)) parts <- c(parts, list(const_t$index_select(1L, e$fix_const_t)))
+          vals <- (if (length(parts) == 1L) parts[[1L]] else torch::torch_cat(parts, dim = 1L))$index_select(1L, e$ord_t)
+        }
+        ph[[v]] <- if (is.null(e$rem_const_t)) vals else {
+          torch::torch_cat(list(vals, const_t$index_select(1L, e$rem_const_t)), dim = 1L)$index_select(1L, e$rem_ord_t)
+        }
+      } else {
+        th_all <- p_t$index_select(1L, e$free_pos_t)
+        parts <- lapply(seq_along(e$blocks), function(b) {
+          th <- th_all$index_select(1L, e$blk_slices[[b]])
+          if (e$kind == "simplex") {
+            res <- lumos::lumos_bijector_simplex(th)
+          } else if (e$kind == "pd") {
+            bi <- e$blocks[[b]]
+            res <- lumos::lumos_bijector_pd(th, bi$p, bi$lt, bi$dg)
+          } else {
+            # ordered：第一個元素自由（positive 時取 exp），其餘是正的增量的累加
+            m <- th$numel()
+            first <- th$narrow(1L, 1L, 1L)
+            res <- list(x = if (e$positive) torch::torch_exp(first) else first, jac = if (e$positive) torch::torch_sum(first))
+            if (m > 1L) {
+              rest <- th$narrow(1L, 2L, m - 1L)
+              res$x <- torch::torch_cumsum(torch::torch_cat(list(res$x, torch::torch_exp(rest)), dim = 1L), dim = 1L)
+              res$jac <- if (is.null(res$jac)) torch::torch_sum(rest) else res$jac + torch::torch_sum(rest)
+            }
+          }
+          add_jac(res$jac)
+          res$x
+        })
+        if (!is.null(e$rem_const_t)) parts <- c(parts, list(const_t$index_select(1L, e$rem_const_t)))
+        ph[[v]] <- torch::torch_cat(parts, dim = 1L)$index_select(1L, e$out_ord_t)
+      }
+    }
+    list(ph = ph, jac_t = jac_t)
+  }
+}

@@ -3,10 +3,12 @@ test_that("4D gauss_s1.3 Halton auto-K and hessian = 'auto' work accurately", {
   skip_if_not(lumos::lumos_ad_available())
   torch::torch_set_num_threads(1L)
   set.seed(20261220)
+  # 每個因素 3 題：每個因素只有 2 題時只認得兩個負荷量的乘積，Hessian 有 4 個近乎 0 的特徵值，
+  # 是否正定只看 Halton 的雜訊，SE 的比較也就沒有意義（2026-12-21）
   d <- 4L
   n <- 300L
-  j <- 8L
-  dim_of <- rep(seq_len(d), each = 2L)
+  j <- 12L
+  dim_of <- rep(seq_len(d), each = 3L)
   y <- matrix(rbinom(n * j, 1L, plogis(sweep(matrix(rnorm(n * d), n)[, dim_of] %*% diag(runif(j, 0.8, 1.6)), 2L, rnorm(j, 0, 0.5)))), n, j)
   load_t <- lumos:::um_t(outer(seq_len(j), seq_len(d), \(i, k) as.numeric(dim_of[i] == k)))
   mod <- list(
@@ -24,6 +26,9 @@ test_that("4D gauss_s1.3 Halton auto-K and hessian = 'auto' work accurately", {
   expect_equal(f_ex$records$hessian, "exact")
   expect_true(!is.null(f_auto$records$nodes_auto))
   expect_true("shift_maha" %in% names(f_auto$records$nodes_auto$path))
+  expect_length(f_auto$se, 2L * j)
+  expect_length(f_ex$se, 2L * j)
+  expect_true(all(is.finite(f_auto$se)) && all(is.finite(f_ex$se)))
   expect_lt(max(abs(f_auto$se / f_ex$se - 1)), 0.03)
 })
 
