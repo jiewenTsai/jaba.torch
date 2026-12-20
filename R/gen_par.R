@@ -2,6 +2,7 @@
 # 轉換的種類照 ir$layer$transform：identity、log、logit、simplex、ordered、pd；|> fix() 的遮罩在 map。
 # 轉換本身用 lumos 的 bijector。torch 的小建構子（dt64、tt、tl）也放這裡，全套件共用。
 
+`%||%` <- function(x, y) if (is.null(x)) y else x
 dt64 <- function() torch_float64()
 # 一律 $clone()：R torch 的 torch_tensor(<矩陣>) 有一維是 1 時借用 R 的記憶體，暫存被回收後張量變成垃圾值
 tt <- function(x) torch_tensor(x, dtype = dt64())$clone()

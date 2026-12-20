@@ -1,6 +1,6 @@
 # 模式的分層計畫（2026-12-20 由舊 R/frontend.R、R/priors.R、R/torch_shared.R 與 jaba_torch_program() 的活程式碼整理而成）：
 #   jaba_model() 的式子 → IR（jaba.ir）→ 自動分層（外層／ψ 層／單位層／列舉）→ 起始值 → 外層參數規格（gen_program()）。
-# 產生器 advb_from_jaba() 從這裡拿到 IR 與外層參數，再自己編譯單位的列。
+# 產生器 gen_model() 從這裡拿到 IR 與外層參數，再自己編譯單位的列。
 
 # 有先驗、影響資料、但不是（全部）觀測到的變數。順序照計算順序（拓撲順序）裡第一次出現
 unknown_vars <- function(ir, data_names) {

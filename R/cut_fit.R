@@ -2,7 +2,7 @@
 #
 # 拆模組沿用 jaba.torch 的 cut_modules()（和產生器沿用 prog$unpack() 一樣，不重寫）：
 #   模組 1：被切斷的參數 ψc 與它的量測部分。模組 2：其餘的參數，ψc 當成資料代入
-# 兩個模組各自走 產生器 → advb_setup() → advb_fit()，所以引擎、節點、ψ 層都是同一套
+# 兩個模組各自走 產生器 → lumos_setup() → lumos_fit()，所以引擎、節點、ψ 層都是同一套
 #
 # 標準誤（se = "corrected"，Murphy-Topel 不含兩步的交叉項）：
 #   V = V2 + V2 C V1 Cᵀ V2，C = d(第二步的梯度)/d(ψc)，V1 是 ψc 的共變數，V2 是第二步外層參數的共變數
@@ -10,37 +10,37 @@
 #   參數（ψc ~ flat()，不進最佳化），移動 ψc 只是換一個輸入值，不必每次重建模式
 #   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
 # 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
-advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
+cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
   se <- match.arg(se)
   mods <- cut_modules(model, data)
   psi_c <- mods$psi
   start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
-  # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 advb_from_jaba()，
-  # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 advb_setup()，其餘（threads、maxit、chunk……）給 advb_fit()
+  # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 gen_model()，
+  # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 lumos_setup()，其餘（threads、maxit、chunk……）給 lumos_fit()
   dots <- list(...)
   gen_keys <- c("points", "coords", "latent", "share")
-  setup_keys <- setdiff(names(formals(advb_setup)), c("module", "points"))
-  fit_keys <- setdiff(names(formals(advb_fit)), c("spec", "data", "se"))
+  setup_keys <- setdiff(names(formals(lumos_setup)), c("module", "points"))
+  fit_keys <- setdiff(names(formals(lumos_fit)), c("spec", "data", "se"))
   bad <- setdiff(names(dots), c(gen_keys, setup_keys, fit_keys))
-  if (length(bad)) stop("advb_cut: unknown argument(s): ", paste(bad, collapse = ", "), call. = FALSE)
+  if (length(bad)) stop("cut_fit: unknown argument(s): ", paste(bad, collapse = ", "), call. = FALSE)
   gen_args <- dots[intersect(names(dots), gen_keys)]
   setup_args <- dots[intersect(names(dots), setup_keys)]
   fit_args <- dots[intersect(names(dots), fit_keys)]
   if (!is.null(dots$points)) setup_args$points <- dots$points
   build <- function(m, dat, st) {
-    g <- do.call(advb_from_jaba, c(list(m, dat, inits = st), gen_args))
-    if (!advb_gen_ok(g)) stop("advb_cut: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
+    g <- do.call(gen_model, c(list(m, dat, inits = st), gen_args))
+    if (!gen_ok(g)) stop("cut_fit: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
     g
   }
-  setup <- function(g, extra = list()) do.call(advb_setup, c(list(g), utils::modifyList(setup_args, extra)))
+  setup <- function(g, extra = list()) do.call(lumos_setup, c(list(g), utils::modifyList(setup_args, extra)))
   run <- function(m, dat, st) {
     g <- build(m, dat, st)
-    list(gen = g, fit = do.call(advb_fit, c(list(setup(g), se = TRUE), fit_args)))
+    list(gen = g, fit = do.call(lumos_fit, c(list(setup(g), se = TRUE), fit_args)))
   }
   s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1))
   # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
-  nat <- advb_natural(s1$fit)
-  if (!all(psi_c %in% nat$var)) stop("advb_cut: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
+  nat <- lumos_natural(s1$fit)
+  if (!all(psi_c %in% nat$var)) stop("cut_fit: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
   pick_idx <- unlist(lapply(psi_c, \(v) which(nat$var == v)), use.names = FALSE)
   to_arr <- function(x, sh) {
     if (length(sh) <= 1L) return(x)
@@ -52,7 +52,7 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
   s2 <- run(mods$m2, c(data, vals), start_of(mods$m2))
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
-  k2 <- length(advb_pack(f2$par[th2]))
+  k2 <- length(lumos_pack(f2$par[th2]))
   out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive")
   if (se == "corrected" && !is.null(f2$vcov)) {
     x1 <- nat$est[pick_idx]
@@ -62,9 +62,9 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
     sp_f2 <- f2$spec
     node_args <- list(points = if (isTRUE(sp_f2$points_given)) sp_f2$points, K = k_used, M = sp_f2$M, nodes = sp_f2$nodes, node_scale = sp_f2$node_scale,
       seed = sp_f2$seed)
-    node_args <- node_args[intersect(names(Filter(Negate(is.null), node_args)), names(formals(advb_setup)))]
+    node_args <- node_args[intersect(names(Filter(Negate(is.null), node_args)), names(formals(lumos_setup)))]
     engine_of <- function(g) {
-      suppressWarnings(do.call(advb_fit, c(list(setup(g, node_args), maxit = 0L), fit_args[setdiff(names(fit_args), "maxit")])))$engine
+      suppressWarnings(do.call(lumos_fit, c(list(setup(g, node_args), maxit = 0L), fit_args[setdiff(names(fit_args), "maxit")])))$engine
     }
     # 只編譯一次：第二步的模式加上 ψc ~ flat(dim = )。梯度的元素照第二步外層參數的順序取出
     grad2 <- tryCatch({
@@ -83,7 +83,7 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
       ec <- engine_of(gc2)
       shape_c <- lapply(gc2$par[psi_c], \(t) t$shape)
       function(v) {
-        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) advb_t(as.numeric(v[[nm]]))$reshape(shape_c[[nm]])))
+        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) torch::torch_tensor(as.numeric(v[[nm]]), dtype = dt64())$reshape(shape_c[[nm]])))
         ec$eval(par[names(gc2$par)])$g[keep]
       }
     }, error = function(e) NULL)
@@ -121,5 +121,5 @@ advb_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), 
     out$se_kind <- "corrected"
   }
   out$se <- sqrt(diag(out$vcov))
-  structure(out, class = "advb_cut")
+  structure(out, class = "cut_fit")
 }

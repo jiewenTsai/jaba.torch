@@ -12,7 +12,7 @@ test_that("d = 0 pure outer GLM matches stats::glm", {
   })
   f <- jaba_fit(m_glm, list(x = x, y = y), method = "mml")
   g_ref <- coef(glm(y ~ x, family = binomial()))
-  expect_s3_class(f, "advb_fit")
+  expect_s3_class(f, "lumos_fit")
   expect_equal(f$convergence, 0L)
   expect_lt(max(abs(coef(f) - g_ref)), 1e-4)
   expect_lt(max(abs(sqrt(diag(vcov(f))) - summary(glm(y ~ x, family = binomial()))$coefficients[, 2])), 1e-4)
@@ -33,12 +33,12 @@ test_that("d = 0 pure laplace() non-Gaussian GLMM fast tape 3rd-order gradient m
     u ~ normal(0, sd_u, dim = G) |> laplace()
     y ~ bernoulli(logit = mu + u[grp], observed = TRUE)
   })
-  gm <- advb_from_jaba(m, list(G = G, grp = grp, y = y))
-  e_fast <- jaba.torch:::advb_engine_d0(lj = gm$lj, data = gm$data, prior = gm$prior, n_unit = gm$n_unit)
+  gm <- gen_model(m, list(G = G, grp = grp, y = y))
+  e_fast <- lumos:::um_engine_d0(lj = gm$lj, data = gm$data, prior = gm$prior, n_unit = gm$n_unit)
   e_slow <- e_fast
   e_slow$laplace_grad <- NULL
-  gf <- jaba.torch:::advb_psi(e_fast, gm$psi, hess = "exact")$eval(gm$par, grad = TRUE)$g
-  gs <- jaba.torch:::advb_psi(e_slow, gm$psi, hess = "exact")$eval(gm$par, grad = TRUE)$g
+  gf <- lumos:::um_psi(e_fast, gm$psi, hess = "exact")$eval(gm$par, grad = TRUE)$g
+  gs <- lumos:::um_psi(e_slow, gm$psi, hess = "exact")$eval(gm$par, grad = TRUE)$g
   expect_lt(max(abs(gf - gs)) / (1 + max(abs(gs))), 1e-12)
 
   f <- jaba_fit(gm, method = "mml", se = TRUE)
@@ -82,15 +82,15 @@ test_that("d = 0 pure enumerate() LCA and partly observed discrete mixture work"
     d ~ bernoulli(p, dim = n) |> enumerate()
     y ~ normal(b0 + b1 * d, sd_y, observed = TRUE)
   })
-  gm_md <- advb_from_jaba(m_md, list(n = n, d = d_obs, y = y2))
-  expect_true(advb_gen_ok(gm_md))
-  eng0 <- jaba.torch:::advb_engine_d0(lj = gm_md$lj, data = gm_md$data, prior = gm_md$prior, n_unit = gm_md$n_unit)
+  gm_md <- gen_model(m_md, list(n = n, d = d_obs, y = y2))
+  expect_true(gen_ok(gm_md))
+  eng0 <- lumos:::um_engine_d0(lj = gm_md$lj, data = gm_md$data, prior = gm_md$prior, n_unit = gm_md$n_unit)
   p_num <- c(0.45, 0.5, 1.2, 0.7)
   par_t <- list(
-    p = jaba.torch:::advb_t(qlogis(p_num[1])),
-    b0 = jaba.torch:::advb_t(p_num[2]),
-    b1 = jaba.torch:::advb_t(p_num[3]),
-    sd_y = jaba.torch:::advb_t(log(p_num[4]))
+    p = lumos:::um_t(qlogis(p_num[1])),
+    b0 = lumos:::um_t(p_num[2]),
+    b1 = lumos:::um_t(p_num[3]),
+    sd_y = lumos:::um_t(log(p_num[4]))
   )
   obs_i <- !is.na(d_obs)
   ll_obs <- sum(dbinom(d_obs[obs_i], 1, p_num[1], log = TRUE) + dnorm(y2[obs_i], p_num[2] + p_num[3] * d_obs[obs_i], p_num[4], log = TRUE))

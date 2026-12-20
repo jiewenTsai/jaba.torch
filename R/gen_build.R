@@ -1,17 +1,17 @@
 # exp-advb：從 jaba 的 IR 產生新引擎要的模式函數（2026-12-18）。設計與限制見 notes/gen_design.md
 #
-#   m <- advb_from_jaba(model, data)        # model：jaba({...}) 的物件，或已經建好的外層規格（jaba.torch:::gen_plan() 或 gen_program(ir)）
-#   m$lj(par, u, dat)、m$prior(par)、m$par、m$data、m$psi、m$d、m$points    # 和 bench/models.R 的 advb_model() 同一種物件
+#   m <- gen_model(model, data)        # model：jaba({...}) 的物件，或已經建好的外層規格（jaba.torch:::gen_plan() 或 gen_program(ir)）
+#   m$lj(par, u, dat)、m$prior(par)、m$par、m$data、m$psi、m$d、m$points    # lumos 的函數式模式（見 lumos 的 ?lumos_fit）
 #
 # 資料的排法（TD240）：補齊加遮罩。每個宣告的觀測列排成 [單位, 最多列數(, 每列的長度)]，節點是另一維，靠廣播對齊成
 # [n, S, R]，列的加總是那一維上的遮罩加總。沒有 index_add，沒有依節點平移的索引。
-# 不支援的模式回傳長度 0 的 list，原因在 attr(, "why")（R 的 NULL 不能掛屬性）。用 advb_gen_ok() 判斷
+# 不支援的模式回傳長度 0 的 list，原因在 attr(, "why")（R 的 NULL 不能掛屬性）。用 gen_ok() 判斷
 
 gen_t <- function(x) torch::torch_tensor(x, dtype = dt64())$clone()
 gen_l <- function(x) torch::torch_tensor(as.integer(x), dtype = torch::torch_long())$clone()
 gen_stop <- function(...) stop(structure(class = c("gen_refuse", "error", "condition"), list(message = paste0(...), call = NULL)))
-gen_refuse <- function(why) structure(list(), why = why, class = "advb_refused")
-advb_gen_ok <- function(m) {
+gen_refuse <- function(why) structure(list(), why = why, class = "gen_refused")
+gen_ok <- function(m) {
   length(m) > 0L && (is.function(m$lj) || (is.list(m$lj) && length(m$lj) > 0L) ||
     (identical(as.integer(m$d), 0L) && is.function(m$prior)))
 }
@@ -85,7 +85,7 @@ gen_safe_fn <- function(f) {
 # 截斷與設限的區間機率支援的分配（界限是每列一個數）
 gen_mass_dists <- c("dnorm", "dlnorm", "dlogis", "dexp", "dweib", "dshash")
 
-advb_from_jaba <- function(model, data = NULL, inits = list(), bayes = FALSE, latent = c("own", "std"), points = NULL,
+gen_model <- function(model, data = NULL, inits = list(), bayes = FALSE, latent = c("own", "std"), points = NULL,
                            share = TRUE, check = TRUE, coords = NULL) {
   latent <- match.arg(latent)
   tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords),
@@ -1153,7 +1153,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }
     lj_list <- if (is.function(lj)) list(lj) else lj
   }
-  # 自然尺度：外層參數換回模式裡的尺度（exp、logistic 等，同 prog$unpack()），只留要估計的元素。給 advb_report() 用
+  # 自然尺度：外層參數換回模式裡的尺度（exp、logistic 等，同 prog$unpack()），只留要估計的元素。給 lumos_report() 用
   # 另外加上由外層參數算出來的決定性變數（例如 lkj_corr 的相關矩陣 R）：不依賴 ψ、元素不超過 400 個的才列
   phi_entries <- prog$entries
   tr_plan_all <- ir$layer$transform %||% list()
@@ -1217,8 +1217,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   n_obs <- as.integer(sum(ir$row_stoch & ir$row_obs))
   bayes_out <- isTRUE(prog$bayes)
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
-    lj = lj, prior = prior, natural = natural, natural_names = nat_names, natural_kind = nat_kind,
-    natural_shape = nat_shape, natural_order = "col", n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
+    lj = lj, prior = prior,
+    # lumos 的尺度轉換介面：自然尺度、fixed 的未受限尺度、名稱與種類、形狀與攤平順序
+    transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
+      names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
+    n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
@@ -1262,7 +1265,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
 }
 
 # 將自然尺度的 fixed 具名 list 轉成未受限尺度（給 jaba_fit(..., fixed = ...) 用）
-advb_fixed_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
+gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
   if (is.null(fixed_nat) || length(fixed_nat) == 0L) return(NULL)
   if (!is.list(fixed_nat) || is.null(names(fixed_nat)) || any(names(fixed_nat) == "")) {
     stop("advb: fixed must be a named list", call. = FALSE)

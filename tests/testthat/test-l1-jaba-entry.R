@@ -23,6 +23,6 @@ test_that("jaba() writes a model block and points elsewhere for data, estimation
   expect_error(jaba("model { y ~ dnorm(0, 1) }"), "jabaBugs")
   # 寫好的模式照常估計
   f <- suppressWarnings(m |> fit(dat, method = "mml"))
-  expect_s3_class(f, "advb_fit")
+  expect_s3_class(f, "lumos_fit")
   expect_equal(unname(coef(f)[["mu"]]), mean(dat$y), tolerance = 1e-4)
 })

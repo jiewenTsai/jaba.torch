@@ -28,7 +28,7 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \method{fit}{jaba_check_result}(object, ...)
 }
 \arguments{
-\item{model}{A model created with \code{jaba_model()} or \code{advb_from_jaba()}.}
+\item{model}{A model created with \code{jaba_model()}.}
 \item{data}{Named list or data.frame of observed data and sizes.}
 \item{inits}{Optional named list of starting values.}
 \item{coords}{Optional named list of coordinate labels (DSL v2).}
@@ -43,7 +43,7 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations.}
 \item{seed}{Integer random seed.}
-\item{fit}{An \code{advb_fit} or \code{advb_mala} object.}
+\item{fit}{A fit from \code{jaba_fit()} or draws from \code{jaba_draws()}.}
 \item{k}{Number of smallest eigenvalues / flattest directions to display.}
 \item{top}{Number of largest loadings to display per direction.}
 \item{par}{Outer parameter name to profile.}
@@ -54,10 +54,10 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{level}{Confidence level for profile likelihood interval (default \code{0.95}).}
 \item{natural}{Logical: is \code{grid} (and the reported interval) on the natural scale? Default \code{TRUE}.}
 \item{object}{A \code{jaba_dsl} or \code{jaba_check_result} object.}
-\item{...}{Additional arguments forwarded to \code{advb_setup()}, \code{advb_fit()}, or \code{advb_mala()}.}
+\item{...}{Additional arguments forwarded to \code{lumos::lumos_setup()}, \code{lumos::lumos_fit()}, or \code{lumos::lumos_draws()}.}
 }
 \value{
-An \code{advb_fit}, \code{advb_mala}, \code{jaba_check_result}, or unit-level posterior list.
+A \code{lumos_fit}, \code{lumos_draws}, \code{jaba_check_result}, or unit-level posterior list.
 }
 \description{
 Unified high-level interface to compile, check, fit, and sample hierarchical latent-variable models on \pkg{torch} and \pkg{lumos}.

@@ -1,3 +1,19 @@
+# jaba.torch 0.5.0
+
+Phase 2, step 2.1 of the 2026-12-20 refactor: the engines moved to lumos.
+
+* The estimation engines (`advb_engine.R`, `advb_cpp.R`, `advb_psi.R`, `advb_iwvi.R`, `advb_mala.R`, `advb_post.R`,
+  `advb_flow.R`, about 2,700 lines) are now in lumos 0.7.0 as `lumos_setup()`, `lumos_fit()`, `lumos_draws()`,
+  `lumos_report()`, `lumos_weak()`, `lumos_profile()` and relatives. jaba.torch compiles a `jaba_model()` into a lumos
+  functional model and calls them. `R/` is 5,929 -> 3,281 lines.
+* The `advb_*` exports are gone; use the `jaba_*` functions (or the `lumos_*` functions on a compiled model from
+  `jaba_check()`). Fits have class `lumos_fit`, draws `lumos_draws`; messages start with `lumos:`.
+* The compiled model carries `transform = list(to_natural, to_unconstrained, names, kinds, shapes, order)` in place of
+  `natural`, `natural_names`, `natural_kind`, `natural_shape` and `natural_order`.
+* Estimates are unchanged: the 436 golden cases give the same `f0` and `f1` as 0.4.4 (relative difference 0 on the 420
+  cases both support).
+* Requires `lumos (>= 0.7.0)`.
+
 # jaba.torch 0.4.6
 
 Closes the four gaps left by 0.4.5 against the 2026-12-20 handoff.

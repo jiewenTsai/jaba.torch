@@ -121,7 +121,7 @@ test_that("P0-4: the fitted model does not carry the IR or a second copy of the 
     walk(parent.env(e), depth + 1L)
   }
   md <- f$spec$module
-  for (fn in c(list(md$lj, md$prior, md$natural))) if (is.function(fn)) walk(environment(fn))
+  for (fn in c(list(md$lj, md$prior, md$transform$to_natural, md$transform$to_unconstrained))) if (is.function(fn)) walk(environment(fn))
   expect_identical(found, character())
   expect_lt(length(serialize(f, NULL)), 1.5 * 2^20)
 })
