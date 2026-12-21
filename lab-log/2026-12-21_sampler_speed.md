@@ -1,0 +1,315 @@
+# 2026-12-21 抽樣速度、EB 主線與 IS 修正
+
+實驗助手紀錄。詳細數字在 `2026-12-14_iwae.md` 的 TE342、TE343（之後的 TE344）。
+
+### E01 2026-12-21 上午 實驗
+問題：jaba.torch 的 MAP 與 SE 能不能幫 cmdstanr 加速（nutpie 式後端）
+設定：TE342。2PL、Poisson GLMM、MNLFA，種子 1–3，4 核心，CmdStan 2.40.0
+預期：資訊式暖身讓 Stan 明顯變快
+結果：t_400 中位數 2PL 0.8 / 0.8 / 1.0 / 14.1 秒（Stan 預設 / 短暖身 / 加 jaba 資訊 / ChEES），Poisson 0.4 / 0.3 / 1.3 / 7.1，MNLFA 6.9 / 5.8 / 4.5 / 17.0
+判定：不成立。只有 MNLFA 有幫助，大半來自暖身縮短本身
+狀態：已驗證
+
+### D01 2026-12-21 上午 討論
+決定：不做給 cmdstanr／rstan 的 nutpie 式後端，不把用 MAP 幫 Stan 暖身做成功能
+理由：E01 的效果小
+提出：Claude 建議，使用者未反對
+
+### E02 2026-12-21 中午 實驗
+問題：ChEES 在 2PL 上為什麼比 Stan 慢約 20 倍，有沒有寫錯或沒優化的地方
+設定：TE343。腳本 work20261220/diag/why_slow/
+結果：同為 20 維邊際目標，ESS／梯度 ChEES 0.084，Stan NUTS 0.057。每次梯度 lumos 5.0 ms，Stan 固定點邊際 1.17 ms，Stan 聯合 0.14 ms。抽樣中每次批次呼叫 41–54 ms，連續重放只要 21 ms，原因是每次新開執行緒與 R 端每步約 8 ms 空檔
+判定：抽樣器沒有問題。差距來自 2PL 不需要積分（約 2.7 倍）、自適應積分的梯度貴（約 4.3 倍）、迴圈工程損耗（約 2 倍）
+狀態：已驗證
+
+### D02 2026-12-21 中午 討論（更正）
+原本說法：TE342 寫「torch 固定成本約 20 秒」
+更正：20 秒是抽樣本身，固定成本約 3 秒。TE343 已記更正
+提出：Claude 自己查出
+
+### D03 2026-12-21 中午 討論
+決定：先做改善 (a)，消除抽樣迴圈的工程損耗（常駐執行緒池、R 端批次轉換）
+考慮過：(b) 抽樣時節點固定在 MAP，(c) 小張量融合
+提出：Claude 建議，使用者確認「先做 a」
+
+### E03 2026-12-21 下午 實驗（進行中）
+問題：改善 (a) 能快多少，結果是否逐位相同
+設定：lumos 工作目錄未 commit。C++ 常駐執行緒池取代每次新開執行緒。R 端數值與梯度一次轉換。自然尺度轉換改用切片讓 vmap 生效。安裝在 work20261220/lib_pool
+結果：2PL，16 鏈，threads = 4：26.5 秒 → 16.5 秒（執行緒池）→ 13.1 秒（加批次轉換），mean(a) 逐位相同。等待時空轉（spin）0／5／20 ms 沒有差別，已拿掉。四個模式（2PL、Poisson、MNLFA、旗艦型 c）的前後對照還在跑：舊版 27.9 / 25.1 / 32.3 / 347.3 秒
+判定：還不能判斷，等四模式對照與測試
+狀態：部分已驗證（2PL）
+
+### D04 2026-12-21 下午 討論（使用者問）
+問題：把人積掉之後，2PL 難道沒有速度提升嗎
+回答：每次梯度換到的 ESS 約變成 3 倍（0.019 → 0.057），但每次梯度貴約 8 倍（0.14 → 1.17 ms），整體 0.8 → 約 2.2 秒
+提出：使用者問
+
+### D05 2026-12-21 下午 討論（使用者更正方向）
+使用者指出：Bock–Aitkin 也是積分，而且我們是 EB 取向
+修正後的看法：積分在點估計（MML + SE + EB）上很划算，2PL 約 0.2 秒，比 Stan 全貝氏 0.8 秒快。慢的只有「積分 + MCMC」。評估 jaba.torch 應拿主線跟 Stan 比，TE342、TE343 只比了 ChEES 這條支線
+提出：使用者
+
+### D06 2026-12-21 下午 討論
+問題：DINA、Q 矩陣估計、複雜潛變項走 EB 路線是否比較簡單
+Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，Stan 也得加總掉。Q 矩陣只有一半簡單，結構搜尋與 Q 的不確定性是難處。MNLFA 已支援。隨機斜率可行但 points^d 增長
+狀態：推論，未驗證
+
+### D07 2026-12-21 下午 討論（使用者更正 Claude）
+原本說法：交叉結構（CCREM）是現在引擎的弱點，EB 路線反而比較難
+更正：旗艦型 c 本身就是縱貫成長 CCREM（人的截距與斜率逐人積分，時間點效果 tau 放 ψ 層用 Laplace，二部交叉用 Schur）。TE92 N = 1000 在 20 秒內，TE327 比 Stan 快 12 倍。真正的限制是 ψ 層 Laplace 在資料稀疏時的偏誤
+提出：使用者質疑，Claude 查實驗日誌後更正
+
+### E03 補記 2026-12-21 11:40 實驗結果（改善 (a)）
+結果：jaba_draws()，16 鏈，threads = 4，種子 1。秒數舊 → 新：2PL 27.9 → 10.7，Poisson 25.1 → 7.9，MNLFA 32.3 → 16.4，旗艦型 c 347.3 → 356.7。四個模式的 draws 逐位相同，自然尺度最大差 0（旗艦型 c 4.4e-16），參數名相同
+判定：成立（小模式快 2–3 倍，結果不變）。旗艦型 c 沒有變快，它走 ψ 層路徑，時間花在 C++ 計算本身，不在空檔
+還沒做：lumos 全套測試與 R CMD check，所以尚未 commit
+狀態：已驗證（diag/why_slow/same.R、old.rds、new.rds）
+
+### E04 2026-12-21 11:40 實驗
+問題：ψ 層 Laplace 的 IS 一步校正，預測的位移準不準，成本多少
+設定：原型 work20261220/diag/psi_is/psi_is.R（不在套件裡）。提議分布 0.8 N(ψ̂, H⁻¹) + 0.2 t₆，S = 200，共同隨機數，中央差分步長 0.05 SE，δ = V∇Δ。真值是把 u 改成 quadrature(points = 20) 重新估計（各組獨立，是精確邊際）。腳本 validate.R，輸出 validate.log，種子 1–3
+預期：預測位移和真的位移同方向、同量級；成本幾秒
+結果（log tau，以 SE 計）：
+  二元每組 4 筆：真的 0.644，預測 0.525 / 0.595 / 0.498，一步之後剩 -0.119，k̂ 0.445
+  二元每組 20 筆：真的 0.124，預測 0.100 / 0.104 / 0.061，剩 -0.025，k̂ 0.484
+  Poisson 每組 3 筆：真的 0.631，預測 0.534 / 0.617 / 0.533，剩 -0.096，k̂ -0.050
+  b0 的位移都在 0.18 SE 以內，預測也對。每個案例檢查約 2 秒（1000 次目標評估），擬合本身 0.6–2.0 秒
+判定：成立。方向與量級對，一步約少估 10–20%（和 quad_check 的一步估計相同的現象）。S = 200 時種子間差約 0.05–0.1 SE，有效樣本只有 39–107
+待改：門檻 0.1 SE 附近的判定不穩（每組 20 筆的案例真值 0.124，預測 0.06–0.10），要加大 S 或多個種子平均；大於 0.5 SE 時可以走第二步或改用 IS 目標重估；還沒在 C++ ψ 路徑（旗艦型 c）上試
+狀態：已驗證（R 後端、d = 0 的 ψ 模式）
+
+### D08 2026-12-21 11:45 討論
+使用者要求：畫現在的架構圖與流程圖
+做法：Claude 做成 artifact 頁面「jaba 生態的架構與流程」，三張 SVG（四套件分工、三層參數、主線流程）與檢查表。原檔 work20261220/diag/arch/index.html
+
+### E05 2026-12-21 12:00 實驗
+問題：值不值得在 lumos 裡自己寫 L-BFGS-B（取代 R 的 optim）
+設定：diag/lbfgsb/overhead.R，包住 um_optim_cpp，量 optim 總時間與其中目標評估的時間，threads = 4
+結果：optim 本身（扣掉目標評估）佔整次擬合 2PL 2.2%、GRM 2.7%、MNLFA 5.4%、DSEM 2.9%、旗艦型 c 0.9%。外層參數 9–24 個，評估 16–82 次。五個模式的有限邊界都是 0 個
+判定：不成立（為了速度不值得）。邊界從沒用到，L-BFGS-B 實際上就是 L-BFGS
+狀態：已驗證
+附記：R 的 optim 說明寫 L-BFGS-B 來自 Zhu、Byrd、Lu-Chen、Nocedal 的 Netlib Fortran 程式
+
+### E06 2026-12-21 12:10 實驗
+問題：nlminb（PORT）會不會比 optim 的 L-BFGS-B 少用目標評估、比較快
+設定：diag/lbfgsb/nlminb.R。同一個 lumos 引擎與起點，threads = 4。三種：optim L-BFGS-B（factr 1e5）、nlminb 只給梯度、nlminb 再給引擎的精確 Hessian（只限沒有 ψ 的模式）
+結果（秒，目標評估次數）：
+  2PL：L-BFGS-B 0.14（16），nlminb 0.26（29），nlminb + Hessian 0.49（9 次評估、7 次 Hessian）
+  GRM：0.52（45），0.94（82），2.53（10、9）
+  MNLFA：0.37（30），0.65（52），0.70（7、7）
+  DSEM：2.39（82），1.59（52），4.31（12、10）
+  旗艦型 c：5.68（79），4.61（64），有 ψ 所以沒有 Hessian 版
+  五個模式三種方法的最終目標值相同（差 < 1e-6）
+判定：沒有一致的贏家。nlminb 只給梯度時，簡單模式慢約 1.8 倍，DSEM 與旗艦型 c 快 19–33%。給 Hessian 次數最少但每次 Hessian 太貴，全部變慢
+狀態：已驗證（單次，未重複）
+
+### E07 2026-12-21 12:30 實驗
+問題：torch 內建的 optim_lbfgs 能不能取代 R 的 optim L-BFGS-B
+設定：diag/lbfgsb/torch_lbfgs.R。同一個 lumos 引擎與起點，threads = 4。torch：lr = 1、history 10、tolerance_grad 1e-7、tolerance_change 1e-9，分 strong Wolfe 線搜尋與不加線搜尋。R：factr 1e5
+結果（秒、評估次數、目標值比 optim 高多少）：
+  2PL：optim 0.14、16；torch Wolfe 0.11、10、+6.4e-5；torch 無線搜尋 0.14、18、-1.2e-8
+  GRM：0.53、45；0.96、24、+1.3e-4；1.60、44、-1.4e-7
+  MNLFA：0.40、30；0.40、20、+1.1e-4；0.69、30、-5.2e-8
+  DSEM：2.28、82；2.06、42、+6.5e-4；2.05、50、-3.0e-7
+  旗艦型 c：5.65、79；3.60、39、+5.1e-4；6.17、67、-4.9e-7
+  沒有任何試探步失敗
+判定：torch 的 strong Wolfe 版評估次數約一半，但每次都提早停，目標值差 6e-5 到 6e-4（跨引擎閘門要求 |Δll| < 1e-5，會不過）。不加線搜尋的版本收斂到相同的點，但沒有比較快。torch 的停止準則是絕對量，不隨目標值大小（約 2000–4000）縮放
+狀態：已驗證（單次）
+
+### E08 2026-12-21 13:00 實驗
+問題：學出來的 embedding（method = "elbo"，參數多）上，參數留在 torch 張量裡的 L-BFGS 會不會比 R optim 快、省記憶體
+設定：diag/lead_opt/run.R。2PL，J = 10，N = 1000、5000、20000，quadrature(points = 7)，threads = 4，每個設定一個獨立行程，記 VmHWM。R：optim L-BFGS-B factr 1e5（現行）。torch：optim_lbfgs lr 1、history 10、無線搜尋，參數是一個張量，引擎拿切片，梯度直接接成張量
+結果（P、評估次數、整次擬合秒數、最佳化器本身秒數與佔比、ELBO 目標值、峰值記憶體）：
+  N 1000：P 2020。R 94 次、0.96 s、本身 0.18 s（19.2%）、5735.3897、360 MB；torch 86 次、1.16 s、0.36 s（31.1%）、5735.3897、361 MB
+  N 5000：P 10020。R 111 次、2.84 s、0.29 s（10.2%）、31250.5738、430 MB；torch 158 次、2.97 s、0.72 s（24.1%）、31250.5737、430 MB
+  N 20000：P 40020。R 142 次、10.55 s、0.68 s（6.4%）、121985.0157、574 MB；torch 500 次（到上限）、26.64 s、3.92 s（14.7%）、121984.9850、660 MB
+判定：不成立。三個 N 都是 R optim 比較快，記憶體相同或較少。R 的 torch 套件的 optim_lbfgs 是用 R 寫的，每一步要呼叫很多小張量運算，本身開銷比 R optim 的向量轉換還大。N = 20000 時 torch 版到 500 次上限，目標值低 0.03，表示 R optim 在這裡停得稍早
+狀態：已驗證（單次）
+
+### E09 2026-12-21 實驗：libtorch C++ LBFGS 對 R optim（學出來的 embedding）
+問題：把 LEAD 的最佳化整個放進 C++（torch::optim::LBFGS），會不會比 R optim 的 L-BFGS-B 快
+設定：lumos 工作副本 core_um_learned_lbfgs 原型（未提交，裝在 lib_pool）。2PL，J = 10，method = "elbo"，threads = 4。diag/lead_opt/run.R，結果 e09.txt。history 10，tol_grad 1e-7，tol_change 1e-9，max_iter 500。R optim 用預設 factr 1e5
+結果（評估次數，擬合秒數，目標值）：
+- N 1000：optim 94，0.98 s，5735.3897。cpp 86，0.69 s，5735.3897。cpp_wolfe 103，0.71 s，同值
+- N 5000：optim 111，2.00 s，31250.5738。cpp 145，1.80 s，31250.5737。cpp_wolfe 144，1.83 s
+- N 20000：optim 142，6.76 s，121985.0157。cpp 500（到上限），9.94 s，121816.7747。cpp_wolfe 失敗（中途試到 NA 參數）
+- 記憶體：N 20000 時 optim 568 MB，cpp 542 MB
+- 原型第一次跑出錯 "Can't detach views in-place"：zero_grad 對 view 型的梯度做 detach_。改成不呼叫 zero_grad、梯度 clone 後修好
+判定：小中 N 快 10% 到 30%。大 N 時兩邊都還沒收斂（見 E10），所以時間不能直接比
+狀態：已驗證
+
+### E10 2026-12-21 實驗：LEAD 在 N = 20000 停在錯的點
+問題：E09 裡 N = 20000 的 R optim 是不是收斂了
+設定：同 E09 的資料。diag/lead_opt/conv.R（ELBO 預設）、conv_mml.R（MML）、run.R optim_tight（factr 10，maxit 3000）
+結果：
+- 預設 ELBO：optim 回報 convergence 0，142 次評估，值 121985。第 4 題 a 估成 0.000（真值 0.560），其他題正常
+- 放寬 optim：415 次評估，值 121726.7，a[4] = 0.249
+- C++ LBFGS：500 次到上限，值 121816.8，a[4] = 0.133
+- MML（同資料）：a[4] = 0.560，其他題也都接近真值
+- N = 5000 時預設 ELBO 的 a 都正常
+判定：成立。LEAD 預設設定在大 N 時會把一題的鑑別度壓到 0，optim 用相對下降量判停，回報收斂但其實沒到。MML 沒有這個問題。原因未查（可能是 a 很小時 embedding 尺度和 a 互相抵消、梯度變平）
+狀態：已驗證（原因未驗證）
+
+### E11 2026-12-21 實驗：codegen 更新版重新併入 jaba.ir（0.5.0）
+問題：work20261221_codegen 補齊語法後的原型，能不能照 0.4.0 的方式併回 jaba.ir，輸出不變
+設定：jaba.ir 工作副本新分支 dev/2026-12-21-codegen2，本機提交 cedb380（未推送）。以新原型為底，機械式套回 0.4.0 的套件改動（直接呼叫 dsl_statement、strict 讀 option、Stan 註解改 ASCII、write_pymc_data、PyMC 資料去掉沒用到的 NA 遮罩）。裝在 lib_ir5，不動 lib_main。diag/codegen2/same.R、extra.R
+結果：
+- 145 個黃金 DSL 案：套件與原型都轉出 139 案，139 案程式碼、Stan 資料、PyMC 資料完全相同。stanc 0 錯，Python ast.parse 0 錯。其餘 6 案都是 cut()
+- 原型的 8 個新語法案：程式碼全同，stanc 全過，PyMC 對 R 手寫 Δlogp 差 0 到 5.91e-12
+- 找到原型一個小 bug：兩個 1D bernoulli() |> enumerate() 一起用時報 NA 比較錯誤，單一個時會報清楚的訊息。已在套件版補上同一個檢查
+- jaba.ir 全部測試通過，R CMD check Status OK
+判定：成立，可以併
+狀態：已驗證
+
+### D09 2026-12-21 討論：lumos 要替一般使用者補 libtorch 的不足
+使用者提出：盤點裡「查過後不需要改」的項目（有界 L-BFGS-B、nlminb、Gauss-Hermite、Halton、Sobol、log1mexp、betainc、t CDF 等），不只是內部用，可以做成 lumos 的公開函數，補 libtorch 沒有的東西。原本 Claude 只把它們當成「內部寫法合理、不用改」。使用者要求先把盤點清單全部量過
+
+### E12 2026-12-21 實驗：盤點清單全部量測
+問題：兩份盤點列的項目，實際成本各多大
+設定：diag/inventory/ 各腳本，lib_pool（含修正 (a)），threads 4 除非另註。每格是中位數
+結果：
+- M01 每條鏈各走 R 迴圈（threads 1，16 鏈，2PL）：42.7 s，改走批次 41.2 s。threads 4、4 鏈：3.7 對 3.9 s。抽樣結果相同
+- M02 one-hot 索引（N 2000，每人 20 題，2PL 一次 f+grad）：每人同題 6.7 ms。每人不同題、題庫 100 題 20.5 ms，400 題 79.9 ms。單看運算：one-hot 對直接索引，J 20 為 8 倍，100 為 25 倍，400 為 112 倍，2000 為 560 倍
+- M03 ψ 層逐元素 backward（旗艦型 c，N 150）：ψ 維度 6、12、24、48 時，fg 4、4、6、10 ms，fgh 8、10、16、30 ms，outer 18、22、33、64 ms，一次 laplace_psi 48、62、88、159 ms
+- M04 d = 0 在 R 端執行（固定效果 logistic，71 個參數）：2000、20000、200000 列時 3.44、3.92、11.33 ms，同目標直接寫 torch 1.09、1.57、6.24 ms
+- M05 潛在類別 C 條 tape（N 2000，J 20，走 R 引擎）：C 2、3、4、6、8 時 4.9、6.5、8.2、11.7、14.9 ms，一次算完所有類別的 torch 寫法 3.0、3.8、5.3、6.9、10.7 ms
+- M06 cut 修正標準誤（6 個黃金 cut 案）：修正佔總時間 20% 到 37%。大案 g238、g289、g293 各多 5.3 到 5.8 s（總 26.6 s 左右）
+- M08 ESS 自我共變數逐延遲（16 鏈）：每鏈 250 抽 0.05 到 0.22 s，1000 抽 0.40 到 1.96 s，4000 抽 5.15 到 24.89 s。FFT 版 0.05 到 0.86 s，ESS 差小於 3e-11
+- L2 units = TRUE（2PL，100 次單位抽樣）：11.1 s 對 11.7 s
+- L3 自己參照的決定式：jaba_model 不接受 ct[1] 這種左邊，只在舊式 BUGS 路徑出現，沒量
+- L4 多變量 lgamma：寫法本來就是一次 lgamma，9.48 對 torch 9.36 ms，差 1.4e-14
+- L5 Hessian 逐元素 backward 對 lumos_hessian（vmap）：P 10、50、200 時 3.0 對 2.0、9.0 對 7.0、74 對 60 ms
+- G1 log1mexp：直接寫 log(1 - exp(a)) 在 a = -1e-20 得 -Inf，a = -40 與 -700 相對誤差 1。td_log1mexp 全部 0 誤差。1e6 元素前向加反向 14.9 對 45.3 ms
+- G2 betainc、t CDF：1e6 元素回 R 算 pt 119.7 ms，pbeta 75.5 ms，其中張量與 R 互轉只佔 1.7 ms。libtorch 的 gammainc 54.9 ms。走 R 沒有梯度。gammainc 對形狀參數求導報錯 "the derivative for 'igamma: input' is not implemented"
+- G3 Gauss-Hermite（R eigen）：7 到 101 點建表 0.03 到 0.52 ms，E[Z^2k] 相對誤差 1e-14 以內。4 維 7 點 1.76 ms
+- G4 Halton（R）對 Sobol（lumos C++）：4096×4 為 19.0 對 1.2 ms，65536×8 為 535 對 35.5 ms，1048576×8 為 11180 對 610 ms。Halton 超過 10 維會壞（只列了 10 個質數）
+判定：真正大的只有 M02（不平衡設計 3 到 12 倍）和 M08（長鏈時數秒到數十秒）。M01 比盤點推測小很多。補缺口的函數裡，G1 已正確，G2 缺 betainc／t CDF 與 gammainc 對形狀的梯度，G4 的 Halton 慢且限 10 維
+狀態：已驗證（單機、單次，中位數）
+
+### D10 2026-12-21 討論：三點都改
+使用者決定照 E12 的建議三點都改：one-hot 改成真正的索引、ESS 改用 FFT、在 lumos 補 libtorch 缺的函數。使用者問了 FFT 是什麼、ESS 是否指有效抽樣數、FFT 算 ESS 有沒有理論依據（Claude 回答：卷積定理，補零到 2N 以上就和逐延遲加總精確相同）
+
+### E13 2026-12-21 實驗：三點的實作與驗證
+問題：改完之後結果是否不變、快多少
+設定：lumos 0.8.0（本機提交 6b3192d），jaba.torch 0.5.2（本機提交 936f3cc），都未推送，裝在 lib_pool。新檔 src/lumos_special.cpp：lumos::betainc、lumos::gammainc 註冊成 libtorch 運算子（TORCH_LIBRARY），值用模板化的連分數或級數，對 a、b 的導數用前向對偶數。lumos_index_select／lumos_gather 在 C++ 呼叫 aten，索引從 1 起算、減 1 是張量運算。Halton 移到 lumos_sobol.cpp。C++ LBFGS 原型從 lumos 拿掉，原始碼存在 diag/lead_opt/proto_src/
+結果：
+- 索引：不平衡 2PL（N 2000，每人 20 題）一次 f+grad，題庫 100 題 20.5 → 5.6 ms，400 題 79.9 → 5.6 ms。和舊版 one-hot 的目標值、梯度、估計值、標準誤差 0
+- 錄 tape 時第一次用 ix$shape 重設形狀，區塊大小不同時出錯（shape '[3, 1, 20]' is invalid）。改成 view_as(ix) 後正確
+- ESS：16 鏈、100 參數，每鏈 250、1000、4000 抽時 0.21 → 0.09、1.77 → 0.24、25.22 → 0.86 s。ESS 差 6.8e-13 到 3.5e-11，Rhat 與其他欄位完全相同
+- betainc 對 pbeta 最大絕對誤差 2.8e-13，t_stdtr 對 pt 1.4e-12，gammainc 對 pgamma 1.3e-14（絕對）。libtorch 原本的 gammainc 相對誤差 1.8e-9，lumos 版 7.0e-13
+- 梯度對中央差分（取較小那一尾當參考，兩種步長要互相吻合）：betainc d/da 最大相對誤差 1.1e-7、d/db 8.1e-8、d/dx 1.1e-12，gammainc d/da 1.8e-7，t_stdtr d/ddf 7.1e-7，中位數都在 1e-10 左右。第一次比對最大誤差到 0.24，是 p 接近 1 時 pbeta 差分相消，不是實作錯
+- 對 a 的二階導數報錯 "derivative for lumos::betainc_dab is not implemented"，對 x 的二階導數正確
+- tape 能錄 lumos::betainc 與索引，換一組索引重播的值與梯度和即時計算相同
+- 速度（1e6 元素前向）：t_betainc 71 ms（R pbeta 76），t_stdtr 163 ms（R pt 128），t_gammainc 112 ms（libtorch 56，但精度差 1000 倍）。第一版沒有分開「只要值」的路徑，慢 2 到 3.4 倍，改成模板後才追上
+- Halton：C++ 版和舊 R 版逐位相同，可超過 10 維。1048576×8 點 11180 → 121 ms
+- lumos 全套測試與 R CMD check Status OK。jaba.torch 全套測試（含新測試）與 R CMD check Status OK
+- 另外發現（原本就有，非這次造成）：同一份不平衡 2PL 資料，quadrature(points = 21) 時 jaba.torch 的 logLik 和逐人 61 點 GH 手算差 0.157，61 點時差 0.005。新舊版的值完全相同。原因未查
+判定：成立，三點都完成，結果不變
+狀態：已驗證
+
+### E14 2026-12-21 實驗：不平衡 2PL 的 21 點求積差 0.157，查清楚
+問題：E13 發現 quadrature(points = 21) 時 jaba.torch 的 logLik 和逐人手算差 0.157。是引擎的積分寫錯，還是別的原因
+設定：E13 的同一份資料（N 200，J 15，每人 8 題，seed 7），diag/quadacc/truth.R、aghq.R、where.R、qcheck.R。真值用每人 stats::integrate（rel.tol 1e-12）
+結果：
+- 同一組參數（61 點 MML 的估計值）：引擎 3、7、21、61 點的誤差 -3.11、-2.09、+0.116、+4.1e-4。在 R 獨立寫的適應性 Gauss-Hermite（optimize 找眾數、差分取曲率）3、7、21 點誤差 -3.11、-2.09、+0.116，和引擎完全相同。非適應性 GH 7、21、61 點 -2.71、-0.276、-0.0047
+- 真值參數下：引擎 7 點誤差 -8.5e-5，21 點 -9.7e-12
+- MML 估計值本身極端：第 9 題 a 在 7、21、61 點時是 4.09、11.22、10.35（真值 0.81），第 4 題 a 估到 0.00。21 點時 logLik 高估 0.155，估計值被拉到 11.22
+- 現有 lumos_callback_quad_check：7 點時估計移動 0.33 SE（目標值變 -0.084），61 點 0.03 到 0.11 SE。21 點時資訊矩陣不正定（警告「1 eigenvalues not above zero」），沒有 SE，檢查不留紀錄，沒有提示
+- 同一份資料用 MAP（a 有 lognormal(0, 0.5) 先驗）：7 點、21 點的 a 都在 0.587 到 1.46，沒有極端值
+判定：不是程式錯誤。引擎的適應性求積和獨立實作逐位相同，參數正常時 21 點準到 1e-11。差距來自這份稀疏資料（每題約 100 個作答）的 MML 估計近乎不可識別，鑑別度跑到 10 左右，答題曲線近乎階梯，任何 21 點的 Gauss-Hermite 都只準到 0.1。求積誤差又回頭把估計值拉偏。和 README_feasibility 裡 GRM 7 點把 a[6] 從 4.3 壓到 3.9 是同一個機制。缺口在檢查：資訊矩陣不正定時求積檢查靜默跳過
+狀態：已驗證
+
+### D11 2026-12-21 討論：E14 的三項改進都做
+使用者決定三項都做：求積檢查沒有 SE 時不再靜默跳過、極端斜率警告、jaba_fit 預設開檢查。之後使用者問：套件預設是 empirical Bayes 取向時，鑑別度 a 估到極端值應該怎麼處理
+
+### E15 2026-12-21 實驗：預設檢查的實作與驗證
+問題：三項檢查在 E14 的稀疏資料上會不會提醒，在正常資料上會不會誤報
+設定：lumos 0.8.0（本機提交在 6b3192d 之後），jaba.torch 0.5.2（R/latent_slope.R，jaba_fit(checks = TRUE)），diag/quadacc/checks.R
+結果：
+- 稀疏資料 MML 21 點：三個提醒都出現（資訊矩陣不正定、a[9] = 11.2 斜率過陡、a[4] = 3.05e-06 接近 0），quad_check 紀錄 se = "not positive definite"，目標值變化 -0.0132
+- 稀疏資料 MML 7 點：求積檢查移動 0.33 SE，低於 0.5 門檻，沒有求積提醒。斜率提醒有出現
+- 稀疏資料 MAP 21 點：沒有提醒，目標值變化 0.0000
+- 稠密資料（N 1000，J 10）MML 7 點與 21 點、codegen 案例 t1_2pl 與 t5_mnlfa：沒有提醒。t5_mnlfa 的斜率項 exp(la[item]) 有被找到並計算
+- 額外時間：每次擬合多一次評估
+- lumos 與 jaba.torch 全套測試通過，兩邊 R CMD check Status OK
+判定：成立
+狀態：已驗證
+
+### D12 2026-12-21 討論：鑑別度 a 的預設處理
+使用者問：套件以 empirical Bayes 為基本取向時，a 估到極端值該怎麼處理。Claude 列出 A（a 固定先驗，MAP）、B（題目側 EB，log a ~ N(mu, sigma)，mu、sigma 由邊際概似估計，a 用 Laplace 積掉）、C（維持 MML 只提醒）。使用者決定先量 A 和 B，並查文獻與 mirt、TAM 的做法：如果 A 是其他軟體的預設，就用 A 當預設、B 當選項
+
+### L01 2026-12-21 文獻：鑑別度先驗與軟體預設
+- Mislevy, R. J. (1986). Bayes modal estimation in item response models. Psychometrika, 51(2), 177-195. https://doi.org/10.1007/BF02293979（OpenAlex 核對）。試題與受試者母群都用兩階段先驗
+- Mislevy, R. J., & Stocking, M. L. (1989). A consumer's guide to LOGIST and BILOG. Applied Psychological Measurement, 13(1), 57-75. https://doi.org/10.1177/014662168901300106（OpenAlex 核對，原文由代理讀過）。a 的 ML 估計有時無限大。BILOG 預設是 floating prior：先驗平均由資料估計
+- Harwell, M. R., & Baker, F. B. (1991). The use of prior distributions in marginalized Bayesian item parameter estimation: A didactic. Applied Psychological Measurement, 15(4), 375-389. https://doi.org/10.1177/014662169101500409（OpenAlex 核對）。PC-BILOG 的 log a 先驗預設 mu 0、sigma 0.5，mu 可 FLOAT，sigma 固定。小樣本 FLOAT 可能漂移
+- Harwell, M. R., & Janosky, J. E. (1991). An empirical study of the effects of small datasets and varying prior variances on item parameter estimation in BILOG. Applied Psychological Measurement, 15(3), 279-291. https://doi.org/10.1177/014662169101500308（OpenAlex 核對）。15 題、n < 250 時 sigma 0.5 不夠緊
+- Gao, F., & Chen, L. (2005). Applied Measurement in Education, 18(4), 351-380. https://doi.org/10.1207/s15324818ame1804_2（OpenAlex 核對，只讀摘要）。3PL 下 Bayes modal 比 MMLE 準
+- 軟體：mirt 1.47 與 TAM 4.3-25 本機文件，a 預設不放先驗（mirt 用 PRIOR = (..., a1, lnorm, ...)，TAM 用 gammaslope.prior）。BILOG-MG 現行預設、MULTILOG、PARSCALE、flexMIRT：未核對
+支持：D12 的決定依據。A（mu、sigma 都固定）不是任何已核對軟體的預設；BILOG 的預設是 A-float
+
+### E16 2026-12-21 實驗：a 的四種處理方式比較
+問題：MML（無先驗）、A（a ~ lognormal(0, 0.5)，MAP）、B（題目側 EB，Laplace）、A-float（BILOG 式，log a ~ N(mu_a, 0.5)，mu_a 估計，用 la = mu_a + 0.5 z 重新參數化）哪個適合當預設
+設定：diag/aprior/（common.R、sim.R、sim_float.R、sim_hi.R、summ.R、summary.txt、summary_hi.txt）。2PL，theta ~ N(0, 1)，21 點求積，b ~ N(0, 1)。C1 N200 J15 每人 8 題，C2 N400 J40 每人 10 題，C3 N1000 J15 全答，log a ~ N(0, 0.3)。H1 到 H3 同樣設計但 log a ~ N(0.5, 0.3)（不含 B）。每條件 50 次。lumos 0.8.0、jaba.torch 0.5.2（lib_pool）
+預期：B 在稀疏條件 sigma_a 可能塌到 0；A 在 a 中心不是 1 時有偏誤
+結果（a 的平均偏誤 / RMSE / 每次擬合秒數）：
+- C1：MML 0.151 / 0.713 / 0.42，A 0.028 / 0.291 / 0.32，A-float 0.045 / 0.298 / 0.49，B -0.005 / 0.287 / 21.4
+- C2：MML 0.128 / 0.660 / 1.03，A 0.039 / 0.294 / 0.51，A-float 0.055 / 0.303 / 0.80，B -0.001 / 0.266 / 136.4
+- C3：MML 0.006 / 0.120 / 0.90，A 0.004 / 0.116 / 0.93，A-float 0.006 / 0.116 / 1.34，B 0.003 / 0.117 / 111.6
+- MML 出現 a > 5 的比例：C1 0.10、C2 0.12、C3 0；a < 0.05：C1 0.10、C2 0.38。其他方法都是 0
+- B 的 sigma_a 估計（樣本真值）：C1 0.128（0.295），C2 0.207（0.291），C3 0.264（0.289）。塌到 0（< 0.02）的比例 C1 0.44、C2 0.14、C3 0。E14 那份資料上 Laplace 邊際概似對 sigma_a 單調下降（0.001 時 -941.41，0.5 時 -944.14）
+- H1：MML 0.141 / 0.683，A -0.237 / 0.450，A-float 0.026 / 0.415。H2：MML 0.175 / 0.746，A -0.237 / 0.447，A-float 0.057 / 0.419。H3：MML 0.029 / 0.152，A -0.026 / 0.146，A-float 0.024 / 0.148
+- MML 的預設檢查有提醒的比例：C1 0.16、C2 0.50、C3 0。A、A-float、B 沒有提醒。所有擬合都成功
+判定：A-float 最適合當預設。a 中心對準 1 時和 A 一樣好；中心偏高時 A 偏誤 -0.24，A-float 0.03 到 0.06。B 的 RMSE 只比 A 好 0.01 到 0.03，但慢 70 到 270 倍，稀疏時 sigma_a 常塌到 0，只適合當選項。資料完整時四種方法幾乎相同
+狀態：已驗證
+
+### D13 2026-12-21 討論：預設 MAP、BA prior、MAP 不含 Jacobian
+- 使用者更正：jaba.torch 的預設應該是 map 不是 mml，因為定位是貝氏近似（ba）並主推 EB。Claude 原本建議 mml 保持純 MML、另加 slope_prior 參數
+- 使用者接受 "float" 當鑑別度的預設
+- 使用者問 PC prior。Claude 回答：PC prior（Simpson et al., 2017）基準是 sigma = 0（1PL），適合完整貝氏；取眾數時密度在 0 最大，會加重塌陷。眾數估計的對應工具是 boundary-avoiding prior（Chung et al., 2013）
+- 使用者決定：BA prior 是 MAP/EB 下的預設工具
+- 使用者問 Stan、PyMC、JAGS 怎麼做。查證：Stan wiki 對 modal estimation 建議 Gamma(2, 0)、Beta(2, 2)、Wishart；CmdStan optimize 的 jacobian 預設 false；PyMC find_MAP 用 model.logp(jacobian=False)。jaba.torch 的 MAP 原本含 Jacobian，和兩者不同
+- 使用者同意 MAP 改成不含 Jacobian，要求通盤考量。Claude 列出影響：jaba_draws 需要 Jacobian（必須分開）、MAP 的 SE 變成懲罰概似的 SE、邊界問題轉到使用者先驗（所以 BA 預設是必要的）、現有 MAP 數字會變
+- 使用者問能否用 SQUAREM 處理邊界附近變慢。Claude 回答不適用：SQUAREM 加速固定點迭代（EM），外層是 L-BFGS；邊界眾數在 log 尺度的 -Inf，沒有點可收斂。改用 BA prior、邊界偵測，有界最佳化留作選項
+
+### D14 2026-12-21 實作：jaba.torch 0.6.0（本機提交 2bf0fd8，未推送）
+jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_prior = "float")。產生器 gen_model(outer = ) 接受調整（含不含 Jacobian、額外 log 密度項、不算哪些變數的先驗），可以是 kinds → 設定的函數。jaba_draws 一律含 Jacobian、不加 MAP 專用調整，拿到不含 Jacobian 的 MAP 會重新擬合並提示。邊界偵測：被積掉的尺度參數小於 1e-3、其他正值參數小於 1e-8 時警告。全套測試與 R CMD check OK（中途一個 NOTE：jaba.ir:::dsl_dists 改成 ::）
+- 試跑發現：float 先驗在不含 Jacobian 時若用 lognormal 在 a 尺度的密度（含 -log a），中心跟著 log a 平均走，-log a 沒有回拉，a 平均從約 0.8 掉到 0.6。改成先驗定義在 log a 上，結果和 E16 的 A-float 逐位相同（0.71 1.04 0.67 ...）
+- half_normal(1) 的階層尺度：boundary = TRUE 時 s_a = 0.205，FALSE 時 5.5e-5 並發出警告
+
+### E17 2026-12-21 實驗：B 加 BA 或 PC prior（含 Jacobian 版）
+問題：題目側 EB（B）加 boundary-avoiding gamma(2, 1e-4) 或 PC exponential(4.605) 能否消除 sigma_a 塌陷
+設定：diag/aprior/sim_ba.R，E16 的同一批資料（C1、C2 各 50 次，C3 前 20 次），method = "map"，jaba.torch 0.5.2（MAP 含 Jacobian）
+結果（a 偏誤 / RMSE / s_a 平均（樣本真值）/ 塌陷比例 / 秒）：
+- C1：B -0.005 / 0.287 / 0.128（0.295）/ 0.44 / 21.4；B_ba -0.007 / 0.272 / 0.327 / 0 / 15.8；B_pc -0.018 / 0.278 / 0.185 / 0 / 17.0
+- C2：B -0.001 / 0.266 / 0.207（0.291）/ 0.14 / 136.4；B_ba -0.005 / 0.258 / 0.292 / 0 / 124.5；B_pc -0.011 / 0.262 / 0.224 / 0 / 130.3
+- C3：B 0.003 / 0.119 / 0.249（0.272）/ 0 / 116.3；B_ba 0.002 / 0.117 / 0.277 / 0 / 122.0；B_pc 0.001 / 0.118 / 0.247 / 0 / 117.4
+- 對照：A-float RMSE C1 0.298、C2 0.303、C3 0.119，每次 0.5 到 1.3 秒
+判定：BA 消除塌陷，sigma_a 接近真值（C1 略高，符合 Stan wiki「Gamma(2,0) biases the estimate upward」），a 的 RMSE 在五種方法中最小。PC 在含 Jacobian 的 MAP 下也不塌陷（Jacobian 多乘一個 sigma），但 sigma_a 偏低。B 類方法仍比 A-float 慢 30 到 150 倍
+狀態：已驗證。不含 Jacobian 的 B_ba 正在重跑
+
+### E18 2026-12-21 實驗：B 加 BA prior（不含 Jacobian 版，B_ba0）
+問題：MAP 改成不含 Jacobian（jaba.torch 0.6.0）之後，gamma(2, 1e-4) 的 BA prior 是否仍能防止 sigma_a 塌陷
+設定：diag/aprior/sim_ba2.R，E16 的同一批資料（C1、C2 各 50 次，C3 前 20 次），lib_dev 的 jaba.torch 0.6.0
+結果（a 偏誤 / RMSE / s_a 平均 / 塌陷比例 / 秒）：
+- C1：B_ba0 -0.012 / 0.271 / 0.260 / 0 / 16.5（E17 的 B_ba：-0.007 / 0.272 / 0.327 / 0 / 15.8）
+- C2：B_ba0 -0.008 / 0.259 / 0.261 / 0 / 151.9（B_ba：-0.005 / 0.258 / 0.292 / 0 / 124.5）
+- C3：B_ba0 0.002 / 0.118 / 0.262 / 0 / 136.0
+判定：成立。不含 Jacobian 時 BA 仍完全消除塌陷，a 的 RMSE 和含 Jacobian 版相同。s_a 比含 Jacobian 版低，C1 更接近樣本真值 0.295，C2 略低於 0.291
+狀態：已驗證
+
+### E19 2026-12-21 實驗：逐列 Hessian 盤點（golden 145 個 jaba_dsl 案例）
+問題：jaba.torch 有哪些地方可以用逐列 Hessian（Louis 恆等式那條批次路徑）卻沒用上，因此拖慢
+設定：diag/rows_audit/。audit_one.R（LUMOS_UM_ROWS_INFO=1，se = TRUE，threads = 1，jaba.ir.strict = FALSE）跑 145 案；audit_d0.R 對 d = 0 的 R 引擎補量 ψ 層各步耗時（gh、laplace eval 有無梯度、H 的非零比例）。lib_dev（jaba.torch 0.6.0、lumos dev/2026-12-21）
+結果：
+- 144 案成功，1 案（起始值不是有限值）失敗。C++ 引擎 32 案，d = 0 的 R 引擎 112 案（其中 87 案有 ψ）
+- C++ 無 ψ 23 案：18 案 p 的逐列 Hessian 在用，hess_fixed 比一般 hess 快約 4 到 7 倍（例：g324 1.254 對 0.278 秒）。4 案被拒：g332（categorical）、g336、g342、g343（partial_credit），原因 "differs from the Hessian taken element by element"，相對誤差 0.068 到 0.499，hess_fixed 和 hess 一樣慢。1 案（g328，enumerate 混合）多組節點，依設計不用
+- 拒絕原因的推測（讀碼）：rows_hess 的 E 項用 grad(g[b].sum(), wide) 取每個元素的 Hessian 列和，再全部記到該元素自己的欄。一個儲存格同時讀多個元素（多類別的 a[item, ]、delta[item, ]，softmax 讓它們互相耦合）時，元素之間的交叉項被記錯位置。未驗證
+- C++ 有 ψ 9 案：ψ 的逐列全部在用且準確
+- golden 裡沒有 ψ 經非線性函數進入的案例（E16 B 模式的 exp(la[item]) 會被拒，"not linear in psi"，fgh 309 毫秒對線性版 20 毫秒）。golden 沒有涵蓋到這個情形
+- d = 0 R 引擎、87 個 ψ 案（q 中位數 50，最大 903）：
+  - ψ 的 Hessian（gh，lumos C++ 的 lumos_hessian 走 tape）不是瓶頸，中位數是一次 f+g 的 2 倍
+  - 外層梯度 laplace_grad 占一次 Laplace f+g 的 86%（中位數），最大 0.62 秒。它在 R 端用 lumos_hessian 帶著計算圖對 ψ 求完整 Hessian 再取三階導數
+  - H 的非零比例中位數 2%，69 / 87 案是純對角。稀疏結構完全沒有利用
+  - SE（ψ 層前向差分，每個外層元素一次 Laplace f+g）占擬合時間中位數 64%，最大案例 g334（q = 903）擬合 50.8 秒、含 SE 194.8 秒
+判定：可用逐列或稀疏結構卻沒用上的地方有四處，依影響排序：(1) d = 0 的 laplace_grad（87 案，每次求值 86%）；(2) ψ 層 SE 的前向差分（成本乘上外層維度，靠 (1) 一起變快）；(3) 多類別模式的 p 逐列被拒（4 案，hess 慢 4 到 7 倍）；(4) ψ 非線性（golden 無，但 B 型 EB 會碰到）
+狀態：數字已驗證。(3) 的原因是讀碼推測，未驗證
