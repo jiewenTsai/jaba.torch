@@ -207,7 +207,7 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 判定：成立，三點都完成，結果不變
 狀態：已驗證
 
-### E14 2026-12-21 實驗：不平衡 2PL 的 21 點求積差 0.157，查清楚
+### E14 2026-12-21 實驗：不平衡 2PL 的 21 點求積差 0.157，查清楚（已傳 C2N 2026-12-21）
 問題：E13 發現 quadrature(points = 21) 時 jaba.torch 的 logLik 和逐人手算差 0.157。是引擎的積分寫錯，還是別的原因
 設定：E13 的同一份資料（N 200，J 15，每人 8 題，seed 7），diag/quadacc/truth.R、aghq.R、where.R、qcheck.R。真值用每人 stats::integrate（rel.tol 1e-12）
 結果：
@@ -219,10 +219,10 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 判定：不是程式錯誤。引擎的適應性求積和獨立實作逐位相同，參數正常時 21 點準到 1e-11。差距來自這份稀疏資料（每題約 100 個作答）的 MML 估計近乎不可識別，鑑別度跑到 10 左右，答題曲線近乎階梯，任何 21 點的 Gauss-Hermite 都只準到 0.1。求積誤差又回頭把估計值拉偏。和 README_feasibility 裡 GRM 7 點把 a[6] 從 4.3 壓到 3.9 是同一個機制。缺口在檢查：資訊矩陣不正定時求積檢查靜默跳過
 狀態：已驗證
 
-### D11 2026-12-21 討論：E14 的三項改進都做
+### D11 2026-12-21 討論：E14 的三項改進都做（已傳 C2N 2026-12-21）
 使用者決定三項都做：求積檢查沒有 SE 時不再靜默跳過、極端斜率警告、jaba_fit 預設開檢查。之後使用者問：套件預設是 empirical Bayes 取向時，鑑別度 a 估到極端值應該怎麼處理
 
-### E15 2026-12-21 實驗：預設檢查的實作與驗證
+### E15 2026-12-21 實驗：預設檢查的實作與驗證（已傳 C2N 2026-12-21）
 問題：三項檢查在 E14 的稀疏資料上會不會提醒，在正常資料上會不會誤報
 設定：lumos 0.8.0（本機提交在 6b3192d 之後），jaba.torch 0.5.2（R/latent_slope.R，jaba_fit(checks = TRUE)），diag/quadacc/checks.R
 結果：
@@ -235,10 +235,10 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 判定：成立
 狀態：已驗證
 
-### D12 2026-12-21 討論：鑑別度 a 的預設處理
+### D12 2026-12-21 討論：鑑別度 a 的預設處理（已傳 C2N 2026-12-21）
 使用者問：套件以 empirical Bayes 為基本取向時，a 估到極端值該怎麼處理。Claude 列出 A（a 固定先驗，MAP）、B（題目側 EB，log a ~ N(mu, sigma)，mu、sigma 由邊際概似估計，a 用 Laplace 積掉）、C（維持 MML 只提醒）。使用者決定先量 A 和 B，並查文獻與 mirt、TAM 的做法：如果 A 是其他軟體的預設，就用 A 當預設、B 當選項
 
-### L01 2026-12-21 文獻：鑑別度先驗與軟體預設
+### L01 2026-12-21 文獻：鑑別度先驗與軟體預設（已傳 C2N 2026-12-21）
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. Psychometrika, 51(2), 177-195. https://doi.org/10.1007/BF02293979（OpenAlex 核對）。試題與受試者母群都用兩階段先驗
 - Mislevy, R. J., & Stocking, M. L. (1989). A consumer's guide to LOGIST and BILOG. Applied Psychological Measurement, 13(1), 57-75. https://doi.org/10.1177/014662168901300106（OpenAlex 核對，原文由代理讀過）。a 的 ML 估計有時無限大。BILOG 預設是 floating prior：先驗平均由資料估計
 - Harwell, M. R., & Baker, F. B. (1991). The use of prior distributions in marginalized Bayesian item parameter estimation: A didactic. Applied Psychological Measurement, 15(4), 375-389. https://doi.org/10.1177/014662169101500409（OpenAlex 核對）。PC-BILOG 的 log a 先驗預設 mu 0、sigma 0.5，mu 可 FLOAT，sigma 固定。小樣本 FLOAT 可能漂移
@@ -247,7 +247,7 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 - 軟體：mirt 1.47 與 TAM 4.3-25 本機文件，a 預設不放先驗（mirt 用 PRIOR = (..., a1, lnorm, ...)，TAM 用 gammaslope.prior）。BILOG-MG 現行預設、MULTILOG、PARSCALE、flexMIRT：未核對
 支持：D12 的決定依據。A（mu、sigma 都固定）不是任何已核對軟體的預設；BILOG 的預設是 A-float
 
-### E16 2026-12-21 實驗：a 的四種處理方式比較
+### E16 2026-12-21 實驗：a 的四種處理方式比較（已傳 C2N 2026-12-21）
 問題：MML（無先驗）、A（a ~ lognormal(0, 0.5)，MAP）、B（題目側 EB，Laplace）、A-float（BILOG 式，log a ~ N(mu_a, 0.5)，mu_a 估計，用 la = mu_a + 0.5 z 重新參數化）哪個適合當預設
 設定：diag/aprior/（common.R、sim.R、sim_float.R、sim_hi.R、summ.R、summary.txt、summary_hi.txt）。2PL，theta ~ N(0, 1)，21 點求積，b ~ N(0, 1)。C1 N200 J15 每人 8 題，C2 N400 J40 每人 10 題，C3 N1000 J15 全答，log a ~ N(0, 0.3)。H1 到 H3 同樣設計但 log a ~ N(0.5, 0.3)（不含 B）。每條件 50 次。lumos 0.8.0、jaba.torch 0.5.2（lib_pool）
 預期：B 在稀疏條件 sigma_a 可能塌到 0；A 在 a 中心不是 1 時有偏誤
@@ -262,7 +262,7 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 判定：A-float 最適合當預設。a 中心對準 1 時和 A 一樣好；中心偏高時 A 偏誤 -0.24，A-float 0.03 到 0.06。B 的 RMSE 只比 A 好 0.01 到 0.03，但慢 70 到 270 倍，稀疏時 sigma_a 常塌到 0，只適合當選項。資料完整時四種方法幾乎相同
 狀態：已驗證
 
-### D13 2026-12-21 討論：預設 MAP、BA prior、MAP 不含 Jacobian
+### D13 2026-12-21 討論：預設 MAP、BA prior、MAP 不含 Jacobian（已傳 C2N 2026-12-21）
 - 使用者更正：jaba.torch 的預設應該是 map 不是 mml，因為定位是貝氏近似（ba）並主推 EB。Claude 原本建議 mml 保持純 MML、另加 slope_prior 參數
 - 使用者接受 "float" 當鑑別度的預設
 - 使用者問 PC prior。Claude 回答：PC prior（Simpson et al., 2017）基準是 sigma = 0（1PL），適合完整貝氏；取眾數時密度在 0 最大，會加重塌陷。眾數估計的對應工具是 boundary-avoiding prior（Chung et al., 2013）
@@ -271,12 +271,12 @@ Claude 的看法（未實測）：DINA 最划算，類別加總是精確的，St
 - 使用者同意 MAP 改成不含 Jacobian，要求通盤考量。Claude 列出影響：jaba_draws 需要 Jacobian（必須分開）、MAP 的 SE 變成懲罰概似的 SE、邊界問題轉到使用者先驗（所以 BA 預設是必要的）、現有 MAP 數字會變
 - 使用者問能否用 SQUAREM 處理邊界附近變慢。Claude 回答不適用：SQUAREM 加速固定點迭代（EM），外層是 L-BFGS；邊界眾數在 log 尺度的 -Inf，沒有點可收斂。改用 BA prior、邊界偵測，有界最佳化留作選項
 
-### D14 2026-12-21 實作：jaba.torch 0.6.0（本機提交 2bf0fd8，未推送）
+### D14 2026-12-21 實作：jaba.torch 0.6.0（本機提交 2bf0fd8，未推送）（已傳 C2N 2026-12-21）
 jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_prior = "float")。產生器 gen_model(outer = ) 接受調整（含不含 Jacobian、額外 log 密度項、不算哪些變數的先驗），可以是 kinds → 設定的函數。jaba_draws 一律含 Jacobian、不加 MAP 專用調整，拿到不含 Jacobian 的 MAP 會重新擬合並提示。邊界偵測：被積掉的尺度參數小於 1e-3、其他正值參數小於 1e-8 時警告。全套測試與 R CMD check OK（中途一個 NOTE：jaba.ir:::dsl_dists 改成 ::）
 - 試跑發現：float 先驗在不含 Jacobian 時若用 lognormal 在 a 尺度的密度（含 -log a），中心跟著 log a 平均走，-log a 沒有回拉，a 平均從約 0.8 掉到 0.6。改成先驗定義在 log a 上，結果和 E16 的 A-float 逐位相同（0.71 1.04 0.67 ...）
 - half_normal(1) 的階層尺度：boundary = TRUE 時 s_a = 0.205，FALSE 時 5.5e-5 並發出警告
 
-### E17 2026-12-21 實驗：B 加 BA 或 PC prior（含 Jacobian 版）
+### E17 2026-12-21 實驗：B 加 BA 或 PC prior（含 Jacobian 版）（已傳 C2N 2026-12-21）
 問題：題目側 EB（B）加 boundary-avoiding gamma(2, 1e-4) 或 PC exponential(4.605) 能否消除 sigma_a 塌陷
 設定：diag/aprior/sim_ba.R，E16 的同一批資料（C1、C2 各 50 次，C3 前 20 次），method = "map"，jaba.torch 0.5.2（MAP 含 Jacobian）
 結果（a 偏誤 / RMSE / s_a 平均（樣本真值）/ 塌陷比例 / 秒）：
@@ -287,7 +287,7 @@ jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_pr
 判定：BA 消除塌陷，sigma_a 接近真值（C1 略高，符合 Stan wiki「Gamma(2,0) biases the estimate upward」），a 的 RMSE 在五種方法中最小。PC 在含 Jacobian 的 MAP 下也不塌陷（Jacobian 多乘一個 sigma），但 sigma_a 偏低。B 類方法仍比 A-float 慢 30 到 150 倍
 狀態：已驗證。不含 Jacobian 的 B_ba 正在重跑
 
-### E18 2026-12-21 實驗：B 加 BA prior（不含 Jacobian 版，B_ba0）
+### E18 2026-12-21 實驗：B 加 BA prior（不含 Jacobian 版，B_ba0）（已傳 C2N 2026-12-21）
 問題：MAP 改成不含 Jacobian（jaba.torch 0.6.0）之後，gamma(2, 1e-4) 的 BA prior 是否仍能防止 sigma_a 塌陷
 設定：diag/aprior/sim_ba2.R，E16 的同一批資料（C1、C2 各 50 次，C3 前 20 次），lib_dev 的 jaba.torch 0.6.0
 結果（a 偏誤 / RMSE / s_a 平均 / 塌陷比例 / 秒）：
@@ -297,7 +297,7 @@ jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_pr
 判定：成立。不含 Jacobian 時 BA 仍完全消除塌陷，a 的 RMSE 和含 Jacobian 版相同。s_a 比含 Jacobian 版低，C1 更接近樣本真值 0.295，C2 略低於 0.291
 狀態：已驗證
 
-### E19 2026-12-21 實驗：逐列 Hessian 盤點（golden 145 個 jaba_dsl 案例）
+### E19 2026-12-21 實驗：逐列 Hessian 盤點（golden 145 個 jaba_dsl 案例）（已傳 C2N 2026-12-21）
 問題：jaba.torch 有哪些地方可以用逐列 Hessian（Louis 恆等式那條批次路徑）卻沒用上，因此拖慢
 設定：diag/rows_audit/。audit_one.R（LUMOS_UM_ROWS_INFO=1，se = TRUE，threads = 1，jaba.ir.strict = FALSE）跑 145 案；audit_d0.R 對 d = 0 的 R 引擎補量 ψ 層各步耗時（gh、laplace eval 有無梯度、H 的非零比例）。lib_dev（jaba.torch 0.6.0、lumos dev/2026-12-21）
 結果：
