@@ -314,12 +314,12 @@ jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_pr
 判定：可用逐列或稀疏結構卻沒用上的地方有四處，依影響排序：(1) d = 0 的 laplace_grad（87 案，每次求值 86%）；(2) ψ 層 SE 的前向差分（成本乘上外層維度，靠 (1) 一起變快）；(3) 多類別模式的 p 逐列被拒（4 案，hess 慢 4 到 7 倍）；(4) ψ 非線性（golden 無，但 B 型 EB 會碰到）
 狀態：數字已驗證。(3) 的原因是讀碼推測，未驗證
 
-### D15 2026-12-21 討論：修正順序與 MADL 原則
+### D15 2026-12-21 討論：修正順序與 MADL 原則（已傳 C2N 2026-12-21）
 - Claude 原本說 B 方法靠第 1、4 點變快。更正：第 1 點只改 d = 0 的 R 引擎，B 的 θ 是 quadrature（d = 1）走 C++ 引擎，幫不到 B。B 的瓶頸是第 4 點（exp(la[item]) 讓逐列被拒）和 SE 前向差分
 - 使用者提醒：數學不能超過 MADL，要用軟硬體工程解決數學問題。四項修正都歸為精確改寫（AD、平行、批次，算的是同一個量），各附新舊相同的等價測試
 - 使用者同意順序改成 4 → SE 平行化 → 3（第 1 點已做一半，先收尾）
 
-### E20 2026-12-21 實驗：修正 1（著色 Hessian）與修正 4（ψ 非線性的逐列）
+### E20 2026-12-21 實驗：修正 1（著色 Hessian）與修正 4（ψ 非線性的逐列）（已傳 C2N 2026-12-21）
 問題：兩項精確改寫是否和舊算法結果相同，快多少
 設定：lumos 0.8.1（本機提交 5fcb2bf，未推送），lib_fix4。修正 1 的 A/B：diag/fix1/（ab.R、run_ab.sh），同一程式庫用 LUMOS_NO_COLOUR 開關，87 個 golden d = 0 ψ 案例，擬合含 SE。修正 4：diag/aprior/fix4_check.R、fix4_se.R、rerun_fix.R
 結果：
@@ -332,10 +332,10 @@ jaba_fit(method = "map"（預設）, jacobian = FALSE, boundary = TRUE, slope_pr
 判定：成立。兩項都是精確改寫
 狀態：已驗證
 
-### D16 2026-12-21 討論：先做第 3 點，再做 SE 平行化
+### D16 2026-12-21 討論：先做第 3 點，再做 SE 平行化（已傳 C2N 2026-12-21）
 Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時間一半，平行最多再快 2 倍，而預設 6 執行緒已在每次求值內平行。使用者決定先做第 3 點，再照順序做 SE 平行化
 
-### E21 2026-12-21 實驗：修正 3（多類別模式 p 的逐列 Hessian）
+### E21 2026-12-21 實驗：修正 3（多類別模式 p 的逐列 Hessian）（已傳 C2N 2026-12-21）
 問題：categorical、partial_credit 的逐列 Hessian 被拒（相對誤差 0.07 到 0.5），原因與修法
 設定：lumos 0.8.1（本機提交 ebe971c，未推送），lib_fix4。diag/rows_audit/（hbench.R、audit_fix3.R、audit_old3.R、run_cmp3.sh），golden 32 個 C++ 案例新舊各跑一次
 結果：
@@ -348,7 +348,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：成立。修正後多類別模式和其他模式一致，速度增益小
 狀態：已驗證
 
-### E22 2026-12-21 實驗：ψ 層 SE 平行化（不採用）
+### E22 2026-12-21 實驗：ψ 層 SE 平行化（不採用）（已傳 C2N 2026-12-21）
 問題：ψ 層 SE 的前向差分點彼此獨立，分給多個執行緒能快多少
 設定：在 C++ ψ 層加 eval_batch（每個執行緒一個 lumos_unit_marginal_clone，lumos_unit_marginal_batch 一輪算 T 點），um_psi_se 有 eval_batch 時一起算。6 執行緒，同一擬合逐點對批次（臨時開關 LUMOS_NO_SE_BATCH）。diag/aprior/se_cond.R、se_prof.R，diag/rows_audit/se_golden.R
 結果：
@@ -359,7 +359,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：不成立。最好 1.46 倍，未達使用者「約 1.5 倍以內選簡單做法」的門檻，小案例變慢。依使用者指示拿掉（未提交的改動已還原，lib_fix4 重裝）
 狀態：已驗證
 
-### E23 2026-12-21 實驗：修正 1、3、4 後的全面重量（golden 145 案）
+### E23 2026-12-21 實驗：修正 1、3、4 後的全面重量（golden 145 案）（已傳 C2N 2026-12-21）
 問題：lumos 0.8.1 對 0.8.0，整體快多少，結果有沒有變
 設定：diag/rows_audit/（audit_v2.R、run_v2.sh、run_base.sh），擬合含 SE、threads = 1。新版 lib_fix4（0.8.1），基準 lib_base（從 git 6ee0b71 取出的 0.8.0）
 結果：
@@ -371,7 +371,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：成立。結果不變，golden 整體快 1.5 倍
 狀態：已驗證
 
-### E24 2026-12-21 實驗：golden 舊語法清理（分支 dev/golden-syntax）
+### E24 2026-12-21 實驗：golden 舊語法清理（分支 dev/golden-syntax）（已傳 C2N 2026-12-21）
 問題：golden 的 145 個 jaba_dsl 案例在 jaba.ir strict = TRUE 下全部報錯，能否機械轉換而不改模式
 設定：工作副本 work20261220/repos/jaba-golden，分支 dev/golden-syntax（本機提交 d96607a，未推送）。diag/golden_syntax/scan.R、convert.R（也放進分支 golden/tools/syntax_2026-12-21/）。原檔 repos/jaba-golden 沒動
 結果：
@@ -382,7 +382,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：141 案成立
 狀態：已驗證
 
-### E25 2026-12-21 實驗：golden 有序切點 4 案（使用者選 a）
+### E25 2026-12-21 實驗：golden 有序切點 4 案（使用者選 a）（已傳 C2N 2026-12-21）
 問題：g318、g323、g335、g341 的切點加 |> ordered() 後，參考值還能不能用
 設定：diag/golden_syntax/ordered4.R（jaba.torch MML，新舊寫法）、refreeze.R（已安裝的 RTMB jaba 0.9.2，照 run_golden.R 的 probe）
 結果：
