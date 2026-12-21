@@ -681,10 +681,15 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       is_lo <- xv == 1
       is_hi <- xv == k + 1
       if (probit) {
-        # log(Φ(a) − Φ(b)) = log Φ(a) + log(1 − exp(log Φ(b) − log Φ(a)))
+        # log(Φ(a) − Φ(b)) = log Φ(a) + log(1 − exp(log Φ(b) − log Φ(a)))。a + b > 0 時用 Φ(−b) − Φ(−a)
+        # （右尾兩個 log Φ 都捨入成 0 時，相減會變 -Inf；和 mass_node() 一樣翻到左半邊）
         la <- lndtr(a)
         ok <- b < a
-        lp_mid <- torch::torch_where(ok, la + log1mexp(torch::torch_where(ok, lndtr(b) - la, one)), ninf)
+        flip <- (a + b) > 0
+        hi <- torch::torch_where(flip, b$neg(), a)
+        lo <- torch::torch_where(flip, a$neg(), b)
+        lh <- lndtr(hi)
+        lp_mid <- torch::torch_where(ok, lh + log1mexp(torch::torch_where(ok, lndtr(lo) - lh, one)), ninf)
         return(torch::torch_where(is_lo, la, torch::torch_where(is_hi, lndtr(b$neg()), lp_mid)))
       }
       lp_lo <- torch::nnf_softplus(a$neg())$neg()

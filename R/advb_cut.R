@@ -14,6 +14,13 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
   se <- match.arg(se)
   mods <- cut_modules(model, data)
   psi_c <- mods$psi
+  # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
+  if (!is.null(mods$se) && !as.character(mods$se) %in% c("auto", se)) {
+    warning(sprintf("cut_fit: the model asks for cut(se = \"%s\"); the two-step fit uses se = \"%s\" (the `se` argument)",
+      as.character(mods$se), se), call. = FALSE)
+  }
+  unused <- c(if (isTRUE(mods$feedback)) "feedback", if (!is.null(mods$draws) && !identical(as.numeric(mods$draws), 50)) "draws")
+  if (length(unused)) warning("cut_fit: cut(", paste(unused, collapse = ", "), ") only applies to sampling; ignored here", call. = FALSE)
   start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
   # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 gen_model()，
   # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 lumos_setup()，其餘（threads、maxit、chunk……）給 lumos_fit()

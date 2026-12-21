@@ -5,18 +5,37 @@
 # 2. 鑑別度的 floating 先驗（BILOG 的預設；Mislevy & Stocking, 1989）：乘在求積潛在變項上的正值參數，
 #    log a ~ N(mu, 0.5)，mu 取 log a 的平均（封閉解），取代使用者寫的先驗
 
-# 模式的敘述（`~` 呼叫）
+# 模式的敘述（`~` 呼叫）。決定性敘述（`eta <- ...`）代入後面用到它的地方，斜率才找得到
 jaba_statements <- function(model) {
   st <- as.list(model$expr)
   if (identical(st[[1L]], as.name("{"))) st <- st[-1L]
-  Filter(\(s) is.call(s) && identical(s[[1L]], as.name("~")), st)
+  defs <- list()
+  out <- list()
+  for (s in st) {
+    if (!is.call(s)) next
+    if (length(defs)) s <- do.call(substitute, list(s, defs))
+    if ((identical(s[[1L]], as.name("<-")) || identical(s[[1L]], as.name("="))) && is.name(s[[2L]])) {
+      defs[[as.character(s[[2L]])]] <- s[[3L]]
+    } else if (identical(s[[1L]], as.name("~"))) {
+      out <- c(out, list(s))
+    }
+  }
+  out
 }
 jaba_unpipe <- function(r) {
-  # quadrature(dist(...), points = ) / laplace(dist(...)) → dist(...) 與推論方式
-  if (is.call(r) && as.character(r[[1L]]) %in% c("quadrature", "laplace", "enumerate", "latent")) {
-    return(list(dist = r[[2L]], how = as.character(r[[1L]])))
+  # quadrature(dist(...), points = ) / laplace(dist(...)) → dist(...) 與推論方式；fix()、tie()、ordered() 這類包裝
+  # 一併剝掉（可疊好幾層）
+  how <- NA_character_
+  while (is.call(r) && length(r) >= 2L && is.name(r[[1L]])) {
+    h <- as.character(r[[1L]])
+    if (h %in% c("quadrature", "laplace", "enumerate", "latent")) {
+      if (is.na(how)) how <- h
+    } else if (!h %in% c("fix", "tie", "ordered")) {
+      break
+    }
+    r <- r[[2L]]
   }
-  list(dist = r, how = NA_character_)
+  list(dist = r, how = how)
 }
 jaba_dist_arg <- function(dist, arg) {
   if (!is.call(dist)) return(NULL)
@@ -70,7 +89,8 @@ jaba_hier_corr <- function(model) {
   at_edge <- function(d) {
     if (!is.call(d)) return(FALSE)
     fam <- as.character(d[[1L]])
-    if (fam == "lkj_corr") { e <- jaba_dist_arg(d, "eta"); return(is.numeric(e) && e <= 1) }
+    # eta 省略時是 1（均勻的相關矩陣）；寫成資料裡的符號時這裡看不到值，不加
+    if (fam == "lkj_corr") { e <- jaba_dist_arg(d, "eta") %||% 1; return(is.numeric(e) && e <= 1) }
     if (fam == "wishart") {
       nu <- jaba_dist_arg(d, "nu"); S <- jaba_dist_arg(d, "Sigma")
       k <- if (is.call(S) && identical(S[[1L]], as.name("diag")) && is.numeric(S[[2L]])) S[[2L]] else NA
@@ -118,6 +138,16 @@ jaba_slope_params <- function(model, positive, outer) {
   out
 }
 
+# 參數的先驗敘述裡沒有 dim（或 dim = 1）：純量
+jaba_scalar_param <- function(model, v) {
+  for (s in jaba_statements(model)) {
+    if (!is.name(s[[2L]]) || as.character(s[[2L]]) != v) next
+    dm <- jaba_dist_arg(jaba_unpipe(s[[3L]])$dist, "dim")
+    return(is.null(dm) || (is.numeric(dm) && prod(dm) == 1))
+  }
+  FALSE
+}
+
 # 目標裡的項只帶自己的引數（不帶模式物件與它的環境，見 P0-4 的測試）
 map_ba_term <- function(v) {
   force(v)
@@ -162,6 +192,8 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
   drop <- character()
   if (slope_prior == "float") {
     sp <- jaba_slope_params(model, positive, outer)
+    # 只有一個斜率時 floating 先驗是常數（log a 減自己的平均恆為 0）：保留使用者的先驗
+    sp <- sp[!vapply(names(sp), \(v) jaba_scalar_param(model, v), logical(1))]
     for (v in names(sp)) {
       extra <- c(extra, list(map_float_term(v, 2 * slope_sd^2, sp[[v]] == "positive")))
     }

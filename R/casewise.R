@@ -60,8 +60,15 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
     dat <- lapply(mod$data, \(t) t[idx, ..])
     lj1 <- function(u) mod$lj(par, u$unsqueeze(2), dat)$squeeze(2)
     hfun <- lumos::lumos_unit_hessian(\(x) lj1(x)$sum())
-    u <- casewise_modes(lj1, hfun, length(idx), d, dt)
-    L <- torch::linalg_cholesky(torch::linalg_inv(-hfun(u)))
+    u0 <- casewise_start(mod, par, dat, z, length(idx), d, dt)
+    u <- casewise_modes(lj1, hfun, length(idx), d, dt, u0 = u0)
+    Hm <- -hfun(u)
+    bad <- as.logical(torch::linalg_cholesky_ex(Hm)[[2]]$ne(0)$cpu())
+    if (any(bad)) {
+      stop(sprintf("jaba_casewise: for %d of %d units the mode found is not a maximum of the log density", sum(bad), length(bad)),
+        call. = FALSE)
+    }
+    L <- torch::linalg_cholesky(torch::linalg_inv(Hm))
     x <- u$unsqueeze(2) + torch::torch_einsum("nij,qj->nqi", list(L, z))
     ldet <- torch::torch_logdet(L)
     lv <- function(v) torch::torch_logsumexp(mod$lj(unflat(v), x, dat) + lw, dim = 2) + ldet
@@ -70,12 +77,12 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
       lq <- mod$lj(par, x, dat) + lw
       w <- torch::nnf_softmax(lq, dim = 2)$unsqueeze(3)
       m1 <- (w * x)$sum(2)
-      m2 <- (w * x$square())$sum(2)
+      m2 <- (w * (x - m1$unsqueeze(2))$square())$sum(2)   # 中心化的二階動差（|平均| 遠大於 SD 時不相消）
     })
     list(loglik = as.numeric(lv(pv)), scores = as.matrix(S), eap = as.matrix(m1),
-      post_sd = sqrt(pmax(as.matrix(m2) - as.matrix(m1)^2, 0)))
+      post_sd = sqrt(pmax(as.matrix(m2), 0)))
   })
-  lab <- mod$transform$names %||% unlist(lapply(nm, \(k) if (len[[k]] == 1L) k else sprintf("%s[%d]", k, seq_len(len[[k]]))))
+  lab <- casewise_labels(mod, nm, len)
   S <- do.call(rbind, lapply(res, `[[`, "scores"))
   colnames(S) <- lab
   loglik <- unlist(lapply(res, `[[`, "loglik"), use.names = FALSE)
@@ -111,15 +118,39 @@ casewise_module <- function(fit) {
   mod
 }
 
-# 每個單位的眾數：Newton 法，步長減半直到每個單位的對數密度不降
-casewise_modes <- function(lj1, hfun, n, d, dt, maxit = 50L, tol = 1e-9) {
-  u <- torch::torch_zeros(n, d, dtype = dt)
+# 參數的標籤：模組的自然尺度名稱只有在長度和未受限向量相同時才能用（衍生量、fix()、lkj_corr 等會不同）
+casewise_labels <- function(mod, nm, len) {
+  tn <- mod$transform$names
+  if (!is.null(tn) && length(tn) == sum(len)) return(tn)
+  unlist(lapply(nm, \(k) if (len[[k]] == 1L) k else sprintf("%s[%d]", k, seq_len(len[[k]]))), use.names = FALSE)
+}
+
+# 起點：0 和標準常態求積節點裡對數密度最高的一點（多峰的單位，例如 3PL，從 0 出發可能停在錯的峰或鞍點）
+casewise_start <- function(mod, par, dat, z, n, d, dt) {
+  torch::with_no_grad({
+    pts <- torch::torch_cat(list(torch::torch_zeros(1, d, dtype = dt), z), dim = 1L)
+    x <- pts$unsqueeze(1)$expand(c(n, pts$size(1), d))
+    lq <- mod$lj(par, x, dat)
+    lq <- torch::torch_where(torch::torch_isfinite(lq), lq, torch::torch_full_like(lq, -Inf))
+    k <- lq$argmax(dim = 2)
+    pts[k, ]$reshape(c(n, d))
+  })
+}
+
+# 每個單位的眾數：Newton 法。-H 不正定（離開凹區）時用特徵值絕對值修正方向；步長減半到每個單位的對數密度不降，
+# 減半 30 次仍不行的單位這一步不動
+casewise_modes <- function(lj1, hfun, n, d, dt, maxit = 50L, tol = 1e-9, u0 = NULL) {
+  u <- if (is.null(u0)) torch::torch_zeros(n, d, dtype = dt) else u0$detach()
   f0 <- torch::with_no_grad(lj1(u))
   for (it in seq_len(maxit)) {
     ur <- u$detach()$requires_grad_(TRUE)
     g <- torch::autograd_grad(lj1(ur)$sum(), ur)[[1]]
-    H <- hfun(u)
-    step <- torch::linalg_solve(-H, g$unsqueeze(3))$squeeze(3)
+    Hn <- -hfun(u)
+    Hn <- 0.5 * (Hn + Hn$transpose(2, 3))
+    eg <- torch::linalg_eigh(Hn)
+    lam <- eg[[1]]$abs()$clamp(min = 1e-6)
+    V <- eg[[2]]
+    step <- torch::torch_matmul(V, torch::torch_matmul(V$transpose(2, 3), g$unsqueeze(3)) / lam$unsqueeze(3))$squeeze(3)
     t <- torch::torch_ones(n, 1, dtype = dt)
     for (h in 1:30) {
       un <- u + t * step
@@ -127,6 +158,11 @@ casewise_modes <- function(lj1, hfun, n, d, dt, maxit = 50L, tol = 1e-9) {
       bad <- (fn < f0 - 1e-12) | !torch::torch_isfinite(fn)
       if (!as.logical(bad$any())) break
       t <- torch::torch_where(bad$unsqueeze(2), t / 2, t)
+    }
+    if (as.logical(bad$any())) {
+      t <- torch::torch_where(bad$unsqueeze(2), torch::torch_zeros_like(t), t)
+      un <- u + t * step
+      fn <- torch::torch_where(bad, f0, fn)
     }
     u <- un$detach()
     f0 <- fn
@@ -249,10 +285,13 @@ jaba_ipcr <- function(fit, covariates, parameters = NULL, se = c("model", "HC3")
     m <- stats::lm(.ipc ~ ., data = d)
     co <- summary(m)$coefficients
     if (se == "HC3") {
-      X <- stats::model.matrix(m)
+      # 共線的欄位 lm 已經估成 NA：拿掉。槓桿值 1 的單位殘差恆為 0，貢獻記 0（不是 0 / 0）
+      X <- stats::model.matrix(m)[, !is.na(stats::coef(m)), drop = FALSE]
       h <- stats::hatvalues(m)
+      r <- stats::residuals(m)
+      r3 <- ifelse(h >= 1 - 1e-10, 0, r / (1 - h))
       XtXi <- solve(crossprod(X))
-      V <- XtXi %*% crossprod(X * (stats::residuals(m) / (1 - h))) %*% XtXi
+      V <- XtXi %*% crossprod(X * r3) %*% XtXi
       co[, 2] <- sqrt(diag(V))[rownames(co)]
       co[, 3] <- co[, 1] / co[, 2]
       co[, 4] <- 2 * stats::pt(abs(co[, 3]), m$df.residual, lower.tail = FALSE)
@@ -302,7 +341,7 @@ jaba_dif_tree <- function(fit, partition, parameters = NULL, nbins = 10L, ordina
     }
   }
   method <- if (isTRUE(mod$bayes)) "map" else "mml"
-  lab <- mod$transform$names
+  lab <- casewise_labels(mod, names(fit$par), vapply(fit$par, \(t) as.integer(t$numel()), 1L))
   cols <- casewise_columns(parameters, lab)
   fit_node <- function(y, x, start = NULL, weights = NULL, offset = NULL, ..., estfun = FALSE, object = FALSE) {
     idx <- as.integer(y)

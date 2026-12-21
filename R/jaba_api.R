@@ -234,7 +234,7 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
       }
       message("jaba_draws: the MAP fit has no Jacobian (mode on the natural scale); refitting with jacobian = TRUE for the sampler")
       dots <- list(...)
-      return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[c("inits", "coords", "points", "K", "hessian", "fixed", "maxit")],
+      return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[setdiff(c("inits", "coords", "points", "K", "hessian", "fixed", "maxit"), names(dots))],
         dots, jc$dots[setdiff(names(jc$dots), names(dots))])))
     }
     return(lumos_draws(fit, sampler = sampler, ...))
