@@ -394,7 +394,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：3 案成立，g323 保留舊語法
 狀態：已驗證
 
-### E26 2026-12-22 實驗：B + BA 能否當預設（修正 1、3、4 之後重量）
+### E26 2026-12-22 實驗：B + BA 能否當預設（修正 1、3、4 之後重量）（已傳 C2N 2026-12-22）
 問題：B_ba0（題目側 EB，MAP 加 gamma(2, 1e-4)）在 lumos 0.8.2 下和 A-float、B 比，準確度與時間如何；BA 是否讓擬合變慢
 設定：diag/aprior/eval_default.R、run_def.sh，結果 res_def/、res_def_summary.rds。C1–C3（log a ~ N(0, 0.3)）、H1–H3（N(0.5, 0.3)），各 50 次，同 E16 的資料產生方式與種子。5 個行程平行、threads = 1，三個方法在同一個行程輪流跑（負載相同）。擬合含 SE。lumos 0.8.2 起 fit$counts 記評估次數
 結果（a 的偏誤 / RMSE / 時間中位數秒 / 評估次數中位數 / s_a 塌陷比例）：
@@ -410,7 +410,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：B_ba0 在稀疏條件（C1、C2、H1、H2）RMSE 比 A-float 低 4% 到 15%，資料多時（C3、H3）相同；偏誤 A-float 偏正 0.02 到 0.06，B_ba0 偏負 0.01 到 0.05。代價是 5 到 12 倍時間（每次 3 到 18 秒）。Claude 建議：預設維持 A-float（快、是 BILOG 的慣例、增益不到「約 1.5 倍」的門檻），B + BA 當文件裡的選項。等使用者決定
 狀態：已驗證
 
-### E27 2026-12-22 實驗：相關矩陣的 boundary-avoiding prior（待辦第 3 項）
+### E27 2026-12-22 實驗：相關矩陣的 boundary-avoiding prior（待辦第 3 項）（已傳 C2N 2026-12-22）
 問題：MAP 不含 Jacobian 時，lkj_corr(1) 這種在 |r| = 1 密度不是 0 的先驗，會不會讓相關落在 ±1；加 Chung et al. (2015, JEBS, doi 10.3102/1076998615570945，OpenAlex 核對) 的 Wishart(d + 2, 尺度 → ∞) 能否避開
 設定：jaba.torch 0.6.1（本機提交 d1b7ee1）。R/map_priors.R 新增 jaba_hier_corr()：被積掉的 multi_normal() 的 corr =（或 cov = 配 lkj_corr(eta <= 1)、wishart(nu <= d + 1)）加 0.5 log det R；sd 向量照尺度參數加 log sd。兩項合起來是 0.5 log det Sigma，即 Wishart(d + 2, ∞) 的眾數版（d = 1 時就是 gamma(2, 0)）。模擬 diag/corr_ba/sim.R：隨機截距加斜率常態模式，每組 5 筆，sd (1, 0.3)，真值 r = 0.8，G = 10、20、50 組，各 50 次，threads = 1
 結果（不加 / 加）：
@@ -424,7 +424,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：成立。沒有邊界解、沒有失敗、比較快；代價是往 0 縮，組數 10 時偏誤 -0.16。和尺度參數的 BA 同一個原則，預設開（boundary = TRUE）
 狀態：已驗證
 
-### E29 2026-12-22 實驗：lumos_fit(optimizer = "nlminb")（待辦第 4 項）
+### E29 2026-12-22 實驗：lumos_fit(optimizer = "nlminb")（待辦第 4 項）（已傳 C2N 2026-12-22）
 問題：把 E06 的 nlminb 做成選項後，透過 jaba_fit() 直接帶引數，終點與時間是否和 E06 一致
 設定：lumos 0.8.2 工作副本（um_run_optim()：L-BFGS-B 或 nlminb，都收模式的界；結果保留 counts）。diag/lbfgsb/opt_check.R，MML，threads = 2
 結果（秒、評估次數，L-BFGS-B / nlminb）：2PL 0.21、16 / 0.28、29；GRM 0.71、45 / 1.11、81；MNLFA 0.36、30 / 0.51、52；DSEM 2.73、82 / 1.96、51；旗艦型 c 6.76、79 / 5.32、64。五個模式目標值相同（差 ≤ 1e-6），都 conv 0
@@ -433,7 +433,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：成立，和 E06 一致。預設維持 L-BFGS-B
 狀態：已驗證
 
-### E28 2026-12-22 實驗：LEAD 在大 N 停在錯的點，原因與修法（待辦第 5 項，接 E10）
+### E28 2026-12-22 實驗：LEAD 在大 N 停在錯的點，原因與修法（待辦第 5 項，接 E10）（已傳 C2N 2026-12-22）
 問題：E10 的 2PL N = 20000，method = "elbo" 時一題的 a 壓到 0、optim 卻回報收斂，原因是什麼
 設定：diag/lead_opt/diag_e10.R（停下時的訊息與梯度）、e28_check.R、run_e28.sh（2PL 與 GRM，N 1000、5000、20000，新舊 lumos 各跑，threads = 2）。lumos 0.8.2（本機提交 2850cdc）
 結果：
@@ -454,7 +454,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 - 支持 E30 的做法。使用者提出這篇（2026-12-22），並指出 birt、birtRcpp、tppcm 已有 sbt 可參考（birt/R/scores.R 的說明已引用這篇，birt 自己只接受 ML 擬合）
 - Chung, Y., Gelman, A., Rabe-Hesketh, S., Liu, J., & Dorie, V. (2015). Weakly informative prior for point estimation of covariance matrices in hierarchical models. JEBS. doi 10.3102/1076998615570945。OpenAlex 核對。E27 的依據
 
-### E30 2026-12-22 實驗：jaba.torch 擬合的 score-based DIF 檢定與 DIF 樹原型（待辦第 6 項）
+### E30 2026-12-22 實驗：jaba.torch 擬合的 score-based DIF 檢定與 DIF 樹原型（待辦第 6 項）（已傳 C2N 2026-12-22）
 問題：能否從 SEAD 擬合拿到每人的 score，用 MAP（置中）做 score-based 檢定，接上 partykit::mob()
 設定：diag/sbt/。estfun_proto.R：在估計值解出每人眾數與曲率（Newton，lumos_unit_hessian），適應性 GH 節點固定在那裡（同 birt），每人邊際對數概似對未受限參數用 lumos_jacfwd 一次求 Jacobian。sim_sbt.R：2PL，J 10，N 200、500，題 1 沿連續 z（z > 0 時 b 加 0.6）、題 2 沿 3 類 grp（C 類加 0.6），各 200 次；整體檢定 DM（連續）、LMuo（類別），strucchange::gefp(sandwich = FALSE)。tree_proto.R：mob() 的節點擬合用 jaba_fit()，MAP 時 score 置中，連續分割變數切 10 個分位數組（同 birt::dif_tree）
 結果：
