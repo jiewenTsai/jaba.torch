@@ -1,3 +1,28 @@
+# jaba.torch 0.7.1
+
+Fixes from an external review (each reproduced first):
+
+- `jaba_casewise()`: the unit modes started at 0 and took plain Newton steps, so units whose log density is not concave
+  there (a 3PL with steep slopes: 735 of 2000 units) ended at a saddle or on the wrong side, and the function failed.
+  It now starts at the best of 0 and the quadrature nodes, corrects the Newton direction with the absolute eigenvalues,
+  keeps a unit in place when 30 halvings do not help, and checks that every mode is a maximum.
+- `jaba_casewise()`, `jaba_score_test()`, `jaba_ipcr()`, `jaba_dif_tree()`: models with `fix()`, a derived quantity, or
+  `lkj_corr()` stopped with "length of 'dimnames' [2] not equal to array extent" (the natural-scale names have another
+  length than the unconstrained vector). The labels are now those of the unconstrained parameters in that case.
+- `jaba_ipcr(se = "HC3")`: collinear covariates stopped (singular X'X); a unit of leverage 1 made every SE NaN.
+- MAP prior adjustments (`jaba_map_outer()`): a single slope lost the user's prior under the floating prior (log a minus
+  its own mean is 0), so it was flat; it now keeps its prior. `lkj_corr()` without `eta` (1) gets the boundary-avoiding
+  term. Pipes are unwrapped through `fix()`, `tie()`, `ordered()`, and deterministic statements (`eta <- ...`) are
+  substituted, so slopes and scales written that way are found (also by the slope check after a fit).
+  Not covered: `eta` or `diag(D)` given as data symbols.
+- `ord_logit(probit = TRUE)`: far in the right tail (about 38 SD) the category probability was -Inf with a NaN
+  gradient; it now uses the left tail there, as the node masses do.
+- `jaba_draws(fit, ...)` on a MAP fit without the Jacobian: arguments given now override those stored in the fit.
+- `jaba_psis()`: a log ratio of +Inf stops with a clear message.
+- `jaba_cut()`: `cut(se = , draws = , feedback = )` settings in the model that the two-step fit does not use give a
+  warning instead of being ignored.
+- Posterior SD in `jaba_casewise()` uses the centred second moment.
+
 # jaba.torch 0.7.0
 
 - Per-unit results and score-based tests for fits whose units are independent given the parameters

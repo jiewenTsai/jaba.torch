@@ -4,14 +4,11 @@
 # 乘上潛在變項的標準差（能算出來時），得到以潛在 SD 為單位的斜率。另一邊含資料（例如 exp(v * x[person])）時不算
 jaba_latent_slopes <- function(model, par_nat) {
   if (!inherits(model, "jaba_dsl")) return(NULL)
-  st <- as.list(model$expr)
-  if (identical(st[[1L]], as.name("{"))) st <- st[-1L]
-  st <- Filter(\(s) is.call(s) && identical(s[[1L]], as.name("~")), st)
+  st <- jaba_statements(model)   # 決定性敘述已代入
   pars <- names(par_nat)
-  is_quad <- function(r) is.call(r) && identical(r[[1L]], as.name("quadrature"))
   lat <- list()
-  for (s in st) if (is_quad(s[[3L]]) && is.name(s[[2L]])) {
-    dist <- s[[3L]][[2L]]
+  for (s in st) if (is.name(s[[2L]]) && identical(jaba_unpipe(s[[3L]])$how, "quadrature")) {
+    dist <- jaba_unpipe(s[[3L]])$dist
     sdv <- if (is.call(dist) && identical(dist[[1L]], as.name("normal")) && length(dist) >= 3L) dist[[3L]]
     lat[[as.character(s[[2L]])]] <- sdv
   }

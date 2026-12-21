@@ -24,6 +24,7 @@ jaba_psis <- function(log_ratios, r_eff = 1) {
   lr <- as.matrix(log_ratios)
   storage.mode(lr) <- "double"
   lr[is.na(lr)] <- -Inf
+  if (any(lr == Inf)) stop("jaba_psis: a log ratio is +Inf (a draw with infinite weight)", call. = FALSE)
   S <- nrow(lr)
   B <- ncol(lr)
   if (S < 10L) stop("jaba_psis: need at least 10 draws", call. = FALSE)
