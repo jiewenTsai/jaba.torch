@@ -447,3 +447,27 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 - lumos 全套 788 過、0 失敗、1 略過
 判定：成立。E10 的問題是最佳化器的尺度，不是 ELBO 本身。修正後大 N 收斂到對的點，所有 N 都快 1.3 到 4 倍
 狀態：已驗證
+
+### L02 2026-12-22 文獻：MAP 估計下的 score-based 檢定
+- Debelak, R., Pawel, S., Strobl, C., & Merkle, E. C. (2022). Score-based measurement invariance checks for Bayesian maximum-a-posteriori estimates in item response theory. British Journal of Mathematical and Statistical Psychology. doi 10.1111/bmsp.12275。OpenAlex 核對；Wiley 頁面擋自動擷取（403），內容由 Wiley Scholar Gateway 全文段落讀取
+- 要點：MAP 時每人 score 的加總等於負的 log prior 梯度（式 2），累積過程不是 Brownian bridge；把每人 score 減掉平均（置中），再用置中後 score 的共變數去相關（pooled variance），就能直接用 strucchange。這個做法偏保守，小樣本也能用；另一個模擬式做法要大樣本。檢定力與型一錯誤率會隨先驗而變。模擬用 2PL、3PL，MML 對 MAP
+- 支持 E30 的做法。使用者提出這篇（2026-12-22），並指出 birt、birtRcpp、tppcm 已有 sbt 可參考（birt/R/scores.R 的說明已引用這篇，birt 自己只接受 ML 擬合）
+- Chung, Y., Gelman, A., Rabe-Hesketh, S., Liu, J., & Dorie, V. (2015). Weakly informative prior for point estimation of covariance matrices in hierarchical models. JEBS. doi 10.3102/1076998615570945。OpenAlex 核對。E27 的依據
+
+### E30 2026-12-22 實驗：jaba.torch 擬合的 score-based DIF 檢定與 DIF 樹原型（待辦第 6 項）
+問題：能否從 SEAD 擬合拿到每人的 score，用 MAP（置中）做 score-based 檢定，接上 partykit::mob()
+設定：diag/sbt/。estfun_proto.R：在估計值解出每人眾數與曲率（Newton，lumos_unit_hessian），適應性 GH 節點固定在那裡（同 birt），每人邊際對數概似對未受限參數用 lumos_jacfwd 一次求 Jacobian。sim_sbt.R：2PL，J 10，N 200、500，題 1 沿連續 z（z > 0 時 b 加 0.6）、題 2 沿 3 類 grp（C 類加 0.6），各 200 次；整體檢定 DM（連續）、LMuo（類別），strucchange::gefp(sandwich = FALSE)。tree_proto.R：mob() 的節點擬合用 jaba_fit()，MAP 時 score 置中，連續分割變數切 10 個分位數組（同 birt::dif_tree）
+結果：
+- score 準確度（N 300，15 點）：對 101 點非適應 GH 的逐人邊際對數概似中央差分，最大差 3.6e-9（score 最大 1.5）；逐人對數概似差 1.9e-10；算一次 0.11 秒。MML 時 score 欄加總最大 1.2e-4（最佳化容差）
+- 拒絕率（α = 0.05，DM / LM）：
+  - 無 DIF，N 200：MML 0.025 / 0.025，MAP 置中 0.020 / 0.025，MAP 不置中 0.040 / 0.040
+  - 無 DIF，N 500：MML 0.065 / 0.025，MAP 置中 0.065 / 0.025，MAP 不置中 0.070 / 0.025
+  - DIF 0.6，N 200：MML 0.060 / 0.050，MAP 置中 0.050 / 0.050，MAP 不置中 0.105 / 0.080
+  - DIF 0.6，N 500：MML 0.320 / 0.165，MAP 置中 0.320 / 0.160，MAP 不置中 0.330 / 0.190
+  - MAP 的 score 加總約 2.2（MML 6e-4 以下）
+- DIF 樹（N 1000，題 1、3 在 age > 40 時 b 變 +1、-0.8，另有 sex、noise 兩個無關變數）：
+  - 不分箱：500 秒，切在 age 39.3 後又在 31.2 多切一刀
+  - 分 10 箱：5.2 秒，只切一刀 age ≤ (35.4, 39.2]。根節點檢定 age p = 0.0285（MAP）/ 0.0279（MML），sex 0.92，noise 0.54
+  - 同資料不加 DIF：不分裂
+判定：成立。MAP 置中的 score 檢定和 MML 幾乎相同，符合 Debelak et al. (2022)。只適用給定參數後單位彼此獨立的模式（無 ψ 層）。整體檢定對單題 DIF 的檢定力偏低（N 500 只有 0.16 到 0.32），逐題檢定（birt 的 by_item）還沒做
+狀態：已驗證（原型，不在套件裡）
