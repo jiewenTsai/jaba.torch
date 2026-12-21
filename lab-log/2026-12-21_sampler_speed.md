@@ -381,3 +381,15 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 - 剩 4 案（g318、g323、g335、g341）：strict 要求有序切點加 |> ordered()，會改參數化，不能用翻譯相同驗收。等使用者決定
 判定：141 案成立
 狀態：已驗證
+
+### E25 2026-12-21 實驗：golden 有序切點 4 案（使用者選 a）
+問題：g318、g323、g335、g341 的切點加 |> ordered() 後，參考值還能不能用
+設定：diag/golden_syntax/ordered4.R（jaba.torch MML，新舊寫法）、refreeze.R（已安裝的 RTMB jaba 0.9.2，照 run_golden.R 的 probe）
+結果：
+- jaba.torch MML 最大值新舊相同，也等於 RTMB 的 ML 參考 nll：g318 81.565413、g335 1499.031885、g341 1608.869629
+- RTMB jaba 重播舊寫法，重現 ref_fork_b338c92 的 fn_start、fn_moved（相對差 ≤ 3e-15）。新寫法的值和舊寫法逐位元相同
+- 原因：RTMB jaba 本來就把 ordered_logistic/ordered_probit 的切點寫成第一個切點加正的間距（jaba:::ordered_cut_lines），凍結值本來就是遞增參數化。不用重新凍結
+- g323：切點矩陣裡固定一格（b[1, 3] = 30），jaba.ir 不允許 ordered() 裡面再 fix()，留在舊語法（strict = FALSE）。jaba.torch 舊寫法在起始值也不是有限值
+- 分支 dev/golden-syntax 本機提交 82c6754。145 案中 144 案 strict 通過
+判定：3 案成立，g323 保留舊語法
+狀態：已驗證
