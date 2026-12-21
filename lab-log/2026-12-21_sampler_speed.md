@@ -409,3 +409,26 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 - B_ba0 / A-float 時間比 5.0 到 12.2 倍
 判定：B_ba0 在稀疏條件（C1、C2、H1、H2）RMSE 比 A-float 低 4% 到 15%，資料多時（C3、H3）相同；偏誤 A-float 偏正 0.02 到 0.06，B_ba0 偏負 0.01 到 0.05。代價是 5 到 12 倍時間（每次 3 到 18 秒）。Claude 建議：預設維持 A-float（快、是 BILOG 的慣例、增益不到「約 1.5 倍」的門檻），B + BA 當文件裡的選項。等使用者決定
 狀態：已驗證
+
+### E27 2026-12-22 實驗：相關矩陣的 boundary-avoiding prior（待辦第 3 項）
+問題：MAP 不含 Jacobian 時，lkj_corr(1) 這種在 |r| = 1 密度不是 0 的先驗，會不會讓相關落在 ±1；加 Chung et al. (2015, JEBS, doi 10.3102/1076998615570945，OpenAlex 核對) 的 Wishart(d + 2, 尺度 → ∞) 能否避開
+設定：jaba.torch 0.6.1（本機提交 d1b7ee1）。R/map_priors.R 新增 jaba_hier_corr()：被積掉的 multi_normal() 的 corr =（或 cov = 配 lkj_corr(eta <= 1)、wishart(nu <= d + 1)）加 0.5 log det R；sd 向量照尺度參數加 log sd。兩項合起來是 0.5 log det Sigma，即 Wishart(d + 2, ∞) 的眾數版（d = 1 時就是 gamma(2, 0)）。模擬 diag/corr_ba/sim.R：隨機截距加斜率常態模式，每組 5 筆，sd (1, 0.3)，真值 r = 0.8，G = 10、20、50 組，各 50 次，threads = 1
+結果（不加 / 加）：
+- |r| > 0.99 的比例：G10 0.447 / 0，G20 0.292 / 0，G50 0.204 / 0
+- 擬合失敗（外層停在目標無法求值的點）：6 次 / 0 次
+- r 的偏誤：G10 0.012 / -0.158，G20 0.022 / -0.085，G50 0.041 / -0.028。RMSE：0.260 / 0.319，0.207 / 0.206，0.148 / 0.123。中位數：0.975 / 0.762，0.869 / 0.775，0.841 / 0.791
+- 時間中位數：3.38 / 1.95 秒，2.69 / 2.27，1.48 / 1.27；評估次數 48 / 30，34.5 / 29，35 / 31
+- 斜率 sd 塌到 < 0.01：G10 不加時 4.3%，加了 0
+- golden g334（3 因素 CFA，lkj_corr(1)）：BA 項有用到，相關都在 0.28 到 0.47，只往 0 移約 0.005
+- 測試：lkj_corr(1) 加 0.5 log det R 和 lkj_corr(1.5) 不加得到同一個眾數（1e-5）；lkj_corr(2) 不加。jaba.torch 全套 224 過、0 失敗
+判定：成立。沒有邊界解、沒有失敗、比較快；代價是往 0 縮，組數 10 時偏誤 -0.16。和尺度參數的 BA 同一個原則，預設開（boundary = TRUE）
+狀態：已驗證
+
+### E29 2026-12-22 實驗：lumos_fit(optimizer = "nlminb")（待辦第 4 項）
+問題：把 E06 的 nlminb 做成選項後，透過 jaba_fit() 直接帶引數，終點與時間是否和 E06 一致
+設定：lumos 0.8.2 工作副本（um_run_optim()：L-BFGS-B 或 nlminb，都收模式的界；結果保留 counts）。diag/lbfgsb/opt_check.R，MML，threads = 2
+結果（秒、評估次數，L-BFGS-B / nlminb）：2PL 0.21、16 / 0.28、29；GRM 0.71、45 / 1.11、81；MNLFA 0.36、30 / 0.51、52；DSEM 2.73、82 / 1.96、51；旗艦型 c 6.76、79 / 5.32、64。五個模式目標值相同（差 ≤ 1e-6），都 conv 0
+- 有界最佳化：lumos 早就有公開的 lumos_outer_optimize()（有界 BFGS，可接 nlminb），lumos_fit() 本來也收模式的 lower、upper；不另加功能
+- lumos 全套 788 過、0 失敗、1 略過（CUDA）；新增測試：R 與 C++ 引擎兩種最佳化器的目標值相同並等於封閉解
+判定：成立，和 E06 一致。預設維持 L-BFGS-B
+狀態：已驗證
