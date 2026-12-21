@@ -448,7 +448,7 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 判定：成立。E10 的問題是最佳化器的尺度，不是 ELBO 本身。修正後大 N 收斂到對的點，所有 N 都快 1.3 到 4 倍
 狀態：已驗證
 
-### L02 2026-12-22 文獻：MAP 估計下的 score-based 檢定
+### L02 2026-12-22 文獻：MAP 估計下的 score-based 檢定（已傳 C2N 2026-12-22）
 - Debelak, R., Pawel, S., Strobl, C., & Merkle, E. C. (2022). Score-based measurement invariance checks for Bayesian maximum-a-posteriori estimates in item response theory. British Journal of Mathematical and Statistical Psychology. doi 10.1111/bmsp.12275。OpenAlex 核對；Wiley 頁面擋自動擷取（403），內容由 Wiley Scholar Gateway 全文段落讀取
 - 要點：MAP 時每人 score 的加總等於負的 log prior 梯度（式 2），累積過程不是 Brownian bridge；把每人 score 減掉平均（置中），再用置中後 score 的共變數去相關（pooled variance），就能直接用 strucchange。這個做法偏保守，小樣本也能用；另一個模擬式做法要大樣本。檢定力與型一錯誤率會隨先驗而變。模擬用 2PL、3PL，MML 對 MAP
 - 支持 E30 的做法。使用者提出這篇（2026-12-22），並指出 birt、birtRcpp、tppcm 已有 sbt 可參考（birt/R/scores.R 的說明已引用這篇，birt 自己只接受 ML 擬合）
@@ -471,3 +471,6 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
   - 同資料不加 DIF：不分裂
 判定：成立。MAP 置中的 score 檢定和 MML 幾乎相同，符合 Debelak et al. (2022)。只適用給定參數後單位彼此獨立的模式（無 ψ 層）。整體檢定對單題 DIF 的檢定力偏低（N 500 只有 0.16 到 0.32），逐題檢定（birt 的 by_item）還沒做
 狀態：已驗證（原型，不在套件裡）
+
+### D17 2026-12-22 討論：a 的預設維持 A-float；第 6 項做進套件；ipcr（已傳 C2N 2026-12-22）
+使用者決定：a 的預設維持 A-float（Claude 在 E26 的建議），B + BA 當選項。使用者問 A-float 的利弊與理論依據（依據見 L01：Mislevy 1986 兩階段先驗、BILOG 的 floating prior）。第 6 項（score-based 檢定、DIF 樹）做進 jaba.torch，並把 ipcr 也加入 golden。同意推送 lumos 2850cdc、jaba.torch addf3a3，同意把 E26 到 E30、L02 傳 C2N
