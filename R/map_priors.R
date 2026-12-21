@@ -82,19 +82,28 @@ jaba_hier_scales <- function(model, positive, any_prior = FALSE) {
 # 被積掉的多變量常態潛在變項的相關矩陣或共變數矩陣，使用者先驗在奇異的邊界上密度不是 0 的那些
 # （lkj_corr(eta <= 1)、wishart(nu <= d + 1)）。Chung et al. (2015, JEBS) 的 Wishart(d + 2, 尺度 → ∞) 先驗
 # 在眾數估計時等於 log 密度加 0.5 log det Sigma；Sigma = D R D 時是各 log sd（已由上面的尺度項處理）加 0.5 log det R
-jaba_hier_corr <- function(model) {
+# a constant argument of a prior: a number, or a symbol given in the data or the model's environment
+jaba_const <- function(e, model, data = NULL) {
+  if (is.numeric(e)) return(e)
+  if (!is.name(e)) return(NULL)
+  nm <- as.character(e)
+  v <- if (!is.null(data) && !is.null(data[[nm]])) data[[nm]] else if (is.environment(model$env)) get0(nm, envir = model$env) else NULL
+  if (is.numeric(v) && length(v) == 1L) v else NULL
+}
+
+jaba_hier_corr <- function(model, data = NULL) {
   st <- jaba_statements(model)
   prior_of <- list()
   for (s in st) if (is.name(s[[2L]])) prior_of[[as.character(s[[2L]])]] <- jaba_unpipe(s[[3L]])
   at_edge <- function(d) {
     if (!is.call(d)) return(FALSE)
     fam <- as.character(d[[1L]])
-    # eta 省略時是 1（均勻的相關矩陣）；寫成資料裡的符號時這裡看不到值，不加
-    if (fam == "lkj_corr") { e <- jaba_dist_arg(d, "eta") %||% 1; return(is.numeric(e) && e <= 1) }
+    # eta 省略時是 1（均勻的相關矩陣）。寫成符號時到資料與模式的環境找值
+    if (fam == "lkj_corr") { e <- jaba_const(jaba_dist_arg(d, "eta") %||% 1, model, data); return(is.numeric(e) && e <= 1) }
     if (fam == "wishart") {
-      nu <- jaba_dist_arg(d, "nu"); S <- jaba_dist_arg(d, "Sigma")
-      k <- if (is.call(S) && identical(S[[1L]], as.name("diag")) && is.numeric(S[[2L]])) S[[2L]] else NA
-      return(is.numeric(nu) && !is.na(k) && nu <= k + 1)
+      nu <- jaba_const(jaba_dist_arg(d, "nu"), model, data); S <- jaba_dist_arg(d, "Sigma")
+      k <- if (is.call(S) && identical(S[[1L]], as.name("diag"))) jaba_const(S[[2L]], model, data) else NULL
+      return(is.numeric(nu) && is.numeric(k) && nu <= k + 1)
     }
     FALSE
   }
@@ -175,8 +184,8 @@ map_float_term <- function(v, s2, pos = TRUE) {
 }
 
 # gen_model(outer = ) 的設定：回傳一個函數，產生器拿到各外層參數的變換種類（kinds）後呼叫它
-jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.5) {
-  force(model); force(jacobian); force(boundary); force(slope_prior); force(slope_sd)
+jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.5, data = NULL) {
+  force(model); force(jacobian); force(boundary); force(slope_prior); force(slope_sd); force(data)
   function(kinds) {
   outer <- names(kinds)
   positive <- outer[kinds == "log"]
@@ -185,7 +194,7 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
   if (!jacobian && boundary) {
     bs <- jaba_hier_scales(model, positive)
     for (v in bs) extra <- c(extra, list(map_ba_term(v)))
-    bc <- jaba_hier_corr(model)
+    bc <- jaba_hier_corr(model, data)
     for (v in bc) extra <- c(extra, list(map_ba_logdet_term(v)))
     info$boundary <- c(bs, bc)
   }

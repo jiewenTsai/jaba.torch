@@ -557,3 +557,18 @@ Claude 回應：同意 Rust 與 C++ 的部分。保留三點：(1) 報告是 202
 - 測試：lumos 全套 814 過（808 加上對照測試修正後的 6 項）；jaba.torch 273 過、0 失敗（含 test-review-1222.R 12 項，在 0.7.0 上 9 項失敗）
 判定：成立。jt 在五格比 anvl 快，峰值記憶體都較少。CCREM 1000x30 仍慢 1.7 倍、記憶體多一倍，剩下的時間在第一次求值的計畫與檢查（2.7 秒）
 狀態：已驗證
+
+### E36 2026-12-22 實驗：第二則外部審查剩下的項目（lumos 0.8.6、jaba.torch 0.7.2）
+問題：D19 裡 0.8.5、0.7.1 還沒修的項目，修完之後結果和速度有沒有變
+設定：照 diag/review_1222/{lumos,jt}/VERDICTS.md 的建議修。每項先用重現腳本確認（diag/review_1222/lumos/*.fixed.out），再寫回歸測試（lumos test-review-1222b.R 29 項、jaba.torch test-review-1222.R 加 2 個測試）。lib_perf
+修了什麼：
+- lumos：betainc、gammainc 在端點的梯度（無限大或常數處給 0，a = 1 在 0 的有限值保留）；dzipois、stukel、cloglog 的 NaN 梯度；td_norm_cens 可以把資料當 tape 輸入錄製；ChEES 一條發散的鏈不再污染步長梯度；lumos_optimize 照 embedding 分派；學的 embedding 照 objective 分路；IWVI 之後的一步 Newton 加邊界和回退；讀回來的 fit 的 handle 報錯不當機；內層 Newton 遇 NaN 立刻停；線搜尋用相對容差；幾個小項（d0 的 n_unit、nodes 的 scale、sandwich 一個單位、置中的單位標準差、eigen 前的有限檢查、求積檢查用梯度變化、lumos_natural 不需要共變數）
+- lumos 效能：R 引擎的梯度只走一步帶圖 Newton；lr_hess 不建用不到的圖；gc 跨呼叫計數；Laplace 梯度一次反傳；betainc 的 da、db 一次算；單位抽樣用多執行緒引擎
+- jaba.torch：lkj_corr 的 eta、wishart 的 diag(D) 寫成資料符號時找得到值；jaba_cut 的 naive 不算第一步共變數、fixed 分給擁有的模組、V2 用擬反矩陣、模式裡的 cut(se = ) 當預設
+- 沒修：P3（每塊一次的重複，量級可忽略）；readRDS 讀回的 torch 張量本身失效（R torch 的限制）
+結果：
+- 測試：lumos 843 過、0 失敗、1 略過（CUDA）；jaba.torch 262 過、0 失敗，略過的 2 個 golden 測試設 JABA_GOLDEN_DIR 另跑 test-casewise.R 37 過
+- 六格（jt 秒 / 峰值）：Rasch 400x15 0.54 / 347 MB，Rasch 1000x20 0.85 / 372 MB，TPPCM 400x10 4.49 / 398 MB，TPPCM 1000x15 15.03 / 641 MB，CCREM 300x20 1.14 / 543 MB，CCREM 1000x30 7.85 / 1107 MB。六格目標值和 E35 完全相同
+- CCREM 1000x30 比 E35 的 5.35 秒慢。重跑 7.83、7.89。同一時間另裝 0.8.5 跑兩次 8.38、8.23，所以是機器狀態，不是這版的改動
+判定：成立。修正不改目標值，速度不變或略快
+狀態：已驗證
