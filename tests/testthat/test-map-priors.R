@@ -60,3 +60,25 @@ test_that("jaba_draws() on a MAP fit without Jacobian refits with the Jacobian",
   expect_true(d2$map_fit$records$map$jacobian)
   expect_equal(as.array(d1$draws), as.array(d2$draws))
 })
+
+test_that("boundary-avoiding term for a correlation matrix (Chung et al. 2015): 0.5 log det R, only for lkj_corr(eta <= 1)", {
+  skip_if_not_installed("lumos")
+  set.seed(7010); G <- 10L; n <- 5L
+  L <- t(chol(matrix(c(1, .8, .8, 1), 2))); u <- t(L %*% matrix(rnorm(2 * G), 2)) * rep(c(1, .3), each = G)
+  g <- rep(seq_len(G), each = n); x <- rep(seq(-1, 1, length.out = n), G)
+  d <- list(G = G, g = g, x = x, y = 1 + u[g, 1] + (0.5 + u[g, 2]) * x + rnorm(G * n, 0, 0.5))
+  mk <- function(eta) eval(bquote(jaba.ir::jaba_model({ b0 ~ normal(0, 10); b1 ~ normal(0, 10); sigma ~ half_normal(5)
+    s ~ half_normal(5, dim = 2); R ~ lkj_corr(.(eta), dim = 2)
+    u ~ multi_normal(c(0, 0), sd = s, corr = R, dim = G) |> laplace()
+    y ~ normal(b0 + u[g, 1] + (b1 + u[g, 2]) * x, sigma, observed = TRUE) })))
+  expect_identical(jaba.torch:::jaba_hier_corr(mk(1)), "R")
+  expect_identical(jaba.torch:::jaba_hier_corr(mk(2)), character())
+  expect_identical(jaba.torch:::jaba_hier_scales(mk(1), c("s", "sigma")), "s")
+  f <- jaba_fit(mk(1), d, se = FALSE, threads = 1L)
+  expect_setequal(f$records$map$boundary_avoiding, c("s", "R"))
+  r_on <- as.numeric(f$spec$module$transform$to_natural(f$par)$R)[2]
+  # lkj_corr(1) 加 0.5 log det R 和 lkj_corr(1.5) 不加（密度 det(R)^(eta - 1)）是同一個目標
+  f15 <- jaba_fit(mk(1.5), d, se = FALSE, threads = 1L)
+  expect_equal(r_on, as.numeric(f15$spec$module$transform$to_natural(f15$par)$R)[2], tolerance = 1e-5)
+  expect_lt(abs(r_on), 0.99)
+})

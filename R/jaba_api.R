@@ -81,7 +81,11 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param boundary With `method = "map"` and `jacobian = FALSE`: for the scale (`sigma`) of an integrated latent
 #'   variable (`quadrature()`, `laplace()`) whose prior has positive density at 0 (half_normal, exponential, pc_sd,
 #'   ...), multiply the prior by sigma, the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013, Psychometrika;
-#'   Stan's prior recommendations for modal estimation), so that the mode is not at sigma = 0. Default `TRUE`.
+#'   Stan's prior recommendations for modal estimation), so that the mode is not at sigma = 0. The `sd` vector of a
+#'   `multi_normal()` latent variable is handled the same way, and its correlation matrix (`corr =`, or `cov =` with
+#'   an `lkj_corr(eta <= 1)` or `wishart(nu <= d + 1)` prior) gets 0.5 log det R added to the log density, so that
+#'   together they are the Wishart(d + 2, scale to infinity) prior of Chung et al. (2015, JEBS) and the mode is not
+#'   at a correlation of +-1. Default `TRUE`.
 #' @param slope_prior With `method = "map"`: `"float"` (default) replaces the prior of every parameter that multiplies
 #'   a quadrature latent variable (`a[item] * theta[person]`, `exp(la[item]) * theta[person]`) by the floating prior of
 #'   BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. `"model"` keeps the
