@@ -1,3 +1,22 @@
+# jaba.torch 0.7.0
+
+- Per-unit results and score-based tests for fits whose units are independent given the parameters
+  (`quadrature()` latent variables; E30 and D17 in the lab log):
+  - `jaba_casewise()`: each unit's marginal log-likelihood, scores on the unconstrained scale,
+    individual parameter contributions and posterior means and SDs, by adaptive Gauss-Hermite
+    quadrature at each unit's mode and one forward-mode Jacobian. For a MAP fit the scores sum to
+    minus the prior gradient and are centred (Debelak, Pawel, Strobl & Merkle, 2022).
+  - `jaba_score_test()`: double maximum, Cramer-von Mises, supLM, LMuo and maxLMo tests along a
+    unit moderator (strucchange), overall and by item with Holm-adjusted p-values.
+  - `jaba_ipcr()`: individual parameter contribution regression (model or HC3 standard errors).
+  - `jaba_dif_tree()`: DIF trees with `partykit::mob()`; each node is refitted from the same
+    module on its units; numeric partitioning variables are cut into quantile groups and tested
+    with maxLMo.
+  - Checked against the RTMB jaba references frozen in jaba-golden `ref_casewise/` (g217, g218,
+    g221, g224: scores to 1e-5, IPCR to 1e-6, and mirt's `estfun()`). In a simulation (2PL, 200
+    replications) the centred MAP tests had the same type I error and power as the MML tests;
+    without centring they rejected up to twice as often.
+
 # jaba.torch 0.6.1
 
 - With `method = "map"` and `boundary = TRUE` (the default), the boundary-avoiding prior also covers multivariate
