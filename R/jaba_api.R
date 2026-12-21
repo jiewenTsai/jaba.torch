@@ -51,8 +51,10 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #'
 #' @param model A model created with [jaba_model()], or a compiled model from [jaba_check()].
 #' @param data Named list or data.frame of observed data and sizes (optional if `model` already carries data).
-#' @param method Estimation method: `"mml"` (default; `"ml"` is the same), `"map"`, `"laplace"`, `"elbo"` or `"iwvi"`.
-#'   `"mala"` and `"chees_hmc"` are deprecated: they warn and call [jaba_draws()].
+#' @param method Estimation method: `"map"` (default), `"mml"` (`"ml"` is the same), `"laplace"`, `"elbo"` or `"iwvi"`.
+#'   `"map"` is the posterior mode with the priors written in the model (empirical Bayes for the integrated latent
+#'   variables, Bayes modal for the outer parameters); `"mml"` ignores the priors of the outer parameters, as mirt
+#'   and TAM do by default. `"mala"` and `"chees_hmc"` are deprecated: they warn and call [jaba_draws()].
 #' @param inits Optional named list of starting values.
 #' @param coords Optional named list of coordinate labels (DSL v2).
 #' @param se Logical: compute observed-information / sandwich standard errors (default `TRUE`).
@@ -71,15 +73,30 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #'   check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
 #'   integral then needs many points) or below 0.05 in absolute value. Results are in `fit$records$quad_check` and
 #'   `fit$records$latent_slope`.
+#' @param jacobian With `method = "map"`: include the log-Jacobian of the transforms to the unconstrained scale.
+#'   `FALSE` (default) gives the mode on the natural scale, as Stan's `optimize` and PyMC's `find_MAP` do, so a
+#'   prior means what the literature means (for example gamma(2, rate) is the boundary-avoiding prior of Chung et
+#'   al., 2013). The standard errors are then those of the penalized likelihood, not a Laplace approximation of the
+#'   posterior. `TRUE` gives the mode on the unconstrained scale; [jaba_draws()] always uses it.
+#' @param boundary With `method = "map"` and `jacobian = FALSE`: for the scale (`sigma`) of an integrated latent
+#'   variable (`quadrature()`, `laplace()`) whose prior has positive density at 0 (half_normal, exponential, pc_sd,
+#'   ...), multiply the prior by sigma, the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013, Psychometrika;
+#'   Stan's prior recommendations for modal estimation), so that the mode is not at sigma = 0. Default `TRUE`.
+#' @param slope_prior With `method = "map"`: `"float"` (default) replaces the prior of every parameter that multiplies
+#'   a quadrature latent variable (`a[item] * theta[person]`, `exp(la[item]) * theta[person]`) by the floating prior of
+#'   BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. `"model"` keeps the
+#'   priors written in the model. The choices are in `fit$records$map`.
 #' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`.
 #' @return A `lumos_fit` object.
 #' @export
 jaba_fit <- function(model, data = NULL,
-                     method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
+                     method = c("map", "mml", "ml", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
                      inits = list(), coords = NULL, se = TRUE, units = FALSE,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
-                     fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE, ...) {
+                     fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE,
+                     jacobian = FALSE, boundary = TRUE, slope_prior = c("float", "model"), ...) {
   method <- match.arg(method)
+  slope_prior <- match.arg(slope_prior)
   if (method == "ml") method <- "mml"
   if (method %in% c("mala", "chees_hmc")) {
     warning(sprintf("jaba_fit: method = \"%s\" is deprecated; use jaba_draws(model, data, sampler = \"%s\")", method, method),
@@ -91,8 +108,15 @@ jaba_fit <- function(model, data = NULL,
   if (is.data.frame(data)) data <- as.list(data)
   is_bayes <- method == "map"
 
+  # MAP 的目標（D13）：預設不含 Jacobian（眾數在自然尺度，和 Stan optimize、PyMC find_MAP 相同），
+  # 被積掉的潛在變項的尺度參數加 boundary-avoiding 項，鑑別度用 floating 先驗（jaba_map_outer()）
+  outer <- if (is_bayes && inherits(model, "jaba_dsl")) {
+    jaba_map_outer(model, jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior)
+  } else {
+    list()
+  }
   gm <- if (inherits(model, "jaba_dsl")) {
-    gen_model(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords)
+    gen_model(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords, outer = outer)
   } else {
     model
   }
@@ -142,6 +166,15 @@ jaba_fit <- function(model, data = NULL,
     sc <- jaba_check_slopes(model, fit)
     if (!is.null(sc)) fit$records$latent_slope <- sc
   }
+  if (is_bayes) {
+    oi <- if (is.list(gm)) gm$outer_info
+    fit$records$map <- list(jacobian = isTRUE(gm$jacobian), boundary_avoiding = oi$boundary %||% character(),
+      slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()))
+    if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(model, fit)
+  }
+  # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
+  fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
+    hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...))
   fit
 }
 
@@ -188,6 +221,18 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
   sampler <- match.arg(sampler)
   if (inherits(fit, "lumos_fit")) {
     if (!is.null(data)) stop("jaba_draws: `data` is only used with a model; a fit already has its data", call. = FALSE)
+    # MAP 不含 Jacobian 時，它的目標不是未受限尺度的後驗，不能拿來抽樣：用同一份模式與資料重建含 Jacobian 的 MAP
+    if (isTRUE(fit$spec$module$bayes) && !isTRUE(fit$spec$module$jacobian)) {
+      jc <- fit$jaba_call
+      if (is.null(jc) || !inherits(jc$model, "jaba_dsl")) {
+        stop("jaba_draws: this MAP fit has no Jacobian, so its objective is not the posterior on the unconstrained scale; ",
+          "call jaba_draws(model, data) or refit with jaba_fit(..., jacobian = TRUE)", call. = FALSE)
+      }
+      message("jaba_draws: the MAP fit has no Jacobian (mode on the natural scale); refitting with jacobian = TRUE for the sampler")
+      dots <- list(...)
+      return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[c("inits", "coords", "points", "K", "hessian", "fixed", "maxit")],
+        dots, jc$dots[setdiff(names(jc$dots), names(dots))])))
+    }
     return(lumos_draws(fit, sampler = sampler, ...))
   }
   # 模式：先算 MAP（含先驗與 Jacobian）與 SE。units 只給抽樣（單位層 SIR），seed、threads 兩邊都給
@@ -204,7 +249,10 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
   bad <- setdiff(names(dots), c(draw_keys, fit_keys))
   if (length(bad)) stop("jaba_draws: unknown argument(s): ", paste(bad, collapse = ", "), call. = FALSE)
   both <- intersect(c("seed", "threads"), names(dots))
-  map_fit <- do.call(jaba_fit, c(list(fit, data, method = "map", se = TRUE), dots[intersect(names(dots), c(fit_keys, both))]))
+  # 抽樣的目標是未受限尺度的後驗：MAP 一律含 Jacobian，也不加 MAP 專用的調整（boundary-avoiding、floating 先驗）
+  map_args <- dots[intersect(names(dots), c(fit_keys, both))]
+  map_args[c("jacobian", "boundary", "slope_prior")] <- list(TRUE, FALSE, "model")
+  map_fit <- do.call(jaba_fit, c(list(fit, data, method = "map", se = TRUE), map_args))
   out <- do.call(lumos_draws, c(list(map_fit, sampler = sampler), dots[intersect(names(dots), draw_keys)]))
   out$map_fit <- map_fit
   out

@@ -130,7 +130,7 @@ test_that("P0-5: nobs(), BIC() for MML, and logLik() warns for MAP", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   x <- p0_2pl(N = 120L, J = 5L)
-  f <- jaba_fit(x$model, x$data, se = FALSE, threads = 1L)
+  f <- jaba_fit(x$model, x$data, method = "mml", se = FALSE, threads = 1L)
   expect_identical(nobs(f), 600L)
   expect_identical(attr(logLik(f), "nobs"), 600L)
   expect_true(is.finite(stats::BIC(f)))
