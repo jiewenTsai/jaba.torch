@@ -1,3 +1,14 @@
+# jaba.torch 0.6.1
+
+- With `method = "map"` and `boundary = TRUE` (the default), the boundary-avoiding prior also covers multivariate
+  normal latent variables: the `sd` vector gets the gamma(2, 0) kernel like other scales, and the correlation matrix
+  (`corr =`, or `cov =` with an `lkj_corr(eta <= 1)` or `wishart(nu <= d + 1)` prior) gets 0.5 log det R, so that
+  together they are the Wishart(d + 2, scale to infinity) prior of Chung et al. (2015, JEBS). In a random intercept
+  and slope model with 10 to 50 groups and a true correlation of 0.8, 20 to 45 percent of the fits without it ended
+  at a correlation of +-1 and some failed; with it none did, at the cost of shrinking the correlation towards 0
+  (bias -0.16 with 10 groups, -0.03 with 50).
+- `jaba_fit(optimizer = "nlminb")` passes through to `lumos_fit()` (lumos 0.8.2); the default stays L-BFGS-B.
+
 # jaba.torch 0.6.0
 
 ## Changes in behaviour

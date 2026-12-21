@@ -51,11 +51,43 @@ jaba_hier_scales <- function(model, positive, any_prior = FALSE) {
   for (s in st) {
     u <- jaba_unpipe(s[[3L]])
     if (is.na(u$how) || u$how == "enumerate") next
-    sg <- jaba_dist_arg(u$dist, "sigma")
+    sg <- jaba_dist_arg(u$dist, "sigma") %||% jaba_dist_arg(u$dist, "sd")
     if (is.call(sg) && identical(sg[[1L]], as.name("["))) sg <- sg[[2L]]
     if (!is.name(sg)) next
     v <- as.character(sg)
     if (v %in% positive && !is.null(prior_of[[v]]) && is.na(prior_of[[v]]$how) && (any_prior || jaba_positive_at_zero(prior_of[[v]]$dist))) out <- c(out, v)
+  }
+  unique(out)
+}
+
+# 被積掉的多變量常態潛在變項的相關矩陣或共變數矩陣，使用者先驗在奇異的邊界上密度不是 0 的那些
+# （lkj_corr(eta <= 1)、wishart(nu <= d + 1)）。Chung et al. (2015, JEBS) 的 Wishart(d + 2, 尺度 → ∞) 先驗
+# 在眾數估計時等於 log 密度加 0.5 log det Sigma；Sigma = D R D 時是各 log sd（已由上面的尺度項處理）加 0.5 log det R
+jaba_hier_corr <- function(model) {
+  st <- jaba_statements(model)
+  prior_of <- list()
+  for (s in st) if (is.name(s[[2L]])) prior_of[[as.character(s[[2L]])]] <- jaba_unpipe(s[[3L]])
+  at_edge <- function(d) {
+    if (!is.call(d)) return(FALSE)
+    fam <- as.character(d[[1L]])
+    if (fam == "lkj_corr") { e <- jaba_dist_arg(d, "eta"); return(is.numeric(e) && e <= 1) }
+    if (fam == "wishart") {
+      nu <- jaba_dist_arg(d, "nu"); S <- jaba_dist_arg(d, "Sigma")
+      k <- if (is.call(S) && identical(S[[1L]], as.name("diag")) && is.numeric(S[[2L]])) S[[2L]] else NA
+      return(is.numeric(nu) && !is.na(k) && nu <= k + 1)
+    }
+    FALSE
+  }
+  out <- character()
+  for (s in st) {
+    u <- jaba_unpipe(s[[3L]])
+    if (is.na(u$how) || u$how == "enumerate" || !is.call(u$dist) || !identical(u$dist[[1L]], as.name("multi_normal"))) next
+    for (arg in c("corr", "cov")) {
+      v <- jaba_dist_arg(u$dist, arg)
+      if (!is.name(v)) next
+      v <- as.character(v)
+      if (!is.null(prior_of[[v]]) && is.na(prior_of[[v]]$how) && at_edge(prior_of[[v]]$dist)) out <- c(out, v)
+    }
   }
   unique(out)
 }
@@ -91,6 +123,14 @@ map_ba_term <- function(v) {
   force(v)
   function(E) E$val[[v]]$log()$sum()
 }
+map_ba_logdet_term <- function(v) {
+  force(v)
+  function(E) {
+    x <- E$val[[v]]
+    d <- as.integer(round(sqrt(x$numel())))
+    torch::torch_logdet(x$reshape(c(d, d))) * 0.5
+  }
+}
 # 先驗定義在 log a 上（normal），眾數也在 log a 上（E16 驗證的版本）。不加 lognormal 在 a 尺度的 -log a：
 # 中心跟著 log a 的平均走，-log a 沒有回拉的力量，會把所有 a 往 0 壓（D13 試跑：a 平均從 0.8 掉到 0.6）
 map_float_term <- function(v, s2, pos = TRUE) {
@@ -115,7 +155,9 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
   if (!jacobian && boundary) {
     bs <- jaba_hier_scales(model, positive)
     for (v in bs) extra <- c(extra, list(map_ba_term(v)))
-    info$boundary <- bs
+    bc <- jaba_hier_corr(model)
+    for (v in bc) extra <- c(extra, list(map_ba_logdet_term(v)))
+    info$boundary <- c(bs, bc)
   }
   drop <- character()
   if (slope_prior == "float") {
