@@ -474,3 +474,23 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 
 ### D17 2026-12-22 討論：a 的預設維持 A-float；第 6 項做進套件；ipcr（已傳 C2N 2026-12-22）
 使用者決定：a 的預設維持 A-float（Claude 在 E26 的建議），B + BA 當選項。使用者問 A-float 的利弊與理論依據（依據見 L01：Mislevy 1986 兩階段先驗、BILOG 的 floating prior）。第 6 項（score-based 檢定、DIF 樹）做進 jaba.torch，並把 ipcr 也加入 golden。同意推送 lumos 2850cdc、jaba.torch addf3a3，同意把 E26 到 E30、L02 傳 C2N
+
+### E31 2026-12-22 實驗：score 檢定、IPCR、DIF 樹做進 jaba.torch 0.7.0，ipcr 進 golden（D17）
+問題：把 E30 的原型做成公開函數，並用 golden 的 RTMB jaba 參考值驗證
+設定：jaba.torch 0.7.0（本機提交 b2e99c7）：jaba_casewise()、jaba_score_test()、jaba_ipcr()、jaba_dif_tree()。jaba-golden 分支 dev/golden-casewise（bc1f504、e8a22fd）：golden/ref_casewise/，用 golden 快照的 RTMB jaba 0.7.0（jaba_5028497，裝在 lib_gold70；0.9.2 已不收 BUGS 語法，照 run_golden.R 用 jaba:::jaba_build_code）凍結 g217、g218、g221、g222、g224 的逐人對數概似、score、IPC、EAP、IPCR 與 score 檢定
+結果：
+- g217（2PL，21 點）：參數差 2.2e-5，逐人對數概似 1.7e-5，score 1.4e-5，EAP 1.8e-5，對 mirt estfun 2.2e-5。差異來自兩邊最佳化的停止點
+- g218（DIF 在 d[1]）：IPCR 估計差 1.6e-6、SE 5.2e-7；整體 LMuo 統計量 51.568 兩邊相同；逐題第 1 題 p_holm 3.2e-9，其餘 > 0.39
+- 逐題檢定的定義：第一次凍結只用該題的子矩陣去相關（第 1 題 44.60），jaba.torch 用全部參數去相關再取欄（42.32，同 strucchange 的 parm 與 birt）。改凍結腳本照後者，重凍後兩邊相同
+- g221（Rasch 加 sigma）：RTMB 的 sigma 在自然尺度、jaba.torch 在 log 尺度。score 換算（除以 sigma）後差 1.6e-6，b 的 IPC 差 5.2e-6。DM 統計量 0.8458 對 0.8508：gefp 用對稱平方根去相關，對參數尺度不是不變的
+- g224（隨機截距）：jaba.torch 的 laplace() 是 ψ 層，單位不獨立，casewise 拒收；改用 quadrature(points = 3) 後，對數概似差 5.9e-7、score 8.2e-7、IPC 2.4e-6
+- DIF 樹：連續變數切 10 組後，mob() 預設 ordinal = "chisq" 把有序因子當無序，自由度 90，N 600、題 1 有 DIF 時 age 的 p = 0.12、不分裂（直接 DM 檢定 p = 0.0006）。ordinal = "L2" p = 0.085；"max"（maxLMo）p = 0.0096、正確切開，2.2 秒。預設用 "max"
+- 子集重新擬合：同一個模組只取部分單位的資料張量重擬，目標值與用子集資料重建的擬合相同（1e-8）
+- 測試：test-casewise.R 37 項通過；jaba.torch 全套 261 過、0 失敗（安裝版本；pkgload::load_all 下 P0-4 的序列化大小會超過，改動前也一樣，是 load_all 帶原始碼參照的關係）
+判定：成立。限制：只支援 quadrature() 潛在變項（laplace() 層、交叉與高層潛在變項不支援）；impact（潛在平均對分割變數迴歸）還沒做
+狀態：已驗證
+
+### D18 2026-12-22 討論：外部評論「jaba.torch 的效能差距要靠什麼補」；下一個工作
+使用者貼來一則評論：REPORT_mt.md 的 TPPCM 1000 x 15，jaba.torch 32.2 秒、5.36 GB，ANVL（XLA）18.5 秒、1.50 GB，根因是 R torch eager 不能算子融合；換 Rust 呼叫 LibTorch 不會融合；圖編譯器才會融合，jaba 的 anvl 後端已走通；真有 CPU 熱點時在 lumos 補 C++ 比引進 Rust 便宜。
+Claude 回應：同意 Rust 與 C++ 的部分。保留三點：(1) 報告是 2026-12-12 的 lumos 0.4.2、jaba.torch 0.2.0，之後有執行緒池、逐列 Hessian、著色 Hessian，數字要重量；(2) 「根因是不能融合」沒量過，記憶體可能主要來自高階導數保留的計算圖與展開的稠密中間張量，要做記憶體剖析；(3) torch 內的工程手段：分塊、重算、少存 create_graph 的張量、原地運算、TorchScript。
+使用者決定：下一個工作是穩定 lumos 引擎，提升效能與記憶體，用工程手段而不是數學手段
