@@ -1,20 +1,25 @@
 # jaba.torch NAMESPACE（0.5.0：引擎在 lumos，這裡只有 jaba_* 一組）
 
 S3method(fit,jaba_check_result)
+S3method(coef,jaba_scores)
 S3method(fit,jaba_dsl)
 
 export(dsl_set_inference)
 export(fit)
 export(jaba)
+export(jaba_casewise)
 export(jaba_check)
 export(jaba_cut)
+export(jaba_dif_tree)
 export(jaba_draws)
 export(jaba_fit)
+export(jaba_ipcr)
 export(jaba_model)
 export(jaba_profile)
 export(jaba_psis)
 export(jaba_ranef)
 export(jaba_report)
+export(jaba_score_test)
 export(jaba_weak)
 
 import(jaba.ir, except = c(jaba))
