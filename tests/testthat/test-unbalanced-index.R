@@ -9,7 +9,8 @@ test_that("different items per person: same as the one-hot version, and close to
     m <- eval(bquote(jaba.ir::jaba_model({ a ~ lognormal(0, 0.5, dim = J); b ~ normal(0, 2, dim = J)
       theta ~ normal(0, 1, dim = N) |> quadrature(points = .(pts))
       y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE) })))
-    jaba_fit(m, list(N = N, J = J, person = pe, item = it, y = y), method = "mml", se = FALSE, threads = 1L)
+    # 這份資料的 a 會估到極端值，預設檢查會提醒（下一個測試專門測提醒），這裡只看數值
+    suppressWarnings(jaba_fit(m, list(N = N, J = J, person = pe, item = it, y = y), method = "mml", se = FALSE, threads = 1L))
   }
   # 0.5.1（one-hot）在同一份資料、21 點時的值
   expect_equal(as.numeric(logLik(fit_pts(21L))), -932.787574, tolerance = 1e-8)
@@ -24,4 +25,27 @@ test_that("different items per person: same as the one-hot version, and close to
     log(sum(gh$weights * vapply(gh$nodes, \(z) prod(dbinom(y[k], 1, plogis(aa[it[k]] * z - bb[it[k]]))), 0)))
   }, 0))
   expect_lt(abs(as.numeric(logLik(f)) - ll), 0.02)
+})
+
+test_that("default checks: steep and near-zero slopes and a failed information matrix are reported", {
+  skip_if_not_installed("lumos")
+  set.seed(7); N <- 200L; J <- 15L; R <- 8L
+  it <- as.vector(sapply(seq_len(N), \(i) sort(sample.int(J, R)))); pe <- rep(seq_len(N), each = R)
+  a <- exp(rnorm(J, 0, .3)); b <- rnorm(J); th <- rnorm(N)
+  y <- rbinom(N * R, 1, plogis(a[it] * th[pe] - b[it]))
+  d <- list(N = N, J = J, person = pe, item = it, y = y)
+  m <- jaba.ir::jaba_model({ a ~ lognormal(0, 0.5, dim = J); b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 21)
+    y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE) })
+  w <- character()
+  f <- withCallingHandlers(jaba_fit(m, d, method = "mml", threads = 1L),
+    warning = function(x) { w <<- c(w, conditionMessage(x)); invokeRestart("muffleWarning") })
+  expect_true(any(grepl("steep effect of the latent variable (a[9] =", w, fixed = TRUE)))
+  expect_true(any(grepl("near zero (a[4] =", w, fixed = TRUE)))
+  expect_true(any(grepl("quadrature check: the information matrix is not positive definite", w, fixed = TRUE)))
+  expect_identical(f$records$quad_check$se, "not positive definite")
+  # 有先驗（MAP）時沒有提醒；checks = FALSE 時不做
+  expect_no_warning(g <- jaba_fit(m, d, method = "map", threads = 1L))
+  expect_false(g$records$quad_check$warned)
+  expect_null(suppressWarnings(jaba_fit(m, d, method = "mml", threads = 1L, checks = FALSE))$records$latent_slope)
 })

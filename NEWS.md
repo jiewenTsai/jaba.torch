@@ -1,5 +1,11 @@
 # jaba.torch 0.5.2
 
+- `jaba_fit()` runs two checks by default (`checks = TRUE`). With `"mml"` and `"map"`: the quadrature check (two
+  more points, one more evaluation). With `"mml"`, `"map"` and `"laplace"`: a slope check that warns when a
+  parameter multiplying a quadrature latent variable is above 5 latent SDs (the integral then needs many points and
+  too few pull the estimate further) or near zero. Results are in `fit$records$quad_check` and
+  `fit$records$latent_slope`.
+
 * Designs where units read different elements of a parameter (each person answers a different set of items, planned
   missingness, adaptive tests) index the parameter with lumos 0.8.0's `lumos_index_select()` instead of a one-hot
   product of size units x rows x items. Same estimates and standard errors to the last digit; one evaluation of a

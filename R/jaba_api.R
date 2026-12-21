@@ -64,6 +64,13 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations.
 #' @param seed Integer random seed.
+#' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
+#'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates); it warns when
+#'   the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
+#'   than 0.05 or the information matrix is not positive definite. With `"mml"`, `"map"` or `"laplace"`: the slope
+#'   check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
+#'   integral then needs many points) or below 0.05 in absolute value. Results are in `fit$records$quad_check` and
+#'   `fit$records$latent_slope`.
 #' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`.
 #' @return A `lumos_fit` object.
 #' @export
@@ -71,7 +78,7 @@ jaba_fit <- function(model, data = NULL,
                      method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
                      inits = list(), coords = NULL, se = TRUE, units = FALSE,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
-                     fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, ...) {
+                     fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE, ...) {
   method <- match.arg(method)
   if (method == "ml") method <- "mml"
   if (method %in% c("mala", "chees_hmc")) {
@@ -125,7 +132,17 @@ jaba_fit <- function(model, data = NULL,
     list(spec = spec, se = isTRUE(se), units = isTRUE(units), threads = threads, maxit = maxit, fixed = fixed_unc),
     dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed")))]
   )
-  do.call(lumos_fit, fit_args)
+  # 預設的檢查（E14）：求積檢查（加 2 點重算一次目標，看估計值或目標值會不會動）與潛在變項的斜率檢查
+  if (isTRUE(checks) && method %in% c("mml", "map")) {
+    cbs <- fit_args$callbacks %||% list()
+    if (!any(vapply(cbs, \(cb) identical(cb$name, "quad_check"), logical(1)))) fit_args$callbacks <- c(cbs, list(lumos_callback_quad_check()))
+  }
+  fit <- do.call(lumos_fit, fit_args)
+  if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
+    sc <- jaba_check_slopes(model, fit)
+    if (!is.null(sc)) fit$records$latent_slope <- sc
+  }
+  fit
 }
 
 #' @export
