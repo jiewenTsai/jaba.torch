@@ -358,3 +358,26 @@ Claude 建議 SE 平行化往後排：修正 4 之後 B 的 SE 約占擬合時�
 - 原因：每次求值已經在 6 個執行緒內平行，單次求值 6 執行緒比 1 執行緒快 4 到 5 倍。換成點與點之間平行只多一點
 判定：不成立。最好 1.46 倍，未達使用者「約 1.5 倍以內選簡單做法」的門檻，小案例變慢。依使用者指示拿掉（未提交的改動已還原，lib_fix4 重裝）
 狀態：已驗證
+
+### E23 2026-12-21 實驗：修正 1、3、4 後的全面重量（golden 145 案）
+問題：lumos 0.8.1 對 0.8.0，整體快多少，結果有沒有變
+設定：diag/rows_audit/（audit_v2.R、run_v2.sh、run_base.sh），擬合含 SE、threads = 1。新版 lib_fix4（0.8.1），基準 lib_base（從 git 6ee0b71 取出的 0.8.0）
+結果：
+- 第一次比對的舊版用 lib_dev，但 lib_dev 裡是有錯的第一版修正 1（S 變 0），R 引擎 11 案看起來不同。改用 lib_base 重跑 112 個 R 引擎案當基準。lib_dev 之後已重裝正確的 0.8.1
+- 144 案新舊都成功（1 案起始值不是有限值，新舊相同），都有 SE
+- 目標值：144 案全部相同（相對差 < 1e-8）。SE：只有多類別的 g332、g336、g342 不同（相對 3e-4 到 1e-3，修正 3 後改用固定節點 Hessian，見 E21），其餘相對差 < 1e-5
+- 總時間 948 → 624 秒（1.52 倍）。R 引擎 888 → 564 秒，C++ 引擎 60.3 → 59.9 秒。原本超過 5 秒的 26 案中位數快 1.60 倍，最大 g008 95.6 → 41.3 秒；g330（H 每欄都稠密）不變
+- golden 裡沒有 ψ 經非線性函數進入的案例，修正 4 的效益（B 模式 12 到 19 倍）不在這次總數內
+判定：成立。結果不變，golden 整體快 1.5 倍
+狀態：已驗證
+
+### E24 2026-12-21 實驗：golden 舊語法清理（分支 dev/golden-syntax）
+問題：golden 的 145 個 jaba_dsl 案例在 jaba.ir strict = TRUE 下全部報錯，能否機械轉換而不改模式
+設定：工作副本 work20261220/repos/jaba-golden，分支 dev/golden-syntax（本機提交 d96607a，未推送）。diag/golden_syntax/scan.R、convert.R（也放進分支 golden/tools/syntax_2026-12-21/）。原檔 repos/jaba-golden 沒動
+結果：
+- 掃描 436 案：145 案是 jaba_dsl，strict 全部失敗（143 案缺 observed = TRUE，2 案用 inv_logit()）；其餘 291 案不是 jaba_dsl，不受影響
+- 轉換：觀測敘述補 observed = TRUE、inv_logit() → plogis()、censor(dist, upper =) 的 observed 加在裡面的分布（R 剖析時 |> 已攤平，新舊是同一個呼叫）
+- 驗收：舊稿 strict = FALSE 與新稿 strict = TRUE 的 dsl_translate() 結果（去掉 data）完全相同。141 案通過並寫入
+- 剩 4 案（g318、g323、g335、g341）：strict 要求有序切點加 |> ordered()，會改參數化，不能用翻譯相同驗收。等使用者決定
+判定：141 案成立
+狀態：已驗證
