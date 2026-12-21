@@ -14,7 +14,7 @@ jaba_fit(model, data = NULL,
   method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
   inits = list(), coords = NULL, se = TRUE, units = FALSE,
   points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
-  fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, ...)
+  fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE, ...)
 
 jaba_ranef(fit)
 
@@ -43,6 +43,14 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations.}
 \item{seed}{Integer random seed.}
+
+\item{checks}{Run the default checks (\code{TRUE}). With \code{method = "mml"} or \code{"map"}: the quadrature check
+(\code{\link[lumos:lumos-fit]{lumos::lumos_callback_quad_check()}}, two more points, one more evaluation at the estimates); it warns when
+the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
+than 0.05 or the information matrix is not positive definite. With \code{"mml"}, \code{"map"} or \code{"laplace"}: the slope
+check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
+integral then needs many points) or below 0.05 in absolute value. Results are in \code{fit$records$quad_check} and
+\code{fit$records$latent_slope}.}
 \item{fit}{A fit from \code{jaba_fit()} or draws from \code{jaba_draws()}.}
 \item{k}{Number of smallest eigenvalues / flattest directions to display.}
 \item{top}{Number of largest loadings to display per direction.}
