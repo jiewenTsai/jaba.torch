@@ -446,18 +446,14 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       shp <- if (vec) c(1L, 1L, ctx$R, dim(arr)[3L]) else c(1L, 1L, ctx$R)
       return(node(\(E) E$flat(v)$index_select(1L, it)$reshape(shp), TRUE, vec))
     }
-    # 各單位不同：索引是資料（浮點數），在式子裡和「用到的元素」比對成 one-hot 再乘。R 的 torch 不能用輸入當索引
-    #（轉成從 0 起算時會讀值，錄不起來），留住的只有索引本身
-    used <- sort(unique(as.integer(arr)))
-    ut <- tl(used)
-    ar <- tt(seq_along(used))
-    arr[] <- match(arr, used)
+    # 各單位不同：索引是資料，用 lumos_index_select() 直接取元素（索引從 1 起算，值不回到 R，所以錄得進 tape）。
+    # R torch 的 index_select 會在 R 端讀索引的值，錄不起來，以前改用 n×R×J 的 one-hot 乘法（題庫大時慢 3 到 12 倍，TE E12）
     if (!vec) dim(arr) <- dim(arr)[1:2]
     key <- add_data(arr + 0)
-    ck <- paste0(key, "_", length(used))
     node(function(E) {
-      if (is.null(E$cache[[ck]])) E$cache[[ck]] <- (E$dat[[key]]$unsqueeze(-1L) == ar)$to(dtype = dt64())
-      torch::torch_matmul(E$cache[[ck]], E$flat(v)$index_select(1L, ut))$unsqueeze(2L)
+      ix <- E$dat[[key]]
+      # 形狀跟著輸入走（view_as），不在 R 端讀：區塊大小不同時重播也對
+      lumos::lumos_index_select(E$flat(v), 1L, ix$reshape(-1L))$view_as(ix)$unsqueeze(2L)
     }, TRUE, vec)
   }
   # 潛在變項：E$th 是 [n, S, d]，一列讀到的是自己單位的第 k 個元素

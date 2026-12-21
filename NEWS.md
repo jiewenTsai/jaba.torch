@@ -1,3 +1,11 @@
+# jaba.torch 0.5.2
+
+* Designs where units read different elements of a parameter (each person answers a different set of items, planned
+  missingness, adaptive tests) index the parameter with lumos 0.8.0's `lumos_index_select()` instead of a one-hot
+  product of size units x rows x items. Same estimates and standard errors to the last digit; one evaluation of a
+  2PL with 2000 persons, 20 answers each, took 20.5 ms with 100 items and 79.9 ms with 400 items, now 5.6 ms for both.
+  Needs lumos >= 0.8.0.
+
 # jaba.torch 0.5.1
 
 * `jaba_draws(sampler = )` stays `"chees_hmc"` (default) or `"mala"`: the two samplers lumos 0.7.2 keeps. GHMC and
