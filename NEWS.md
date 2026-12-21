@@ -1,3 +1,12 @@
+# jaba.torch 0.7.2
+
+- MAP prior adjustments: `lkj_corr(eta)` and `wishart(nu, diag(D))` with `eta`, `nu` or `D` given in the data (or the
+  model's environment) now get the boundary-avoiding term when they should (review 17b).
+- `jaba_cut()`: `se = "naive"` no longer fits the first module's Hessian and covariance (only its values are used);
+  `fixed =` goes to the module that owns each name (it was passed to both, and the first rejected names it lacks); the
+  joint covariance with a psi layer uses a pseudo-inverse (fixed elements made it singular); a `cut(se = "naive")` or
+  `cut(se = "corrected")` in the model is the default when `se` is not given. Needs lumos 0.8.6.
+
 # jaba.torch 0.7.1
 
 Fixes from an external review (each reproduced first):
@@ -14,7 +23,6 @@ Fixes from an external review (each reproduced first):
   its own mean is 0), so it was flat; it now keeps its prior. `lkj_corr()` without `eta` (1) gets the boundary-avoiding
   term. Pipes are unwrapped through `fix()`, `tie()`, `ordered()`, and deterministic statements (`eta <- ...`) are
   substituted, so slopes and scales written that way are found (also by the slope check after a fit).
-  Not covered: `eta` or `diag(D)` given as data symbols.
 - `ord_logit(probit = TRUE)`: far in the right tail (about 38 SD) the category probability was -Inf with a NaN
   gradient; it now uses the left tail there, as the node masses do.
 - `jaba_draws(fit, ...)` on a MAP fit without the Jacobian: arguments given now override those stored in the fit.

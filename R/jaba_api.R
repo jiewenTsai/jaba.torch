@@ -115,7 +115,7 @@ jaba_fit <- function(model, data = NULL,
   # MAP 的目標（D13）：預設不含 Jacobian（眾數在自然尺度，和 Stan optimize、PyMC find_MAP 相同），
   # 被積掉的潛在變項的尺度參數加 boundary-avoiding 項，鑑別度用 floating 先驗（jaba_map_outer()）
   outer <- if (is_bayes && inherits(model, "jaba_dsl")) {
-    jaba_map_outer(model, jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior)
+    jaba_map_outer(model, jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior, data = data)
   } else {
     list()
   }
@@ -197,13 +197,14 @@ fit.jaba_check_result <- function(object, ...) {
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.
 #' @param inits Optional named list of starting values.
-#' @param se Either `"corrected"` (default) or `"naive"`.
+#' @param se Either `"corrected"` (default) or `"naive"`. When not given, a `cut(se = )` in the model decides.
 #' @param ... Additional arguments passed to [cut_fit()].
 #' @return A list with stage 1 and stage 2 fits and corrected covariance matrix.
 #' @export
 jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), ...) {
   if (is.data.frame(data)) data <- as.list(data)
-  cut_fit(model, data, inits = inits, se = match.arg(se), ...)
+  # se not given: the model's cut(se = ) decides (cut_fit), else "corrected"
+  if (missing(se)) cut_fit(model, data, inits = inits, ...) else cut_fit(model, data, inits = inits, se = match.arg(se), ...)
 }
 
 #' Draw posterior samples of outer parameters via Preconditioned Batched ChEES-HMC / MALA
