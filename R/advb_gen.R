@@ -83,15 +83,17 @@ gen_safe_fn <- function(f) {
 # 截斷與設限的區間機率支援的分配（界限是每列一個數）
 gen_mass_dists <- c("dnorm", "dlnorm", "dlogis", "dexp", "dweib", "dshash")
 
+# outer：外層目標的調整（bayes 時用）。jacobian：目標含未受限尺度的 log|Jacobian|（抽樣與 Laplace 要；MAP 預設不含，
+# 和 Stan optimize、PyMC find_MAP 相同，眾數在自然尺度）。extra：function(E) 回傳加到 log 密度的項。drop：這些變數自己的先驗不算
 gen_model <- function(model, data = NULL, inits = list(), bayes = FALSE, latent = c("own", "std"), points = NULL,
-                           share = TRUE, check = TRUE, coords = NULL) {
+                           share = TRUE, check = TRUE, coords = NULL, outer = list()) {
   latent <- match.arg(latent)
-  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords),
+  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords, outer = outer),
     gen_refuse = \(e) gen_refuse(conditionMessage(e)),
     error = \(e) gen_refuse(paste0("generator error: ", conditionMessage(e))))
 }
 
-gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL) {
+gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list()) {
   root <- environment()
   slim <- function(f) gen_slim(f, root)
   ir_decl_rows <- jaba.ir::ir_decl_rows
@@ -1019,13 +1021,21 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
 
   # ---- 外層的敘述：決定性的照順序寫進變數，隨機的加成一個數 ----
   det_steps <- list()
+  # outer 可以是函數：拿到各外層參數的變換種類（log、identity……）後才決定調整（jaba_map_outer()）
+  if (is.function(outer)) {
+    kinds_now <- vapply(stats::setNames(fx, fx), \(v) prog$entries[[v]]$kind %||% ir$layer$transform[[v]]$kind %||% "identity", character(1))
+    outer <- outer(kinds_now)
+  }
+  use_jac <- isTRUE(outer$jacobian %||% TRUE)
+  extra_f <- outer$extra %||% list()
+  drop_v <- outer$drop %||% character()
   outer_f <- list()
   for (st in outer_k) {
     cx <- outer_ctx(st$k, st$keep)
     if (is.null(cx)) next
     if (identical(ir$decls[[st$k]]$type, "determ")) {
       det_steps <- c(det_steps, build_determ(st$k, cx))
-    } else {
+    } else if (!ir$decls[[st$k]]$target %in% drop_v) {
       fin <- build_decl(st$k, cx)
       if (!is.null(fin)) outer_f <- c(outer_f, list(slim(\(E) fin(E)$sum())))
     }
@@ -1044,12 +1054,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     for (f in det_steps) f(E)
     E
   })
-  prior <- if (length(outer_f) > 0L || isTRUE(prog$bayes)) {
+  prior <- if (length(outer_f) > 0L || length(extra_f) > 0L || isTRUE(prog$bayes)) {
     slim(function(par) {
       E <- new_E(par)
       ll <- tt(0)
       for (f in outer_f) ll <- ll + f(E)
-      if (!is.null(E$jac)) ll <- ll + E$jac
+      for (f in extra_f) ll <- ll + f(E)
+      if (use_jac && !is.null(E$jac)) ll <- ll + E$jac
       ll$neg()
     })
   }
@@ -1227,7 +1238,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out)
+    fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
+    outer_info = outer$info)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
       gen_stop("the outer part of the objective is not finite at the starting values")

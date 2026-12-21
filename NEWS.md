@@ -1,3 +1,27 @@
+# jaba.torch 0.6.0
+
+## Changes in behaviour
+
+- `jaba_fit()` now defaults to `method = "map"` (it was `"mml"`): the mode with the priors written in the model,
+  empirical Bayes for the integrated latent variables. `method = "mml"` still ignores the priors of the outer
+  parameters, as mirt and TAM do by default.
+- The MAP is the mode on the natural scale (`jacobian = FALSE`), as Stan's `optimize` and PyMC's `find_MAP` give it:
+  a prior means what the literature means, and estimates no longer depend on which transform jaba.torch uses
+  internally. Its standard errors are those of the penalized likelihood. `jacobian = TRUE` gives the previous
+  mode on the unconstrained scale.
+- `boundary = TRUE` (default): the scale of an integrated latent variable whose prior has positive density at 0
+  (half_normal, exponential, pc_sd, ...) gets the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013), so the
+  mode is not at 0. Without it a half_normal(1) scale went to 5e-5 on sparse 2PL data; with it, 0.21. An estimate
+  at the boundary is reported.
+- `slope_prior = "float"` (default): parameters that multiply a quadrature latent variable get BILOG's floating
+  prior, log a ~ normal(mean of log a, 0.5), in place of the prior written in the model. On sparse 2PL data
+  (simulation E16, 50 replications per condition) it had the smallest error of a when the slopes were centred away
+  from 1 (bias 0.03 to 0.06, against -0.24 for a fixed lognormal(0, 0.5)), and the same error otherwise; MML
+  put a above 5 or below 0.05 in 10% to 38% of the data sets. `slope_prior = "model"` keeps the model's priors.
+- `jaba_draws()` always samples the posterior on the unconstrained scale: its MAP start uses `jacobian = TRUE` and
+  none of the MAP-only adjustments. Given a MAP fit without the Jacobian, it refits with it (with a message).
+- What was chosen is in `fit$records$map`.
+
 # jaba.torch 0.5.2
 
 - `jaba_fit()` runs two checks by default (`checks = TRUE`). With `"mml"` and `"map"`: the quadrature check (two

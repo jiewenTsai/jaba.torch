@@ -11,10 +11,11 @@
 jaba_check(model, data, inits = list(), coords = NULL, bayes = FALSE)
 
 jaba_fit(model, data = NULL,
-  method = c("mml", "ml", "map", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
+  method = c("map", "mml", "ml", "laplace", "elbo", "iwvi", "mala", "chees_hmc"),
   inits = list(), coords = NULL, se = TRUE, units = FALSE,
   points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
-  fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE, ...)
+  fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE,
+  jacobian = FALSE, boundary = TRUE, slope_prior = c("float", "model"), ...)
 
 jaba_ranef(fit)
 
@@ -33,7 +34,10 @@ jaba_profile(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2,
 \item{inits}{Optional named list of starting values.}
 \item{coords}{Optional named list of coordinate labels (DSL v2).}
 \item{bayes}{Logical: include priors and Jacobians?}
-\item{method}{Estimation method: \code{"mml"} (default; \code{"ml"} is the same), \code{"map"}, \code{"laplace"}, \code{"elbo"} or \code{"iwvi"}. \code{"mala"} and \code{"chees_hmc"} are deprecated: they warn and call \code{jaba_draws()}.}
+\item{method}{Estimation method: \code{"map"} (default), \code{"mml"} (\code{"ml"} is the same), \code{"laplace"}, \code{"elbo"} or \code{"iwvi"}.
+  \code{"map"} is the posterior mode with the priors written in the model (empirical Bayes for the integrated latent
+  variables, Bayes modal for the outer parameters); \code{"mml"} ignores the priors of the outer parameters, as mirt
+  and TAM do by default. \code{"mala"} and \code{"chees_hmc"} are deprecated: they warn and call \code{\link{jaba_draws}()}.}
 \item{se}{Logical: compute standard errors (default \code{TRUE}).}
 \item{units}{Logical: compute unit-level posterior summaries / SIR draws.}
 \item{points}{Optional integer quadrature points per dimension.}
@@ -62,6 +66,22 @@ integral then needs many points) or below 0.05 in absolute value. Results are in
 \item{level}{Confidence level for profile likelihood interval (default \code{0.95}).}
 \item{natural}{Logical: is \code{grid} (and the reported interval) on the natural scale? Default \code{TRUE}.}
 \item{object}{A \code{jaba_dsl} or \code{jaba_check_result} object.}
+\item{jacobian}{With \code{method = "map"}: include the log-Jacobian of the transforms to the unconstrained scale.
+  \code{FALSE} (default) gives the mode on the natural scale, as Stan's \code{optimize} and PyMC's \code{find_MAP} do, so a
+  prior means what the literature means (for example gamma(2, rate) is the boundary-avoiding prior of Chung et
+  al., 2013). The standard errors are then those of the penalized likelihood, not a Laplace approximation of the
+  posterior. \code{TRUE} gives the mode on the unconstrained scale; \code{\link{jaba_draws}()} always uses it.}
+
+\item{boundary}{With \code{method = "map"} and \code{jacobian = FALSE}: for the scale (\code{sigma}) of an integrated latent
+  variable (\code{quadrature()}, \code{laplace()}) whose prior has positive density at 0 (half_normal, exponential, pc_sd,
+  ...), multiply the prior by sigma, the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013, Psychometrika;
+  Stan's prior recommendations for modal estimation), so that the mode is not at sigma = 0. Default \code{TRUE}.}
+
+\item{slope_prior}{With \code{method = "map"}: \code{"float"} (default) replaces the prior of every parameter that multiplies
+  a quadrature latent variable (\code{a[item] * theta[person]}, \code{exp(la[item]) * theta[person]}) by the floating prior of
+  BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. \code{"model"} keeps the
+  priors written in the model. The choices are in \code{fit$records$map}.}
+
 \item{...}{Additional arguments forwarded to \code{lumos::lumos_setup()} or \code{lumos::lumos_fit()}.}
 }
 \value{

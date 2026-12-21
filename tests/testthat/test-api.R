@@ -14,7 +14,7 @@ test_that("jaba_fit takes \"ml\" for \"mml\" and only optimizes; sampling goes t
     y ~ normal(mu + u[grp], s_e, observed = TRUE)
   })
   dat <- list(G = G, grp = grp, y = y)
-  f_mml <- jaba_fit(m, dat, threads = 1L)
+  f_mml <- jaba_fit(m, dat, method = "mml", threads = 1L)
   f_ml <- jaba_fit(m, dat, method = "ml", threads = 1L)
   expect_s3_class(f_ml, "lumos_fit")
   expect_identical(f_ml$value, f_mml$value)
