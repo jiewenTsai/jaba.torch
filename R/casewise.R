@@ -52,8 +52,8 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
   pv <- torch::torch_cat(lapply(par, \(t) t$reshape(-1)))
   gq <- lumos::lumos_ghq_nd(d, points)
   dt <- pv$dtype
-  z <- torch::torch_tensor(gq$nodes, dtype = dt)
-  lw <- torch::torch_tensor(log(gq$weights) + 0.5 * rowSums(gq$nodes^2) + 0.5 * d * log(2 * pi), dtype = dt)
+  z <- torch_tensor(gq$nodes, dtype = dt)$clone()   # d = 1: an n x 1 matrix is borrowed, not copied
+  lw <- torch_tensor(log(gq$weights) + 0.5 * rowSums(gq$nodes^2) + 0.5 * d * log(2 * pi), dtype = dt)
   n <- as.integer(mod$n_unit)
   blocks <- split(seq_len(n), ceiling(seq_len(n) / max(1L, as.integer(chunk))))
   res <- lapply(blocks, function(idx) {
