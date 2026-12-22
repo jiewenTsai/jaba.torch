@@ -109,7 +109,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
       ec <- engine_of(gc2)
       shape_c <- lapply(gc2$par[psi_c], \(t) t$shape)
       function(v) {
-        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) torch::torch_tensor(as.numeric(v[[nm]]), dtype = dt64())$reshape(shape_c[[nm]])))
+        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) torch_tensor(as.numeric(v[[nm]]), dtype = dt64())$reshape(shape_c[[nm]])))
         ec$eval(par[names(gc2$par)])$g[keep]
       }
     }, error = function(e) NULL)

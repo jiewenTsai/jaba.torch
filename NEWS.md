@@ -1,3 +1,11 @@
+# jaba.torch (development version)
+
+- Two guards for the code of the package (`R/aaa_tensor.R`): every tensor made from R data goes through one function that
+  copies it and makes doubles float64, and `+ - * / ^` give an R number or vector the dtype of the tensor it meets. Code
+  outside the package is not changed. A test fails when a function calls `torch::torch_tensor()` directly. Both can go
+  when R torch fixes the two traps (mlverse/torch pull requests 1471 and 1496).
+- `jaba_casewise()` with one latent dimension: the quadrature nodes are copied (a one-column matrix was borrowed from R).
+
 # jaba.torch 0.8.0
 
 - `jaba_dif_tree()` adjusts for impact: with `impact = TRUE` (new, the default) the mean of the latent variable is
