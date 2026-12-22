@@ -309,9 +309,22 @@ jaba_ipcr <- function(fit, covariates, parameters = NULL, se = c("model", "HC3")
 #' and the DIF trees of Strobl, Kopf and Zeileis (2015) do. Each node is fitted with the method of
 #' `fit` (MAP by default, with centred scores).
 #'
+#' **Impact.** Groups that differ in ability are not DIF, but in a model with `theta ~ normal(0, 1)` a
+#' difference in the mean of `theta` moves every difficulty, and the tests report it as DIF. With
+#' `impact = TRUE` the mean of the latent variable is regressed on the partitioning variables
+#' (`theta ~ normal(z * gamma, 1)`): one coefficient per level of a factor or quantile group but the first, one
+#' slope for a variable kept numeric. The regression is estimated again in every node, with the coefficients
+#' that a node cannot tell apart (for example of a variable that is constant there) set to 0. Only the mean is
+#' adjusted, not the variance: groups that differ much in spread can still split a tree without DIF. The tests
+#' along an adjusted variable are somewhat conservative. The model is refitted once for the root. This needs univariate `normal()`
+#' `quadrature()` latent variables; for others write the regression into the model and leave its coefficients out
+#' with `parameters`.
+#'
 #' @param fit A fit of [jaba_fit()] (see [jaba_casewise()]).
 #' @param partition A data frame of unit-level partitioning variables (one row per unit).
 #' @param parameters Parameters whose invariance is tested: `NULL` (all) or a regular expression.
+#' @param impact `TRUE`: adjust for differences in the latent mean along all partitioning variables; or the names of
+#'   some of them; `FALSE`: no adjustment. See **Impact**.
 #' @param nbins Numeric partitioning variables are cut into `nbins` quantile groups (an ordered
 #'   factor): the candidate split points drop from n - 1 to `nbins` - 1. `NULL` keeps them numeric.
 #' @param ordinal Test for ordered factors (including the binned numeric variables), passed to
@@ -324,7 +337,7 @@ jaba_ipcr <- function(fit, covariates, parameters = NULL, se = c("model", "HC3")
 #' @param points,threads Passed to [jaba_casewise()] and the node fits.
 #' @return A `modelparty` object (partykit).
 #' @export
-jaba_dif_tree <- function(fit, partition, parameters = NULL, nbins = 10L, ordinal = c("max", "L2", "chisq"),
+jaba_dif_tree <- function(fit, partition, parameters = NULL, impact = TRUE, nbins = 10L, ordinal = c("max", "L2", "chisq"),
                           alpha = 0.05, minsize = NULL, maxdepth = Inf, points = NULL, threads = 1L) {
   ordinal <- match.arg(ordinal)
   if (!requireNamespace("partykit", quietly = TRUE)) stop("jaba_dif_tree() needs the 'partykit' package", call. = FALSE)
@@ -341,11 +354,19 @@ jaba_dif_tree <- function(fit, partition, parameters = NULL, nbins = 10L, ordina
     }
   }
   method <- if (isTRUE(mod$bayes)) "map" else "mml"
+  Z <- NULL
+  vars <- if (isTRUE(impact)) names(partition) else if (is.character(impact)) impact
+  if (length(vars)) {
+    if (!all(vars %in% names(partition))) stop("jaba_dif_tree: `impact` names a variable that is not in `partition`", call. = FALSE)
+    Z <- casewise_impact_design(partition[vars])
+    fit <- casewise_impact_fit(fit, Z, method, threads)
+    mod <- casewise_module(fit)
+  }
   lab <- casewise_labels(mod, names(fit$par), vapply(fit$par, \(t) as.integer(t$numel()), 1L))
-  cols <- casewise_columns(parameters, lab)
+  cols <- setdiff(casewise_columns(parameters, lab), which(startsWith(lab, "jaba_impact_")))
   fit_node <- function(y, x, start = NULL, weights = NULL, offset = NULL, ..., estfun = FALSE, object = FALSE) {
     idx <- as.integer(y)
-    f <- if (length(idx) == n && identical(idx, seq_len(n))) fit else casewise_refit(fit, idx, method, threads)
+    f <- if (length(idx) == n && identical(idx, seq_len(n))) fit else casewise_refit(fit, idx, method, threads, Z)
     cw <- if (estfun) jaba_casewise(f, points = points)
     pv <- unlist(lapply(f$par, as.numeric))
     names(pv) <- lab
@@ -360,13 +381,92 @@ jaba_dif_tree <- function(fit, partition, parameters = NULL, nbins = 10L, ordina
   partykit::mob(fml, data = d, fit = fit_node, control = ctrl)
 }
 
+# 潛在平均迴歸的設計矩陣 [單位, 係數]：因子（含分箱後的數值變數）用虛擬變數，數值變數標準化後一欄
+casewise_impact_design <- function(x) {
+  cols <- lapply(names(x), \(v) {
+    u <- x[[v]]
+    if (is.numeric(u)) {
+      s <- stats::sd(u)
+      return(matrix(if (is.finite(s) && s > 0) (u - mean(u)) / s else 0, dimnames = list(NULL, v)))
+    }
+    u <- droplevels(factor(u, ordered = FALSE))
+    if (nlevels(u) < 2L) return(NULL)
+    m <- outer(as.integer(u), seq_len(nlevels(u))[-1L], `==`) * 1
+    colnames(m) <- paste0(v, "=", levels(u)[-1L])
+    m
+  })
+  Z <- do.call(cbind, cols)
+  if (is.null(Z)) return(NULL)
+  if (anyNA(Z)) stop("jaba_dif_tree: `impact` needs partitioning variables without missing values", call. = FALSE)
+  Z
+}
+
+# 在模式的語法上把每個 theta ~ normal(m, s) |> quadrature() 改成 theta ~ normal(m + g1 * z1 + ..., s)。
+# 引擎不必知道 impact：係數就是一般的外層參數
+casewise_impact_model <- function(model, k) {
+  why <- paste("jaba_dif_tree: `impact` needs univariate normal() latent variables with quadrature(); write the latent",
+    "regression into the model, or use impact = FALSE")
+  st <- as.list(model$expr)
+  priors <- list()
+  n_lat <- 0L
+  into <- function(r, add) {   # r：可能包著 quadrature()、fix() 等的分配呼叫
+    if (is.call(r) && is.name(r[[1L]]) && !is.null(jaba.ir::dsl_dists[[as.character(r[[1L]])]])) {
+      if (!identical(r[[1L]], as.name("normal")) || length(r) < 3L) stop(why, call. = FALSE)
+      nm <- names(r) %||% rep("", length(r))
+      i <- if ("mu" %in% nm) match("mu", nm) else if ("mean" %in% nm) match("mean", nm) else which(nm == "")[2L]
+      r[[i]] <- call("+", r[[i]], add)
+      return(r)
+    }
+    r[[2L]] <- into(r[[2L]], add)
+    r
+  }
+  for (j in seq_along(st)) {
+    s <- st[[j]]
+    if (!is.call(s) || !identical(s[[1L]], as.name("~")) || !is.name(s[[2L]])) next
+    how <- jaba_unpipe(s[[3L]])$how
+    if (!identical(how, "quadrature")) next
+    n_lat <- n_lat + 1L
+    g <- sprintf("jaba_impact_%d_%d", n_lat, seq_len(k))
+    add <- Reduce(\(a, b) call("+", a, b), Map(\(a, z) call("*", as.name(a), as.name(z)), g, sprintf("jaba_impact_z%d", seq_len(k))))
+    s[[3L]] <- into(s[[3L]], call("(", add))
+    st[[j]] <- s
+    priors <- c(priors, lapply(g, \(a) call("~", as.name(a), quote(normal(0, 5)))))
+  }
+  if (n_lat == 0L) stop(why, call. = FALSE)
+  model$expr <- as.call(c(st[1L], priors, st[-1L]))
+  model
+}
+
+casewise_impact_fit <- function(fit, Z, method, threads) {
+  jc <- fit$jaba_call
+  if (is.null(Z)) return(fit)
+  if (is.null(jc) || !inherits(jc$model, "jaba_dsl")) {
+    stop("jaba_dif_tree: `impact` needs a fit of a jaba_model(); write the latent regression into the model, or use impact = FALSE",
+      call. = FALSE)
+  }
+  zs <- stats::setNames(lapply(seq_len(ncol(Z)), \(j) Z[, j]), sprintf("jaba_impact_z%d", seq_len(ncol(Z))))
+  args <- c(list(casewise_impact_model(jc$model, ncol(Z)), c(as.list(jc$data), zs), method = method, se = FALSE, checks = FALSE,
+    threads = threads, points = jc$points, seed = jc$seed %||% 1L, maxit = jc$maxit %||% 500L, inits = jc$inits %||% list(),
+    coords = jc$coords, fixed = jc$fixed), if (method == "map") jc$map)
+  suppressWarnings(suppressMessages(do.call(jaba_fit, args)))
+}
+
 # 同一個模組、只取部分單位重新擬合（模組的資料張量一個單位一列；先驗與單位數無關）
-casewise_refit <- function(fit, idx, method, threads) {
+# Z：impact 的設計矩陣。節點裡分不出來的欄（常數，或和其他欄共線）係數固定在 0
+casewise_refit <- function(fit, idx, method, threads, Z = NULL) {
   mod <- fit$spec$module
   sub <- mod
   sub$data <- lapply(mod$data, \(t) t[idx, ..])
   sub$n_unit <- length(idx)
   jc <- fit$jaba_call %||% list()
-  suppressWarnings(suppressMessages(jaba_fit(sub, method = method, se = FALSE, checks = FALSE, threads = threads,
+  fixed <- jc$fixed
+  if (!is.null(Z)) {
+    q <- qr(cbind(1, Z[idx, , drop = FALSE]))
+    out <- q$pivot[-seq_len(q$rank)] - 1L
+    nm <- names(fit$par)
+    drop <- nm[startsWith(nm, "jaba_impact_") & sub("^.*_", "", nm) %in% as.character(out)]
+    fixed <- c(fixed, stats::setNames(rep(list(0), length(drop)), drop))
+  }
+  suppressWarnings(suppressMessages(jaba_fit(sub, fixed = if (length(fixed)) fixed, method = method, se = FALSE, checks = FALSE, threads = threads,
     points = jc$points, seed = jc$seed %||% 1L, maxit = jc$maxit %||% 500L)))
 }

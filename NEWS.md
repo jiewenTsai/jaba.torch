@@ -1,3 +1,18 @@
+# jaba.torch 0.8.0
+
+- `jaba_dif_tree()` adjusts for impact: with `impact = TRUE` (new, the default) the mean of the latent variable is
+  regressed on the partitioning variables, in every node again, so groups that differ in ability but not in the items no
+  longer split the tree. In a simulation (2PL, 600 persons, 8 items, three groups that differ in mean, no DIF) the tree
+  split in 100% of 200 data sets without the adjustment and in 4% with it. Without impact it costs some power (0.90 to
+  0.86 for two items with DIF 0.9) and time (one more fit of the root, more parameters). Only the mean is adjusted: with a
+  group whose SD is 1.4 instead of 1 the tree still split in 12%. **Trees can differ from 0.7**; `impact = FALSE` gives the
+  old behaviour. Models with other than univariate normal latent variables need `impact = FALSE`, or a latent regression
+  written in the model.
+- `jaba_dif_tree()`: node fits keep the parameters fixed with `jaba_fit(fixed = )` (they were estimated freely in the
+  nodes).
+- `jaba_save()` / `jaba_load()`: write a fit to a file and read it back in another session (`saveRDS()` cannot write
+  torch tensors). Needs lumos 0.8.7.
+
 # jaba.torch 0.7.2
 
 - MAP prior adjustments: `lkj_corr(eta)` and `wishart(nu, diag(D))` with `eta`, `nu` or `D` given in the data (or the
