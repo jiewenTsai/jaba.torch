@@ -8,6 +8,7 @@ jaba_dif_tree(
   fit,
   partition,
   parameters = NULL,
+  impact = TRUE,
   nbins = 10L,
   ordinal = c("max", "L2", "chisq"),
   alpha = 0.05,
@@ -23,6 +24,9 @@ jaba_dif_tree(
 \item{partition}{A data frame of unit-level partitioning variables (one row per unit).}
 
 \item{parameters}{Parameters whose invariance is tested: \code{NULL} (all) or a regular expression.}
+
+\item{impact}{\code{TRUE}: adjust for differences in the latent mean along all partitioning variables; or the names of
+some of them; \code{FALSE}: no adjustment. See \strong{Impact}.}
 
 \item{nbins}{Numeric partitioning variables are cut into \code{nbins} quantile groups (an ordered
 factor): the candidate split points drop from n - 1 to \code{nbins} - 1. \code{NULL} keeps them numeric.}
@@ -46,4 +50,16 @@ Splits the units by the partitioning variables whose score-based test (\code{\li
 is significant, refitting the model in each node (\code{partykit::mob()}), as \code{psychotree::raschtree()}
 and the DIF trees of Strobl, Kopf and Zeileis (2015) do. Each node is fitted with the method of
 \code{fit} (MAP by default, with centred scores).
+}
+\details{
+\strong{Impact.} Groups that differ in ability are not DIF, but in a model with \code{theta ~ normal(0, 1)} a
+difference in the mean of \code{theta} moves every difficulty, and the tests report it as DIF. With
+\code{impact = TRUE} the mean of the latent variable is regressed on the partitioning variables
+(\code{theta ~ normal(z * gamma, 1)}): one coefficient per level of a factor or quantile group but the first, one
+slope for a variable kept numeric. The regression is estimated again in every node, with the coefficients
+that a node cannot tell apart (for example of a variable that is constant there) set to 0. Only the mean is
+adjusted, not the variance: groups that differ much in spread can still split a tree without DIF. The tests
+along an adjusted variable are somewhat conservative. The model is refitted once for the root. This needs univariate \code{normal()}
+\code{quadrature()} latent variables; for others write the regression into the model and leave its coefficients out
+with \code{parameters}.
 }

@@ -178,7 +178,8 @@ jaba_fit <- function(model, data = NULL,
   }
   # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
-    hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...))
+    hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
+    map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
   fit
 }
 
@@ -191,6 +192,22 @@ fit.jaba_dsl <- function(object, data = NULL, ...) {
 fit.jaba_check_result <- function(object, ...) {
   jaba_fit(object$gen, ...)
 }
+
+#' Save a fit to a file and read it back
+#'
+#' `saveRDS()` cannot write torch tensors, so a fit read back with `readRDS()` is empty. These functions write the
+#' tensors too, and the loaded fit works as before. They are [lumos::lumos_save()] and [lumos::lumos_load()].
+#'
+#' @param fit A fit of [jaba_fit()], draws of [jaba_draws()], or another object that holds them.
+#' @param file Path of the file.
+#' @param ... Arguments of [lumos::lumos_save()] or [lumos::lumos_load()].
+#' @return `jaba_save()`: `file`, invisibly. `jaba_load()`: the object.
+#' @export
+jaba_save <- function(fit, file, ...) lumos_save(fit, file, ...)
+
+#' @rdname jaba_save
+#' @export
+jaba_load <- function(file, ...) lumos_load(file, ...)
 
 #' Two-stage Cut inference with corrected standard errors
 #'
