@@ -3,13 +3,6 @@
 # 純 IR 工具已上收到 jaba.ir 0.6.0（ir_unknown_vars、ir_auto_layers、ir_unit_labels、ir_fill_inits、ir_expand_ranges、
 # ir_prior_roles、ir_prior_scale、ir_product_factors、ir_graph_plan），此處僅保留極薄的委派與 torch 專屬提醒。
 
-unknown_vars <- function(ir, data_names = names(ir$inputs)) {
-  jaba.ir::ir_unknown_vars(ir, data_names)
-}
-
-latent_dists <- function(ir, v) unique(jaba.ir::ir_row_dist(ir, jaba.ir::ir_latent_rows(ir, v)))
-
-discrete_latent_dists <- jaba.ir::ir_discrete_dists
 positive_dists <- jaba.ir::ir_positive_dists
 
 unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
@@ -18,24 +11,6 @@ unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
 
 expand_ranges <- function(e, env = emptyenv()) {
   jaba.ir::ir_expand_ranges(e, env)
-}
-
-product_factors <- function(code, given = character()) {
-  jaba.ir::ir_product_factors(code, given)
-}
-
-prior_roles <- function(ir_or_code, vars) {
-  jaba.ir::ir_prior_roles(ir_or_code, vars)
-}
-
-prior_scale <- function(ir, v, data = ir$inputs, link = 1) {
-  jaba.ir::ir_prior_scale(ir, v, data, link = link)
-}
-
-fill_inits <- function(ir, fixed = NULL, mult = character(), roles = character(), scale = list(),
-                       fix = list(), ordered = list(), user_init_vars = character()) {
-  jaba.ir::ir_fill_inits(ir, vars = fixed, mult = mult, roles = roles, scale = scale,
-    fix = fix, ordered = ordered, user_init_vars = user_init_vars)
 }
 
 # 自動分層：委派 jaba.ir::ir_auto_layers()，並保留 jaba.torch 對 3–10 維小單位退回 Laplace 的提示訊息
