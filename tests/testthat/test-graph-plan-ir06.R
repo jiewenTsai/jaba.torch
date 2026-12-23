@@ -190,3 +190,83 @@ test_that("per-variable rules unlock |> vi() and mixed vi() + quadrature() / lap
   expect_identical(fit_vq$spec$module$graph_plan$elim_tree$folded_spec, "s")
   expect_gt(stats::cor(coef(fit_vq, natural = TRUE), b_true), 0.9)
 })
+
+test_that("d = 0 + laplace() CCREM exports compact psi_nz_pattern and skips dense H probe in lumos", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  torch::torch_set_num_threads(1L)
+  set.seed(404)
+  G <- 30L
+  J <- 6L
+  N <- 240L
+  school <- sample.int(G, N, replace = TRUE)
+  item <- sample.int(J, N, replace = TRUE)
+  u_t <- rnorm(G, 0, 0.7)
+  b_t <- rnorm(J, 0, 0.5)
+  y <- rpois(N, exp(0.3 + u_t[school] + b_t[item]))
+  dat <- list(G = G, J = J, N = N, school = school, item = item, y = y)
+
+  # Include deterministic intermediate eta[i] to verify deterministic DAG propagation in gen_psi_nz_pattern()
+  m_ccrem <- jaba.ir::jaba_model({
+    mu ~ normal(0, 2)
+    su ~ lognormal(0, 0.5)
+    sb ~ lognormal(0, 0.5)
+    u ~ normal(0, su, dim = G) |> laplace()
+    b ~ normal(0, sb, dim = J) |> laplace()
+    eta <- mu + u[school] + b[item]
+    y ~ poisson(log = eta, observed = TRUE)
+  })
+  gm <- jaba.torch:::gen_model(m_ccrem, dat, bayes = FALSE)
+  expect_true(jaba.torch:::gen_ok(gm))
+  expect_identical(gm$d, 0L)
+  expect_true(is.list(gm$psi_nz_pattern))
+  expect_identical(gm$psi_nz_pattern$q, G + J)
+  expect_gt(length(gm$psi_nz_pattern$i), 0L)
+
+  fit_hint <- jaba_fit(m_ccrem, dat, method = "mml", se = TRUE, checks = FALSE, threads = 1L)
+  expect_s3_class(fit_hint, "lumos_fit")
+  expect_true(isTRUE(fit_hint$records$psi_colour$used))
+  expect_identical(fit_hint$records$psi_colour$source, "hint")
+  expect_identical(fit_hint$records$psi_colour$n_dense_probe, 0L)
+
+  # Compare against dense probe (nz_pattern disabled on module)
+  gm_no_hint <- gm
+  gm_no_hint$psi_nz_pattern <- NULL
+  fit_dense <- lumos::lumos_setup(gm_no_hint, objective = "mml") |> lumos::lumos_fit(se = FALSE, threads = 1L)
+  expect_identical(fit_dense$records$psi_colour$source, "dense")
+  expect_gte(fit_dense$records$psi_colour$n_dense_probe, 1L)
+  expect_equal(fit_hint$value, fit_dense$value, tolerance = 1e-8)
+  expect_equal(coef(fit_hint, natural = TRUE)[1:3], coef(fit_dense, natural = TRUE)[1:3], tolerance = 1e-6)
+})
+
+test_that("2D correlated multi_normal MIRT stays on rows_hess fixed Hessian via TapeCut matmul", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  torch::torch_set_num_threads(1L)
+  set.seed(505)
+  N <- 80L
+  J <- 6L
+  D <- 2L
+  dim_of <- c(1L, 1L, 1L, 2L, 2L, 2L)
+  person <- rep(seq_len(N), times = J)
+  item <- rep(seq_len(J), each = N)
+  R_true <- matrix(c(1, 0.5, 0.5, 1), 2, 2)
+  th <- matrix(rnorm(N * D), N, D) %*% chol(R_true)
+  b_true <- seq(-0.8, 0.8, length.out = J)
+  eta <- th[cbind(person, dim_of[item])] - b_true[item]
+  y <- rbinom(N * J, 1L, plogis(eta))
+  dat <- list(N = N, J = J, D = D, person = person, item = item, dim_of = dim_of, y = y, mu0 = c(0, 0), sd0 = c(1, 1))
+
+  m_mirt <- jaba.ir::jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    R ~ lkj_corr(2, dim = D)
+    theta ~ multi_normal(mu0, sd = sd0, corr = R, dim = N) |> quadrature(points = 7)
+    y ~ bernoulli(logit = a[item] * theta[person, dim_of[item]] - b[item], observed = TRUE)
+  })
+  fit_mirt <- jaba_fit(m_mirt, dat, method = "mml", hessian = "fixed", se = TRUE, checks = FALSE, threads = 1L)
+  expect_s3_class(fit_mirt, "lumos_fit")
+  expect_identical(fit_mirt$records$hessian, "fixed")
+  expect_null(fit_mirt$records$hessian_why)
+  expect_true(all(is.finite(fit_mirt$se)))
+})
