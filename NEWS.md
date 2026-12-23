@@ -1,5 +1,19 @@
 # jaba.torch (development version)
 
+- Collapsed variational inference is documented in `?jaba_fit`: `|> quadrature()` on the latent variable of each
+  unit with `|> variational()` (the same as `|> vi()`) on the shared one, `psi = "cvi"`, and `cvi = list(...)`.
+  `jaba_fit(maxit = )` now caps its outer rounds, and an unknown name in `cvi = list()` is an error.
+- Two errors point to the cause. Two crossed latent variables both at the unit level ("a unit has 52 latent
+  dimensions") says that they do not split into independent units and how to mark them. A latent variable left
+  without a rule when another one has one says so, in place of "has a prior in the BUGS code but is in no layer".
+- `confint()` on a fit gives the intervals of `summary()` (it returned NA for every parameter), and the default
+  `jaba_profile()` interval no longer has NA bounds when the profile is wider than a quadratic (lumos).
+- Guards: a misspelled argument of `jaba_fit()` is an error with the nearest name; responses outside the support
+  of their distribution (binary data coded 1 and 2) stop before fitting; a latent variable with 30 or more free
+  elements and no integration rule warns; `psi = "laplace"` warns when it overrides `|> variational()`.
+- `jaba_mermaid()`, `jaba_dot()` and `jaba_plot_graph()` draw the model graph (jaba.ir). Bifactor models with several specific
+  factors per unit are folded to one-dimensional quadratures.
+
 - Two guards for the code of the package (`R/aaa_tensor.R`): every tensor made from R data goes through one function that
   copies it and makes doubles float64, and `+ - * / ^` give an R number or vector the dtype of the tensor it meets. Code
   outside the package is not changed. A test fails when a function calls `torch::torch_tensor()` directly. Both can go

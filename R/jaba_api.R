@@ -107,7 +107,15 @@ print.jaba_check_result <- function(x, ...) {
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
-#' @param maxit Maximum outer optimizer iterations.
+#' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
+#'   rounds: the smaller of `maxit` and the default 20 rounds is used, unless `cvi = list(max_rounds = )` is given.
+#' @param psi How the shared latent layer is handled (latent variables that the units have in common, such as
+#'   raters or random item effects, marked `|> laplace()` or `|> variational()`). `"auto"` (default) follows the
+#'   model: `|> variational()` (or its short form `|> vi()`) on the shared variable together with
+#'   `|> quadrature()` on the variable of each unit gives collapsed variational inference, otherwise Laplace.
+#'   `"cvi"` asks for collapsed variational inference on a model written with `|> laplace()`; it needs a variable
+#'   integrated by quadrature for each unit. `"laplace"` uses the Laplace approximation and warns when it
+#'   overrides a `|> variational()` in the model.
 #' @param seed Integer random seed.
 #' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
 #'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates); it warns when
@@ -133,7 +141,35 @@ print.jaba_check_result <- function(x, ...) {
 #'   a quadrature latent variable (`a[item] * theta[person]`, `exp(la[item]) * theta[person]`) by the floating prior of
 #'   BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. `"model"` keeps the
 #'   priors written in the model. The choices are in `fit$records$map`.
-#' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`.
+#' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`. A name that neither
+#'   function knows is an error. `cvi = list(...)` sets collapsed variational inference: `S` (draws for the
+#'   expectation over the shared layer, default 16; also `|> variational(S = )`), `max_rounds` (outer rounds, 20),
+#'   `inner_maxit` (steps of the inner solve for the variational mean, 25), `damp` (damping of the precision
+#'   update in (0, 1], 1 is none), `tol_p` and `tol_L` (convergence of the outer parameters and of the precision,
+#'   5e-4 and 1e-4), `warm_start` (`"auto"`, `"laplace"`, `"cold"`), `se_eps` and `se_side`.
+#' @section Collapsed variational inference:
+#' For crossed designs (persons by raters, persons by random items) the latent variables do not split into
+#' independent units. Mark the variable of each unit with `|> quadrature()` and the shared one with
+#' `|> variational()`:
+#'
+#' ```r
+#' m <- jaba_model({
+#'   b0 ~ normal(0, 5)
+#'   sd_th ~ half_normal(2.5)
+#'   sd_r ~ half_normal(2.5)
+#'   theta ~ normal(0, sd_th, dim = N) |> quadrature(points = 5)
+#'   u ~ normal(0, sd_r, dim = R) |> variational(S = 16)
+#'   y ~ bernoulli(logit = b0 + theta[person] + u[rater], observed = TRUE)
+#' })
+#' fit <- jaba_fit(m, data)
+#' ```
+#'
+#' Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision
+#' matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The
+#' printed objective is that bound (`logLik()` warns that it is not a log-likelihood). `summary()` and
+#' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
+#' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
+#' the bound; `fit$records$psi_check` the check that doubles `S`.
 #' @return A `lumos_fit` object.
 #' @export
 jaba_fit <- function(model, data = NULL,
@@ -439,13 +475,15 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #' @param index Element index within `par` (default `1L`).
 #' @param grid Optional numeric vector of fixed values on the **natural** scale.
 #' @param n_points Number of grid points when `grid` is `NULL`.
-#' @param span Half-width in unconstrained SEs when `grid` is `NULL`.
+#' @param span Half-width of the grid in unconstrained SEs when `grid` is `NULL`. The default (`NULL`) is 1.5 times
+#'   the Wald half-width (about 2.94 SEs at `level = 0.95`), so that the profile reaches the cutoff on both sides
+#'   when it is wider than a quadratic. A bound the grid does not reach is `NA`, and printing says so.
 #' @param level Confidence level for the profile likelihood interval (default `0.95`).
 #' @param natural Logical: is `grid` (and the reported interval) on the natural scale? Default `TRUE`.
 #' @param ... Additional arguments passed to [lumos_profile()].
 #' @return An `lumos_profile` object.
 #' @export
-jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, natural = TRUE, ...) {
+jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = NULL, level = 0.95, natural = TRUE, ...) {
   lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
 }
 
