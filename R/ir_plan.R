@@ -155,10 +155,26 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     ir <- jaba.ir::ir_compile(tr$code, dat_all, inits = inits)
   }
 
-  # 逐變數推論規則表（jaba.ir 0.6.0）：在 jaba.torch 中 |> vi() 代表單位層變分嵌入（u），而非 ψ 層 Laplace
+  # 逐變數推論規則表（jaba.ir 0.6.0）：
+  # - 純單位層 |> vi()（或 bifactor 一般因素 |> vi() + 特定因素 |> quadrature()）走單位層變分嵌入（u）。
+  # - 當模式同時有單位層 |> quadrature()（例如每人 theta）與跨單位共用潛在變項 |> vi()（例如評分者／隨機題目），
+  #   把共用 |> vi() 路由進 ψ 層並預設啟用 CVI（psi_method = "cvi"），零新增語法關鍵字。
   rules <- tr$rules %||% list()
   vi_vars <- names(Filter(\(r) identical(r$rule, "vi"), rules))
-  latent_vars <- unique(c(unlist(tr$latent, use.names = FALSE), vi_vars)) %||% character()
+  quad_explicit <- unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid))
+  cvi_psi_vars <- character()
+  if (length(vi_vars) > 0L && length(quad_explicit) > 0L) {
+    # 檢查是否為 bifactor 星狀樹（例如 g |> vi() + s |> quadrature()）：若是則維持單位層折疊 + 學的 VI
+    bf_cand <- if (length(unique(c(quad_explicit, vi_vars))) == 2L) {
+      jaba.ir::ir_detect_bifactor(ir, unique(c(quad_explicit, vi_vars)), jaba.ir::ir_unknown_vars(ir, names(data_used)))
+    }
+    is_bf_unit_vi <- !is.null(bf_cand) && (bf_cand$gen %in% vi_vars)
+    if (!is_bf_unit_vi) {
+      cvi_psi_vars <- vi_vars
+      vi_vars <- character()
+    }
+  }
+  latent_vars <- unique(c(unlist(tr$latent, use.names = FALSE), vi_vars, cvi_psi_vars)) %||% character()
   auto_lat <- tr$latent$auto %||% character()
   explicit_lat <- setdiff(latent_vars, auto_lat)
   auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
@@ -184,7 +200,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
 
   has_explicit <- length(explicit_lat) > 0L || length(auto_lat) > 0L
   rnd_vars <- if (has_explicit) {
-    setdiff(unique(c(tr$latent$random, tr$latent$laplace, intersect(auto$random, auto_lat))), vi_vars)
+    setdiff(unique(c(tr$latent$random, tr$latent$laplace, cvi_psi_vars, intersect(auto$random, auto_lat))), vi_vars)
   } else {
     auto$random %||% character()
   }
@@ -201,7 +217,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
 
   eff_rules <- rules
   for (v in setdiff(sr_vars, c(vi_vars, names(eff_rules)))) eff_rules[[v]] <- list(rule = "quadrature")
-  for (v in setdiff(rnd_vars, names(eff_rules))) eff_rules[[v]] <- list(rule = "laplace")
+  for (v in setdiff(rnd_vars, c(cvi_psi_vars, names(eff_rules)))) eff_rules[[v]] <- list(rule = "laplace")
   for (v in setdiff(mz_vars, names(eff_rules))) eff_rules[[v]] <- list(rule = "enumerate")
 
   ir <- jaba.ir::ir_layer(ir, data_used,
@@ -228,6 +244,8 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   prog$meta$sr_grid <- tr$sr_grid
   prog$meta$vi <- tr$vi
   prog$meta$vi_vars <- vi_vars
+  prog$meta$cvi_psi_vars <- cvi_psi_vars
+  prog$meta$psi_method <- if (length(cvi_psi_vars) > 0L) "cvi" else "laplace"
   prog$meta$rules <- eff_rules
   prog$meta$graph_plan <- gp
   prog$meta$nz_pattern <- gp$nz_pattern

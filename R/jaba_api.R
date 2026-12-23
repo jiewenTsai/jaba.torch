@@ -98,10 +98,12 @@ jaba_fit <- function(model, data = NULL,
                      inits = list(), coords = NULL, se = TRUE, units = FALSE,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
                      fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE,
-                     jacobian = FALSE, boundary = TRUE, slope_prior = c("float", "model"), ...) {
+                     jacobian = FALSE, boundary = TRUE, slope_prior = c("float", "model"),
+                     psi = c("auto", "laplace", "cvi"), ...) {
   method_missing <- missing(method)
   method <- match.arg(method)
   slope_prior <- match.arg(slope_prior)
+  psi_opt <- match.arg(psi)
   if (method == "ml") method <- "mml"
   if (method %in% c("mala", "chees_hmc")) {
     warning(sprintf("jaba_fit: method = \"%s\" is deprecated; use jaba_draws(model, data, sampler = \"%s\")", method, method),
@@ -111,9 +113,12 @@ jaba_fit <- function(model, data = NULL,
   }
   hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
-  if (method_missing && inherits(model, "jaba_dsl") &&
-      ("vi" %in% all.names(model$expr) || any(vapply(model$inference %||% list(), \(x) identical(x$name, "vi"), logical(1))))) {
-    method <- "elbo"
+  # 僅在純單位層 |> vi()（沒有同時指定 quadrature() 的跨單位 CVI）時自動切換至 method = "elbo"
+  if (method_missing && inherits(model, "jaba_dsl")) {
+    has_vi <- "vi" %in% all.names(model$expr) || any(vapply(model$inference %||% list(), \(x) identical(x$name, "vi"), logical(1)))
+    has_quad <- any(c("quadrature", "grid") %in% all.names(model$expr)) ||
+      any(vapply(model$inference %||% list(), \(x) x$name %in% c("quadrature", "grid"), logical(1)))
+    if (has_vi && !has_quad) method <- "elbo"
   }
   is_bayes <- method == "map"
 
@@ -132,6 +137,23 @@ jaba_fit <- function(model, data = NULL,
   if (inherits(gm, "gen_refused")) {
     stop("jaba_fit: ", attr(gm, "why"), call. = FALSE)
   }
+  # 雙變數 bifactor 的 g |> vi() + s |> quadrature() 仍屬單位層 VI（gm$vi_vars 非空且 gm$psi_method != "cvi"），維持 method = "elbo"
+  if (method_missing && length(gm$vi_vars %||% character()) > 0L && !identical(gm$psi_method, "cvi")) {
+    method <- "elbo"
+    if (is_bayes && inherits(model, "jaba_dsl")) {
+      is_bayes <- FALSE
+      gm <- gen_model(model, data, inits = inits, bayes = FALSE, points = points, coords = coords, outer = list())
+    }
+  }
+  psi_method_eff <- if (identical(psi_opt, "auto")) {
+    dots_pm <- list(...)$psi_method
+    if (!is.null(dots_pm)) dots_pm else (gm$psi_method %||% "laplace")
+  } else {
+    psi_opt
+  }
+  if (identical(psi_method_eff, "cvi") && length(gm$psi %||% character()) == 0L) {
+    stop("jaba_fit: psi = \"cvi\" requires a shared psi layer (e.g. crossed random effects or |> laplace() / |> vi())", call. = FALSE)
+  }
 
   dots <- list(...)
   setup_formals <- names(formals(lumos_setup))
@@ -147,10 +169,15 @@ jaba_fit <- function(model, data = NULL,
   )
   K_arg <- if (method == "iwvi" && is.null(K)) 16L else K
 
+  cvi_arg <- dots$cvi %||% list()
+  if (identical(psi_method_eff, "cvi") && is.null(cvi_arg$S) && length(gm$cvi_psi_vars %||% character()) > 0L) {
+    r1 <- gm$rules[[gm$cvi_psi_vars[1L]]]
+    if (!is.null(r1$S)) cvi_arg$S <- as.integer(r1$S)
+  }
   setup_args <- c(
     list(module = gm, embedding = emb, objective = obj, points = points, K = K_arg,
-         seed = seed, hessian = hessian),
-    dots[intersect(names(dots), setdiff(setup_formals, c("module", "embedding", "objective", "points", "K", "seed", "hessian")))]
+         seed = seed, hessian = hessian, psi_method = psi_method_eff, cvi = cvi_arg),
+    dots[intersect(names(dots), setdiff(setup_formals, c("module", "embedding", "objective", "points", "K", "seed", "hessian", "psi_method", "cvi")))]
   )
   spec <- do.call(lumos_setup, setup_args)
 
@@ -165,10 +192,15 @@ jaba_fit <- function(model, data = NULL,
     list(spec = spec, se = isTRUE(se), units = isTRUE(units), threads = threads, maxit = maxit, fixed = fixed_unc),
     dots[intersect(names(dots), setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed")))]
   )
-  # 預設的檢查（E14）：求積檢查（加 2 點重算一次目標，看估計值或目標值會不會動）與潛在變項的斜率檢查
+  # 預設的檢查（E14）：求積檢查（加 2 點重算一次目標）與 CVI 的共用層檢查（lumos_callback_psi_check）
   if (isTRUE(checks) && method %in% c("mml", "map")) {
     cbs <- fit_args$callbacks %||% list()
-    if (!any(vapply(cbs, \(cb) identical(cb$name, "quad_check"), logical(1)))) fit_args$callbacks <- c(cbs, list(lumos_callback_quad_check()))
+    if (identical(psi_method_eff, "cvi")) {
+      if (!any(vapply(cbs, \(cb) identical(cb$name, "psi_check"), logical(1)))) cbs <- c(cbs, list(lumos_callback_psi_check()))
+    } else {
+      if (!any(vapply(cbs, \(cb) identical(cb$name, "quad_check"), logical(1)))) cbs <- c(cbs, list(lumos_callback_quad_check()))
+    }
+    fit_args$callbacks <- cbs
   }
   fit <- do.call(lumos_fit, fit_args)
   if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
