@@ -1346,6 +1346,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     ),
     nz_pattern = gp$nz_pattern
   )
+  # d = 0 + laplace()：由靜態 IR 直接算出 ψ 的元素級稀疏型樣（精簡三元組），供 lumos 略過擾動點稠密 H 探測
+  psi_nz_pattern <- if (d_u == 0L && length(psi) > 0L) {
+    outer_ids <- if (length(outer_k) > 0L) vapply(outer_k, `[[`, integer(1), "k") else integer(0)
+    gen_psi_nz_pattern(ir, psi, active_decls = union(outer_ids, block_k), row_unit = if (!is.null(mz)) row_unit)
+  }
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
     lj = lj, prior = prior,
     # lumos 的尺度轉換介面：自然尺度、fixed 的未受限尺度、名稱與種類、形狀與攤平順序
@@ -1354,6 +1359,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, nz_pattern = gp$nz_pattern,
+    psi_nz_pattern = psi_nz_pattern,
     rules = gp$rules, vi_vars = prog$meta$vi_vars %||% gp$buckets$vi)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
@@ -1493,6 +1499,135 @@ psi_start <- function(ir, v) {
   if (d$dist %in% positive_dists) return(1)
   if (identical(d$dist, "dbeta")) return(0.5)
   0
+}
+
+# 從 IR 靜態計算 d = 0 + laplace() 的元素級 ψ 稀疏型樣 list(q, i, j)（僅存上三角非對角對；對角由 lumos 補齊）。
+# 支援決定性中介節點展開、多變量宣告（同列定義多個 ψ）以及 enumerate() 同單位 logsumexp 耦合。
+gen_psi_nz_pattern <- function(ir, psi, active_decls, row_unit = NULL, max_q = 5000L, max_pairs = 200000L) {
+  if (length(psi) == 0L) return(NULL)
+  lens_v <- vapply(psi, \(v) length(ir$values[[v]]), integer(1))
+  q <- sum(lens_v)
+  if (q < 2L || q > max_q) return(NULL)
+  psi_off <- stats::setNames(c(0L, cumsum(lens_v)[-length(lens_v)]), psi)
+  r_parts <- list()
+  p_parts <- list()
+  for (v in psi) {
+    d <- ir$def[[v]]
+    if (!is.null(d)) {
+      ok <- !is.na(d)
+      if (any(ok)) {
+        r_parts[[length(r_parts) + 1L]] <- as.integer(d[ok])
+        p_parts[[length(p_parts) + 1L]] <- as.integer(psi_off[[v]] + which(ok))
+      }
+    }
+  }
+  sel <- ir$reads$var %in% psi
+  if (any(sel)) {
+    r_parts[[length(r_parts) + 1L]] <- as.integer(ir$reads$row[sel])
+    p_parts[[length(p_parts) + 1L]] <- as.integer(unname(psi_off[ir$reads$var[sel]]) + as.integer(ir$reads$elem[sel]))
+  }
+  if (length(r_parts) == 0L) return(list(q = as.integer(q), i = integer(0), j = integer(0)))
+  r <- unlist(r_parts, use.names = FALSE)
+  p <- unlist(p_parts, use.names = FALSE)
+  n_rows <- length(ir$row_decl)
+  dedup_rp <- function(rr, pp) {
+    if (length(rr) <= 1L) return(list(r = rr, p = pp))
+    k <- (as.numeric(rr) - 1) * q + pp
+    keep <- !duplicated(k)
+    list(r = rr[keep], p = pp[keep])
+  }
+  dp <- dedup_rp(r, p)
+  r <- dp$r
+  p <- dp$p
+  # 經由決定性列往下傳遞 ψ 相依，碰到隨機列即停
+  if (any(!ir$row_stoch[r])) {
+    kids <- jaba.ir::ir_adjacency(ir, "down")
+    seen_k <- (as.numeric(r) - 1) * q + p
+    det_idx <- which(!ir$row_stoch[r])
+    cur_r <- r[det_idx]
+    cur_p <- p[det_idx]
+    max_steps <- length(ir$decls) + 5L
+    for (step in seq_len(max_steps)) {
+      if (length(cur_r) == 0L) break
+      ks <- kids[cur_r]
+      ln <- lengths(ks)
+      if (!any(ln > 0L)) break
+      nr <- unlist(ks, use.names = FALSE)
+      np <- rep(cur_p, ln)
+      nk <- (as.numeric(nr) - 1) * q + np
+      is_new <- !duplicated(nk) & !(nk %in% seen_k)
+      if (!any(is_new)) break
+      nr <- nr[is_new]
+      np <- np[is_new]
+      seen_k <- c(seen_k, nk[is_new])
+      r <- c(r, nr)
+      p <- c(p, np)
+      det_new <- !ir$row_stoch[nr]
+      cur_r <- nr[det_new]
+      cur_p <- np[det_new]
+    }
+  }
+  active_row <- ir$row_stoch & (ir$row_decl %in% active_decls) & (ir$layer$row_layer != "out")
+  keep <- active_row[r]
+  if (!any(keep)) return(list(q = as.integer(q), i = integer(0), j = integer(0)))
+  grp <- r[keep]
+  p <- p[keep]
+  if (!is.null(row_unit)) {
+    in_u <- !is.na(row_unit[grp])
+    if (any(in_u)) grp[in_u] <- n_rows + as.integer(row_unit[grp[in_u]])
+  }
+  ord <- order(grp, p)
+  grp <- grp[ord]
+  p <- p[ord]
+  if (length(grp) > 1L) {
+    dup <- c(FALSE, (grp[-1L] == grp[-length(grp)]) & (p[-1L] == p[-length(p)]))
+    if (any(dup)) {
+      grp <- grp[!dup]
+      p <- p[!dup]
+    }
+  }
+  rl <- rle(grp)
+  lens <- rl$lengths
+  if (all(lens <= 1L)) return(list(q = as.integer(q), i = integer(0), j = integer(0)))
+  if (any(lens > q / 2)) return(NULL)
+  ends <- cumsum(lens)
+  starts <- ends - lens + 1L
+  ii_list <- list()
+  jj_list <- list()
+  is2 <- which(lens == 2L)
+  if (length(is2) > 0L) {
+    s2 <- starts[is2]
+    ii_list[[1L]] <- p[s2]
+    jj_list[[1L]] <- p[s2 + 1L]
+  }
+  is3 <- which(lens >= 3L)
+  if (length(is3) > 0L) {
+    # 先對相同 ψ 集合去重，避免大量觀測重複組裝同一組高元對
+    seen_set <- new.env(parent = emptyenv())
+    n_acc <- if (length(ii_list)) length(ii_list[[1L]]) else 0L
+    for (g_idx in is3) {
+      sub_p <- p[starts[g_idx]:ends[g_idx]]
+      sig <- paste(sub_p, collapse = ",")
+      if (exists(sig, envir = seen_set, inherits = FALSE)) next
+      assign(sig, TRUE, envir = seen_set)
+      k <- length(sub_p)
+      n_add <- k * (k - 1L) / 2L
+      n_acc <- n_acc + n_add
+      if (n_acc > max_pairs * 4L) return(NULL)
+      ii_list[[length(ii_list) + 1L]] <- rep(sub_p[-k], times = seq.int(k - 1L, 1L, by = -1L))
+      jj_list[[length(jj_list) + 1L]] <- unlist(lapply(seq.int(2L, k), \(t) sub_p[t:k]), use.names = FALSE)
+    }
+  }
+  ii <- unlist(ii_list, use.names = FALSE)
+  jj <- unlist(jj_list, use.names = FALSE)
+  if (length(ii) > 1L) {
+    pk <- (as.numeric(ii) - 1) * q + jj
+    keep_p <- !duplicated(pk)
+    ii <- ii[keep_p]
+    jj <- jj[keep_p]
+  }
+  if (length(ii) > max_pairs) return(NULL)
+  list(q = as.integer(q), i = as.integer(ii), j = as.integer(jj))
 }
 
 # 一個宣告的列與單位的對照（n、unit、pos、R、full、per、nu、outer、sub）。只在建立時用，產生的閉包不拿它
