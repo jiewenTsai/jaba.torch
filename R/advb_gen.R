@@ -121,8 +121,39 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
 
-  # ---- 單位：d >= 1（有 quadrature() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
-  has_sr <- length(lay$sr) > 0L
+  # ---- 單位：d >= 1（有 quadrature()/vi() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
+  gp <- prog$meta$graph_plan
+  if (is.null(gp)) {
+    eff_r <- stats::setNames(vector("list", length(c(lay$sr, lay$random, lay$marginalize))), c(lay$sr, lay$random, lay$marginalize))
+    for (v in lay$sr) eff_r[[v]] <- list(rule = "quadrature")
+    for (v in lay$random) eff_r[[v]] <- list(rule = "laplace")
+    for (v in lay$marginalize) eff_r[[v]] <- list(rule = "enumerate")
+    gp <- jaba.ir::ir_graph_plan(ir, rules = eff_r, prior = if (isTRUE(prog$bayes)) "map" else "ml")
+  }
+  bf_fold <- NULL
+  bf_et <- gp$elim_tree
+  if (identical(bf_et$kind, "bifactor") && is.null(mz) && identical(latent, "own") &&
+      all(c(bf_et$gen, bf_et$spec) %in% lay$sr) &&
+      !identical(gp$rules[[bf_et$spec]]$rule, "vi") &&
+      identical(as.integer(ir$layer$idx[[bf_et$gen]]), seq_len(bf_et$n_person)) &&
+      identical(as.integer(ir$layer$idx[[bf_et$spec]]), seq_len(bf_et$n_units))) {
+    ks_sp <- unique(ir$row_decl[jaba.ir::ir_var_rows(ir, bf_et$spec)])
+    ks_sp <- ks_sp[vapply(ks_sp, \(k) identical(ir$decls[[k]]$type, "stoch"), logical(1))]
+    g_sp1 <- ir_decl_rows(ir, ks_sp[1L])[1L]
+    mu_sp <- jaba.ir::ir_row_param(ir, g_sp1, "mean")
+    sd_sp <- jaba.ir::ir_row_param(ir, g_sp1, "sd")
+    if (length(ks_sp) == 1L && is.finite(mu_sp) && is.finite(sd_sp) && sd_sp > 0) {
+      q_sp <- as.integer(gp$rules[[bf_et$spec]]$points %||% points %||% 10L)
+      gh_sp <- lumos::lumos_ghq_1d(q_sp)
+      b_slot <- stats::ave(seq_along(bf_et$person), bf_et$person, FUN = seq_along)
+      bf_fold <- list(gen = bf_et$gen, spec = bf_et$spec, person = bf_et$person,
+        n_person = bf_et$n_person, n_units = bf_et$n_units, decls = bf_et$decls,
+        spec_decl = ks_sp, nodes = mu_sp + sd_sp * gh_sp$nodes, log_w = gh_sp$log_weights,
+        q = q_sp, b_slot = as.integer(b_slot), B_max = as.integer(max(b_slot)))
+    }
+  }
+  sr_core <- if (!is.null(bf_fold)) bf_fold$gen else lay$sr
+  has_sr <- length(sr_core) > 0L
   uc <- prog$meta$unit_cache %||% new.env(parent = emptyenv())
   ul <- NULL
   ru <- list(lat_rows = integer(0))
@@ -130,7 +161,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   lat_unit <- list()
   lat_k <- list()
   if (has_sr) {
-    ul <- uc$ul %||% unit_labels(ir, lay$sr, if (!is.null(mz)) mz$z else character(), ir$layer$idx[lay$sr])
+    ul <- if (is.null(bf_fold)) uc$ul else NULL
+    ul <- ul %||% unit_labels(ir, sr_core, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_core])
     n_unit <- ul$n_unit
     if (anyNA(ul$elem_unit)) gen_stop("some elements of the quadrature() variable have no distribution")
     cnt <- tabulate(ul$elem_unit, nbins = n_unit)
@@ -139,7 +171,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (d_u > 6L) gen_stop("a unit has ", d_u, " latent dimensions (quadrature supports at most 6)")
     k_of <- stats::ave(seq_along(ul$elem_unit), ul$elem_unit, FUN = seq_along)
     off <- 0L
-    for (v in lay$sr) {
+    for (v in sr_core) {
       idx <- as.integer(ir$layer$idx[[v]])
       mu <- rep(NA_integer_, length(ir$values[[v]]))
       mk <- mu
@@ -149,7 +181,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       lat_k[[v]] <- mk
       off <- off + length(idx)
     }
-    ru <- uc$ru_init %||% ir_lat_row_units(ir, lay$sr, ul)
+    ru <- (if (is.null(bf_fold)) uc$ru_init else NULL) %||% ir_lat_row_units(ir, sr_core, ul)
     row_unit <- ru$row_unit
     child <- jaba.ir::ir_adjacency(ir, "down")
     frontier <- ru$lat_rows
@@ -164,13 +196,32 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         frontier <- integer(0)
       }
     }
+    if (!is.null(bf_fold)) {
+      sp_rows <- as.integer(ir$def[[bf_fold$spec]])
+      row_spec <- rep(NA_integer_, jaba.ir::ir_n_rows(ir))
+      row_spec[sp_rows] <- seq_along(sp_rows)
+      fr_sp <- sp_rows[!is.na(sp_rows)]
+      while (length(fr_sp) > 0L) {
+        to <- unlist(child[fr_sp], use.names = FALSE)
+        from <- rep(fr_sp, lengths(child[fr_sp]))
+        new <- is.na(row_spec[to])
+        if (any(new)) {
+          row_spec[to[new]] <- row_spec[from[new]]
+          fr_sp <- unique(to[new][!ir$row_stoch[to[new]]])
+        } else {
+          fr_sp <- integer(0)
+        }
+      }
+      bf_fold$row_spec <- row_spec
+    }
     if (!is.null(mz)) {
       add <- is.na(row_unit) & !is.na(mz$label)
       row_unit[add] <- mz$label[add]
     }
     in_sr <- !is.na(row_unit)
     block_k <- ir$order[ir$order %in% unique(ir$row_decl[in_sr])]
-    outer_k <- if (is.null(mz)) outer_plan(ir, block_k, in_sr) else outer_plan(ir, setdiff(block_k, mz$z_decl), in_sr, skip = mz$z_decl)
+    skip_k <- c(if (!is.null(mz)) mz$z_decl, if (!is.null(bf_fold)) bf_fold$spec_decl)
+    outer_k <- if (length(skip_k) == 0L) outer_plan(ir, block_k, in_sr) else outer_plan(ir, setdiff(block_k, skip_k), in_sr, skip = skip_k)
   } else if (!is.null(mz)) {
     # d = 0 純離散潛在類別（LCA / DCM）
     d_u <- 0L
@@ -222,8 +273,9 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   is_data <- vapply(ir$vars, \(x) isTRUE(x$data), logical(1))
   layered <- c(lay$fixed, lay$random, lay$sr)
   dyn_names <- union(names(ir$vars)[!is_data], layered)
-  # 列舉變數在每個類別下是已知的值：當成靜態的（見最後的各類別迴圈）
+  # 列舉變數與 bifactor 單位內一維折疊的特定因素在各節點／各類別下是已知常數：當成靜態的
   if (!is.null(mz)) dyn_names <- setdiff(dyn_names, mz$z)
+  if (!is.null(bf_fold)) dyn_names <- setdiff(dyn_names, bf_fold$spec)
   determ_names <- unique(unlist(lapply(ir$decls, \(dd) if (identical(dd$type, "determ")) dd$target)))
   fun_env <- jaba.ir::ir_fun_env()
   assign("[", jaba.ir::ir_elementwise_bracket, envir = fun_env)
@@ -256,8 +308,17 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     unit <- unit[o]
     grid <- dk$grid[act, , drop = FALSE]
     per <- tabulate(unit, nbins = n_unit)
+    b_idx <- NULL
+    B_max <- NULL
+    if (!is.null(bf_fold) && k %in% bf_fold$decls) {
+      sp_el <- bf_fold$row_spec[rows[act]]
+      if (anyNA(sp_el)) gen_stop("a bifactor row of `", dk$target, "` has no specific factor element")
+      b_idx <- bf_fold$b_slot[sp_el]
+      B_max <- bf_fold$B_max
+    }
     ctx_env(list(n = length(act), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)),
-      per = per, nu = n_unit, outer = FALSE, sub = stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[, j])), colnames(grid))))
+      per = per, nu = n_unit, outer = FALSE, b_idx = b_idx, B_max = B_max,
+      sub = stats::setNames(lapply(seq_len(ncol(grid)), \(j) as.integer(grid[, j])), colnames(grid))))
   }
   # 外層（不屬於任何單位）的敘述：全部的列當成一個單位，沒有節點維度。同一套編譯器，節點的形狀是 [1, 1, 列(, C)]
   outer_ctx <- function(k, keep) {
@@ -524,7 +585,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     num_node(ctx, vals, el$ns >= 1L)
   }
   read_var0 <- function(v, el, ctx, depth) {
-    if (v %in% lay$sr) {
+    if (v %in% sr_core) {
       if (ctx$outer) return(read_known(v, el, ctx) %||% gen_stop("an outer row reads an unobserved element of `", v, "`"))
       return(read_latent(v, el, ctx))
     }
@@ -799,13 +860,23 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     unit <- ctx$unit[keep]
     per <- tabulate(unit, nbins = ctx$nu)
     ctx_env(list(n = length(keep), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)), per = per,
-      nu = ctx$nu, outer = ctx$outer, sub = lapply(ctx$sub, `[`, keep)))
+      nu = ctx$nu, outer = ctx$outer, b_idx = if (!is.null(ctx$b_idx)) ctx$b_idx[keep], B_max = ctx$B_max, sub = lapply(ctx$sub, `[`, keep)))
   }
-  # 一個宣告的對數密度節點 → 每個單位的和 [n 或 1, S 或 1]
+  # 一個宣告的對數密度節點 → 每個單位的和 [n 或 1, S 或 1]（或 bifactor 子單位的和 [n 或 1, S 或 1, B_max]）
   finish <- function(lp, ctx, target) {
     if (isTRUE(lp$mat)) gen_stop("the log density of `", target, "` is a matrix")
     if (lp$vec) lp <- reduce_last(lp, \(t, rowd) t$sum(-1L, keepdim = !rowd))
     f <- lp$f
+    if (!is.null(ctx$b_idx)) {
+      M <- array(0, c(ctx$nu, ctx$R, ctx$B_max))
+      M[cbind(ctx$unit, ctx$pos, ctx$b_idx)] <- 1
+      if (same_units(ctx, M)) {
+        mt4 <- tt(M[1L, , ])$reshape(c(1L, 1L, ctx$R, ctx$B_max))
+        return(if (lp$rowd) slim(\(E) (f(E)$unsqueeze(4L) * mt4)$sum(3L)) else slim(\(E) (f(E)$reshape(c(1L, 1L, 1L, 1L)) * mt4)$sum(3L)))
+      }
+      mk <- add_data(M)
+      return(if (lp$rowd) slim(\(E) (f(E)$unsqueeze(4L) * E$dat[[mk]]$unsqueeze(2L))$sum(3L)) else slim(\(E) (f(E)$reshape(c(1L, 1L, 1L, 1L)) * E$dat[[mk]]$unsqueeze(2L))$sum(3L)))
+    }
     if (!lp$rowd) {
       # 每一列的值都相同（一個數）：乘上各單位的列數
       if (ctx$full) {
@@ -1087,8 +1158,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     std_term <- NULL
     if (has_sr && latent == "std") {
       # θ = 平均 + 尺度 × u，u 是標準常態。只在潛在變項自己的宣告是 normal 或 multi_normal、而且參數不含 u 時能用
-      lk <- Filter(\(k) ir$decls[[k]]$target %in% lay$sr, stoch_k)
-      if (length(lk) != 1L || length(lay$sr) != 1L) gen_stop("latent = \"std\" needs one quadrature() variable with one distribution statement")
+      lk <- Filter(\(k) ir$decls[[k]]$target %in% sr_core, stoch_k)
+      if (length(lk) != 1L || length(sr_core) != 1L) gen_stop("latent = \"std\" needs one quadrature() variable with one distribution statement")
       dl <- ir$decls[[lk]]
       cl <- ctxs[[as.character(lk)]]
       if (isTRUE(dl$truncated) || !dl$dist %in% c("dnorm", "dmnorm")) gen_stop("latent = \"std\" needs a normal or multi_normal latent variable")
@@ -1119,7 +1190,27 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     build_all <- function() Filter(Negate(is.null), lapply(stoch_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
     class_f <- NULL
     class_mask <- NULL
-    if (is.null(mz)) {
+    if (!is.null(bf_fold)) {
+      core_k <- setdiff(stoch_k, bf_fold$decls)
+      bf_k <- intersect(stoch_k, bf_fold$decls)
+      core_f <- Filter(Negate(is.null), lapply(core_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
+      s_dims <- dims_of(bf_fold$spec)
+      bf_node_f <- lapply(seq_len(bf_fold$q), function(m) {
+        sv <- array(bf_fold$nodes[m], if (length(s_dims) > 1L) s_dims else bf_fold$n_units)
+        assign(bf_fold$spec, sv, envir = static_env)
+        Filter(Negate(is.null), lapply(bf_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
+      })
+      lw_t <- tt(bf_fold$log_w)$reshape(c(1L, 1L, 1L, bf_fold$q))
+      bf_combined <- slim(function(E) {
+        parts <- lapply(bf_node_f, function(fl) {
+          acc <- fl[[1L]](E)
+          if (length(fl) > 1L) for (j in 2:length(fl)) acc <- acc + fl[[j]](E)
+          acc
+        })
+        (torch::torch_stack(torch::torch_broadcast_tensors(parts), dim = 4L) + lw_t)$logsumexp(4L)$sum(3L)
+      })
+      decl_f <- c(core_f, list(bf_combined))
+    } else if (is.null(mz)) {
       decl_f <- build_all()
     } else {
       zk <- mz$z_decl
@@ -1228,7 +1319,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   dat_t <- lapply(store$data, tt)
   if (n_unit > 0L && length(dat_t) == 0L) dat_t <- list(x0 = torch::torch_ones(c(n_unit, 1L), dtype = dt64()))
   rows_per <- if (length(stoch_k) > 0L) vapply(ctxs[as.character(stoch_k)], \(cx) cx$R, numeric(1)) else numeric(0)
-  pts_out <- if (d_u > 0L) as.integer(points %||% prog$meta$sr_adaptive %||% default_quad_points(d_u)) else 1L
+  sr_ad <- prog$meta$sr_adaptive
+  if (!is.null(bf_fold)) {
+    sr_ad <- gp$rules[[bf_fold$gen]]$points
+  } else if (!is.null(sr_ad) && (length(sr_ad) > 1L || anyNA(sr_ad))) {
+    sr_ad <- if (all(is.na(sr_ad))) NULL else max(sr_ad, na.rm = TRUE)
+  }
+  pts_out <- if (d_u > 0L) as.integer(points %||% sr_ad %||% default_quad_points(d_u)) else 1L
   lo_out <- prog$lower
   hi_out <- prog$upper
   info_out <- list(rows_max = rows_per,
@@ -1237,6 +1334,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # 觀測數（nobs()、BIC() 用）：有觀測的隨機列數；bayes：目標含先驗與 Jacobian（MAP），logLik() 據此警告
   n_obs <- as.integer(sum(ir$row_stoch & ir$row_obs))
   bayes_out <- isTRUE(prog$bayes)
+  gp_slim <- list(
+    est_vars = gp$est_vars,
+    rules = gp$rules,
+    buckets = gp$buckets,
+    decl_scope = gp$decl_scope,
+    active_decls = gp$active_decls,
+    elim_tree = c(
+      gp$elim_tree[intersect(c("kind", "vars", "gen", "spec", "n_person", "n_units", "dim", "has_discrete", "cont_vars", "disc_vars"), names(gp$elim_tree))],
+      if (!is.null(bf_fold)) list(folded_spec = bf_fold$spec, folded_points = bf_fold$q)
+    ),
+    nz_pattern = gp$nz_pattern
+  )
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
     lj = lj, prior = prior,
     # lumos 的尺度轉換介面：自然尺度、fixed 的未受限尺度、名稱與種類、形狀與攤平順序
@@ -1244,7 +1353,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
-    outer_info = outer$info)
+    outer_info = outer$info, graph_plan = gp_slim, nz_pattern = gp$nz_pattern,
+    rules = gp$rules, vi_vars = prog$meta$vi_vars %||% gp$buckets$vi)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
       gen_stop("the outer part of the objective is not finite at the starting values")

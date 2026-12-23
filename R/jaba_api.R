@@ -99,6 +99,7 @@ jaba_fit <- function(model, data = NULL,
                      points = NULL, K = NULL, hessian = c("auto", "fixed", "exact"),
                      fixed = NULL, threads = NULL, maxit = 500L, seed = 1L, checks = TRUE,
                      jacobian = FALSE, boundary = TRUE, slope_prior = c("float", "model"), ...) {
+  method_missing <- missing(method)
   method <- match.arg(method)
   slope_prior <- match.arg(slope_prior)
   if (method == "ml") method <- "mml"
@@ -110,6 +111,10 @@ jaba_fit <- function(model, data = NULL,
   }
   hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
+  if (method_missing && inherits(model, "jaba_dsl") &&
+      ("vi" %in% all.names(model$expr) || any(vapply(model$inference %||% list(), \(x) identical(x$name, "vi"), logical(1))))) {
+    method <- "elbo"
+  }
   is_bayes <- method == "map"
 
   # MAP 的目標（D13）：預設不含 Jacobian（眾數在自然尺度，和 Stan optimize、PyMC find_MAP 相同），
