@@ -1,3 +1,135 @@
+# jaba.torch (development version)
+
+- Two guards for the code of the package (`R/aaa_tensor.R`): every tensor made from R data goes through one function that
+  copies it and makes doubles float64, and `+ - * / ^` give an R number or vector the dtype of the tensor it meets. Code
+  outside the package is not changed. A test fails when a function calls `torch::torch_tensor()` directly. Both can go
+  when R torch fixes the two traps (mlverse/torch pull requests 1471 and 1496).
+- `jaba_casewise()` with one latent dimension: the quadrature nodes are copied (a one-column matrix was borrowed from R).
+
+# jaba.torch 0.8.0
+
+- `jaba_dif_tree()` adjusts for impact: with `impact = TRUE` (new, the default) the mean of the latent variable is
+  regressed on the partitioning variables, in every node again, so groups that differ in ability but not in the items no
+  longer split the tree. In a simulation (2PL, 600 persons, 8 items, three groups that differ in mean, no DIF) the tree
+  split in 100% of 200 data sets without the adjustment and in 4% with it. Without impact it costs some power (0.90 to
+  0.86 for two items with DIF 0.9) and time (one more fit of the root, more parameters). Only the mean is adjusted: with a
+  group whose SD is 1.4 instead of 1 the tree still split in 12%. **Trees can differ from 0.7**; `impact = FALSE` gives the
+  old behaviour. Models with other than univariate normal latent variables need `impact = FALSE`, or a latent regression
+  written in the model.
+- `jaba_dif_tree()`: node fits keep the parameters fixed with `jaba_fit(fixed = )` (they were estimated freely in the
+  nodes).
+- `jaba_save()` / `jaba_load()`: write a fit to a file and read it back in another session (`saveRDS()` cannot write
+  torch tensors). Needs lumos 0.8.7.
+
+# jaba.torch 0.7.2
+
+- MAP prior adjustments: `lkj_corr(eta)` and `wishart(nu, diag(D))` with `eta`, `nu` or `D` given in the data (or the
+  model's environment) now get the boundary-avoiding term when they should (review 17b).
+- `jaba_cut()`: `se = "naive"` no longer fits the first module's Hessian and covariance (only its values are used);
+  `fixed =` goes to the module that owns each name (it was passed to both, and the first rejected names it lacks); the
+  joint covariance with a psi layer uses a pseudo-inverse (fixed elements made it singular); a `cut(se = "naive")` or
+  `cut(se = "corrected")` in the model is the default when `se` is not given. Needs lumos 0.8.6.
+
+# jaba.torch 0.7.1
+
+Fixes from an external review (each reproduced first):
+
+- `jaba_casewise()`: the unit modes started at 0 and took plain Newton steps, so units whose log density is not concave
+  there (a 3PL with steep slopes: 735 of 2000 units) ended at a saddle or on the wrong side, and the function failed.
+  It now starts at the best of 0 and the quadrature nodes, corrects the Newton direction with the absolute eigenvalues,
+  keeps a unit in place when 30 halvings do not help, and checks that every mode is a maximum.
+- `jaba_casewise()`, `jaba_score_test()`, `jaba_ipcr()`, `jaba_dif_tree()`: models with `fix()`, a derived quantity, or
+  `lkj_corr()` stopped with "length of 'dimnames' [2] not equal to array extent" (the natural-scale names have another
+  length than the unconstrained vector). The labels are now those of the unconstrained parameters in that case.
+- `jaba_ipcr(se = "HC3")`: collinear covariates stopped (singular X'X); a unit of leverage 1 made every SE NaN.
+- MAP prior adjustments (`jaba_map_outer()`): a single slope lost the user's prior under the floating prior (log a minus
+  its own mean is 0), so it was flat; it now keeps its prior. `lkj_corr()` without `eta` (1) gets the boundary-avoiding
+  term. Pipes are unwrapped through `fix()`, `tie()`, `ordered()`, and deterministic statements (`eta <- ...`) are
+  substituted, so slopes and scales written that way are found (also by the slope check after a fit).
+- `ord_logit(probit = TRUE)`: far in the right tail (about 38 SD) the category probability was -Inf with a NaN
+  gradient; it now uses the left tail there, as the node masses do.
+- `jaba_draws(fit, ...)` on a MAP fit without the Jacobian: arguments given now override those stored in the fit.
+- `jaba_psis()`: a log ratio of +Inf stops with a clear message.
+- `jaba_cut()`: `cut(se = , draws = , feedback = )` settings in the model that the two-step fit does not use give a
+  warning instead of being ignored.
+- Posterior SD in `jaba_casewise()` uses the centred second moment.
+
+# jaba.torch 0.7.0
+
+- Per-unit results and score-based tests for fits whose units are independent given the parameters
+  (`quadrature()` latent variables; E30 and D17 in the lab log):
+  - `jaba_casewise()`: each unit's marginal log-likelihood, scores on the unconstrained scale,
+    individual parameter contributions and posterior means and SDs, by adaptive Gauss-Hermite
+    quadrature at each unit's mode and one forward-mode Jacobian. For a MAP fit the scores sum to
+    minus the prior gradient and are centred (Debelak, Pawel, Strobl & Merkle, 2022).
+  - `jaba_score_test()`: double maximum, Cramer-von Mises, supLM, LMuo and maxLMo tests along a
+    unit moderator (strucchange), overall and by item with Holm-adjusted p-values.
+  - `jaba_ipcr()`: individual parameter contribution regression (model or HC3 standard errors).
+  - `jaba_dif_tree()`: DIF trees with `partykit::mob()`; each node is refitted from the same
+    module on its units; numeric partitioning variables are cut into quantile groups and tested
+    with maxLMo.
+  - Checked against the RTMB jaba references frozen in jaba-golden `ref_casewise/` (g217, g218,
+    g221, g224: scores to 1e-5, IPCR to 1e-6, and mirt's `estfun()`). In a simulation (2PL, 200
+    replications) the centred MAP tests had the same type I error and power as the MML tests;
+    without centring they rejected up to twice as often.
+
+# jaba.torch 0.6.1
+
+- With `method = "map"` and `boundary = TRUE` (the default), the boundary-avoiding prior also covers multivariate
+  normal latent variables: the `sd` vector gets the gamma(2, 0) kernel like other scales, and the correlation matrix
+  (`corr =`, or `cov =` with an `lkj_corr(eta <= 1)` or `wishart(nu <= d + 1)` prior) gets 0.5 log det R, so that
+  together they are the Wishart(d + 2, scale to infinity) prior of Chung et al. (2015, JEBS). In a random intercept
+  and slope model with 10 to 50 groups and a true correlation of 0.8, 20 to 45 percent of the fits without it ended
+  at a correlation of +-1 and some failed; with it none did, at the cost of shrinking the correlation towards 0
+  (bias -0.16 with 10 groups, -0.03 with 50).
+- `jaba_fit(optimizer = "nlminb")` passes through to `lumos_fit()` (lumos 0.8.2); the default stays L-BFGS-B.
+
+# jaba.torch 0.6.0
+
+## Changes in behaviour
+
+- `jaba_fit()` now defaults to `method = "map"` (it was `"mml"`): the mode with the priors written in the model,
+  empirical Bayes for the integrated latent variables. `method = "mml"` still ignores the priors of the outer
+  parameters, as mirt and TAM do by default.
+- The MAP is the mode on the natural scale (`jacobian = FALSE`), as Stan's `optimize` and PyMC's `find_MAP` give it:
+  a prior means what the literature means, and estimates no longer depend on which transform jaba.torch uses
+  internally. Its standard errors are those of the penalized likelihood. `jacobian = TRUE` gives the previous
+  mode on the unconstrained scale.
+- `boundary = TRUE` (default): the scale of an integrated latent variable whose prior has positive density at 0
+  (half_normal, exponential, pc_sd, ...) gets the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013), so the
+  mode is not at 0. Without it a half_normal(1) scale went to 5e-5 on sparse 2PL data; with it, 0.21. An estimate
+  at the boundary is reported.
+- `slope_prior = "float"` (default): parameters that multiply a quadrature latent variable get BILOG's floating
+  prior, log a ~ normal(mean of log a, 0.5), in place of the prior written in the model. On sparse 2PL data
+  (simulation E16, 50 replications per condition) it had the smallest error of a when the slopes were centred away
+  from 1 (bias 0.03 to 0.06, against -0.24 for a fixed lognormal(0, 0.5)), and the same error otherwise; MML
+  put a above 5 or below 0.05 in 10% to 38% of the data sets. `slope_prior = "model"` keeps the model's priors.
+- `jaba_draws()` always samples the posterior on the unconstrained scale: its MAP start uses `jacobian = TRUE` and
+  none of the MAP-only adjustments. Given a MAP fit without the Jacobian, it refits with it (with a message).
+- What was chosen is in `fit$records$map`.
+
+# jaba.torch 0.5.2
+
+- `jaba_fit()` runs two checks by default (`checks = TRUE`). With `"mml"` and `"map"`: the quadrature check (two
+  more points, one more evaluation). With `"mml"`, `"map"` and `"laplace"`: a slope check that warns when a
+  parameter multiplying a quadrature latent variable is above 5 latent SDs (the integral then needs many points and
+  too few pull the estimate further) or near zero. Results are in `fit$records$quad_check` and
+  `fit$records$latent_slope`.
+
+* Designs where units read different elements of a parameter (each person answers a different set of items, planned
+  missingness, adaptive tests) index the parameter with lumos 0.8.0's `lumos_index_select()` instead of a one-hot
+  product of size units x rows x items. Same estimates and standard errors to the last digit; one evaluation of a
+  2PL with 2000 persons, 20 answers each, took 20.5 ms with 100 items and 79.9 ms with 400 items, now 5.6 ms for both.
+  Needs lumos >= 0.8.0.
+
+# jaba.torch 0.5.1
+
+* `jaba_draws(sampler = )` stays `"chees_hmc"` (default) or `"mala"`: the two samplers lumos 0.7.2 keeps. GHMC and
+  MEADS were tried (lumos 0.7.1) and removed; see lumos's NEWS for the comparison.
+* `mixture()` works again. When the compilers were merged in 0.4.6 the `lpdf_<dist>()` components that jaba.ir's
+  `mixture()` writes were left out, so every mixture model stopped with "function `lpdf_dnorm` is not supported". They
+  now use lumos's elementwise densities; a test checks the log-likelihood against the closed-form mixture.
+
 # jaba.torch 0.5.0
 
 Phase 2, step 2.1 of the 2026-12-20 refactor: the engines moved to lumos.

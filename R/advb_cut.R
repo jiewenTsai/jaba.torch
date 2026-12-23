@@ -11,9 +11,19 @@
 #   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
 # 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
 cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
+  se_given <- !missing(se)
   se <- match.arg(se)
   mods <- cut_modules(model, data)
   psi_c <- mods$psi
+  # 模式裡 cut(se = ) 是 naive 或 corrected、而且沒有給 se 引數時照模式
+  if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "naive")) se <- as.character(mods$se)
+  # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
+  if (!is.null(mods$se) && !as.character(mods$se) %in% c("auto", se)) {
+    warning(sprintf("cut_fit: the model asks for cut(se = \"%s\"); the two-step fit uses se = \"%s\" (the `se` argument)",
+      as.character(mods$se), se), call. = FALSE)
+  }
+  unused <- c(if (isTRUE(mods$feedback)) "feedback", if (!is.null(mods$draws) && !identical(as.numeric(mods$draws), 50)) "draws")
+  if (length(unused)) warning("cut_fit: cut(", paste(unused, collapse = ", "), ") only applies to sampling; ignored here", call. = FALSE)
   start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
   # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 gen_model()，
   # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 lumos_setup()，其餘（threads、maxit、chunk……）給 lumos_fit()
@@ -33,11 +43,26 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
     g
   }
   setup <- function(g, extra = list()) do.call(lumos_setup, c(list(g), utils::modifyList(setup_args, extra)))
-  run <- function(m, dat, st) {
-    g <- build(m, dat, st)
-    list(gen = g, fit = do.call(lumos_fit, c(list(setup(g), se = TRUE), fit_args)))
+  # fixed 分給擁有那個名稱的模組（兩步的參數不同）
+  fixed_all <- fit_args$fixed
+  if (!is.null(fixed_all)) {
+    owners <- c(all.vars(mods$m1$expr), all.vars(mods$m2$expr))
+    if (length(setdiff(names(fixed_all), owners))) {
+      stop("cut_fit: fixed names that are not parameters of either module: ", paste(setdiff(names(fixed_all), owners), collapse = ", "), call. = FALSE)
+    }
   }
-  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1))
+  run <- function(m, dat, st, se_fit = TRUE) {
+    g <- build(m, dat, st)
+    fa <- fit_args
+    fa$fixed <- NULL
+    if (!is.null(fixed_all)) {
+      fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
+      if (length(fx)) fa$fixed <- fx
+    }
+    list(gen = g, fit = do.call(lumos_fit, c(list(setup(g), se = se_fit), fa)))
+  }
+  # naive：第一步只要 ψc 的值，不算它的 Hessian 與共變數
+  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), se_fit = se == "corrected")
   # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
   nat <- lumos_natural(s1$fit)
   if (!all(psi_c %in% nat$var)) stop("cut_fit: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
@@ -48,7 +73,8 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
     if (identical(nat$order, "col")) array(x, sh) else aperm(array(x, rev(sh)), rev(seq_along(sh)))
   }
   vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
-  v1 <- nat$vcov[pick_idx, pick_idx, drop = FALSE]
+  v1 <- if (!is.null(nat$vcov)) nat$vcov[pick_idx, pick_idx, drop = FALSE]
+  if (se == "corrected" && is.null(v1)) stop("cut_fit: the first module has no covariance (its Hessian is not positive definite); use se = \"naive\"", call. = FALSE)
   s2 <- run(mods$m2, c(data, vals), start_of(mods$m2))
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
@@ -83,7 +109,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
       ec <- engine_of(gc2)
       shape_c <- lapply(gc2$par[psi_c], \(t) t$shape)
       function(v) {
-        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) torch::torch_tensor(as.numeric(v[[nm]]), dtype = dt64())$reshape(shape_c[[nm]])))
+        par <- c(f2$par, lapply(stats::setNames(psi_c, psi_c), \(nm) torch_tensor(as.numeric(v[[nm]]), dtype = dt64())$reshape(shape_c[[nm]])))
         ec$eval(par[names(gc2$par)])$g[keep]
       }
     }, error = function(e) NULL)
@@ -111,7 +137,8 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
     if (nrow(out$vcov) > k2) {
       # 第二步含 ψ 層時同步傳遞外層不確定性增量到 (θ, ψ) 與 (ψ, ψ) 區塊，維持聯合共變數正定
       V21 <- f2$vcov[(k2 + 1L):nrow(f2$vcov), seq_len(k2), drop = FALSE]
-      J2 <- V21 %*% solve(V2)
+      # V2 can be singular (fixed elements have zero rows): a pseudo-inverse over the free part
+      J2 <- V21 %*% cut_pinv(V2)
       out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)] <- V21 + J2 %*% dV2
       out$vcov[seq_len(k2), (k2 + 1L):nrow(out$vcov)] <- t(out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)])
       out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] <- out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] + J2 %*% dV2 %*% t(J2)
@@ -122,4 +149,12 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
   }
   out$se <- sqrt(diag(out$vcov))
   structure(out, class = "cut_fit")
+}
+
+# pseudo-inverse of a symmetric matrix (eigenvalues below a relative 1e-12 treated as 0)
+cut_pinv <- function(V) {
+  e <- eigen(0.5 * (V + t(V)), symmetric = TRUE)
+  keep <- e$values > 1e-12 * max(abs(e$values), 1e-300)
+  if (!any(keep)) return(matrix(0, nrow(V), ncol(V)))
+  e$vectors[, keep, drop = FALSE] %*% (t(e$vectors[, keep, drop = FALSE]) / e$values[keep])
 }
