@@ -1,5 +1,5 @@
 # 每個單位的對數概似、score 與 IPC；score-based 檢定、IPC 迴歸與 DIF 樹（E30、D17）
-# 做法同 RTMB jaba 的 jaba_casewise()：在估計值解出每個單位潛在變項的眾數與曲率，適應性 Gauss-Hermite 節點
+# 做法同 jaba.rtmb 的 jaba_casewise()：在估計值解出每個單位潛在變項的眾數與曲率，適應性 Gauss-Hermite 節點
 # 固定在那裡，每個單位的邊際對數概似對外層參數的 Jacobian 用前向 AD 一次求出（lumos_jacfwd）
 
 #' Per-unit log-likelihoods, scores and individual parameter contributions

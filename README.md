@@ -63,3 +63,21 @@ draws <- jaba_draws(m, dat, n_chains = 16, n_warmup = 100, n_samples = 150)
 ```
 
 > Legacy v0.1–v0.3 solvers (`jaba_gva`, `jaba_smi`, `method = "elgm"`) are archived in [`jiewenTsai/jaba.torch-legacy`](https://github.com/jiewenTsai/jaba.torch-legacy).
+
+## Related packages
+
+| Package | What it does |
+|---|---|
+| jaba.ir | The model language `jaba_model()`, the graph intermediate representation, the transforms and the declaration-level graph plan. Every other package reads it |
+| jaba.rtmb | The RTMB engine: each unknown gets its own integration method (quadrature, grid, sum, Laplace); the outer layer is fitted by ML, ELGM or MCMC |
+| jaba.torch | This package. The R torch engine. Writes a model as a lumos functional model: MML, MAP, Laplace, variational inference and sampling |
+| lumos | Float64 torch primitives, bijectors, quadrature and batched engines under jaba.torch |
+| jaba | Conditional updates planned from the graph: Gibbs sampling and ECM, with a C++ core |
+| jaba.code | Writes a jaba model's sampler or ECM as plain R code; the message graph and the rules can be edited |
+| libjaba | Header-only C++ core (Polya-Gamma, truncated normal, ordinal responses, elementary symmetric functions) that jaba links to |
+
+## License
+
+jaba.torch is free software under the GNU General Public License, version 3 or later (GPL (>= 3)); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.
+
+jaba.torch calls, but does not include, torch (MIT) and lumos (GPL (>= 3)).
