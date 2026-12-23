@@ -28,7 +28,7 @@ jaba_unpipe <- function(r) {
   how <- NA_character_
   while (is.call(r) && length(r) >= 2L && is.name(r[[1L]])) {
     h <- as.character(r[[1L]])
-    if (h %in% c("quadrature", "grid", "laplace", "enumerate", "latent", "vi")) {
+    if (h %in% c("quadrature", "grid", "laplace", "enumerate", "latent", "vi", "variational")) {
       if (is.na(how)) how <- h
     } else if (!h %in% c("fix", "tie", "ordered")) {
       break

@@ -121,7 +121,35 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
 
-  # ---- 單位：d >= 1（有 quadrature()/vi() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
+  # ---- 檢查觀測反應變項支撐（防二元資料編成 1/2 靜默跑出天價目標） ----
+  obs_summary <- list()
+  for (k in ir$order) {
+    dk <- ir$decls[[k]]
+    if (!identical(dk$type, "stoch")) next
+    v <- dk$target
+    if (!isTRUE(ir$vars[[v]]$data)) next
+    vals <- as.numeric(ir$values[[v]])
+    obs_m <- ir$observed[[v]]
+    if (!is.null(obs_m)) vals <- vals[as.logical(obs_m)]
+    vals <- vals[!is.na(vals)]
+    if (length(vals) == 0L) next
+    obs_summary[[v]] <- list(dist = dk$dist, n = length(vals), min = min(vals), max = max(vals))
+    if (dk$dist %in% c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog", "dbern_3pl")) {
+      if (any(vals != 0 & vals != 1)) {
+        uvals <- sort(unique(vals))
+        hint <- if (identical(uvals, c(1, 2))) " (looks like 1/2-coded factor or matrix; subtract 1 to make it 0/1)" else ""
+        gen_stop(sprintf("observed response `%s` for bernoulli() has values in [%g, %g] (expected 0/1)%s",
+          v, min(vals), max(vals), hint))
+      }
+    } else if (dk$dist %in% c("dpois", "dpois_log", "dnegbin", "dnegbin_log", "dzipois", "dzipois_logit", "dzinb")) {
+      if (any(vals < 0) || any(abs(vals - round(vals)) > 1e-8)) {
+        gen_stop(sprintf("observed count response `%s` for %s() must be non-negative integers (got [%g, %g])",
+          v, dk$dist, min(vals), max(vals)))
+      }
+    }
+  }
+
+  # ---- 單位：d >= 1（有 quadrature()/vi()/variational() 變數）或 d = 0（純外層、純 laplace()、純離散 enumerate()） ----
   gp <- prog$meta$graph_plan
   if (is.null(gp)) {
     eff_r <- stats::setNames(vector("list", length(c(lay$sr, lay$random, lay$marginalize))), c(lay$sr, lay$random, lay$marginalize))
@@ -130,29 +158,44 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     for (v in lay$marginalize) eff_r[[v]] <- list(rule = "enumerate")
     gp <- jaba.ir::ir_graph_plan(ir, rules = eff_r, prior = if (isTRUE(prog$bayes)) "map" else "ml")
   }
-  bf_fold <- NULL
+  bf_folds <- list()
   bf_et <- gp$elim_tree
+  make_bf_leaf <- function(gen_v, sp_v, person_vec, n_person_v, n_units_v, decls_v) {
+    ks_sp <- unique(ir$row_decl[jaba.ir::ir_var_rows(ir, sp_v)])
+    ks_sp <- ks_sp[vapply(ks_sp, \(k) identical(ir$decls[[k]]$type, "stoch"), logical(1))]
+    if (length(ks_sp) != 1L) return(NULL)
+    g_sp1 <- ir_decl_rows(ir, ks_sp[1L])[1L]
+    mu_sp <- jaba.ir::ir_row_param(ir, g_sp1, "mean")
+    sd_sp <- jaba.ir::ir_row_param(ir, g_sp1, "sd")
+    if (!is.finite(mu_sp) || !is.finite(sd_sp) || sd_sp <= 0) return(NULL)
+    q_sp <- as.integer(gp$rules[[sp_v]]$points %||% points %||% 10L)
+    gh_sp <- lumos::lumos_ghq_1d(q_sp)
+    b_slot <- stats::ave(seq_along(person_vec), person_vec, FUN = seq_along)
+    list(gen = gen_v, spec = sp_v, person = person_vec,
+      n_person = n_person_v, n_units = n_units_v, decls = decls_v,
+      spec_decl = ks_sp, nodes = mu_sp + sd_sp * gh_sp$nodes, log_w = gh_sp$log_weights,
+      q = q_sp, b_slot = as.integer(b_slot), B_max = as.integer(max(b_slot)))
+  }
   if (identical(bf_et$kind, "bifactor") && is.null(mz) && identical(latent, "own") &&
       all(c(bf_et$gen, bf_et$spec) %in% lay$sr) &&
       !identical(gp$rules[[bf_et$spec]]$rule, "vi") &&
       identical(as.integer(ir$layer$idx[[bf_et$gen]]), seq_len(bf_et$n_person)) &&
       identical(as.integer(ir$layer$idx[[bf_et$spec]]), seq_len(bf_et$n_units))) {
-    ks_sp <- unique(ir$row_decl[jaba.ir::ir_var_rows(ir, bf_et$spec)])
-    ks_sp <- ks_sp[vapply(ks_sp, \(k) identical(ir$decls[[k]]$type, "stoch"), logical(1))]
-    g_sp1 <- ir_decl_rows(ir, ks_sp[1L])[1L]
-    mu_sp <- jaba.ir::ir_row_param(ir, g_sp1, "mean")
-    sd_sp <- jaba.ir::ir_row_param(ir, g_sp1, "sd")
-    if (length(ks_sp) == 1L && is.finite(mu_sp) && is.finite(sd_sp) && sd_sp > 0) {
-      q_sp <- as.integer(gp$rules[[bf_et$spec]]$points %||% points %||% 10L)
-      gh_sp <- lumos::lumos_ghq_1d(q_sp)
-      b_slot <- stats::ave(seq_along(bf_et$person), bf_et$person, FUN = seq_along)
-      bf_fold <- list(gen = bf_et$gen, spec = bf_et$spec, person = bf_et$person,
-        n_person = bf_et$n_person, n_units = bf_et$n_units, decls = bf_et$decls,
-        spec_decl = ks_sp, nodes = mu_sp + sd_sp * gh_sp$nodes, log_w = gh_sp$log_weights,
-        q = q_sp, b_slot = as.integer(b_slot), B_max = as.integer(max(b_slot)))
-    }
+    lf1 <- make_bf_leaf(bf_et$gen, bf_et$spec, bf_et$person, bf_et$n_person, bf_et$n_units, bf_et$decls)
+    if (!is.null(lf1)) bf_folds <- list(lf1)
+  } else if (identical(bf_et$kind, "bifactor_multi") && is.null(mz) && identical(latent, "own") &&
+      all(c(bf_et$gen, bf_et$specs) %in% lay$sr) &&
+      all(!vapply(bf_et$specs, \(sv) identical(gp$rules[[sv]]$rule, "vi"), logical(1))) &&
+      identical(as.integer(ir$layer$idx[[bf_et$gen]]), seq_len(bf_et$n_person))) {
+    lfl <- lapply(bf_et$specs, function(sv) {
+      lv <- bf_et$leaves[[sv]]
+      if (!identical(as.integer(ir$layer$idx[[sv]]), seq_len(lv$n_units))) return(NULL)
+      make_bf_leaf(bf_et$gen, sv, lv$person, bf_et$n_person, lv$n_units, lv$decls)
+    })
+    if (all(!vapply(lfl, is.null, logical(1)))) bf_folds <- lfl
   }
-  sr_core <- if (!is.null(bf_fold)) bf_fold$gen else lay$sr
+  bf_fold <- if (length(bf_folds) > 0L) bf_folds[[1L]] else NULL
+  sr_core <- if (length(bf_folds) > 0L) bf_folds[[1L]]$gen else lay$sr
   has_sr <- length(sr_core) > 0L
   uc <- prog$meta$unit_cache %||% new.env(parent = emptyenv())
   ul <- NULL
@@ -196,23 +239,27 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         frontier <- integer(0)
       }
     }
-    if (!is.null(bf_fold)) {
-      sp_rows <- as.integer(ir$def[[bf_fold$spec]])
-      row_spec <- rep(NA_integer_, jaba.ir::ir_n_rows(ir))
-      row_spec[sp_rows] <- seq_along(sp_rows)
-      fr_sp <- sp_rows[!is.na(sp_rows)]
-      while (length(fr_sp) > 0L) {
-        to <- unlist(child[fr_sp], use.names = FALSE)
-        from <- rep(fr_sp, lengths(child[fr_sp]))
-        new <- is.na(row_spec[to])
-        if (any(new)) {
-          row_spec[to[new]] <- row_spec[from[new]]
-          fr_sp <- unique(to[new][!ir$row_stoch[to[new]]])
-        } else {
-          fr_sp <- integer(0)
+    if (length(bf_folds) > 0L) {
+      for (fi in seq_along(bf_folds)) {
+        lf <- bf_folds[[fi]]
+        sp_rows <- as.integer(ir$def[[lf$spec]])
+        row_spec <- rep(NA_integer_, jaba.ir::ir_n_rows(ir))
+        row_spec[sp_rows] <- seq_along(sp_rows)
+        fr_sp <- sp_rows[!is.na(sp_rows)]
+        while (length(fr_sp) > 0L) {
+          to <- unlist(child[fr_sp], use.names = FALSE)
+          from <- rep(fr_sp, lengths(child[fr_sp]))
+          new <- is.na(row_spec[to])
+          if (any(new)) {
+            row_spec[to[new]] <- row_spec[from[new]]
+            fr_sp <- unique(to[new][!ir$row_stoch[to[new]]])
+          } else {
+            fr_sp <- integer(0)
+          }
         }
+        bf_folds[[fi]]$row_spec <- row_spec
       }
-      bf_fold$row_spec <- row_spec
+      bf_fold <- bf_folds[[1L]]
     }
     if (!is.null(mz)) {
       add <- is.na(row_unit) & !is.na(mz$label)
@@ -220,7 +267,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }
     in_sr <- !is.na(row_unit)
     block_k <- ir$order[ir$order %in% unique(ir$row_decl[in_sr])]
-    skip_k <- c(if (!is.null(mz)) mz$z_decl, if (!is.null(bf_fold)) bf_fold$spec_decl)
+    skip_k <- c(if (!is.null(mz)) mz$z_decl, unlist(lapply(bf_folds, `[[`, "spec_decl"), use.names = FALSE))
     outer_k <- if (length(skip_k) == 0L) outer_plan(ir, block_k, in_sr) else outer_plan(ir, setdiff(block_k, skip_k), in_sr, skip = skip_k)
   } else if (!is.null(mz)) {
     # d = 0 純離散潛在類別（LCA / DCM）
@@ -275,7 +322,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   dyn_names <- union(names(ir$vars)[!is_data], layered)
   # 列舉變數與 bifactor 單位內一維折疊的特定因素在各節點／各類別下是已知常數：當成靜態的
   if (!is.null(mz)) dyn_names <- setdiff(dyn_names, mz$z)
-  if (!is.null(bf_fold)) dyn_names <- setdiff(dyn_names, bf_fold$spec)
+  if (length(bf_folds) > 0L) dyn_names <- setdiff(dyn_names, vapply(bf_folds, `[[`, character(1), "spec"))
   determ_names <- unique(unlist(lapply(ir$decls, \(dd) if (identical(dd$type, "determ")) dd$target)))
   fun_env <- jaba.ir::ir_fun_env()
   assign("[", jaba.ir::ir_elementwise_bracket, envir = fun_env)
@@ -310,11 +357,16 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     per <- tabulate(unit, nbins = n_unit)
     b_idx <- NULL
     B_max <- NULL
-    if (!is.null(bf_fold) && k %in% bf_fold$decls) {
-      sp_el <- bf_fold$row_spec[rows[act]]
-      if (anyNA(sp_el)) gen_stop("a bifactor row of `", dk$target, "` has no specific factor element")
-      b_idx <- bf_fold$b_slot[sp_el]
-      B_max <- bf_fold$B_max
+    if (length(bf_folds) > 0L) {
+      for (lf in bf_folds) {
+        if (k %in% lf$decls) {
+          sp_el <- lf$row_spec[rows[act]]
+          if (anyNA(sp_el)) gen_stop("a bifactor row of `", dk$target, "` has no specific factor element")
+          b_idx <- lf$b_slot[sp_el]
+          B_max <- lf$B_max
+          break
+        }
+      }
     }
     ctx_env(list(n = length(act), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)),
       per = per, nu = n_unit, outer = FALSE, b_idx = b_idx, B_max = B_max,
@@ -1190,26 +1242,29 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     build_all <- function() Filter(Negate(is.null), lapply(stoch_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
     class_f <- NULL
     class_mask <- NULL
-    if (!is.null(bf_fold)) {
-      core_k <- setdiff(stoch_k, bf_fold$decls)
-      bf_k <- intersect(stoch_k, bf_fold$decls)
+    if (length(bf_folds) > 0L) {
+      all_bf_decls <- unique(unlist(lapply(bf_folds, `[[`, "decls"), use.names = FALSE))
+      core_k <- setdiff(stoch_k, all_bf_decls)
       core_f <- Filter(Negate(is.null), lapply(core_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
-      s_dims <- dims_of(bf_fold$spec)
-      bf_node_f <- lapply(seq_len(bf_fold$q), function(m) {
-        sv <- array(bf_fold$nodes[m], if (length(s_dims) > 1L) s_dims else bf_fold$n_units)
-        assign(bf_fold$spec, sv, envir = static_env)
-        Filter(Negate(is.null), lapply(bf_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
-      })
-      lw_t <- tt(bf_fold$log_w)$reshape(c(1L, 1L, 1L, bf_fold$q))
-      bf_combined <- slim(function(E) {
-        parts <- lapply(bf_node_f, function(fl) {
-          acc <- fl[[1L]](E)
-          if (length(fl) > 1L) for (j in 2:length(fl)) acc <- acc + fl[[j]](E)
-          acc
+      leaf_fs <- lapply(bf_folds, function(lf) {
+        bf_k <- intersect(stoch_k, lf$decls)
+        s_dims <- dims_of(lf$spec)
+        bf_node_f <- lapply(seq_len(lf$q), function(m) {
+          sv <- array(lf$nodes[m], if (length(s_dims) > 1L) s_dims else lf$n_units)
+          assign(lf$spec, sv, envir = static_env)
+          Filter(Negate(is.null), lapply(bf_k, \(k) build_decl(k, ctxs[[as.character(k)]])))
         })
-        (torch::torch_stack(torch::torch_broadcast_tensors(parts), dim = 4L) + lw_t)$logsumexp(4L)$sum(3L)
+        lw_t <- tt(lf$log_w)$reshape(c(1L, 1L, 1L, lf$q))
+        slim(function(E) {
+          parts <- lapply(bf_node_f, function(fl) {
+            acc <- fl[[1L]](E)
+            if (length(fl) > 1L) for (j in 2:length(fl)) acc <- acc + fl[[j]](E)
+            acc
+          })
+          (torch::torch_stack(torch::torch_broadcast_tensors(parts), dim = 4L) + lw_t)$logsumexp(4L)$sum(3L)
+        })
       })
-      decl_f <- c(core_f, list(bf_combined))
+      decl_f <- c(core_f, leaf_fs)
     } else if (is.null(mz)) {
       decl_f <- build_all()
     } else {
@@ -1341,11 +1396,14 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     decl_scope = gp$decl_scope,
     active_decls = gp$active_decls,
     elim_tree = c(
-      gp$elim_tree[intersect(c("kind", "vars", "gen", "spec", "n_person", "n_units", "dim", "has_discrete", "cont_vars", "disc_vars"), names(gp$elim_tree))],
-      if (!is.null(bf_fold)) list(folded_spec = bf_fold$spec, folded_points = bf_fold$q)
+      gp$elim_tree[intersect(c("kind", "vars", "gen", "spec", "specs", "n_person", "n_units", "dim", "has_discrete", "cont_vars", "disc_vars"), names(gp$elim_tree))],
+      if (length(bf_folds) > 0L) list(folded_spec = vapply(bf_folds, `[[`, character(1), "spec"),
+        folded_points = vapply(bf_folds, `[[`, integer(1), "q"))
     ),
-    nz_pattern = gp$nz_pattern
+    nz_pattern = gp$nz_pattern,
+    cse_count = length(gp$cse %||% list())
   )
+  graph_data <- tryCatch(jaba.ir::ir_graph_data(gp), error = \(e) NULL)
   # 由靜態 IR 直接算出 ψ 的元素級稀疏型樣（精簡三元組），涵蓋 d = 0（供 lumos 略過擾動點稠密 H 探測）
   # 與 d >= 1（消去每單位 θ_i 後，同單位觸及之 ψ 元素形成道德圖 clique，並推導稀疏 Cholesky 型樣供 CVI 用）
   psi_nz_pattern <- if (length(psi) > 0L) {
@@ -1367,7 +1425,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
-    outer_info = outer$info, graph_plan = gp_slim, nz_pattern = gp$nz_pattern,
+    outer_info = outer$info, graph_plan = gp_slim, graph_data = graph_data, nz_pattern = gp$nz_pattern,
+    obs_summary = obs_summary,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
     psi_method = prog$meta$psi_method %||% "laplace",
     cvi_psi_vars = prog$meta$cvi_psi_vars %||% character(),
@@ -1641,84 +1700,13 @@ gen_psi_nz_pattern <- function(ir, psi, active_decls, row_unit = NULL, max_q = 5
   list(q = as.integer(q), i = as.integer(ii), j = as.integer(jj))
 }
 
-# 由 ψ 道德圖稀疏型樣 list(q, i, j) 計算填零排序（AMD）與精確符號 Cholesky 下三角型樣（P A P^T = L L^T）。
-# 採 Stieltjes（M-矩陣）對角優勢構造：A_kk = deg(k) + 2、A_ij = -1，確保所有符號填零嚴格負值不抵消。
-# 回傳 CSC 序 (li >= lj, col_ptr, diag_pos) 以直接支援 O(nnz) 稀疏三角解 L^T delta = z 與反傳。
+# 委派給 lumos::cvi_resolve_chol_pattern（消除 jaba.torch 與 lumos 的重複實作）
 gen_psi_chol_pattern <- function(nz, q, max_dense_q = 250L) {
   q <- as.integer(q)
   if (length(q) != 1L || is.na(q) || q < 1L) return(NULL)
-  make_dense <- function(q) {
-    li <- unlist(lapply(seq_len(q), \(j) j:q), use.names = FALSE)
-    lj <- rep(seq_len(q), times = seq.int(q, 1L, by = -1L))
-    col_ptr <- c(0L, cumsum(seq.int(q, 1L, by = -1L)))
-    diag_pos <- col_ptr[seq_len(q)] + 1L
-    n_edges <- as.integer(q * (q - 1L) / 2L)
-    list(
-      q = q, perm = seq_len(q), inv_perm = seq_len(q),
-      li = as.integer(li), lj = as.integer(lj),
-      col_ptr = as.integer(col_ptr), diag_pos = as.integer(diag_pos),
-      nnz = as.integer(length(li)), n_edges = n_edges, fill_in = 0L, dense = TRUE
-    )
-  }
-  if (q == 1L) return(make_dense(1L))
-  if (is.null(nz)) {
-    return(if (q <= max_dense_q) make_dense(q) else NULL)
-  }
-  ii <- as.integer(nz$i)
-  jj <- as.integer(nz$j)
-  ok <- !is.na(ii) & !is.na(jj) & ii >= 1L & ii <= q & jj >= 1L & jj <= q & ii != jj
-  ii <- ii[ok]
-  jj <- jj[ok]
-  if (length(ii) == 0L) {
-    return(list(
-      q = q, perm = seq_len(q), inv_perm = seq_len(q),
-      li = seq_len(q), lj = seq_len(q),
-      col_ptr = seq.int(0L, q), diag_pos = seq_len(q),
-      nnz = q, n_edges = 0L, fill_in = 0L, dense = FALSE
-    ))
-  }
-  # 規範化至嚴格上三角並去重
-  lo <- pmin(ii, jj)
-  hi <- pmax(ii, jj)
-  pk <- (as.numeric(lo) - 1) * q + hi
-  keep <- !duplicated(pk)
-  lo <- lo[keep]
-  hi <- hi[keep]
-  n_edges <- length(lo)
-  if (!requireNamespace("Matrix", quietly = TRUE)) {
-    return(if (q <= max_dense_q) make_dense(q) else NULL)
-  }
-  deg <- tabulate(c(lo, hi), nbins = q)
-  A <- Matrix::sparseMatrix(
-    i = c(seq_len(q), lo),
-    j = c(seq_len(q), hi),
-    x = c(as.numeric(deg) + 2, rep(-1, n_edges)),
-    dims = c(q, q),
-    symmetric = TRUE
-  )
-  ch <- Matrix::Cholesky(A, perm = TRUE, LDL = FALSE)
-  perm <- as.integer(ch@perm) + 1L
-  inv_perm <- integer(q)
-  inv_perm[perm] <- seq_len(q)
-  L_mat <- Matrix::expand1(ch, "L")
-  Lt <- methods::as(L_mat, "TsparseMatrix")
-  li <- as.integer(Lt@i) + 1L
-  lj <- as.integer(Lt@j) + 1L
-  ord <- order(lj, li)
-  li <- li[ord]
-  lj <- lj[ord]
-  col_cnt <- tabulate(lj, nbins = q)
-  col_ptr <- c(0L, cumsum(col_cnt))
-  diag_pos <- which(li == lj)
-  nnz <- length(li)
-  fill_in <- max(0L, as.integer(nnz - q - n_edges))
-  list(
-    q = q, perm = perm, inv_perm = inv_perm,
-    li = li, lj = lj,
-    col_ptr = as.integer(col_ptr), diag_pos = as.integer(diag_pos),
-    nnz = as.integer(nnz), n_edges = as.integer(n_edges),
-    fill_in = fill_in, dense = (nnz >= as.integer(q * (q + 1L) / 2L))
-  )
+  if (is.null(nz) && q > max_dense_q) return(NULL)
+  if (!requireNamespace("Matrix", quietly = TRUE) && !is.null(nz) && q > max_dense_q) return(NULL)
+  getFromNamespace("cvi_resolve_chol_pattern", "lumos")(NULL, nz, q, max_dense_q = max_dense_q)
 }
 
 # 一個宣告的列與單位的對照（n、unit、pos、R、full、per、nu、outer、sub）。只在建立時用，產生的閉包不拿它
