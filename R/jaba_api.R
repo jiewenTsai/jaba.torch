@@ -502,7 +502,7 @@ jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span 
 #' ```
 #'
 #' jaba.torch estimates models with its torch engine only. The RTMB engine (`jaba()` with data, `jaba_ml()`,
-#' `jaba_elgm()`, `jaba_mcmc()`) is in the jaba package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
+#' `jaba_elgm()`, `jaba_mcmc()`) is in the jaba.rtmb package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
 #' jabaBugs package: <https://github.com/jiewenTsai/jabaBugs>.
 #'
 #' @param code A model block `{ ... }`.
@@ -518,7 +518,7 @@ jaba <- function(code, data = list(), ...) {
   if (is_block || inherits(tryCatch(code, error = function(e) NULL), c("jaba_dsl", "jaba_model"))) {
     stop("jaba: jaba.torch does not build models from data any more; estimate with jaba_fit(model, data) ",
       "or model |> fit(data). The RTMB engine (jaba(model, data), jaba_ml(), jaba_elgm(), jaba_mcmc()) is in ",
-      "the jaba package", call. = FALSE)
+      "the jaba.rtmb package", call. = FALSE)
   }
   stop("jaba: write the model as a block, jaba({ ... }) or jaba_model({ ... }); BUGS code goes through the ",
     "jabaBugs package (https://github.com/jiewenTsai/jabaBugs)", call. = FALSE)

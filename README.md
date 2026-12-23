@@ -4,6 +4,8 @@
 
 `jaba.torch` is built on [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) (declarative DSL + graph IR) and [`lumos`](https://github.com/jiewenTsai/lumos) (strict float64 C++ libtorch tape, the unit-marginal estimation engines, and batched MCMC). jaba.torch itself is the compiler from the IR to a lumos functional model and the `jaba_*` functions. It estimates hierarchical, psychometric (IRT, MIRT, MNLFA, GRM, DCM/LCA), cross-classified random-effects (CCREM), and dynamic structural equation (DSEM) models with **zero `RTMB`/`TMB` runtime dependency**.
 
+Status: under development. The interface may still change, the package is not on CRAN, and there is no paper describing it yet.
+
 ## Three-Layer Architecture
 
 ```text
@@ -43,6 +45,16 @@ remotes::install_github("jiewenTsai/jaba.torch")
 ```r
 library(jaba.torch)
 
+# Simulated 2PL data in long format: one row per response
+set.seed(1)
+N <- 500
+J <- 10
+person <- rep(seq_len(N), times = J)
+item <- rep(seq_len(J), each = N)
+theta <- rnorm(N)
+y <- rbinom(N * J, 1, plogis(runif(J, 0.7, 1.5)[item] * theta[person] - rnorm(J)[item]))
+dat <- list(y = y, person = person, item = item, N = N, J = J)   # the sizes N and J go in the list too
+
 m <- jaba_model({
   a ~ lognormal(0, 0.5, dim = J)
   b ~ normal(0, 2, dim = J)
@@ -50,7 +62,7 @@ m <- jaba_model({
   y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
 })
 
-# Point estimation + SE (MML by default, or MAP)
+# Point estimates and SEs. method = "map" is the default; method = "mml" is marginal maximum likelihood
 fit <- jaba_fit(m, dat, method = "map", se = TRUE)
 jaba_report(fit)
 jaba_weak(fit)

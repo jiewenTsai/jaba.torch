@@ -28,6 +28,6 @@ f <- m |> fit(dat, method = "mml")
 }\if{html}{\out{</div>}}
 
 jaba.torch estimates models with its torch engine only. The RTMB engine (\code{jaba()} with data, \code{jaba_ml()},
-\code{jaba_elgm()}, \code{jaba_mcmc()}) is in the jaba package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
+\code{jaba_elgm()}, \code{jaba_mcmc()}) is in the jaba.rtmb package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
 jabaBugs package: \url{https://github.com/jiewenTsai/jabaBugs}.
 }

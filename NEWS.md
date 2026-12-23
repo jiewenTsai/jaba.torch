@@ -1,5 +1,9 @@
 # jaba.torch (development version)
 
+- `print()` of a fit notes when the objective is nearly flat in one direction and names the parameters involved
+  (from lumos). A 2PL with free slopes and a free standard deviation of the latent variable is reported this way.
+- The README example carries its own data. Messages and the help page name the jaba.rtmb package.
+
 - When a factor indexes a parameter (`a[item]` with `item` a factor), the elements are named by the levels:
   `a[q01]`, not `a[1]`. The integer codes of a factor follow the order of its levels, which need not be the order
   in the data, so `a[1]` could be any item. Named dimensions with `coords` label the elements in the same way.
