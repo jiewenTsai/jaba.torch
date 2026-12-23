@@ -211,7 +211,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     cnt <- tabulate(ul$elem_unit, nbins = n_unit)
     d_u <- as.integer(cnt[1L])
     if (any(cnt != d_u)) gen_stop("units have different numbers of latent elements")
-    if (d_u > 6L) gen_stop("a unit has ", d_u, " latent dimensions (quadrature supports at most 6)")
+    if (d_u > 6L) {
+      # 常見的原因：交叉設計的兩個潛在變項（人與評分者）都放在單位層，資料拆不成彼此獨立的單位，全部併成一個
+      why <- if (length(sr_core) > 1L && n_unit < length(ul$elem_unit) / 6) {
+        vi_here <- intersect(sr_core, names(Filter(\(r) identical(r$rule, "vi"), prog$meta$tr$rules %||% list())))
+        paste0(". ", paste(sr_core, collapse = ", "), " do not split into independent units: an observation reads elements of ",
+          "more than one of them, so they merge into ", n_unit, " unit", if (n_unit == 1L) "" else "s",
+          ". Keep the variable of each unit (for example the persons) as `|> quadrature()` and mark the shared one ",
+          "(raters, items) with `|> variational()` (collapsed variational inference) or `|> laplace()`",
+          if (length(vi_here) > 1L) paste0("; `|> variational()` on all of ", paste(vi_here, collapse = ", "), " asks for one unit-level variational family over all of them") else "")
+      } else ""
+      gen_stop("a unit has ", d_u, " latent dimensions (quadrature supports at most 6)", why)
+    }
     k_of <- stats::ave(seq_along(ul$elem_unit), ul$elem_unit, FUN = seq_along)
     off <- 0L
     for (v in sr_core) {

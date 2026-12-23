@@ -195,7 +195,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   for (v in setdiff(rnd_vars, c(cvi_psi_vars, names(eff_rules)))) eff_rules[[v]] <- list(rule = "laplace")
   for (v in setdiff(mz_vars, names(eff_rules))) eff_rules[[v]] <- list(rule = "enumerate")
 
-  ir <- jaba.ir::ir_layer(ir, data_used,
+  ir <- tryCatch(jaba.ir::ir_layer(ir, data_used,
     fixed = fixed,
     random = rnd_vars %||% character(),
     sr = sr_vars %||% character(),
@@ -204,7 +204,20 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     pd_par = pd_par,
     ordered_par = ordered_par,
     bayes = bayes
-  )
+  ), jaba_no_layer = function(e) {
+    # 有一個潛在變項標了規則之後，其餘的不再自動分配。沒標的那個會落到「不在任何層」：用 DSL 的詞講原因
+    marked <- names(rules)
+    if (!has_explicit || length(marked) == 0L) stop(e)
+    how <- vapply(marked, \(v) sprintf("%s |> %s()", v, if (identical(rules[[v]]$rule, "vi")) "variational" else rules[[v]]$rule), "")
+    loose <- paste(e$vars, collapse = ", ")
+    stop(sprintf(paste0("%s has no inference rule. Once one latent variable is marked (%s), the others are not ",
+      "assigned automatically: add `|> quadrature()` (integrated for each unit), `|> laplace()` or `|> variational()` to %s.%s"),
+      loose, paste(how, collapse = ", "), loose,
+      if (any(vapply(rules, \(r) identical(r$rule, "vi"), logical(1)))) {
+        paste0(" For crossed designs (persons by raters), `|> quadrature()` on the variable of each unit with ",
+          "`|> variational()` on the shared one gives collapsed variational inference")
+      } else ""), call. = FALSE)
+  })
   jaba.ir::ir_validate(ir)
   gp <- jaba.ir::ir_graph_plan(ir,
     rules = eff_rules,
