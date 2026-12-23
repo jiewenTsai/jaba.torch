@@ -1,5 +1,15 @@
 # jaba.torch (development version)
 
+- When a factor indexes a parameter (`a[item]` with `item` a factor), the elements are named by the levels:
+  `a[q01]`, not `a[1]`. The integer codes of a factor follow the order of its levels, which need not be the order
+  in the data, so `a[1]` could be any item. Named dimensions with `coords` label the elements in the same way.
+  Integer indices keep `a[1]`, `a[2]`. `jaba_profile(fit, "a[q01]")` takes the label. Needs jaba.ir with
+  `dsl_translate()$labels`.
+
+- `nobs()` of a fit with latent variables at the unit level is the number of units (persons); it was the number
+  of responses. `BIC()` changes accordingly and agrees with mirt and lavaan. `nobs(fit, type = "rows")` gives
+  the number of observed rows (lumos).
+
 - Collapsed variational inference is documented in `?jaba_fit`: `|> quadrature()` on the latent variable of each
   unit with `|> variational()` (the same as `|> vi()`) on the shared one, `psi = "cvi"`, and `cvi = list(...)`.
   `jaba_fit(maxit = )` now caps its outer rounds, and an unknown name in `cvi = list()` is an error.

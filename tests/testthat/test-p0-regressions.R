@@ -131,8 +131,11 @@ test_that("P0-5: nobs(), BIC() for MML, and logLik() warns for MAP", {
   torch::torch_set_num_threads(1L)
   x <- p0_2pl(N = 120L, J = 5L)
   f <- jaba_fit(x$model, x$data, method = "mml", se = FALSE, threads = 1L)
-  expect_identical(nobs(f), 600L)
-  expect_identical(attr(logLik(f), "nobs"), 600L)
+  # 有單位層潛在變項：觀測數是人數（和 mirt、lavaan 的 BIC 一致），列數另外給
+  expect_identical(nobs(f), 120L)
+  expect_identical(nobs(f, type = "rows"), 600L)
+  expect_identical(attr(logLik(f), "nobs"), 120L)
+  expect_equal(stats::BIC(f), -2 * as.numeric(logLik(f)) + attr(logLik(f), "df") * log(120))
   expect_true(is.finite(stats::BIC(f)))
   fm <- jaba_fit(x$model, x$data, method = "map", se = FALSE, threads = 1L)
   expect_warning(logLik(fm), "penalized")

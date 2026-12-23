@@ -1370,10 +1370,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     val <- new_E(par)$val
     c(lapply(stats::setNames(fx, fx), \(v) val[[v]]$index_select(1L, nat_it[[v]])), val[derived])
   })
+  # 元素名稱：v[1]、v[2,3]。那一軸有標籤（索引它的因子的水準，或 coords）時用標籤：v[item08]
+  axis_labels <- prog$meta$tr$labels %||% list()
   el_names <- function(v, ix) {
     dm <- dims_of(v)
     if (prod(dm) == 1L) return(v)
-    sprintf("%s[%s]", v, if (length(dm) > 1L) apply(arrayInd(ix, dm), 1L, paste, collapse = ",") else ix)
+    sub <- if (length(dm) > 1L) arrayInd(ix, dm) else matrix(as.integer(ix), ncol = 1L)
+    lb <- axis_labels[[v]]
+    parts <- lapply(seq_along(dm), function(a) {
+      l <- if (length(lb) >= a) lb[[a]]
+      if (is.character(l) && length(l) == dm[a]) l[sub[, a]] else as.character(sub[, a])
+    })
+    sprintf("%s[%s]", v, do.call(paste, c(parts, sep = ",")))
   }
   nat_names <- c(unlist(lapply(fx, \(v) el_names(v, nat_idx[[v]]))), unlist(lapply(derived, \(v) el_names(v, seq_len(prod(dims_of(v)))))))
   nat_kind <- c(rep("outer", sum(lengths(nat_idx))), rep("derived", length(nat_names) - sum(lengths(nat_idx))))
