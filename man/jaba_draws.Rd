@@ -14,9 +14,9 @@ jaba_report(fit, level = 0.95)
 \item{model}{A model from \code{jaba_model()} containing \code{cut()} declarations.}
 \item{data}{Named list or data.frame of observed data and sizes. For \code{jaba_draws()}: only with a model, not with a fit.}
 \item{inits}{Optional named list of starting values.}
-\item{se}{Either \code{"corrected"} (default) or \code{"naive"}.}
+\item{se}{Either \code{"corrected"} (default) or \code{"naive"}. When not given, a \code{cut(se = )} in the model decides.}
 \item{fit}{For \code{jaba_draws()}: a fit from \code{jaba_fit()} with standard errors, or a model from \code{jaba_model()} / \code{jaba_check()}; a model is first fitted by MAP (with priors and Jacobians) and its covariance preconditions the sampler. For \code{jaba_report()}: a fit or draws.}
-\item{sampler}{Outer sampler: \code{"chees_hmc"} (default) or \code{"mala"}.}
+\item{sampler}{\code{"chees_hmc"} (default) or \code{"mala"}.}
 \item{level}{Confidence / credible interval level.}
 \item{...}{For \code{jaba_cut()}: generator arguments (\code{points}, \code{coords}, \code{latent}, \code{share}) and arguments of \code{lumos::lumos_setup()} and \code{lumos::lumos_fit()}. For \code{jaba_draws()}: arguments of \code{lumos::lumos_draws()} (\code{n_chains}, \code{n_warmup}, \code{n_samples}, \code{units}, ...); with a model also arguments of \code{jaba_fit()} for the MAP fit. \code{seed} and \code{threads} go to both.}
 }
