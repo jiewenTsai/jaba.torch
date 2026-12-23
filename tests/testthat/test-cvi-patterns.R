@@ -167,3 +167,73 @@ test_that("2PL random-item dense moral graph, nested diagonal psi, and q = 1 psi
   expect_equal(cp1$nnz, 1L)
   expect_equal(cp1$diag_pos, 1L)
 })
+
+
+test_that("Block 4 syntax: theta |> quadrature() + psi |> vi() routes to CVI and jaba_fit(psi = 'cvi') works", {
+  skip_if_no_torch()
+  skip_if_not_installed("Matrix")
+  skip_if_not(lumos::lumos_ad_available())
+  torch::torch_set_num_threads(1L)
+
+  set.seed(4040)
+  N <- 40L
+  R <- 12L
+  person <- rep(seq_len(N), each = 2L)
+  br <- ((seq_len(N) - 1L) %% R) + 1L
+  rater <- as.integer(rbind(br, (br %% R) + 1L))
+  y <- rbinom(length(person), 1L, plogis(0.2 + rnorm(N, 0, 1.0)[person] + rnorm(R, 0, 1.0)[rater]))
+  dat <- list(N = N, R = R, person = person, rater = rater, y = y)
+
+  # 1) Zero-new-keyword CVI syntax: theta |> quadrature() + u |> vi(S = 12)
+  m_cvi <- jaba.ir::jaba_model({
+    b0 ~ normal(0, 5)
+    sd_th ~ half_normal(2.5)
+    sd_r ~ half_normal(2.5)
+    theta ~ normal(0, sd_th, dim = N) |> quadrature(points = 5)
+    u ~ normal(0, sd_r, dim = R) |> vi(S = 12)
+    y ~ bernoulli(logit = b0 + theta[person] + u[rater], observed = TRUE)
+  })
+  gm_cvi <- jaba.torch:::gen_model(m_cvi, dat, bayes = TRUE)
+  expect_identical(gm_cvi$psi, "u")
+  expect_identical(gm_cvi$psi_method, "cvi")
+  expect_identical(gm_cvi$cvi_psi_vars, "u")
+  expect_length(gm_cvi$vi_vars, 0L)
+  expect_identical(gm_cvi$graph_plan$elim_tree$kind, "independent_1d")
+
+  fit_cvi <- jaba_fit(m_cvi, dat, se = TRUE, checks = TRUE, threads = 2L, seed = 7L)
+  expect_s3_class(fit_cvi, "lumos_fit")
+  expect_identical(fit_cvi$spec$psi_method, "cvi")
+  expect_equal(fit_cvi$records$cvi$S, 12L)
+  expect_identical(fit_cvi$records$se_kind, "CVI profiled linear response")
+  expect_false(is.null(fit_cvi$records$psi_check))
+  expect_identical(fit_cvi$records$psi_check$mode, "cvi_double_S")
+  expect_true(is.null(fit_cvi$records$quad_check))
+  expect_false(is.null(fit_cvi$vcov))
+  expect_true(all(diag(fit_cvi$vcov) > 0))
+
+  # 2) Explicit jaba_fit(..., psi = "cvi") on a model written with |> laplace()
+  m_lap <- jaba.ir::jaba_model({
+    b0 ~ normal(0, 5)
+    sd_th ~ half_normal(2.5)
+    sd_r ~ half_normal(2.5)
+    theta ~ normal(0, sd_th, dim = N) |> quadrature(points = 5)
+    u ~ normal(0, sd_r, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + theta[person] + u[rater], observed = TRUE)
+  })
+  fit_ov <- jaba_fit(m_lap, dat, psi = "cvi", se = TRUE, checks = FALSE, threads = 2L, seed = 7L, cvi = list(S = 12L))
+  expect_identical(fit_ov$spec$psi_method, "cvi")
+  expect_equal(coef(fit_ov), coef(fit_cvi), tolerance = 1e-6)
+
+  # 3) Auto-layered crossed model (no explicit annotations) + psi = "cvi"
+  m_auto <- jaba.ir::jaba_model({
+    b0 ~ normal(0, 5)
+    sd_th ~ half_normal(2.5)
+    sd_r ~ half_normal(2.5)
+    theta ~ normal(0, sd_th, dim = N)
+    u ~ normal(0, sd_r, dim = R)
+    y ~ bernoulli(logit = b0 + theta[person] + u[rater], observed = TRUE)
+  })
+  fit_auto <- jaba_fit(m_auto, dat, psi = "cvi", se = FALSE, checks = FALSE, threads = 2L, seed = 7L)
+  expect_identical(fit_auto$spec$psi_method, "cvi")
+  expect_identical(fit_auto$spec$psi, "u")
+})

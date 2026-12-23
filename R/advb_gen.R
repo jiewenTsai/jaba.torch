@@ -1369,7 +1369,9 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, nz_pattern = gp$nz_pattern,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
-    rules = gp$rules, vi_vars = prog$meta$vi_vars %||% gp$buckets$vi)
+    psi_method = prog$meta$psi_method %||% "laplace",
+    cvi_psi_vars = prog$meta$cvi_psi_vars %||% character(),
+    rules = gp$rules, vi_vars = prog$meta$vi_vars %||% character())
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
       gen_stop("the outer part of the objective is not finite at the starting values")
