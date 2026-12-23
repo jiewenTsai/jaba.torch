@@ -1346,10 +1346,19 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     ),
     nz_pattern = gp$nz_pattern
   )
-  # d = 0 + laplace()：由靜態 IR 直接算出 ψ 的元素級稀疏型樣（精簡三元組），供 lumos 略過擾動點稠密 H 探測
-  psi_nz_pattern <- if (d_u == 0L && length(psi) > 0L) {
+  # 由靜態 IR 直接算出 ψ 的元素級稀疏型樣（精簡三元組），涵蓋 d = 0（供 lumos 略過擾動點稠密 H 探測）
+  # 與 d >= 1（消去每單位 θ_i 後，同單位觸及之 ψ 元素形成道德圖 clique，並推導稀疏 Cholesky 型樣供 CVI 用）
+  psi_nz_pattern <- if (length(psi) > 0L) {
     outer_ids <- if (length(outer_k) > 0L) vapply(outer_k, `[[`, integer(1), "k") else integer(0)
-    gen_psi_nz_pattern(ir, psi, active_decls = union(outer_ids, block_k), row_unit = if (!is.null(mz)) row_unit)
+    gen_psi_nz_pattern(
+      ir, psi,
+      active_decls = union(outer_ids, block_k),
+      row_unit = if (d_u > 0L || !is.null(mz)) row_unit
+    )
+  }
+  psi_chol_pattern <- if (length(psi) > 0L) {
+    q_psi <- sum(vapply(psi, \(v) length(ir$values[[v]]), integer(1)))
+    gen_psi_chol_pattern(psi_nz_pattern, q_psi)
   }
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
     lj = lj, prior = prior,
@@ -1359,7 +1368,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, nz_pattern = gp$nz_pattern,
-    psi_nz_pattern = psi_nz_pattern,
+    psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
     rules = gp$rules, vi_vars = prog$meta$vi_vars %||% gp$buckets$vi)
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
@@ -1628,6 +1637,86 @@ gen_psi_nz_pattern <- function(ir, psi, active_decls, row_unit = NULL, max_q = 5
   }
   if (length(ii) > max_pairs) return(NULL)
   list(q = as.integer(q), i = as.integer(ii), j = as.integer(jj))
+}
+
+# 由 ψ 道德圖稀疏型樣 list(q, i, j) 計算填零排序（AMD）與精確符號 Cholesky 下三角型樣（P A P^T = L L^T）。
+# 採 Stieltjes（M-矩陣）對角優勢構造：A_kk = deg(k) + 2、A_ij = -1，確保所有符號填零嚴格負值不抵消。
+# 回傳 CSC 序 (li >= lj, col_ptr, diag_pos) 以直接支援 O(nnz) 稀疏三角解 L^T delta = z 與反傳。
+gen_psi_chol_pattern <- function(nz, q, max_dense_q = 250L) {
+  q <- as.integer(q)
+  if (length(q) != 1L || is.na(q) || q < 1L) return(NULL)
+  make_dense <- function(q) {
+    li <- unlist(lapply(seq_len(q), \(j) j:q), use.names = FALSE)
+    lj <- rep(seq_len(q), times = seq.int(q, 1L, by = -1L))
+    col_ptr <- c(0L, cumsum(seq.int(q, 1L, by = -1L)))
+    diag_pos <- col_ptr[seq_len(q)] + 1L
+    n_edges <- as.integer(q * (q - 1L) / 2L)
+    list(
+      q = q, perm = seq_len(q), inv_perm = seq_len(q),
+      li = as.integer(li), lj = as.integer(lj),
+      col_ptr = as.integer(col_ptr), diag_pos = as.integer(diag_pos),
+      nnz = as.integer(length(li)), n_edges = n_edges, fill_in = 0L, dense = TRUE
+    )
+  }
+  if (q == 1L) return(make_dense(1L))
+  if (is.null(nz)) {
+    return(if (q <= max_dense_q) make_dense(q) else NULL)
+  }
+  ii <- as.integer(nz$i)
+  jj <- as.integer(nz$j)
+  ok <- !is.na(ii) & !is.na(jj) & ii >= 1L & ii <= q & jj >= 1L & jj <= q & ii != jj
+  ii <- ii[ok]
+  jj <- jj[ok]
+  if (length(ii) == 0L) {
+    return(list(
+      q = q, perm = seq_len(q), inv_perm = seq_len(q),
+      li = seq_len(q), lj = seq_len(q),
+      col_ptr = seq.int(0L, q), diag_pos = seq_len(q),
+      nnz = q, n_edges = 0L, fill_in = 0L, dense = FALSE
+    ))
+  }
+  # 規範化至嚴格上三角並去重
+  lo <- pmin(ii, jj)
+  hi <- pmax(ii, jj)
+  pk <- (as.numeric(lo) - 1) * q + hi
+  keep <- !duplicated(pk)
+  lo <- lo[keep]
+  hi <- hi[keep]
+  n_edges <- length(lo)
+  if (!requireNamespace("Matrix", quietly = TRUE)) {
+    return(if (q <= max_dense_q) make_dense(q) else NULL)
+  }
+  deg <- tabulate(c(lo, hi), nbins = q)
+  A <- Matrix::sparseMatrix(
+    i = c(seq_len(q), lo),
+    j = c(seq_len(q), hi),
+    x = c(as.numeric(deg) + 2, rep(-1, n_edges)),
+    dims = c(q, q),
+    symmetric = TRUE
+  )
+  ch <- Matrix::Cholesky(A, perm = TRUE, LDL = FALSE)
+  perm <- as.integer(ch@perm) + 1L
+  inv_perm <- integer(q)
+  inv_perm[perm] <- seq_len(q)
+  L_mat <- Matrix::expand1(ch, "L")
+  Lt <- methods::as(L_mat, "TsparseMatrix")
+  li <- as.integer(Lt@i) + 1L
+  lj <- as.integer(Lt@j) + 1L
+  ord <- order(lj, li)
+  li <- li[ord]
+  lj <- lj[ord]
+  col_cnt <- tabulate(lj, nbins = q)
+  col_ptr <- c(0L, cumsum(col_cnt))
+  diag_pos <- which(li == lj)
+  nnz <- length(li)
+  fill_in <- max(0L, as.integer(nnz - q - n_edges))
+  list(
+    q = q, perm = perm, inv_perm = inv_perm,
+    li = li, lj = lj,
+    col_ptr = as.integer(col_ptr), diag_pos = as.integer(diag_pos),
+    nnz = as.integer(nnz), n_edges = as.integer(n_edges),
+    fill_in = fill_in, dense = (nnz >= as.integer(q * (q + 1L) / 2L))
+  )
 }
 
 # 一個宣告的列與單位的對照（n、unit、pos、R、full、per、nu、outer、sub）。只在建立時用，產生的閉包不拿它
