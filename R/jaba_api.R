@@ -2,7 +2,7 @@
 #
 #   fit <- jaba_fit(model, data)                      # 預設：解的 MML（"ml" 同義；3D 以下格點、4D+ Halton）
 #   fit <- jaba_fit(model, data, method = "map")      # 貝氏 MAP（含 Jacobian）
-#   fit <- jaba_fit(model, data, method = "iwvi")     # 4D+ 學的 IWVI + 一步 Newton 到 MLE
+#   fit <- jaba_fit(model, data, method = "iwvi")     # 4D+ 學的 IWVI + 最多 3 步 Newton 往 MLE 走
 #   dr  <- jaba_draws(model, data)                    # 先算 MAP，再用它的共變數當預條件跑 ChEES-HMC
 #   dr  <- jaba_draws(fit)                            # 從既有的 fit 直接抽外層（ChEES-HMC 或 MALA）
 #   cut <- jaba_cut(model, data)                      # 兩階段 Cut / 修正標準誤
@@ -97,14 +97,18 @@ print.jaba_check_result <- function(x, ...) {
 #' @param method Estimation method: `"map"` (default), `"mml"` (`"ml"` is the same), `"laplace"`, `"elbo"` or `"iwvi"`.
 #'   `"map"` is the posterior mode with the priors written in the model (empirical Bayes for the integrated latent
 #'   variables, Bayes modal for the outer parameters); `"mml"` ignores the priors of the outer parameters, as mirt
-#'   and TAM do by default. `"mala"` and `"chees_hmc"` are deprecated: they warn and call [jaba_draws()].
+#'   and TAM do by default. `"iwvi"` ends with up to 3 Newton steps towards the maximum of the marginal likelihood
+#'   (`"mml"`). It stops when the next step would move no parameter by more than 0.05 SE. When more than 0.1 SE is
+#'   left after the last step, the `"mml"` optimizer finishes the fit. The standard errors use the Hessian at the
+#'   estimates before the Newton steps. `fit$records$iwvi` has the steps and what was left. `"mala"` and `"chees_hmc"` are deprecated: they warn and call [jaba_draws()].
 #' @param inits Optional named list of starting values.
 #' @param coords Optional named list of coordinate labels (DSL v2).
 #' @param se Logical: compute observed-information / sandwich standard errors (default `TRUE`).
-#' @param units Logical: compute unit-level posterior summaries / SIR draws (default `FALSE`).
+#' @param units Logical: compute unit-level posterior summaries (default `FALSE`).
 #' @param points Optional integer quadrature points per dimension (grid for d <= 3).
 #' @param K Optional integer node count (Halton for d >= 4, or IWVI importance draws).
-#' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`.
+#' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`. For a bifactor model with folded
+#'   specific factors `"auto"` is `"exact"`: the row-by-row algorithm of `"fixed"` needs many GB there.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
@@ -118,21 +122,27 @@ print.jaba_check_result <- function(x, ...) {
 #'   overrides a `|> variational()` in the model.
 #' @param seed Integer random seed.
 #' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
-#'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates); it warns when
+#'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates; the specific
+#'   factors of a bifactor model, which are integrated at fixed points, get more than twice as many); it warns when
 #'   the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
 #'   than 0.05 or the information matrix is not positive definite. With `"mml"`, `"map"` or `"laplace"`: the slope
 #'   check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
-#'   integral then needs many points) or below 0.05 in absolute value. Results are in `fit$records$quad_check` and
-#'   `fit$records$latent_slope`.
+#'   integral then needs many points) or below 0.05 in absolute value; and the Laplace check, which warns when the
+#'   effects integrated by the Laplace approximation have a median below 8 binary observations each. Results are in
+#'   `fit$records$quad_check`, `fit$records$latent_slope` and `fit$records$laplace_counts`.
 #' @param jacobian With `method = "map"`: include the log-Jacobian of the transforms to the unconstrained scale.
 #'   `FALSE` (default) gives the mode on the natural scale, as Stan's `optimize` and PyMC's `find_MAP` do, so a
 #'   prior means what the literature means (for example gamma(2, rate) is the boundary-avoiding prior of Chung et
-#'   al., 2013). The standard errors are then those of the penalized likelihood, not a Laplace approximation of the
-#'   posterior. `TRUE` gives the mode on the unconstrained scale; [jaba_draws()] always uses it.
-#' @param boundary With `method = "map"` and `jacobian = FALSE`: for the scale (`sigma`) of an integrated latent
-#'   variable (`quadrature()`, `laplace()`) whose prior has positive density at 0 (half_normal, exponential, pc_sd,
-#'   ...), multiply the prior by sigma, the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013, Psychometrika;
-#'   Stan's prior recommendations for modal estimation), so that the mode is not at sigma = 0. The `sd` vector of a
+#'   al., 2013). The standard errors come from the inverse Hessian at the mode, on the unconstrained scale: a Laplace
+#'   approximation of the posterior of the outer parameters. With `TRUE` the mode is that of the unconstrained scale;
+#'   [jaba_draws()] always uses it, and its draws do not rely on the approximation.
+#' @param boundary With `method = "map"` and `jacobian = FALSE`: for the SD of an integrated latent variable
+#'   (`quadrature()`, `laplace()`) whose prior has positive density at SD = 0 (half_normal, exponential, pc_sd, ...),
+#'   multiply the prior by the SD, the boundary-avoiding gamma(2, 0) kernel (Chung et al., 2013, Psychometrika;
+#'   Stan's prior recommendations for modal estimation), so that the mode is not at SD = 0. The SD is found from the
+#'   model, not from how it is written: `u ~ normal(0, s)`, `s * z` with `z ~ normal(0, 1)`, `normal(0, sqrt(v))`,
+#'   `normal(0, 1 / sqrt(tau))` and `normal(0, exp(ls))` all get log SD. The printed fit names the parameters with
+#'   this term, or says why there is none. The `sd` vector of a
 #'   `multi_normal()` latent variable is handled the same way, and its correlation matrix (`corr =`, or `cov =` with
 #'   an `lkj_corr(eta <= 1)` or `wishart(nu <= d + 1)` prior) gets 0.5 log det R added to the log density, so that
 #'   together they are the Wishart(d + 2, scale to infinity) prior of Chung et al. (2015, JEBS) and the mode is not
@@ -140,7 +150,9 @@ print.jaba_check_result <- function(x, ...) {
 #' @param slope_prior With `method = "map"`: `"float"` (default) replaces the prior of every parameter that multiplies
 #'   a quadrature latent variable (`a[item] * theta[person]`, `exp(la[item]) * theta[person]`) by the floating prior of
 #'   BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. `"model"` keeps the
-#'   priors written in the model. The choices are in `fit$records$map`.
+#'   priors written in the model. The floating prior fixes only the ratios of the slopes, so a latent variable whose SD
+#'   is also free has no scale; such a model stops with an error, however it is written. Fix the SD at 1 or use
+#'   `"model"`. The choices are printed with the fit and are in `fit$records$map`.
 #' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`. A name that neither
 #'   function knows is an error. `cvi = list(...)` sets collapsed variational inference: `S` (draws for the
 #'   expectation over the shared layer, default 16; also `|> variational(S = )`), `max_rounds` (outer rounds, 20),
@@ -166,7 +178,8 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision
 #' matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The
-#' printed objective is that bound (`logLik()` warns that it is not a log-likelihood). `summary()` and
+#' printed objective is an estimate of that bound from `S` draws and quadrature, so it is not itself guaranteed to lie
+#' below the log-likelihood (`logLik()` warns that it is not a log-likelihood). `summary()` and
 #' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
 #' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
 #' the bound; `fit$records$psi_check` the check that doubles `S`.
@@ -236,7 +249,7 @@ jaba_fit <- function(model, data = NULL,
   # MAP 的目標（D13）：預設不含 Jacobian（眾數在自然尺度，和 Stan optimize、PyMC find_MAP 相同），
   # 被積掉的潛在變項的尺度參數加 boundary-avoiding 項，鑑別度用 floating 先驗（jaba_map_outer()）
   outer <- if (is_bayes && inherits(model, "jaba_dsl")) {
-    jaba_map_outer(model, jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior, data = data)
+    jaba_map_outer(model, jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior, data = data, fixed = fixed)
   } else {
     list()
   }
@@ -298,6 +311,9 @@ jaba_fit <- function(model, data = NULL,
     r1 <- gm$rules[[gm$cvi_psi_vars[1L]]]
     if (!is.null(r1$S)) cvi_arg$S <- as.integer(r1$S)
   }
+  # 摺疊的特定因素：一列裡有「題目 × 節點」個元素，節點固定的逐列 Hessian 要記住它們的每一對（21 點、30 題時用到 29 GB）。
+  # 一般的 Hessian 不到 0.3 GB
+  if (identical(hessian, "auto") && is.list(gm) && length(gm$graph_plan$elim_tree$folded_spec)) hessian <- "exact"
   setup_args <- c(
     list(module = gm, embedding = emb, objective = obj, points = points, K = K_arg,
          seed = seed, hessian = hessian, psi_method = psi_method_eff, cvi = cvi_arg),
@@ -322,11 +338,24 @@ jaba_fit <- function(model, data = NULL,
     if (identical(psi_method_eff, "cvi")) {
       if (!any(vapply(cbs, \(cb) identical(cb$name, "psi_check"), logical(1)))) cbs <- c(cbs, list(lumos_callback_psi_check()))
     } else {
-      if (!any(vapply(cbs, \(cb) identical(cb$name, "quad_check"), logical(1)))) cbs <- c(cbs, list(lumos_callback_quad_check()))
+      # 摺疊掉的特定因素有自己的固定節點：檢查時一起加多
+      fold <- if (is.list(gm)) gm$graph_plan$elim_tree$folded_spec
+      refine <- if (length(fold) && inherits(model, "jaba_dsl")) function() {
+        g2 <- gen_model(model, data, inits = inits, bayes = is_bayes, points = points, coords = coords, outer = outer, check = FALSE, fold_fine = TRUE)
+        if (!gen_ok(g2)) return(NULL)
+        list(module = g2, label = paste(sprintf("%d points for `%s`", g2$graph_plan$elim_tree$folded_points, fold), collapse = ", "))
+      }
+      if (!any(vapply(cbs, \(cb) identical(cb$name, "quad_check"), logical(1)))) cbs <- c(cbs, list(lumos_callback_quad_check(refine = refine)))
     }
     fit_args$callbacks <- cbs
   }
+  lap <- NULL
+  if (isTRUE(checks) && is.list(gm) && method %in% c("mml", "map", "laplace")) {
+    lv <- c(if (identical(psi_method_eff, "laplace")) gm$psi, if (method == "laplace") setdiff(gm$graph_plan$buckets$quadrature, gm$psi))
+    lap <- jaba_check_laplace(model, data, lv, crossed = as.integer(gm$d %||% 0L) > 0L && method != "laplace")
+  }
   fit <- do.call(lumos_fit, fit_args)
+  if (!is.null(lap)) fit$records$laplace_counts <- lap
   if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
     sc <- jaba_check_slopes(model, fit)
     if (!is.null(sc)) fit$records$latent_slope <- sc
@@ -334,10 +363,12 @@ jaba_fit <- function(model, data = NULL,
   if (is_bayes) {
     oi <- if (is.list(gm)) gm$outer_info
     fit$records$map <- list(jacobian = isTRUE(gm$jacobian), boundary_avoiding = oi$boundary %||% character(),
-      slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()))
+      slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()),
+      slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(model, fit)
     fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   }
+  if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
@@ -381,16 +412,37 @@ jaba_save <- function(fit, file, ...) lumos_save(fit, file, ...)
 #' @export
 jaba_load <- function(file, ...) lumos_load(file, ...)
 
-#' Two-stage Cut inference with corrected standard errors
+#' Two-stage Cut inference
+#'
+#' Stage 1 estimates the parameters marked with `cut()` from their own part of the data. Stage 2 estimates the rest with
+#' these values held fixed, so stage 2 cannot change them.
+#'
+#' The three kinds of standard errors answer different questions:
+#'
+#' * `"corrected"` (default) is the SE of the cut posterior: the variance of stage 2 plus the uncertainty of the cut
+#'   parameters from stage 1. When both stages use the same units (the same persons), it leaves out the covariance of
+#'   the two stages and is then not the sampling SD of the estimates. In simulations with the same 250 persons in both
+#'   stages it was 1.2 to 1.5 times as large for a regression coefficient and 2.3 to 2.9 times for the mean and the
+#'   slope of the latent variable; the sandwich SE was within 4 percent.
+#' * `"sandwich"` is the stacked sandwich SE from the scores of every unit in both stages ([jaba_casewise()]). It
+#'   estimates the sampling SD of the two-stage estimates, for the same units in both stages, also when a stage is
+#'   misspecified. Both stages need the same latent variable of the units, integrated by `quadrature()`, and no other
+#'   integrated layer.
+#' * `"naive"` takes the cut parameters as known.
 #'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.
 #' @param inits Optional named list of starting values.
-#' @param se Either `"corrected"` (default) or `"naive"`. When not given, a `cut(se = )` in the model decides.
-#' @param ... Additional arguments passed to [cut_fit()].
-#' @return A list with stage 1 and stage 2 fits and corrected covariance matrix.
+#' @param se `"corrected"` (default), `"sandwich"` or `"naive"`, see Details. When not given, a `cut(se = )` in the
+#'   model decides.
+#' @param ... Arguments of the model generator (`points`, `coords`), of [lumos::lumos_setup()] and of
+#'   [lumos::lumos_fit()] (`threads`, `maxit`, `fixed`, ...).
+#' @return A `cut_fit` object: a list with the fits `stage1` and `stage2`, the values of the cut parameters
+#'   (`cut_values`) and their covariance (`vcov_cut`), `par`, `se`, `vcov` (unconstrained scale), `vcov_naive`,
+#'   `se_kind` and `shared_units`, the latent variables of the units that both stages use. `summary()` gives the
+#'   estimates and SEs of stage 2 on the natural scale.
 #' @export
-jaba_cut <- function(model, data, inits = list(), se = c("corrected", "naive"), ...) {
+jaba_cut <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), ...) {
   if (is.data.frame(data)) data <- as.list(data)
   # se not given: the model's cut(se = ) decides (cut_fit), else "corrected"
   if (missing(se)) cut_fit(model, data, inits = inits, ...) else cut_fit(model, data, inits = inits, se = match.arg(se), ...)

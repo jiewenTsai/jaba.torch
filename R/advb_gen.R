@@ -7,6 +7,9 @@
 # [n, S, R]，列的加總是那一維上的遮罩加總。沒有 index_add，沒有依節點平移的索引。
 # 不支援的模式回傳長度 0 的 list，原因在 attr(, "why")（R 的 NULL 不能掛屬性）。用 gen_ok() 判斷
 
+gen_integer_dists <- c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog", "dbern_3pl", "dbin", "dbin_logit", "dbin_probit", "dbin_cloglog",
+  "dbetabin", "dcat", "dcatlogit", "dcatlogit_cols", "dcat_sum_one", "dmulti", "dpois", "dpois_log", "dnegbin", "dnegbin_log", "dzipois",
+  "dzipois_logit", "dzinb", "dordlogit", "dordprobit", "dordlogit_cols", "dordprobit_cols", "dpcm", "dtppcm", "dpcm_cols", "dtppcm_cols")
 gen_stop <- function(...) stop(structure(class = c("gen_refuse", "error", "condition"), list(message = paste0(...), call = NULL)))
 gen_refuse <- function(why) structure(list(), why = why, class = "gen_refused")
 gen_ok <- function(m) {
@@ -86,14 +89,14 @@ gen_mass_dists <- c("dnorm", "dlnorm", "dlogis", "dexp", "dweib", "dshash")
 # outer：外層目標的調整（bayes 時用）。jacobian：目標含未受限尺度的 log|Jacobian|（抽樣與 Laplace 要；MAP 預設不含，
 # 和 Stan optimize、PyMC find_MAP 相同，眾數在自然尺度）。extra：function(E) 回傳加到 log 密度的項。drop：這些變數自己的先驗不算
 gen_model <- function(model, data = NULL, inits = list(), bayes = FALSE, latent = c("own", "std"), points = NULL,
-                           share = TRUE, check = TRUE, coords = NULL, outer = list()) {
+                           share = TRUE, check = TRUE, coords = NULL, outer = list(), fold_fine = FALSE) {
   latent <- match.arg(latent)
-  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords, outer = outer),
+  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords, outer = outer, fold_fine = fold_fine),
     gen_refuse = \(e) gen_refuse(conditionMessage(e)),
     error = \(e) gen_refuse(paste0("generator error: ", conditionMessage(e))))
 }
 
-gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list()) {
+gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
   root <- environment()
   slim <- function(f) gen_slim(f, root)
   ir_decl_rows <- jaba.ir::ir_decl_rows
@@ -113,13 +116,33 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
   # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
   # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
-  if (isTRUE(mz$is_markov)) gen_stop("markov() |> enumerate() (HMM/LTA forward algorithm) is not supported yet")
+  if (isTRUE(mz$is_markov)) {
+    gen_stop(sprintf(paste0("`%s ~ markov()` (hidden Markov, latent transition) is not supported here: it needs the forward algorithm. ",
+      "Use the package jaba.rtmb, or categorical() |> enumerate() when the classes do not depend on each other"), mz$z %||% "z"))
+  }
   if (length(lay$marginalize) > 1L) {
-    gen_stop("multiple enumerate() variables in one model are not supported yet (",
-      paste(lay$marginalize, collapse = ", "), ")")
+    gen_stop("only one enumerate() variable per model is supported, and this model has ", length(lay$marginalize), " (",
+      paste(sprintf("`%s`", lay$marginalize), collapse = ", "), "). Write one class variable with one class for every combination of their values")
   }
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
+
+  # 沒有觀測、又沒有 enumerate() 的整數變數：引擎會把它當成連續的參數或潛在變項，算出來的不是它的分配
+  for (k in ir$order) {
+    dk <- ir$decls[[k]]
+    v <- dk$target
+    if (!identical(dk$type, "stoch") || !v %in% c(lay$fixed, lay$random, lay$sr) || v %in% lay$marginalize) next
+    if (!dk$dist %in% gen_integer_dists) next
+    count <- grepl("^d(pois|negbin|zip|zinb)", dk$dist)
+    gen_stop(sprintf("`%s` is an unknown integer (%s), and this engine treats every unknown as a continuous number. %s", v,
+      if (count) "a count" else if (grepl("^dbern", dk$dist)) "0 or 1" else "a category or a number of successes",
+      if (count) {
+        sprintf(paste0("Sum it out yourself, for example with loglik(), or write the mixture directly: a poisson() count with a gamma() mean ",
+          "is negative_binomial(). A count with few possible values can be `%s ~ categorical(p) |> enumerate()`"), v)
+      } else {
+        sprintf("Write `%s ~ categorical(p) |> enumerate()`, which sums over its values", v)
+      }))
+  }
 
   # ---- 檢查觀測反應變項支撐（防二元資料編成 1/2 靜默跑出天價目標） ----
   obs_summary <- list()
@@ -169,6 +192,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     sd_sp <- jaba.ir::ir_row_param(ir, g_sp1, "sd")
     if (!is.finite(mu_sp) || !is.finite(sd_sp) || sd_sp <= 0) return(NULL)
     q_sp <- as.integer(gp$rules[[sp_v]]$points %||% points %||% 10L)
+    # fold_fine：求積檢查用，特定因素的固定節點加到兩倍多（固定節點加 2 點看不出誤差）
+    if (fold_fine) q_sp <- 2L * q_sp + 1L
     gh_sp <- lumos::lumos_ghq_1d(q_sp)
     b_slot <- stats::ave(seq_along(person_vec), person_vec, FUN = seq_along)
     list(gen = gen_v, spec = sp_v, person = person_vec,
@@ -1004,6 +1029,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     finish(mass_node(dy$dist, y_args, lo[keep], hi[keep], cx), cx, dk$target)
   }
 
+  # 結果每列一個數、引數每列一串數（`y ~ normal(b * x[1:n], 1)`）：以前把一串密度加起來，等於每個 y 和每個 x 都配一次
+  scalar_row <- function(dk, x, raw, args, ctx) {
+    if (x$vec || (identical(dk$dist, "dloglik") && ctx$n == 1L)) return(invisible())
+    for (i in seq_along(args)) {
+      a <- args[[i]]
+      if (is.null(a) || !isTRUE(a$vec) || identical(as.integer(a$cdim), 1L)) next
+      txt <- deparse1(raw[[i]])
+      gen_stop(sprintf(paste0("each value of `%s` has one density, but the argument `%s` has %s for every value of `%s`. ",
+        "Write it without the range (`x`, not `x[1:n]`) to pair the values one by one, or take one number per row with sum()"),
+        dk$target, txt, if (is.null(a$cdim)) "several values" else sprintf("%d values", as.integer(a$cdim)), dk$target))
+    }
+  }
   build_decl <- function(k, ctx) {
     dk <- ir$decls[[k]]
     if (identical(dk$dist, "dinterval")) return(build_censor(k, ctx))
@@ -1029,6 +1066,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     lp <- if (dist %in% names(row_dists)) {
       if (is.null(names(args)) && length(args) > 0L) gen_stop("unnamed arguments of `", dist, "`")
       if (is.null(row_dists[[dist]])) gen_stop("distribution `", dist, "` is not available")
+      scalar_row(dk, x, raw, args, ctx)
       nary(row_dists[[dist]], c(list(x), args), c("x", names(args)))
     } else if (dist %in% c("dmnorm", "dmnorm_rows")) {
       if (!identical(sort(names(args)), c("cov", "mean")) || !isTRUE(args$cov$mat)) gen_stop("multi_normal needs a mean and a covariance matrix that is the same for all rows")
@@ -1078,10 +1116,12 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       keep <- !(x$rowd || args$alpha$rowd)
       node(\(E) fe(E)$sum(-1L, keepdim = keep) + torch::torch_lgamma(fa(E)$sum(-1L, keepdim = keep)), !keep, FALSE, el$u)
     } else if (dist == "dordprobit") {
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       ord_logit(x, args$eta, args$cut, probit = TRUE)
     } else if (dist == "dordprobit_cols") {
       ord_logit(x, args[[1L]], with_cdim(stack_nodes(args[-1L]), length(args) - 1L), probit = TRUE)
     } else if (dist == "dordlogit") {
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       ord_logit(x, args$eta, args$cut)
     } else if (dist == "dordlogit_cols") {
       ord_logit(x, args[[1L]], with_cdim(stack_nodes(args[-1L]), length(args) - 1L))
@@ -1095,8 +1135,10 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       p$f <- slim(\(E) fp(E)$clamp(min = 1e-300)$log())
       pick_cat(x, p, if (dist == "dcat") \(z) z$logsumexp(-1L) else \(z) 0)
     } else if (dist == "dpcm") {
+      scalar_row(dk, x, raw[c("eta", "disc")], args[c("eta", "disc")], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dtppcm") {
+      scalar_row(dk, x, raw[c("eta", "disc")], args[c("eta", "disc")], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dpcm_cols") {
       pcm(x, args[[1L]], with_cdim(stack_nodes(args[-(1:2)]), length(args) - 2L), args[[2L]])

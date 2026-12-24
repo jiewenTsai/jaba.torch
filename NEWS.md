@@ -1,5 +1,38 @@
 # jaba.torch (development version)
 
+Models that were computed wrong now stop, or are computed right:
+
+- `jaba_fit()` stops when the SD of a latent variable and its slopes are both free under the floating slope prior
+  (`slope_prior = "float"`, the default of MAP): that prior fixes only the ratios of the slopes, so the scale was
+  not identified. The same holds for `s * theta` with a fixed SD of `theta`. Fix the SD at 1 or use
+  `slope_prior = "model"`.
+- The boundary-avoiding term of MAP no longer depends on how the model is written. `normal(0, s)`, `s * z`,
+  `normal(0, sqrt(v))`, `normal(0, 1 / sqrt(tau))` and `normal(0, exp(ls))` give the same estimates; only the first got
+  the term before, so estimates of models written in the other ways change.
+- Unknown integers that are not summed over (`k ~ poisson(3)` as a latent variable) stop. They were treated as
+  continuous. A vector in a row that needs one number (`y ~ normal(b * x[1:n], 1)`) stops as well: every `y` was paired
+  with every `x`. The messages for `markov()` and for two `enumerate()` variables say what to write instead.
+
+Checks and output:
+
+- `print()` and `summary()` of a fit say how each latent variable was handled (exact sum, quadrature with its points,
+  Laplace, variational), which slope prior is active and whether the one in the model is unused, which parameters have
+  a boundary-avoiding term or why none has, and what the standard errors are.
+- `jaba_fit()` warns when the effects integrated by the Laplace approximation have a median below 8 binary observations
+  each. The counts are in `fit$records$laplace_counts`.
+- The quadrature check also refines the specific factors of a bifactor model. They are integrated at fixed points,
+  which the check left alone: a model with 5 points passed.
+- Standard errors of a bifactor model no longer need many GB of memory (29 GB with 30 items and 21 points for the
+  specific factors): `hessian = "auto"` uses the exact Hessian there, which needs less than 0.3 GB.
+- `jaba_cut(se = "sandwich")` gives the stacked sandwich SE from the scores of every unit in both stages: the sampling
+  SD of the two-stage estimates when the same persons enter both stages. The default stays the SE of the cut posterior
+  and is now called that. `print()` and `summary()` of a cut fit are new and note when both stages use the same units.
+- `jaba_draws(units = TRUE)` draws the latent variables from their continuous posterior (needs the new lumos).
+- `?jaba_fit` says that `"iwvi"` ends with up to 3 Newton steps, that the value of a variational fit is not a guaranteed
+  bound, and that the standard errors of MAP are a Laplace approximation. `?jaba_psis` says when it applies.
+
+Other changes:
+
 - `logLik()` of a MAP fit is the log-likelihood at the mode without the priors, and `AIC()` and `BIC()` use it. They
   used to count the priors and to warn. Needs a lumos that reads it.
 - `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every
