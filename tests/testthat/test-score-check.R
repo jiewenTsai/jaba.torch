@@ -8,6 +8,7 @@ crossed <- function(n = 60L, r = 12L, k = 4L, seed = 3L) {
 
 test_that("jaba_simulate() draws from the fitted model and leaves the random state alone", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- crossed()
   dat <- c(d[1:4], list(y = 1L + (d$eta > -0.5) + (d$eta > 0.8)))
   m <- jaba_model({
@@ -36,6 +37,7 @@ test_that("jaba_simulate() draws from the fitted model and leaves the random sta
 
 test_that("in a normal model the Laplace score is exact and the check finds no bias", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- crossed()
   dat <- c(d[1:4], list(y = rnorm(length(d$eta), d$eta, 0.8)))
   m <- jaba_model({
@@ -71,6 +73,7 @@ test_that("in a normal model the Laplace score is exact and the check finds no b
 
 test_that("too few nodes are attributed to the unit layer, and the advice says so", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- crossed(80L)
   set.seed(5)
   dat <- c(d[1:4], list(y = rbinom(length(d$eta), 1L, plogis(2 * d$eta))))
@@ -92,6 +95,7 @@ test_that("too few nodes are attributed to the unit layer, and the advice says s
 
 test_that("the check refuses what it cannot do", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- crossed()
   dat <- list(N = d$N, person = d$person, y = rnorm(length(d$eta), d$eta))
   m <- jaba_model({
