@@ -1,0 +1,261 @@
+# 求積的獨立檢查：在估計值上，每個單位的積分用另一種格點再算一次。
+# 加點數的檢查（lumos 的 quad_check）用同一個中心、同一種格點，節點只蓋住一個峰時加 2 點也看不出來
+# （theta^2 的模式：61 點差 6.4，加 2 點只變 0.0015）。
+#   1 維：從很寬的格點開始找出每個單位有質量的範圍，再用 sinh 間距的梯形法（不靠解眾數，兩個峰、折角都算得到）
+#   2、3 維：以眾數為中心、sinh 間距的乘積格點，蓋到約 25 個後驗 SD
+#   4 維以上：從每一維的兩側重新找眾數，看有沒有第二個峰
+
+# 一塊單位在節點 u [n, S, d] 上的 log 聯合密度（有類別時加總），R 的矩陣
+dense_eval <- function(ljs, par, dat, u) {
+  v <- lapply(ljs, \(f) torch::with_no_grad(f(par, u, dat)))
+  v <- if (length(v) > 1L) torch::torch_stack(v, dim = 3L)$logsumexp(3L) else v[[1L]]
+  out <- matrix(as.numeric(v$cpu()), nrow = u$shape[1L], byrow = FALSE)
+  out[!is.finite(out)] <- -Inf
+  out
+}
+# sum_i log sum_s exp(log 聯合密度 + 權重) 對參數的梯度（節點固定）。parts：每個成分的 list(lj, u, lw)
+dense_grad <- function(parts, par, dat) {
+  p <- lapply(par, \(t) t$detach()$clone()$requires_grad_(TRUE))
+  v <- lapply(parts, \(z) (z$lj(p, z$u, dat) + z$lw)$logsumexp(2L))
+  v <- if (length(v) > 1L) torch::torch_stack(v, dim = 2L)$logsumexp(2L) else v[[1L]]
+  g <- torch::autograd_grad(v$sum(), p, allow_unused = TRUE)
+  unlist(lapply(seq_along(p), \(j) {
+    if (is.null(g[[j]]) || inherits(g[[j]], "torch_tensor") && !g[[j]]$numel()) numeric(p[[j]]$numel()) else as.numeric(g[[j]]$reshape(-1L)$cpu())
+  }))
+}
+dense_logsum <- function(x) {
+  m <- apply(x, 1L, max)
+  m + log(rowSums(exp(x - m)))
+}
+# 1 維，一塊單位。回傳 list(value, half, peaks)：half 是只用一半節點的值（格點自己的誤差）
+dense_unit_1d <- function(ljs, par, dat, n, drop = 40, fine = 1201L, want_grad = TRUE) {
+  f <- function(g) dense_eval(ljs, par, dat, tt(array(g, c(n, ncol(g), 1L))))
+  g <- 10^seq(-5, 5, length.out = 400L)
+  g <- matrix(c(-rev(g), 0, g), n, 801L, byrow = TRUE)
+  rows <- seq_len(n)
+  for (it in 1:4) {
+    v <- f(g)
+    top <- max.col(v, ties.method = "first")
+    m <- v[cbind(rows, top)]
+    S <- ncol(g)
+    on <- v > m - drop
+    a <- pmax(max.col(on, ties.method = "first") - 1L, 1L)
+    b <- pmin(max.col(on, ties.method = "last") + 1L, S)
+    lo <- g[cbind(rows, a)]
+    hi <- g[cbind(rows, b)]
+    ctr <- g[cbind(rows, top)]
+    # 最高點附近 2 以內的半寬：sinh 間距的尺度
+    near <- v > m - 2
+    s <- (g[cbind(rows, pmin(max.col(near, ties.method = "last") + 1L, S))] - g[cbind(rows, pmax(max.col(near, ties.method = "first") - 1L, 1L))]) / 4
+    S2 <- if (it == 4L) fine else 401L
+    t1 <- asinh((lo - ctr) / s)
+    t2 <- asinh((hi - ctr) / s)
+    h <- (t2 - t1) / (S2 - 1L)
+    tm <- t1 + outer(h, seq_len(S2) - 1L)
+    g <- ctr + s * sinh(tm)
+  }
+  v <- f(g)
+  lw <- v + log(s * cosh(tm)) + log(h)
+  half <- dense_logsum(lw[, seq(1L, S2, by = 2L), drop = FALSE]) + log(2)
+  # 第二個峰：比最高點低不到 7，中間的谷比它低 0.1 以上
+  peaks <- vapply(rows, \(i) {
+    y <- v[i, ]
+    d <- diff(y)
+    k <- which(c(TRUE, d > 0) & c(d <= 0, TRUE) & y > max(y) - 7)
+    if (length(k) < 2L) return(1L)
+    p <- which.max(y)
+    sum(vapply(k, \(j) j == p || min(y[min(j, p):max(j, p)]) < y[j] - 0.1, logical(1)))
+  }, integer(1))
+  # 梯度用一半的節點
+  k <- seq(1L, S2, by = 2L)
+  u <- tt(array(g[, k], c(n, length(k), 1L)))
+  l2 <- tt((log(s * cosh(tm)) + log(2 * h))[, k, drop = FALSE])
+  grad <- if (want_grad) tryCatch(dense_grad(lapply(ljs, \(f) list(lj = f, u = u, lw = l2)), par, dat), error = \(e) NULL)
+  list(value = dense_logsum(lw), half = half, peaks = peaks, grad = grad)
+}
+# 2、3 維
+dense_unit_nd <- function(ljs, par, dat, n, d, q, want_grad = TRUE) {
+  solve_mode <- getFromNamespace("um_solve", "lumos")
+  tm <- seq(-4, 4, length.out = q)
+  one <- sinh(tm)
+  lw1 <- log(cosh(tm)) + log(tm[2L] - tm[1L])
+  z <- as.matrix(expand.grid(rep(list(one), d)))
+  lw <- rowSums(as.matrix(expand.grid(rep(list(lw1), d))))
+  odd <- rowSums(as.matrix(expand.grid(rep(list(seq_len(q) %% 2L), d)))) == d
+  zt <- tt(z)
+  nodes <- list()
+  vals <- lapply(seq_along(ljs), function(j) {
+    lj <- ljs[[j]]
+    e <- solve_mode(lj, par, torch::torch_zeros(c(n, d), dtype = dt64()), dat, k = 0L)
+    u <- e$u_hat$unsqueeze(2L) + torch::torch_einsum("sj,nkj->nsk", list(zt, e$A))
+    logdet <- as.numeric(e$logdet$cpu())
+    if (want_grad) {
+      nodes[[j]] <<- list(lj = lj, u = u[, tl(which(odd)), , drop = FALSE],
+        lw = tt(outer(logdet, lw[odd] + d * log(2), `+`)))
+    }
+    dense_eval(list(lj), par, dat, u) + rep(lw, each = n) + logdet
+  })
+  grad <- if (want_grad) tryCatch(dense_grad(nodes, par, dat), error = \(e) NULL)
+  both <- function(pick, add) {
+    parts <- vapply(vals, \(v) dense_logsum(v[, pick, drop = FALSE]) + add, numeric(n))
+    dense_logsum(matrix(parts, n))
+  }
+  list(value = both(rep(TRUE, length(lw)), 0), half = both(odd, d * log(2)), peaks = rep(NA_integer_, n), grad = grad)
+}
+
+# fit：lumos_fit。估計值、資料與模式都從 fit 拿。cells：最多算多少個（單位 x 節點 x 列），超過時等距抽單位
+jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, caller = "jaba_fit", cells = 2e8) {
+  sp <- fit$spec
+  md <- sp$module
+  d <- as.integer(sp$d)
+  if (d < 1L || identical(sp$psi_method, "cvi") || is.null(md$lj)) return(fit)
+  latent <- unique(unlist(md$graph_plan$buckets[c("quadrature", "laplace")]))
+  latent <- setdiff(latent, c(md$psi, md$graph_plan$elim_tree$folded_spec))
+  latent <- if (length(latent)) paste(sprintf("`%s`", latent), collapse = ", ") else "the latent variable"
+  ljs <- if (is.function(md$lj)) list(md$lj) else md$lj
+  par <- lapply(fit$par, \(t) t$detach())
+  n_all <- fit$data[[1L]]$shape[1L]
+  if (d >= 4L) return(jaba_mode_check(fit, latent, warn, caller))
+  S <- if (d == 1L) 3203 else if (d == 2L) 61^2 else 27^3
+  width <- max(vapply(fit$data, \(t) t$numel() / n_all, numeric(1)))
+  m <- max(min(n_all, ceiling(cells / (S * width * length(ljs)))), min(n_all, 20L))
+  idx <- unique(round(seq(1, n_all, length.out = m)))
+  pick <- function(idx) if (length(idx) == n_all) fit$data else lapply(fit$data, \(t) t$index_select(1L, tl(idx)))
+  # 適應式求積的值與梯度（目標是 -log 概似）：psi 當成已知的參數，不加先驗
+  again <- function(dat) {
+    m2 <- md
+    m2$psi <- character()
+    m2["prior"] <- m2["lower"] <- m2["upper"] <- m2["psi_nz_pattern"] <- m2["psi_chol_pattern"] <- list(NULL)
+    m2$par <- par
+    m2$data <- dat
+    s2 <- lumos_setup(m2, points = if (method == "laplace") 1L else sp$points, nodes = "grid")
+    # maxit = 0 的擬合只用來建引擎；它的 value 可能已經走了一步，所以在估計值上重算
+    tryCatch(suppressWarnings(lumos_fit(s2, data = dat, maxit = 0L, threads = 1L))$engine$eval(par), error = \(e) NULL)
+  }
+  dat <- pick(idx)
+  fast <- again(dat)
+  V <- if (!length(md$psi)) fit$vcov
+  if (!is.null(V) && nrow(V) != length(fast$g)) V <- NULL
+  res <- if (!is.null(fast)) tryCatch({
+    block <- max(1L, floor(3e6 / (S / 3 * width)))
+    out <- lapply(split(seq_along(idx), ceiling(seq_along(idx) / block)), function(r) {
+      dr <- lapply(dat, \(t) t$narrow(1L, r[1L], length(r)))
+      if (d == 1L) dense_unit_1d(ljs, par, dr, length(r), want_grad = !is.null(V)) else
+        dense_unit_nd(ljs, par, dr, length(r), d, if (d == 2L) 61L else 27L, want_grad = !is.null(V))
+    })
+    c(lapply(stats::setNames(nm = c("value", "half", "peaks")), \(k) unlist(lapply(out, `[[`, k))),
+      list(grad = if (!is.null(V)) Reduce(`+`, lapply(out, `[[`, "grad"))))
+  }, error = \(e) NULL)
+  if (is.null(res)) {
+    fit$records$dense_check <- list(done = FALSE)
+    return(fit)
+  }
+  scale <- n_all / length(idx)
+  fast_ll <- -fast$f
+  diff <- (fast_ll - sum(res$value)) * scale
+  own <- abs(sum(res$value) - sum(res$half)) * scale
+  two <- sum(res$peaks > 1L)
+  # 換成細格點，估計值大約會移動多少個 SE（一步牛頓法）
+  move <- NA_real_
+  if (!is.null(V) && length(res$grad) == nrow(V) && all(is.finite(res$grad))) {
+    se <- sqrt(pmax(diag(V), 0))
+    step <- as.numeric(V %*% (res$grad + fast$g)) * scale
+    move <- if (any(se > 0)) max(abs(step[se > 0]) / se[se > 0]) else 0
+  }
+  rec <- list(done = TRUE, units = length(idx), value = fast_ll * scale, dense = sum(res$value) * scale, difference = diff, shift_se = move,
+    grid_error = own, two_peaks = two, warned = FALSE)
+  # 樣本大時，總和差 0.3 可能只是每人 0.0003，估計值不受影響：要看移動幾個 SE 和每個單位差多少
+  wrong <- abs(diff) > max(0.1, 2 * own) && (isTRUE(move > 0.1) || abs(diff) > min(1, 0.001 * n_all))
+  if (method == "laplace") wrong <- wrong && isTRUE(two > 0)
+  if (wrong) {
+    rec$warned <- TRUE
+    part <- if (scale > 1) sprintf(" (from %d of %d units)", length(idx), n_all) else ""
+    why <- if (isTRUE(two > 0)) sprintf("The posterior of %s has two peaks for %d of %d units. ", latent, two, length(idx)) else ""
+    bend <- if (length(md$bends)) md$bends[[1L]]
+    if (!is.null(bend)) why <- paste0(why, sprintf("The function `%s` has a bend. ", bend$call))
+    what <- if (method == "laplace") "Use method = \"map\" or \"mml\" with `|> quadrature(points = 61)`" else {
+      sprintf("Refit with more points (`|> quadrature(points = %d)`) until this warning is gone, or use jaba::cond_ecm()", if (d == 1L) 2L * sp$points + 1L else sp$points + 6L)
+    }
+    if (warn) {
+      warning(sprintf(paste0("%s: the integral over %s is wrong at the estimates. The log-likelihood is %.2f with %s and %.2f on a fine grid%s. ",
+        "%sThe estimates and standard errors rest on this integral. %s"), caller, latent, rec$value,
+        if (method == "laplace") "the Laplace approximation" else sprintf("%d adaptive points", as.integer(sp$points)), rec$dense, part, why, what), call. = FALSE)
+    }
+  }
+  fit$records$dense_check <- rec
+  fit
+}
+
+# 外層參數在 max()、abs() 裡：最佳化可能卡在折角上（其他參數還沒到最佳的位置），或者最佳點就在折角上。
+# 兩種情形梯度都不是 0，在折角上的曲率也不是 SE
+# 折角上自動微分給的梯度可能是 0（abs() 在 0）：每個參數往兩邊各走一小步，看目標是不是直線地變、有沒有變小
+bend_at_estimate <- function(fit, V, k) {
+  md <- fit$spec$module
+  x <- lumos_pack(fit$par)
+  if (length(x) != k) return(FALSE)
+  skip <- fit$records$fixed_mask %||% rep(FALSE, k)
+  h <- if (!is.null(V) && nrow(V) == k) 0.01 * sqrt(pmax(diag(V), 0)) else rep(0.01, k)
+  f <- function(y) tryCatch(fit$engine$eval(lumos_unpack(y, fit$par), grad = FALSE)$f, error = \(e) NA_real_)
+  f0 <- f(x)
+  for (j in which(!skip & h > 0)) {
+    if (length(md$lower) == k && (x[j] - h[j] <= md$lower[j] || x[j] + h[j] >= md$upper[j])) next
+    d <- vapply(c(-1, 1, -0.5, 0.5), \(s) f(replace(x, j, x[j] + s * h[j])) - f0, numeric(1))
+    if (anyNA(d)) next
+    eps <- 1e-7 * max(1, abs(f0))
+    if (min(d) < -eps) return(TRUE)
+    # 平滑的函數步長減半時差剩 1/4，折角剩 1/2
+    if (d[1L] + d[2L] > 10 * eps && (d[1L] + d[2L]) / (d[3L] + d[4L]) < 3) return(TRUE)
+  }
+  FALSE
+}
+jaba_bend_check <- function(fit, warn = TRUE, caller = "jaba_fit") {
+  b <- fit$spec$module$bends_outer
+  if (!length(b)) return(fit)
+  g <- tryCatch(fit$engine$eval(fit$par)$g, error = \(e) NULL)
+  if (is.null(g)) return(fit)
+  V <- fit$vcov
+  move <- if (!is.null(V) && nrow(V) == length(g)) {
+    v <- diag(V)
+    if (any(v > 0)) max(abs(g[v > 0]) * sqrt(v[v > 0])) else 0
+  } else max(abs(g))
+  hit <- !is.finite(move) || move > 0.01
+  if (!hit && length(g) <= 100L) hit <- bend_at_estimate(fit, V, length(g))
+  fit$records$bend_check <- list(gradient_se = move, warned = hit)
+  if (hit && warn) {
+    warning(sprintf(paste0("%s: the optimizer stopped at a bend of `%s`. The estimates may not be the best ",
+      "ones, and the standard errors are not valid there. Write a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0), or use jaba::cond_gibbs()"),
+      caller, b[1L]), call. = FALSE)
+  }
+  fit
+}
+
+# 4 維以上：lumos 的多起點檢查，最多 200 個單位
+jaba_mode_check <- function(fit, latent, warn, caller) {
+  md <- fit$spec$module
+  if (!is.function(md$lj)) return(fit)
+  n_all <- fit$data[[1L]]$shape[1L]
+  idx <- unique(round(seq(1, n_all, length.out = min(n_all, 200L))))
+  ctx <- new.env(parent = emptyenv())
+  ctx$lj <- md$lj
+  ctx$spec <- list(d = fit$spec$d, embedding = "solved")
+  ctx$fit <- fit
+  ctx$data <- lapply(fit$data, \(t) t$index_select(1L, tl(idx)))
+  ctx$n_unit <- length(idx)
+  ctx$records <- list()
+  r <- tryCatch({
+    lumos_callback_mode_check()$hooks$on_fit_end(ctx)
+    ctx$records$mode_check
+  }, error = \(e) NULL)
+  if (is.null(r)) {
+    fit$records$dense_check <- list(done = FALSE)
+    return(fit)
+  }
+  hit <- r$n_flag > 0L && r$max_ratio > 0.01
+  fit$records$dense_check <- list(done = TRUE, units = length(idx), two_peaks = r$n_flag, max_ratio = r$max_ratio, warned = hit)
+  if (hit && warn) {
+    warning(sprintf(paste0("%s: the posterior of %s has more than one peak for %d of %d units, and the nodes are placed around one of them. ",
+      "The log-likelihood, the estimates and the standard errors can be wrong. Compare them with jaba::cond_gibbs()"),
+      caller, latent, r$n_flag, length(idx)), call. = FALSE)
+  }
+  fit
+}

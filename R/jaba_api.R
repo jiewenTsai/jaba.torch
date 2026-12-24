@@ -125,16 +125,23 @@ print.jaba_check_result <- function(x, ...) {
 #'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates; the specific
 #'   factors of a bifactor model, which are integrated at fixed points, get more than twice as many); it warns when
 #'   the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
-#'   than 0.05 or the information matrix is not positive definite. With `"mml"`, `"map"` or `"laplace"`: the slope
+#'   than 0.05 or the information matrix is not positive definite. The dense check computes the integral of each unit
+#'   again at the estimates, on a fine grid that finds its own range (one latent variable per unit), or on a wide grid
+#'   around the mode (two or three); it warns when the log-likelihood with your points is wrong by more than 0.1 and
+#'   this matters for the estimates, and says how many units have a posterior with two peaks. With four or more latent
+#'   variables per unit it looks for a second peak. Large data are checked on a part of the units. With `"mml"`,
+#'   `"map"` or `"laplace"`: the slope
 #'   check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
 #'   integral then needs many points) or below 0.05 in absolute value; and the Laplace check, which warns when the
 #'   effects integrated by the Laplace approximation have a median below 8 binary observations each. Results are in
-#'   `fit$records$quad_check`, `fit$records$latent_slope` and `fit$records$laplace_counts`.
+#'   `fit$records$quad_check`, `fit$records$dense_check`, `fit$records$latent_slope` and `fit$records$laplace_counts`.
 #' @param jacobian With `method = "map"`: include the log-Jacobian of the transforms to the unconstrained scale.
 #'   `FALSE` (default) gives the mode on the natural scale, as Stan's `optimize` and PyMC's `find_MAP` do, so a
 #'   prior means what the literature means (for example gamma(2, rate) is the boundary-avoiding prior of Chung et
 #'   al., 2013). The standard errors come from the inverse Hessian at the mode, on the unconstrained scale: a Laplace
-#'   approximation of the posterior of the outer parameters. With `TRUE` the mode is that of the unconstrained scale;
+#'   approximation of the posterior of the outer parameters. Without the Jacobian an estimate can lie on a bound of its
+#'   prior (`lower =`, `upper =`, `uniform()`): it then has no standard error (0), and the other standard errors take
+#'   it as fixed. With `TRUE` the mode is that of the unconstrained scale;
 #'   [jaba_draws()] always uses it, and its draws do not rely on the approximation.
 #' @param boundary With `method = "map"` and `jacobian = FALSE`: for the SD of an integrated latent variable
 #'   (`quadrature()`, `laplace()`) whose prior has positive density at SD = 0 (half_normal, exponential, pc_sd, ...),
@@ -354,7 +361,11 @@ jaba_fit <- function(model, data = NULL,
     lv <- c(if (identical(psi_method_eff, "laplace")) gm$psi, if (method == "laplace") setdiff(gm$graph_plan$buckets$quadrature, gm$psi))
     lap <- jaba_check_laplace(model, data, lv, crossed = as.integer(gm$d %||% 0L) > 0L && method != "laplace")
   }
-  fit <- do.call(lumos_fit, fit_args)
+  fit <- jaba_run_fit(fit_args, gm)
+  if (is.list(gm) && isTRUE(se)) fit <- jaba_bound_se(fit, warn = isTRUE(checks))
+  if (is.list(gm) && isTRUE(checks) && method %in% c("mml", "map", "laplace", "iwvi")) {
+    fit <- jaba_bend_check(jaba_dense_check(fit, method = method))
+  }
   if (!is.null(lap)) fit$records$laplace_counts <- lap
   if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
     sc <- jaba_check_slopes(model, fit)
@@ -376,14 +387,26 @@ jaba_fit <- function(model, data = NULL,
   fit
 }
 
+# 有折角的函數（max()、abs()）：某些單位的眾數正好在折角上時，lumos 找不到眾數。用使用者的名字說原因
+jaba_run_fit <- function(fit_args, gm) {
+  tryCatch(do.call(lumos_fit, fit_args), error = function(e) {
+    b <- if (is.list(gm)) gm$bends
+    if (!length(b) || !grepl("cannot be evaluated|mode search|not a maximum", conditionMessage(e))) stop(e)
+    stop(sprintf(paste0("jaba_fit: the integral over `%s` cannot be computed. `%s` depends on it through `%s`, which has a bend, and for some units the ",
+      "peak of the posterior lies on the bend, where adaptive quadrature finds no curvature. Use jaba::cond_ecm(adaptive = FALSE) or ",
+      "jaba::cond_gibbs(), or write a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0)"),
+      paste(b[[1L]]$vars, collapse = "`, `"), names(b)[1L], b[[1L]]$call), call. = FALSE)
+  })
+}
+
 # MAP 估計值上不含先驗的對數概似（logLik()、AIC()、BIC() 用）。目標 = 概似 + 外層的先驗項，先驗項不含隨機效果，
 # 所以不改變它們的眾數與 Hessian：把有先驗與沒有先驗兩個版本的外層項相減就好，不必再積分一次
 jaba_map_loglik <- function(fit, model, data, inits, coords) {
   if (!inherits(model, "jaba_dsl") || is.null(fit$value)) return(NULL)
   g0 <- tryCatch(gen_model(model, data, inits = inits, bayes = FALSE, coords = coords, check = FALSE), error = \(e) NULL)
   if (!is.list(g0) || inherits(g0, "gen_refused")) return(NULL)
-  outer <- function(mod) if (is.function(mod$prior)) as.numeric(torch::with_no_grad(mod$prior(fit$par))$cpu()) else 0
-  tryCatch(-as.numeric(fit$value) + outer(fit$spec$module) - outer(g0), error = \(e) NULL)
+  outer <- function(mod, par) if (is.function(mod$prior)) as.numeric(torch::with_no_grad(mod$prior(par))$cpu()) else 0
+  tryCatch(-as.numeric(fit$value) + outer(fit$spec$module, fit$par) - outer(g0, if (is.function(fit$spec$module$bounded)) fit$spec$module$bounded(fit$par) else fit$par), error = \(e) NULL)
 }
 
 #' @export
@@ -478,6 +501,10 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
       dots <- list(...)
       return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[setdiff(c("inits", "coords", "points", "K", "hessian", "fixed", "maxit"), names(dots))],
         dots, jc$dots[setdiff(names(jc$dots), names(dots))])))
+    }
+    if (any(is.finite(c(fit$spec$module$lower, fit$spec$module$upper)))) {
+      stop("jaba_draws: some parameters of this fit have bounds (lower, upper or uniform()), and the sampler needs the unbounded scale. ",
+        "Call jaba_draws(model, data)", call. = FALSE)
     }
     return(lumos_draws(fit, sampler = sampler, ...))
   }
