@@ -102,6 +102,12 @@ fit <- jaba_fit(m, data)
 
 Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The printed objective is that bound (\code{logLik()} warns that it is not a log-likelihood). \code{summary()} and \code{confint()} report the outer parameters with profiled linear-response standard errors and the shared layer with its posterior means and standard deviations. \code{fit$records$cvi} holds the number of draws, the rounds and the bound; \code{fit$records$psi_check} the check that doubles \code{S}.
 }
+\section{AIC and BIC}{
+\code{logLik()} of a MAP fit is the log-likelihood at the posterior mode, without the priors, with the latent variables
+integrated out. \code{AIC()} and \code{BIC()} use it and the number of outer parameters. The mode does not maximize the
+likelihood, so they are a little larger than those of \code{method = "mml"}. With strong priors the number of parameters
+overstates how flexible the model is.
+}
 \value{
 \code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list.
 }
