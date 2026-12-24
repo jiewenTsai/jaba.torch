@@ -1157,7 +1157,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       scalar_row(dk, x, raw[c("eta", "disc")], args[c("eta", "disc")], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dtppcm") {
-      scalar_row(dk, x, raw[c("eta", "disc")], args[c("eta", "disc")], ctx)
+      # disc 每一步一個（a[item, ]），和 cut 一樣是向量
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dpcm_cols") {
       pcm(x, args[[1L]], with_cdim(stack_nodes(args[-(1:2)]), length(args) - 2L), args[[2L]])
