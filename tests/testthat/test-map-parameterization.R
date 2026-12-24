@@ -40,7 +40,11 @@ test_that("centred, non-centred, variance, precision and log forms give the MAP 
   expect_equal(sqrt(one(f3)), one(f1), tolerance = 1e-4)
   expect_equal(1 / sqrt(one(f4)), one(f1), tolerance = 1e-4)
   expect_equal(exp(one(f5)), one(f1), tolerance = 1e-4)
-  expect_identical(lapply(list(f1, f2, f3, f4, f5), \(f) f$records$map$boundary_avoiding), list("s", "s", "v", "tau", "ls"))
+  # 指數裡加常數只是平移
+  f6 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); ls ~ flat(); theta ~ normal(0, exp(1 + ls), dim = N) |> quadrature()
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE) }))
+  expect_equal(exp(1 + one(f6)), one(f1), tolerance = 1e-4)
+  expect_identical(lapply(list(f1, f2, f3, f4, f5, f6), \(f) f$records$map$boundary_avoiding), list("s", "s", "v", "tau", "ls", "ls"))
   # half_normal(1) 的 sigma 和 exponential(0.5) 的變異數是同一個函數
   h1 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); s ~ half_normal(1); theta ~ normal(0, s, dim = N) |> quadrature()
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE) }))
@@ -73,6 +77,14 @@ test_that("the boundary term is found on the graph: groups, columns, shapes give
   x <- terms(jaba_model({ v ~ exponential(1); v2 ~ exponential(1); u ~ normal(0, sqrt(v + v2), dim = N) |> quadrature()
     y ~ normal(u[person], 1, observed = TRUE) }), k)
   expect_match(x$why, "sqrt(v + v2)", fixed = TRUE)
+  # 指數裡的和：每個參數各有自己的項，常數與資料不算；乘上共變項的不是單一的 SD
+  sd_terms <- function(e) jaba.torch:::jaba_monomial(e, c(l1 = "identity", l2 = "identity", s = "log"))
+  x <- sd_terms(quote(s * exp(c0 - (l1 / 2 + 1) + 3 * l2)))
+  expect_true(x$ok)
+  expect_identical(vars(list(add = x$terms)), c("s", "l1", "l2"))
+  expect_equal(vapply(x$terms, \(t) t$power, 0), c(1, -0.5, 3))
+  expect_false(sd_terms(quote(exp(1 + x * l1)))$ok)
+  expect_false(sd_terms(quote(exp(1 + s)))$ok)
   # 精確度的 gamma 先驗在無限大已經是 0
   x <- terms(jaba_model({ v ~ gamma(1, 1); u ~ normal(0, 1 / sqrt(v), dim = N) |> quadrature(); y ~ normal(u[person], 1, observed = TRUE) }), k)
   expect_length(x$add, 0L)

@@ -9,8 +9,8 @@ Models that were computed wrong now stop, or are computed right:
   not identified. The same holds for `s * theta` with a fixed SD of `theta`. Fix the SD at 1 or use
   `slope_prior = "model"`.
 - The boundary-avoiding term of MAP no longer depends on how the model is written. `normal(0, s)`, `s * z`,
-  `normal(0, sqrt(v))`, `normal(0, 1 / sqrt(tau))` and `normal(0, exp(ls))` give the same estimates; only the first got
-  the term before, so estimates of models written in the other ways change.
+  `normal(0, sqrt(v))`, `normal(0, 1 / sqrt(tau))`, `normal(0, exp(ls))` and `normal(0, exp(1 + ls))` give the same
+  estimates; only the first got the term before, so estimates of models written in the other ways change.
 - Unknown integers that are not summed over (`k ~ poisson(3)` as a latent variable) stop. They were treated as
   continuous. A vector in a row that needs one number (`y ~ normal(b * x[1:n], 1)`) stops as well: every `y` was paired
   with every `x`. The messages for `markov()` and for two `enumerate()` variables say what to write instead.
