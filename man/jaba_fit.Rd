@@ -58,11 +58,16 @@ specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \c
 (\code{\link[lumos:lumos-fit]{lumos::lumos_callback_quad_check()}}, two more points, one more evaluation at the estimates; the specific
 factors of a bifactor model, which are integrated at fixed points, get more than twice as many); it warns when
 the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
-than 0.05 or the information matrix is not positive definite. With \code{"mml"}, \code{"map"} or \code{"laplace"}: the slope
+than 0.05 or the information matrix is not positive definite. The dense check computes the integral of each unit
+again at the estimates, on a fine grid that finds its own range (one latent variable per unit), or on a wide grid
+around the mode (two or three); it warns when the log-likelihood with your points is wrong by more than 0.1 and
+this matters for the estimates, and says how many units have a posterior with two peaks. With four or more latent
+variables per unit it looks for a second peak. Large data are checked on a part of the units. With \code{"mml"},
+\code{"map"} or \code{"laplace"}: the slope
 check, which warns when a parameter multiplying a quadrature latent variable is above 5 latent SDs (the
 integral then needs many points) or below 0.05 in absolute value; and the Laplace check, which warns when the
 effects integrated by the Laplace approximation have a median below 8 binary observations each. Results are in
-\code{fit$records$quad_check}, \code{fit$records$latent_slope} and \code{fit$records$laplace_counts}.}
+\code{fit$records$quad_check}, \code{fit$records$dense_check}, \code{fit$records$latent_slope} and \code{fit$records$laplace_counts}.}
 \item{fit}{A fit from \code{jaba_fit()} or draws from \code{jaba_draws()}.}
 \item{k}{Number of smallest eigenvalues / flattest directions to display.}
 \item{top}{Number of largest loadings to display per direction.}
@@ -78,7 +83,9 @@ effects integrated by the Laplace approximation have a median below 8 binary obs
 \code{FALSE} (default) gives the mode on the natural scale, as Stan's \code{optimize} and PyMC's \code{find_MAP} do, so a
 prior means what the literature means (for example gamma(2, rate) is the boundary-avoiding prior of Chung et
 al., 2013). The standard errors come from the inverse Hessian at the mode, on the unconstrained scale: a Laplace
-approximation of the posterior of the outer parameters. With \code{TRUE} the mode is that of the unconstrained scale;
+approximation of the posterior of the outer parameters. Without the Jacobian an estimate can lie on a bound of its
+prior (\verb{lower =}, \verb{upper =}, \code{uniform()}): it then has no standard error (0), and the other standard errors take
+it as fixed. With \code{TRUE} the mode is that of the unconstrained scale;
 \code{\link[=jaba_draws]{jaba_draws()}} always uses it, and its draws do not rely on the approximation.}
 
 \item{boundary}{With \code{method = "map"} and \code{jacobian = FALSE}: for the SD of an integrated latent variable

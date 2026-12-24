@@ -64,7 +64,9 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
       if (length(fx)) fa$fixed <- fx
     }
-    f <- do.call(lumos_fit, c(list(setup(g), se = se_fit), fa))
+    f <- jaba_run_fit(c(list(setup(g), se = se_fit), fa), g)
+    if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
+    f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
     f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
     list(gen = g, fit = f)
   }

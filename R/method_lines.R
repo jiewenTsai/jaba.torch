@@ -58,6 +58,11 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
       out <- c(out, "SE: from the curvature at the posterior mode (a Laplace approximation of the posterior of the outer parameters)")
     }
   }
+  some <- function(v) paste0(nm(utils::head(v, 6L)), if (length(v) > 6L) sprintf(" and %d more", length(v) - 6L))
+  if (length(b <- fit$records$at_bound)) out <- c(out, sprintf("bounds: %s at a bound of the prior, no standard error there (shown as 0)", some(b)))
+  if (length(b <- fit$records$near_bound)) {
+    out <- c(out, sprintf("bounds: the 95%% intervals of %s, estimate and SE only, cross a bound of the prior; jaba_draws() gives intervals inside the bounds", some(b)))
+  }
   out
 }
 

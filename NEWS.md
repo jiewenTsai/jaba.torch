@@ -1,9 +1,27 @@
 # jaba.torch (development version)
 
 - `partial_credit()` takes a discrimination for each step (`disc = a[item, ]`), as the other packages do.
+- `ifelse()` works when its condition comes from the data or from a class that is summed over (`enumerate()`). A row
+  computes only the branch it takes, so `0 / 0` or `log(0)` in the other branch does no harm.
+- `max()`, `min()`, `pmax()` and `pmin()` take any number of arguments, and `max(b)` of a parameter vector works.
 
 Models that were computed wrong now stop, or are computed right:
 
+- Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They
+  were ignored without a message. `student_t()` with a bound runs. Bounds can be one number or one per element.
+- An estimate on a bound of its prior has no standard error (shown as 0, with a warning), and the other standard errors
+  take it as fixed there. The curvature at a bound is not a variance. `jaba_draws()` samples parameters with bounds on
+  a scale without bounds.
+- A latent variable with a bound (`u ~ normal(0, 1, lower = 0)` with `quadrature()` or `laplace()`), and `ordered()`
+  parameters whose prior has a bound, stop with what to write instead. The bound was ignored.
+- `jaba_fit()` checks the integral of each unit on a second, fine grid at the estimates and warns when the
+  log-likelihood is wrong. The old check added two points at the same place, so it missed posteriors with two peaks:
+  a model with `theta^2` and 61 points was wrong by 6.4 and passed.
+- Jumps in an unknown number (`step(theta - b)`, `theta > 0`, `ifelse(theta > b, ...)`, `round(b)`) stop. Quadrature
+  gave a wrong integral, and a parameter inside a jump stayed at its starting value.
+- Functions with a bend (`max(theta, 0)`, `abs(theta)`) are checked: the fit is right, warns, or stops with the name of
+  the function. The error was "the outer optimizer ended at a point where the objective cannot be evaluated". A warning
+  tells when the optimizer stopped at a bend of a function of the parameters.
 - `jaba_fit()` stops when the SD of a latent variable and its slopes are both free under the floating slope prior
   (`slope_prior = "float"`, the default of MAP): that prior fixes only the ratios of the slopes, so the scale was
   not identified. The same holds for `s * theta` with a fixed SD of `theta`. Fix the SD at 1 or use
