@@ -4,19 +4,24 @@
 #   模組 1：被切斷的參數 ψc 與它的量測部分。模組 2：其餘的參數，ψc 當成資料代入
 # 兩個模組各自走 產生器 → lumos_setup() → lumos_fit()，所以引擎、節點、ψ 層都是同一套
 #
-# 標準誤（se = "corrected"，Murphy-Topel 不含兩步的交叉項）：
+# 標準誤（se = "corrected"，切斷後驗的標準誤：第二步的後驗變異加上第一步的不確定性。兩步用同一批單位時，它不是
+# 估計值在重複抽樣下的標準差，因為沒有兩步分數的共變數；se = "sandwich" 才是）：
 #   V = V2 + V2 C V1 Cᵀ V2，C = d(第二步的梯度)/d(ψc)，V1 是 ψc 的共變數，V2 是第二步外層參數的共變數
 #   C 用前向差分：每個 ψc 的元素移一小步，在第二步的估計值上算梯度。第二步的模式另外編譯一次、把 ψc 當成
 #   參數（ψc ~ flat()，不進最佳化），移動 ψc 只是換一個輸入值，不必每次重建模式
 #   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
+# se = "sandwich"（兩步堆疊的三明治，不必假設兩步的模式都對）：每個單位的影響函數
+#   IF1_i = J V1 s1_i（ψc，自然尺度），IF2_i = V2 (s2_i - C IF1_i)，V = sum_i IF2_i IF2_iᵀ，s 是 jaba_casewise() 的分數
 # 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
-cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h = 1e-4, ...) {
+cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), h = 1e-4, ...) {
   se_given <- !missing(se)
   se <- match.arg(se)
   mods <- cut_modules(model, data)
   psi_c <- mods$psi
-  # 模式裡 cut(se = ) 是 naive 或 corrected、而且沒有給 se 引數時照模式
-  if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "naive")) se <- as.character(mods$se)
+  # 模式裡 cut(se = ) 是 naive、corrected 或 sandwich、而且沒有給 se 引數時照模式
+  if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "sandwich", "naive")) se <- as.character(mods$se)
+  shared <- cut_shared_units(mods)
+  if (se == "sandwich") cut_sandwich_ok(mods, shared)
   # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
   if (!is.null(mods$se) && !as.character(mods$se) %in% c("auto", se)) {
     warning(sprintf("cut_fit: the model asks for cut(se = \"%s\"); the two-step fit uses se = \"%s\" (the `se` argument)",
@@ -59,10 +64,12 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
       fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
       if (length(fx)) fa$fixed <- fx
     }
-    list(gen = g, fit = do.call(lumos_fit, c(list(setup(g), se = se_fit), fa)))
+    f <- do.call(lumos_fit, c(list(setup(g), se = se_fit), fa))
+    f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
+    list(gen = g, fit = f)
   }
   # naive：第一步只要 ψc 的值，不算它的 Hessian 與共變數
-  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), se_fit = se == "corrected")
+  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), se_fit = se != "naive")
   # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
   nat <- lumos_natural(s1$fit)
   if (!all(psi_c %in% nat$var)) stop("cut_fit: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
@@ -74,13 +81,13 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
   }
   vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
   v1 <- if (!is.null(nat$vcov)) nat$vcov[pick_idx, pick_idx, drop = FALSE]
-  if (se == "corrected" && is.null(v1)) stop("cut_fit: the first module has no covariance (its Hessian is not positive definite); use se = \"naive\"", call. = FALSE)
+  if (se != "naive" && is.null(v1)) stop("cut_fit: the first module has no covariance (its Hessian is not positive definite); use se = \"naive\"", call. = FALSE)
   s2 <- run(mods$m2, c(data, vals), start_of(mods$m2))
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
   k2 <- length(lumos_pack(f2$par[th2]))
-  out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive")
-  if (se == "corrected" && !is.null(f2$vcov)) {
+  out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive", shared_units = shared)
+  if (se != "naive" && !is.null(f2$vcov)) {
     x1 <- nat$est[pick_idx]
     # 固定沿用第二步實際擬合完的節點數與後端算梯度，不重跑自動加節點迴圈或最佳化器
     k_used <- if (!is.null(f2$records$nodes_auto)) f2$records$nodes_auto$K else f2$spec$K
@@ -146,9 +153,81 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "naive"), h
     out$cross_hessian <- C
     out$cross_single_compile <- single
     out$se_kind <- "corrected"
+    if (se == "sandwich") {
+      c1 <- jaba_casewise(s1$fit)
+      c2 <- jaba_casewise(f2)
+      if (nrow(c1$scores) != nrow(c2$scores)) {
+        stop(sprintf("cut_fit: se = \"sandwich\" needs the same units in both stages; stage 1 has %d and stage 2 has %d", nrow(c1$scores), nrow(c2$scores)), call. = FALSE)
+      }
+      if1 <- c1$scores_centred %*% s1$fit$vcov %*% t(nat$jacobian[pick_idx, , drop = FALSE])
+      if2 <- (c2$scores_centred - if1 %*% t(C)) %*% V2
+      out$vcov_cut_posterior <- out$vcov
+      out$vcov <- crossprod(if2)
+      dimnames(out$vcov) <- dimnames(f2$vcov)
+      out$influence <- if2
+      out$se_kind <- "sandwich"
+    }
   }
   out$se <- sqrt(diag(out$vcov))
   structure(out, class = "cut_fit")
+}
+
+# 兩步共用的單位層潛在變項：同一批人的資料進了兩步
+cut_shared_units <- function(mods) {
+  lat <- function(m) {
+    st <- jaba_statements(m)
+    v <- unlist(lapply(st, \(s) if (is.name(s[[2L]]) && jaba_unpipe(s[[3L]])$how %in% c("quadrature", "grid", "laplace", "enumerate", "vi", "variational")) as.character(s[[2L]])))
+    as.character(v)
+  }
+  intersect(lat(mods$m1), lat(mods$m2))
+}
+# 三明治需要兩步都有每個單位的分數，而且單位相同。做不到時在擬合前就停下
+cut_sandwich_ok <- function(mods, shared) {
+  other <- 'use se = "corrected" (the SE of the cut posterior)'
+  if (!length(shared)) {
+    stop("cut_fit: se = \"sandwich\" needs a latent variable of the units (`|> quadrature()`) in both stages, so that their scores can be ",
+      "matched unit by unit; this model has none. ", other, call. = FALSE)
+  }
+  for (m in list(mods$m1, mods$m2)) for (s in jaba_statements(m)) {
+    h <- jaba_unpipe(s[[3L]])$how
+    if (!is.na(h) && !h %in% c("quadrature", "grid")) {
+      stop(sprintf("cut_fit: se = \"sandwich\" needs independent units, and `%s` is integrated by %s(); mark it with `|> quadrature()` if it belongs to the units, or %s",
+        deparse1(s[[2L]]), h, other), call. = FALSE)
+    }
+  }
+}
+
+#' @export
+print.cut_fit <- function(x, digits = 4L, ...) {
+  cat(sprintf("cut_fit: two stages, cut parameters %s\n", paste(sprintf("`%s`", x$cut), collapse = ", ")))
+  cat(sprintf("  stage 1: obj = %.4f, conv = %d; stage 2: obj = %.4f, conv = %d\n", x$stage1$value, as.integer(x$stage1$convergence),
+    x$stage2$value, as.integer(x$stage2$convergence)))
+  for (k in 1:2) for (l in x[[paste0("stage", k)]]$records$methods) {
+    cat(strwrap(sprintf("stage %d, %s", k, l), width = max(getOption("width"), 60L), indent = 2L, exdent = 4L), sep = "\n")
+  }
+  tab <- summary(x)
+  print(utils::head(tab, 20L), digits = digits, row.names = FALSE)
+  if (nrow(tab) > 20L) cat(sprintf("... (%d more parameters; use summary())\n", nrow(tab) - 20L))
+  say <- function(...) cat(strwrap(paste0(...), width = max(getOption("width"), 60L), exdent = 2L), sep = "\n")
+  sh <- paste(sprintf("`%s`", x$shared_units), collapse = ", ")
+  switch(x$se_kind,
+    corrected = {
+      say("SE: of the cut posterior (stage-2 variance plus the uncertainty of the cut parameters)")
+      if (length(x$shared_units)) {
+        say("note: both stages use the same units (", sh, "). This SE leaves out the covariance of the two stages, so it is not the ",
+          "sampling SD of the estimates (often larger); se = \"sandwich\" estimates that")
+      }
+    },
+    sandwich = say("SE: stacked sandwich over the units (", sh, "), the sampling SD of the two-stage estimates, also when a module is misspecified"),
+    say("SE: naive, the cut parameters are taken as known"))
+  invisible(x)
+}
+#' @export
+summary.cut_fit <- function(object, ...) {
+  nat <- lumos::lumos_natural(object$stage2)
+  tab <- as.data.frame(summary(object$stage2))
+  se <- if (!is.null(object$vcov) && !is.null(nat$jacobian)) sqrt(pmax(diag(nat$jacobian %*% object$vcov %*% t(nat$jacobian)), 0)) else rep(NA_real_, length(nat$est))
+  data.frame(par = tab$par, estimate = nat$est, se = se)
 }
 
 # pseudo-inverse of a symmetric matrix (eigenvalues below a relative 1e-12 treated as 0)
