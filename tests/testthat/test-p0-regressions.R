@@ -126,7 +126,7 @@ test_that("P0-4: the fitted model does not carry the IR or a second copy of the 
   expect_lt(length(serialize(f, NULL)), 1.5 * 2^20)
 })
 
-test_that("P0-5: nobs(), BIC() for MML, and logLik() warns for MAP", {
+test_that("P0-5: nobs(), BIC() for MML and MAP", {
   skip_if_no_torch()
   torch::torch_set_num_threads(1L)
   x <- p0_2pl(N = 120L, J = 5L)
@@ -138,7 +138,32 @@ test_that("P0-5: nobs(), BIC() for MML, and logLik() warns for MAP", {
   expect_equal(stats::BIC(f), -2 * as.numeric(logLik(f)) + attr(logLik(f), "df") * log(120))
   expect_true(is.finite(stats::BIC(f)))
   fm <- jaba_fit(x$model, x$data, method = "map", se = FALSE, threads = 1L)
-  expect_warning(logLik(fm), "penalized")
+  # MAP：眾數上不含先驗的對數概似，和逐人算的總和相同
+  expect_no_warning(ll <- logLik(fm))
+  expect_equal(as.numeric(ll), jaba_casewise(fm)$loglik_total, tolerance = 1e-8)
+  expect_lt(as.numeric(ll), as.numeric(logLik(f)))
+  expect_equal(attr(ll, "df"), 10L)
+  expect_equal(stats::AIC(fm), -2 * as.numeric(ll) + 20)
+})
+
+test_that("logLik() of a MAP fit with a laplace() layer is the exact normal log-likelihood at the mode", {
+  skip_if_no_torch()
+  set.seed(1)
+  g <- rep(1:20, each = 8)
+  d <- list(y = 1 + rnorm(20)[g] + rnorm(160), g = g, G = 20)
+  m <- jaba.ir::jaba_model({
+    mu ~ normal(0, 2)
+    tau ~ half_normal(1)
+    s ~ half_normal(1)
+    u ~ normal(0, tau, dim = G) |> laplace()
+    y ~ normal(mu + u[g], s, observed = TRUE)
+  })
+  f <- jaba_fit(m, d, threads = 1L)
+  k <- unlist(coef(f, natural = TRUE))
+  V <- diag(k[["s"]]^2, 160) + k[["tau"]]^2 * outer(g, g, "==")
+  r <- d$y - k[["mu"]]
+  exact <- -0.5 * (160 * log(2 * pi) + as.numeric(determinant(V)$modulus) + sum(r * solve(V, r)))
+  expect_equal(as.numeric(logLik(f)), exact, tolerance = 1e-8)
 })
 
 test_that("P0-6: markov() |> enumerate() and two enumerate() variables are refused; constrained laplace() starts inside", {
