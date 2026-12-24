@@ -29,7 +29,8 @@ jobs:
           - {os: ubuntu-latest, r: "4.5", torch: "0.16.3"}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      R_KEEP_PKG_SOURCE: yes
+      # the default of R: with the source kept, a saved fit holds a copy of it (6 MB in place of 0.6)
+      R_KEEP_PKG_SOURCE: "no"
       NOT_CRAN: "true"
       OMP_NUM_THREADS: 2
     steps:

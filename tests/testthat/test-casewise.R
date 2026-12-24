@@ -234,3 +234,16 @@ test_that("jaba_save() / jaba_load(): the fit works after a round trip; node fit
   sub <- jaba.torch:::casewise_refit(h, 1:120, "mml", 1L)
   expect_equal(as.numeric(sub$par$d)[1], 0)
 })
+
+test_that("the derivatives without the C++ engine equal those with it", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  x <- torch::torch_tensor(matrix(c(-0.4, 0.3, 1.1, 0.2, -0.7, 0.5), 3L, 2L), dtype = torch::torch_float64())
+  fsum <- \(x) (torch::torch_exp(0.3 * x[, 1]) * x[, 2]$square() + x[, 1]$pow(4))$sum()
+  h <- \(engine) as.array(jaba.torch:::casewise_unit_hessian(fsum, engine)(x))
+  expect_equal(h(FALSE), h(TRUE), tolerance = 1e-12)
+  v <- torch::torch_tensor(c(0.2, -0.5), dtype = torch::torch_float64())
+  fn <- \(v) torch::torch_sin(x[, 1] * v[1]) + x[, 2] * v[2]$pow(3)
+  j <- \(engine) as.array(jaba.torch:::casewise_jacobian(fn, v, engine))
+  expect_equal(j(FALSE), j(TRUE), tolerance = 1e-12)
+})
