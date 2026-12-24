@@ -59,7 +59,7 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
   res <- lapply(blocks, function(idx) {
     dat <- lapply(mod$data, \(t) t[idx, ..])
     lj1 <- function(u) mod$lj(par, u$unsqueeze(2), dat)$squeeze(2)
-    hfun <- lumos::lumos_unit_hessian(\(x) lj1(x)$sum())
+    hfun <- casewise_unit_hessian(\(x) lj1(x)$sum())
     u0 <- casewise_start(mod, par, dat, z, length(idx), d, dt)
     u <- casewise_modes(lj1, hfun, length(idx), d, dt, u0 = u0)
     Hm <- -hfun(u)
@@ -72,7 +72,7 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
     x <- u$unsqueeze(2) + torch::torch_einsum("nij,qj->nqi", list(L, z))
     ldet <- torch::torch_logdet(L)
     lv <- function(v) torch::torch_logsumexp(mod$lj(unflat(v), x, dat) + lw, dim = 2) + ldet
-    S <- lumos::lumos_jacfwd(lv)(pv)
+    S <- casewise_jacobian(lv, pv)
     torch::with_no_grad({
       lq <- mod$lj(par, x, dat) + lw
       w <- torch::nnf_softmax(lq, dim = 2)$unsqueeze(3)
@@ -469,4 +469,30 @@ casewise_refit <- function(fit, idx, method, threads, Z = NULL) {
   }
   suppressWarnings(suppressMessages(jaba_fit(sub, fixed = if (length(fixed)) fixed, method = method, se = FALSE, checks = FALSE, threads = threads,
     points = jc$points, seed = jc$seed %||% 1L, maxit = jc$maxit %||% 500L)))
+}
+
+# 兩個導數：有 C++ 引擎時用 lumos 的批次版本，沒有引擎時（Windows）用 R torch 的反向 AD，一次一個方向，值相同但較慢
+casewise_unit_hessian <- function(fsum, engine = lumos::lumos_ad_available()) {
+  if (engine) return(lumos::lumos_unit_hessian(fsum))
+  function(X) {
+    torch::with_enable_grad({
+      Xr <- X$detach()$requires_grad_(TRUE)
+      g <- torch::autograd_grad(fsum(Xr), Xr, create_graph = TRUE)[[1]]
+      h <- lapply(seq_len(X$size(2)), \(j) torch::autograd_grad(g[, j]$sum(), Xr, retain_graph = TRUE)[[1]])
+    })
+    torch::torch_stack(h, dim = 2L)$detach()
+  }
+}
+
+# fn：向量 v（長 q）→ 每個單位一個值（長 n）。回傳 n x q。w 是假想的權重：g = J'w 對 w 是線性的，g_j 對 w 的梯度就是 J 的第 j 欄
+casewise_jacobian <- function(fn, v, engine = lumos::lumos_ad_available()) {
+  if (engine) return(lumos::lumos_jacfwd(fn)(v))
+  torch::with_enable_grad({
+    vr <- v$detach()$clone()$requires_grad_(TRUE)
+    y <- fn(vr)
+    w <- torch::torch_zeros_like(y)$detach()$requires_grad_(TRUE)
+    g <- torch::autograd_grad(y, vr, grad_outputs = w, create_graph = TRUE)[[1]]
+    cols <- lapply(seq_len(vr$numel()), \(j) torch::autograd_grad(g[j], w, retain_graph = TRUE)[[1]])
+  })
+  torch::torch_stack(cols, dim = 2L)$detach()
 }

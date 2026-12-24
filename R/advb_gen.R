@@ -579,7 +579,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     node(function(E) {
       ix <- E$dat[[key]]
       # 形狀跟著輸入走（view_as），不在 R 端讀：區塊大小不同時重播也對
-      lumos::lumos_index_select(E$flat(v), 1L, ix$reshape(-1L))$view_as(ix)$unsqueeze(2L)
+      sel <- if (lumos::lumos_ad_available()) lumos::lumos_index_select(E$flat(v), 1L, ix$reshape(-1L)) else E$flat(v)$index_select(1L, ix$reshape(-1L)$to(dtype = torch::torch_long()))
+      sel$view_as(ix)$unsqueeze(2L)
     }, TRUE, vec)
   }
   # 潛在變項：E$th 是 [n, S, d]，一列讀到的是自己單位的第 k 個元素
@@ -1468,6 +1469,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         if (!identical(as.integer(r$shape), as.integer(sh))) gen_stop("the generated function returns shape [", paste(r$shape, collapse = ", "), "], not [n, S]")
       }
       # lumos 的錄製：錄一次，換一組人數與節點數重播，要和 R 的值相同。不同就拒絕（式子裡有東西把大小記成了常數）
+      # 沒有 C++ 引擎時（Windows）lumos 用 R 引擎，不錄製，只查值是不是有限
       if (requireNamespace("lumos", quietly = TRUE)) {
         np <- length(par0)
         flat <- function(...) {
@@ -1479,12 +1481,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
             list(torch::torch_linspace(-0.7, 0.9, n * s * d_u, dtype = dt64())$reshape(c(n, s, d_u))$requires_grad_(TRUE)),
             lapply(unname(dat_t), \(t) t$narrow(1L, 1L, n)))
         }
-        tp <- tryCatch(lumos::lumos_tape(flat, inp(min(n_unit, 3L), 2L), check = TRUE), error = \(e) gen_stop("the generated function cannot be recorded: ", conditionMessage(e)))
+        engine <- lumos::lumos_ad_available()
+        tp <- if (engine) tryCatch(lumos::lumos_tape(flat, inp(min(n_unit, 3L), 2L), check = TRUE), error = \(e) gen_stop("the generated function cannot be recorded: ", conditionMessage(e)))
         x <- inp(min(n_unit, 2L), 3L)
-        a <- tryCatch(as.numeric(do.call(tp, x)$detach()), error = \(e) gen_stop("the recording keeps the number of units or nodes: ", conditionMessage(e)))
+        a <- if (engine) tryCatch(as.numeric(do.call(tp, x)$detach()), error = \(e) gen_stop("the recording keeps the number of units or nodes: ", conditionMessage(e)))
         b <- as.numeric(do.call(flat, x)$detach())
         if (!all(is.finite(b))) gen_stop("the generated function is not finite at the starting values (give `inits`)")
-        if (length(a) != length(b) || !isTRUE(max(abs(a - b) / (1 + abs(b))) < 1e-9)) gen_stop("the recording replayed at another size differs from the function")
+        if (engine && (length(a) != length(b) || !isTRUE(max(abs(a - b) / (1 + abs(b))) < 1e-9))) gen_stop("the recording replayed at another size differs from the function")
       }
     }
   }

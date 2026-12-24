@@ -1,5 +1,7 @@
 # jaba.torch (development version)
 
+- `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every
+  model with a latent variable used to stop with "the generated function cannot be recorded".
 - `print()` of a fit notes when the objective is nearly flat in one direction and names the parameters involved
   (from lumos). A 2PL with free slopes and a free standard deviation of the latent variable is reported this way.
 - The README example carries its own data. Messages and the help page name the jaba.rtmb package.

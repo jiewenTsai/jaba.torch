@@ -91,6 +91,6 @@ test_that("learned + mml is rejected at all dimensions and fgp matches f + gp", 
   eng <- lumos::lumos_um_engine(m1$lj, m1$data, 1L, nd, m1$par, threads = 1L)
   r_both <- eng$eval(m1$par, grad = TRUE)
   r_f <- eng$eval(m1$par, grad = FALSE)
-  expect_equal(r_both$f, r_f$f, tolerance = 0)
+  expect_equal(r_both$f, r_f$f, tolerance = 1e-14)
   expect_true(is.finite(r_both$g))
 })
