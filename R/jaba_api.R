@@ -47,6 +47,49 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
     gen = gm, d = gm$d, psi = gm$psi, n_unit = gm$n_unit), class = "jaba_check_result"))
 }
 
+#' @export
+print.jaba_check_result <- function(x, ...) {
+  gm <- x$gen
+  gp <- gm$graph_plan
+  cat(sprintf("jaba_check: OK (d = %d, n_unit = %d, n_obs = %d)\n",
+    as.integer(gm$d %||% 0L), as.integer(gm$n_unit %||% 0L), as.integer(gm$n_obs %||% 0L)))
+  outer_nm <- setdiff(names(gm$par), gm$psi)
+  if (length(outer_nm) > 0L) {
+    cnts <- vapply(outer_nm, \(v) as.integer(gm$par[[v]]$numel()), integer(1))
+    cat(sprintf("  Outer parameters (%d total): %s\n", sum(cnts),
+      paste(sprintf("%s[%d]", outer_nm, cnts), collapse = ", ")))
+  }
+  bkt <- gp$buckets %||% list()
+  integ_parts <- character()
+  if (length(bkt$quadrature %||% character()) > 0L) {
+    integ_parts <- c(integ_parts, sprintf("quadrature(%d pts): %s", gm$points %||% NA_integer_, paste(bkt$quadrature, collapse = ", ")))
+  }
+  if (length(bkt$enumerate %||% character()) > 0L) {
+    integ_parts <- c(integ_parts, sprintf("enumerate: %s", paste(bkt$enumerate, collapse = ", ")))
+  }
+  if (length(gm$psi %||% character()) > 0L) {
+    pm <- gm$psi_method %||% "laplace"
+    q_psi <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1)))
+    integ_parts <- c(integ_parts, sprintf("psi/%s (%d total): %s", pm, q_psi, paste(gm$psi, collapse = ", ")))
+  }
+  if (length(integ_parts) > 0L) {
+    cat(sprintf("  Integrated latents: %s\n", paste(integ_parts, collapse = "; ")))
+  } else {
+    cat("  Integrated latents: none (all unknown variables are outer parameters)\n")
+  }
+  if (length(gm$obs_summary %||% list()) > 0L) {
+    obs_txt <- vapply(names(gm$obs_summary), \(v) {
+      s <- gm$obs_summary[[v]]
+      sprintf("%s (%s, n=%d, range=[%g, %g])", v, s$dist, s$n, s$min, s$max)
+    }, character(1))
+    cat(sprintf("  Observed responses: %s\n", paste(obs_txt, collapse = "; ")))
+  }
+  if (!is.null(gp$elim_tree$kind) && !identical(gp$elim_tree$kind, "none")) {
+    cat(sprintf("  Elimination tree: %s\n", gp$elim_tree$kind))
+  }
+  invisible(x)
+}
+
 #' Fit a jaba_model() by marginal maximum likelihood, MAP or a variational objective
 #'
 #' @param model A model created with [jaba_model()], or a compiled model from [jaba_check()].
@@ -64,7 +107,15 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
-#' @param maxit Maximum outer optimizer iterations.
+#' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
+#'   rounds: the smaller of `maxit` and the default 20 rounds is used, unless `cvi = list(max_rounds = )` is given.
+#' @param psi How the shared latent layer is handled (latent variables that the units have in common, such as
+#'   raters or random item effects, marked `|> laplace()` or `|> variational()`). `"auto"` (default) follows the
+#'   model: `|> variational()` (or its short form `|> vi()`) on the shared variable together with
+#'   `|> quadrature()` on the variable of each unit gives collapsed variational inference, otherwise Laplace.
+#'   `"cvi"` asks for collapsed variational inference on a model written with `|> laplace()`; it needs a variable
+#'   integrated by quadrature for each unit. `"laplace"` uses the Laplace approximation and warns when it
+#'   overrides a `|> variational()` in the model.
 #' @param seed Integer random seed.
 #' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
 #'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates); it warns when
@@ -90,7 +141,35 @@ jaba_check <- function(model, data, inits = list(), coords = NULL, bayes = FALSE
 #'   a quadrature latent variable (`a[item] * theta[person]`, `exp(la[item]) * theta[person]`) by the floating prior of
 #'   BILOG (Mislevy & Stocking, 1989): log a ~ normal(mu, 0.5), mu the mean of the log slopes. `"model"` keeps the
 #'   priors written in the model. The choices are in `fit$records$map`.
-#' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`.
+#' @param ... Additional arguments passed to `lumos::lumos_setup()` or `lumos::lumos_fit()`. A name that neither
+#'   function knows is an error. `cvi = list(...)` sets collapsed variational inference: `S` (draws for the
+#'   expectation over the shared layer, default 16; also `|> variational(S = )`), `max_rounds` (outer rounds, 20),
+#'   `inner_maxit` (steps of the inner solve for the variational mean, 25), `damp` (damping of the precision
+#'   update in (0, 1], 1 is none), `tol_p` and `tol_L` (convergence of the outer parameters and of the precision,
+#'   5e-4 and 1e-4), `warm_start` (`"auto"`, `"laplace"`, `"cold"`), `se_eps` and `se_side`.
+#' @section Collapsed variational inference:
+#' For crossed designs (persons by raters, persons by random items) the latent variables do not split into
+#' independent units. Mark the variable of each unit with `|> quadrature()` and the shared one with
+#' `|> variational()`:
+#'
+#' ```r
+#' m <- jaba_model({
+#'   b0 ~ normal(0, 5)
+#'   sd_th ~ half_normal(2.5)
+#'   sd_r ~ half_normal(2.5)
+#'   theta ~ normal(0, sd_th, dim = N) |> quadrature(points = 5)
+#'   u ~ normal(0, sd_r, dim = R) |> variational(S = 16)
+#'   y ~ bernoulli(logit = b0 + theta[person] + u[rater], observed = TRUE)
+#' })
+#' fit <- jaba_fit(m, data)
+#' ```
+#'
+#' Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision
+#' matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The
+#' printed objective is that bound (`logLik()` warns that it is not a log-likelihood). `summary()` and
+#' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
+#' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
+#' the bound; `fit$records$psi_check` the check that doubles `S`.
 #' @return A `lumos_fit` object.
 #' @export
 jaba_fit <- function(model, data = NULL,
@@ -113,9 +192,36 @@ jaba_fit <- function(model, data = NULL,
   }
   hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
-  # 僅在純單位層 |> vi()（沒有同時指定 quadrature() 的跨單位 CVI）時自動切換至 method = "elbo"
+  # 檢查 ... 裡的不認識參數名，立刻報錯並提示拼寫相近項（避免 mehtod = "mml" / 裸 S = 64 被默默吞掉）
+  dots <- list(...)
+  setup_formals <- names(formals(lumos_setup))
+  fit_formals <- names(formals(lumos_fit))
+  allowed_dots <- union(
+    setdiff(setup_formals, c("module", "embedding", "objective", "points", "K", "seed", "hessian", "psi_method", "cvi")),
+    setdiff(fit_formals, c("spec", "data", "se", "units", "threads", "maxit", "fixed"))
+  )
+  allowed_dots <- union(allowed_dots, c("psi_method", "cvi"))
+  if (length(dots) > 0L) {
+    dnm <- names(dots) %||% rep("", length(dots))
+    if (any(dnm == "")) {
+      stop("jaba_fit: unnamed extra arguments in `...` are not allowed", call. = FALSE)
+    }
+    bad_dots <- setdiff(dnm, allowed_dots)
+    if (length(bad_dots) > 0L) {
+      all_known <- union(setdiff(names(formals(jaba_fit)), "..."), allowed_dots)
+      hints <- vapply(bad_dots, function(b) {
+        if (identical(b, "S")) return("`S` (pass `cvi = list(S = ...)` or `|> variational(S = ...)`)")
+        d_edit <- utils::adist(b, all_known)[1L, ]
+        best <- all_known[which.min(d_edit)]
+        if (min(d_edit) <= 2L) sprintf("`%s` (did you mean `%s`?)", b, best) else sprintf("`%s`", b)
+      }, character(1))
+      stop("jaba_fit: unrecognized argument(s): ", paste(hints, collapse = ", "), call. = FALSE)
+    }
+  }
+  # 僅在純單位層 |> vi()/|> variational()（沒有同時指定 quadrature() 的跨單位 CVI）時自動切換至 method = "elbo"
   if (method_missing && inherits(model, "jaba_dsl")) {
-    has_vi <- "vi" %in% all.names(model$expr) || any(vapply(model$inference %||% list(), \(x) identical(x$name, "vi"), logical(1)))
+    has_vi <- any(c("vi", "variational") %in% all.names(model$expr)) ||
+      any(vapply(model$inference %||% list(), \(x) x$name %in% c("vi", "variational"), logical(1)))
     has_quad <- any(c("quadrature", "grid") %in% all.names(model$expr)) ||
       any(vapply(model$inference %||% list(), \(x) x$name %in% c("quadrature", "grid"), logical(1)))
     if (has_vi && !has_quad) method <- "elbo"
@@ -146,18 +252,31 @@ jaba_fit <- function(model, data = NULL,
     }
   }
   psi_method_eff <- if (identical(psi_opt, "auto")) {
-    dots_pm <- list(...)$psi_method
+    dots_pm <- dots$psi_method
     if (!is.null(dots_pm)) dots_pm else (gm$psi_method %||% "laplace")
   } else {
+    if (identical(psi_opt, "laplace") && identical(gm$psi_method, "cvi")) {
+      warning("jaba_fit: `psi = \"laplace\"` overrides `|> variational()`/`|> vi()` on the shared layer", call. = FALSE)
+    }
     psi_opt
   }
-  if (identical(psi_method_eff, "cvi") && length(gm$psi %||% character()) == 0L) {
-    stop("jaba_fit: psi = \"cvi\" requires a shared psi layer (e.g. crossed random effects or |> laplace() / |> vi())", call. = FALSE)
+  if (identical(psi_method_eff, "cvi")) {
+    if (length(gm$psi %||% character()) == 0L) {
+      stop("jaba_fit: psi = \"cvi\" requires a shared psi layer (e.g. crossed random effects or |> laplace() / |> variational())", call. = FALSE)
+    }
+    if (as.integer(gm$d %||% 0L) == 0L) {
+      stop("jaba_fit: psi = \"cvi\" requires one side to be integrated by quadrature (d >= 1); mark the person/unit latent variable with `|> quadrature()` and the shared latent with `|> variational()` or `|> laplace()`", call. = FALSE)
+    }
   }
-
-  dots <- list(...)
-  setup_formals <- names(formals(lumos_setup))
-  fit_formals <- names(formals(lumos_fit))
+  # 偵測疑似忘記加 |> quadrature() / |> laplace() 的高維外層參數（例如 300 人的 theta 未標註積分）
+  if (isTRUE(checks) && as.integer(gm$d %||% 0L) == 0L && length(gm$psi %||% character()) == 0L) {
+    outer_nm <- setdiff(names(gm$par), gm$psi)
+    big_outer <- outer_nm[vapply(outer_nm, \(v) as.integer(gm$par[[v]]$numel()) >= 30L, logical(1))]
+    if (length(big_outer) > 0L) {
+      warning(sprintf("jaba_fit: %s has %d free outer elements and no integrated latent variables; if this is a person/group random effect, add `|> quadrature()` or `|> laplace()` in jaba_model()",
+        big_outer[1L], as.integer(gm$par[[big_outer[1L]]]$numel())), call. = FALSE)
+    }
+  }
 
   emb <- if (method %in% c("elbo", "iwvi")) "learned" else "solved"
   obj <- switch(method,
@@ -356,13 +475,15 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #' @param index Element index within `par` (default `1L`).
 #' @param grid Optional numeric vector of fixed values on the **natural** scale.
 #' @param n_points Number of grid points when `grid` is `NULL`.
-#' @param span Half-width in unconstrained SEs when `grid` is `NULL`.
+#' @param span Half-width of the grid in unconstrained SEs when `grid` is `NULL`. The default (`NULL`) is 1.5 times
+#'   the Wald half-width (about 2.94 SEs at `level = 0.95`), so that the profile reaches the cutoff on both sides
+#'   when it is wider than a quadratic. A bound the grid does not reach is `NA`, and printing says so.
 #' @param level Confidence level for the profile likelihood interval (default `0.95`).
 #' @param natural Logical: is `grid` (and the reported interval) on the natural scale? Default `TRUE`.
 #' @param ... Additional arguments passed to [lumos_profile()].
 #' @return An `lumos_profile` object.
 #' @export
-jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = 2, level = 0.95, natural = TRUE, ...) {
+jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = NULL, level = 0.95, natural = TRUE, ...) {
   lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
 }
 
@@ -381,7 +502,7 @@ jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span 
 #' ```
 #'
 #' jaba.torch estimates models with its torch engine only. The RTMB engine (`jaba()` with data, `jaba_ml()`,
-#' `jaba_elgm()`, `jaba_mcmc()`) is in the jaba package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
+#' `jaba_elgm()`, `jaba_mcmc()`) is in the jaba.rtmb package, and BUGS code (JAGS, WinBUGS, nimble) goes through the
 #' jabaBugs package: <https://github.com/jiewenTsai/jabaBugs>.
 #'
 #' @param code A model block `{ ... }`.
@@ -397,7 +518,7 @@ jaba <- function(code, data = list(), ...) {
   if (is_block || inherits(tryCatch(code, error = function(e) NULL), c("jaba_dsl", "jaba_model"))) {
     stop("jaba: jaba.torch does not build models from data any more; estimate with jaba_fit(model, data) ",
       "or model |> fit(data). The RTMB engine (jaba(model, data), jaba_ml(), jaba_elgm(), jaba_mcmc()) is in ",
-      "the jaba package", call. = FALSE)
+      "the jaba.rtmb package", call. = FALSE)
   }
   stop("jaba: write the model as a block, jaba({ ... }) or jaba_model({ ... }); BUGS code goes through the ",
     "jabaBugs package (https://github.com/jiewenTsai/jabaBugs)", call. = FALSE)

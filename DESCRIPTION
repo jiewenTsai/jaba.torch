@@ -1,5 +1,5 @@
 Package: jaba.torch
-Title: Unified SEAD / ADVB and Batched MALA Latent-Variable Engine on R torch
+Title: Latent Variable Model Engine on R 'torch'
 Version: 0.8.1
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
 Description: Unified R torch hierarchical latent-variable modeling engine built

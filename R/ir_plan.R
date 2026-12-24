@@ -3,13 +3,6 @@
 # 純 IR 工具已上收到 jaba.ir 0.6.0（ir_unknown_vars、ir_auto_layers、ir_unit_labels、ir_fill_inits、ir_expand_ranges、
 # ir_prior_roles、ir_prior_scale、ir_product_factors、ir_graph_plan），此處僅保留極薄的委派與 torch 專屬提醒。
 
-unknown_vars <- function(ir, data_names = names(ir$inputs)) {
-  jaba.ir::ir_unknown_vars(ir, data_names)
-}
-
-latent_dists <- function(ir, v) unique(jaba.ir::ir_row_dist(ir, jaba.ir::ir_latent_rows(ir, v)))
-
-discrete_latent_dists <- jaba.ir::ir_discrete_dists
 positive_dists <- jaba.ir::ir_positive_dists
 
 unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
@@ -18,24 +11,6 @@ unit_labels <- function(ir, latent, marginalize = character(), idx = NULL) {
 
 expand_ranges <- function(e, env = emptyenv()) {
   jaba.ir::ir_expand_ranges(e, env)
-}
-
-product_factors <- function(code, given = character()) {
-  jaba.ir::ir_product_factors(code, given)
-}
-
-prior_roles <- function(ir_or_code, vars) {
-  jaba.ir::ir_prior_roles(ir_or_code, vars)
-}
-
-prior_scale <- function(ir, v, data = ir$inputs, link = 1) {
-  jaba.ir::ir_prior_scale(ir, v, data, link = link)
-}
-
-fill_inits <- function(ir, fixed = NULL, mult = character(), roles = character(), scale = list(),
-                       fix = list(), ordered = list(), user_init_vars = character()) {
-  jaba.ir::ir_fill_inits(ir, vars = fixed, mult = mult, roles = roles, scale = scale,
-    fix = fix, ordered = ordered, user_init_vars = user_init_vars)
 }
 
 # 自動分層：委派 jaba.ir::ir_auto_layers()，並保留 jaba.torch 對 3–10 維小單位退回 Laplace 的提示訊息
@@ -220,7 +195,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   for (v in setdiff(rnd_vars, c(cvi_psi_vars, names(eff_rules)))) eff_rules[[v]] <- list(rule = "laplace")
   for (v in setdiff(mz_vars, names(eff_rules))) eff_rules[[v]] <- list(rule = "enumerate")
 
-  ir <- jaba.ir::ir_layer(ir, data_used,
+  ir <- tryCatch(jaba.ir::ir_layer(ir, data_used,
     fixed = fixed,
     random = rnd_vars %||% character(),
     sr = sr_vars %||% character(),
@@ -229,7 +204,20 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     pd_par = pd_par,
     ordered_par = ordered_par,
     bayes = bayes
-  )
+  ), jaba_no_layer = function(e) {
+    # 有一個潛在變項標了規則之後，其餘的不再自動分配。沒標的那個會落到「不在任何層」：用 DSL 的詞講原因
+    marked <- names(rules)
+    if (!has_explicit || length(marked) == 0L) stop(e)
+    how <- vapply(marked, \(v) sprintf("%s |> %s()", v, if (identical(rules[[v]]$rule, "vi")) "variational" else rules[[v]]$rule), "")
+    loose <- paste(e$vars, collapse = ", ")
+    stop(sprintf(paste0("%s has no inference rule. Once one latent variable is marked (%s), the others are not ",
+      "assigned automatically: add `|> quadrature()` (integrated for each unit), `|> laplace()` or `|> variational()` to %s.%s"),
+      loose, paste(how, collapse = ", "), loose,
+      if (any(vapply(rules, \(r) identical(r$rule, "vi"), logical(1)))) {
+        paste0(" For crossed designs (persons by raters), `|> quadrature()` on the variable of each unit with ",
+          "`|> variational()` on the shared one gives collapsed variational inference")
+      } else ""), call. = FALSE)
+  })
   jaba.ir::ir_validate(ir)
   gp <- jaba.ir::ir_graph_plan(ir,
     rules = eff_rules,

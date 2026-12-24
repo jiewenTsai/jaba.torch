@@ -192,7 +192,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   rhs_of <- lapply(stmts, \(s) s[[3]])
   peeled <- lapply(rhs_of, cut_peel)
   wrap_names <- lapply(peeled, \(p) vapply(p$wraps, \(w) as.character(w[[1]]), character(1)))
-  integ <- c("quadrature", "grid", "laplace", "enumerate", "vi", "integrate")
+  integ <- c("quadrature", "grid", "laplace", "enumerate", "vi", "variational", "integrate")
   is_latent_marked <- vapply(wrap_names, \(w) any(w %in% integ), logical(1))
   # cut() 的變數要有自己的分配敘述（下面按名稱取值）
   no_decl <- setdiff(psi, name_of[vapply(stmts, \(s) identical(s[[1]], as.name("~")), logical(1))])
