@@ -1,5 +1,12 @@
 # jaba.torch (development version)
 
+- New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
+  collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
+  It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
+  sets from a fit. Both need a lumos with `lumos_layer_score()`.
+- `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
+  the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
+  evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
 - `logLik()` of a MAP fit is the log-likelihood at the mode without the priors, and `AIC()` and `BIC()` use it. They
   used to count the priors and to warn. Needs a lumos that reads it.
 - `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every

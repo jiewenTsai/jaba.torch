@@ -24,6 +24,7 @@ sim <- function(n = 60L, r = 10L, k = 4L) {
 
 test_that("raters that differ between persons, ML and MAP", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- sim()
   dat <- c(d[1:4], list(y = as.integer(d$eta + rlogis(length(d$eta)) > 0)))
   m <- jaba_model({
@@ -45,6 +46,7 @@ test_that("raters that differ between persons, ML and MAP", {
 
 test_that("items as the shared layer: the same index for every person, two shared variables, a vector per row", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   set.seed(4)
   n <- 150L
   J <- 6L
@@ -74,6 +76,7 @@ test_that("items as the shared layer: the same index for every person, two share
 
 test_that("a derived function of the shared layer falls back to the separate evaluation", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   d <- sim()
   dat <- c(d[1:4], list(y = as.integer(d$eta + rlogis(length(d$eta)) > 0)))
   m <- jaba_model({
