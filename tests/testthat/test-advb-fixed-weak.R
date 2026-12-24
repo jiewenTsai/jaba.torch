@@ -219,7 +219,9 @@ test_that("d = 0 + laplace() supports fixed and IWVI one-step retains fit$hessia
     u ~ normal(0, sd_u, dim = G) |> laplace()
     y ~ bernoulli(logit = mu + u[grp], observed = TRUE)
   })
-  fl <- jaba_fit(m_glmm, list(G = G, grp = grp, y = y), method = "mml", fixed = list(sd_u = 0.8), se = TRUE)
+  # 每個效果只有 6 個二元觀察值
+  expect_warning(fl <- jaba_fit(m_glmm, list(G = G, grp = grp, y = y), method = "mml", fixed = list(sd_u = 0.8), se = TRUE),
+    "median of 6 binary observations")
   expect_equal(unname(fl$se[2L]), 0)
   expect_equal(dim(fl$hessian), c(1L, 1L))
   expect_true(is.finite(jaba_weak(fl)$condition))
