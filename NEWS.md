@@ -1,5 +1,7 @@
 # jaba.torch (development version)
 
+- `partial_credit()` takes a discrimination for each step (`disc = a[item, ]`), as the other packages do.
+
 Models that were computed wrong now stop, or are computed right:
 
 - `jaba_fit()` stops when the SD of a latent variable and its slopes are both free under the floating slope prior
