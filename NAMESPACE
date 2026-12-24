@@ -2,6 +2,7 @@
 
 S3method(fit,jaba_check_result)
 S3method(print,jaba_check_result)
+S3method(print,jaba_score_check)
 S3method(coef,jaba_scores)
 S3method(fit,jaba_dsl)
 
@@ -25,7 +26,9 @@ export(jaba_save)
 export(jaba_load)
 export(jaba_ranef)
 export(jaba_report)
+export(jaba_score_check)
 export(jaba_score_test)
+export(jaba_simulate)
 export(jaba_weak)
 
 import(jaba.ir, except = c(jaba))
