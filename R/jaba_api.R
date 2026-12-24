@@ -170,6 +170,11 @@ print.jaba_check_result <- function(x, ...) {
 #' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
 #' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
 #' the bound; `fit$records$psi_check` the check that doubles `S`.
+#' @section AIC and BIC:
+#' `logLik()` of a MAP fit is the log-likelihood at the posterior mode, without the priors, with the latent variables
+#' integrated out. `AIC()` and `BIC()` use it and the number of outer parameters. The mode does not maximize the
+#' likelihood, so they are a little larger than those of `method = "mml"`. With strong priors the number of parameters
+#' overstates how flexible the model is.
 #' @return A `lumos_fit` object.
 #' @export
 jaba_fit <- function(model, data = NULL,
@@ -331,12 +336,23 @@ jaba_fit <- function(model, data = NULL,
     fit$records$map <- list(jacobian = isTRUE(gm$jacobian), boundary_avoiding = oi$boundary %||% character(),
       slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()))
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(model, fit)
+    fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   }
   # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
     map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
   fit
+}
+
+# MAP 估計值上不含先驗的對數概似（logLik()、AIC()、BIC() 用）。目標 = 概似 + 外層的先驗項，先驗項不含隨機效果，
+# 所以不改變它們的眾數與 Hessian：把有先驗與沒有先驗兩個版本的外層項相減就好，不必再積分一次
+jaba_map_loglik <- function(fit, model, data, inits, coords) {
+  if (!inherits(model, "jaba_dsl") || is.null(fit$value)) return(NULL)
+  g0 <- tryCatch(gen_model(model, data, inits = inits, bayes = FALSE, coords = coords, check = FALSE), error = \(e) NULL)
+  if (!is.list(g0) || inherits(g0, "gen_refused")) return(NULL)
+  outer <- function(mod) if (is.function(mod$prior)) as.numeric(torch::with_no_grad(mod$prior(fit$par))$cpu()) else 0
+  tryCatch(-as.numeric(fit$value) + outer(fit$spec$module) - outer(g0), error = \(e) NULL)
 }
 
 #' @export

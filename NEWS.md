@@ -1,5 +1,7 @@
 # jaba.torch (development version)
 
+- `logLik()` of a MAP fit is the log-likelihood at the mode without the priors, and `AIC()` and `BIC()` use it. They
+  used to count the priors and to warn. Needs a lumos that reads it.
 - `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every
   model with a latent variable used to stop with "the generated function cannot be recorded".
 - `print()` of a fit notes when the objective is nearly flat in one direction and names the parameters involved
