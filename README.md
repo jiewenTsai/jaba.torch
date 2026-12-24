@@ -4,6 +4,8 @@
 
 `jaba.torch` is built on [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) (declarative DSL + graph IR) and [`lumos`](https://github.com/jiewenTsai/lumos) (strict float64 C++ libtorch tape, the unit-marginal estimation engines, and batched MCMC). jaba.torch itself is the compiler from the IR to a lumos functional model and the `jaba_*` functions. It estimates hierarchical, psychometric (IRT, MIRT, MNLFA, GRM, DCM/LCA), cross-classified random-effects (CCREM), and dynamic structural equation (DSEM) models with **zero `RTMB`/`TMB` runtime dependency**.
 
+Status: under development. The interface may still change, the package is not on CRAN, and there is no paper describing it yet.
+
 ## Three-Layer Architecture
 
 ```text
@@ -43,6 +45,16 @@ remotes::install_github("jiewenTsai/jaba.torch")
 ```r
 library(jaba.torch)
 
+# Simulated 2PL data in long format: one row per response
+set.seed(1)
+N <- 500
+J <- 10
+person <- rep(seq_len(N), times = J)
+item <- rep(seq_len(J), each = N)
+theta <- rnorm(N)
+y <- rbinom(N * J, 1, plogis(runif(J, 0.7, 1.5)[item] * theta[person] - rnorm(J)[item]))
+dat <- list(y = y, person = person, item = item, N = N, J = J)   # the sizes N and J go in the list too
+
 m <- jaba_model({
   a ~ lognormal(0, 0.5, dim = J)
   b ~ normal(0, 2, dim = J)
@@ -50,7 +62,7 @@ m <- jaba_model({
   y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
 })
 
-# Point estimation + SE (MML by default, or MAP)
+# Point estimates and SEs. method = "map" is the default; method = "mml" is marginal maximum likelihood
 fit <- jaba_fit(m, dat, method = "map", se = TRUE)
 jaba_report(fit)
 jaba_weak(fit)
@@ -63,3 +75,21 @@ draws <- jaba_draws(m, dat, n_chains = 16, n_warmup = 100, n_samples = 150)
 ```
 
 > Legacy v0.1–v0.3 solvers (`jaba_gva`, `jaba_smi`, `method = "elgm"`) are archived in [`jiewenTsai/jaba.torch-legacy`](https://github.com/jiewenTsai/jaba.torch-legacy).
+
+## Related packages
+
+| Package | What it does |
+|---|---|
+| jaba.ir | The model language `jaba_model()`, the graph intermediate representation, the transforms and the declaration-level graph plan. Every other package reads it |
+| jaba.rtmb | The RTMB engine: each unknown gets its own integration method (quadrature, grid, sum, Laplace); the outer layer is fitted by ML, ELGM or MCMC |
+| jaba.torch | This package. The R torch engine. Writes a model as a lumos functional model: MML, MAP, Laplace, variational inference and sampling |
+| lumos | Float64 torch primitives, bijectors, quadrature and batched engines under jaba.torch |
+| jaba | Conditional updates planned from the graph: Gibbs sampling and ECM, with a C++ core |
+| jaba.code | Writes a jaba model's sampler or ECM as plain R code; the message graph and the rules can be edited |
+| libjaba | Header-only C++ core (Polya-Gamma, truncated normal, ordinal responses, elementary symmetric functions) that jaba links to |
+
+## License
+
+jaba.torch is free software under the GNU General Public License, version 3 or later (GPL (>= 3)); see [LICENSE.md](LICENSE.md). Copyright (C) 2026 Jie-Wen Tsai.
+
+jaba.torch calls, but does not include, torch (MIT) and lumos (GPL (>= 3)).
