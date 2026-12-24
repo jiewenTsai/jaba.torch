@@ -6,3 +6,4 @@ tests/testthat/testthat-problems.rds
 
 # 代理的 worktree 與設定（本機）
 .claude/
+bench/sbc/results/*.rds
