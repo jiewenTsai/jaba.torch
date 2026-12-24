@@ -64,7 +64,7 @@ test_that("casewise: modes of units whose log density is not concave at the star
     x <- u[, 1]
     torch::torch_logsumexp(torch::torch_stack(list(log(0.3) - 2 * (x + 2)^2, log(0.7) - 2 * (x - 2)^2), 2), 2)
   }
-  hfun <- lumos::lumos_unit_hessian(\(x) lj1(x)$sum())
+  hfun <- jaba.torch:::casewise_unit_hessian(\(x) lj1(x)$sum())
   u <- jaba.torch:::casewise_modes(lj1, hfun, 1L, 1L, dt)
   expect_lt(as.numeric(hfun(u)), 0)
   expect_equal(abs(as.numeric(u)), 2, tolerance = 0.05)
