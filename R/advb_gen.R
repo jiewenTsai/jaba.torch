@@ -127,6 +127,25 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
   if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
 
+  # 有尖角的分配（分位數迴歸、Laplace）碰到積分的變數：眾數可能正好在尖角上，那裡沒有二階導數，
+  # 適應式求積與 Laplace 近似都放不了格點
+  integrated <- c(lay$random, lay$sr)
+  if (length(integrated) > 0L) {
+    reads <- integrated
+    for (k in ir$order) {
+      dk <- ir$decls[[k]]
+      hit <- any(all.vars(as.call(c(quote(list), as.list(dk$rhs)))) %in% reads)
+      if (!identical(dk$type, "stoch")) {
+        if (hit) reads <- c(reads, dk$target)
+        next
+      }
+      if (!(hit || dk$target %in% integrated) || dk$dist != "dald") next
+      gen_stop(sprintf(paste0("the density of `%s` has a kink (asymmetric_laplace(), double_exponential()) and depends on a variable that is ",
+        "integrated out (%s). Quadrature and the Laplace approximation need a smooth density. Use jaba::cond_gibbs() for this model"),
+        dk$target, paste(sprintf("`%s`", integrated), collapse = ", ")))
+    }
+  }
+
   # 沒有觀測、又沒有 enumerate() 的整數變數：引擎會把它當成連續的參數或潛在變項，算出來的不是它的分配
   for (k in ir$order) {
     dk <- ir$decls[[k]]

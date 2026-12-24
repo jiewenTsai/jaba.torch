@@ -74,19 +74,36 @@ jaba_binary_counts <- function(model, data, v) {
     if (is.null(y)) return(NULL)
     w <- if (fam == "binomial") tryCatch(eval(jaba_dist_arg(r, "n"), data, model$env), error = \(e) 1) else 1
     w <- rep_len(as.numeric(w), length(y)) * !is.na(as.numeric(y))
-    for (o in unique(lapply(jaba_occurrences(r, v), `[[`, "idx"))) {
+    add <- function(k) {
+      new <- setdiff(names(k), names(n))
+      n <<- c(n, stats::setNames(numeric(length(new)), new))
+      n[names(k)] <<- n[names(k)] + k
+    }
+    # X %*% v：第 k 個效果看到 X 第 k 欄不是 0 的列
+    products <- jaba_matrix_products(r, v)
+    for (X in products) {
+      X <- tryCatch(as.matrix(eval(X, data, model$env)), error = \(e) NULL)
+      if (is.null(X) || nrow(X) != length(y)) return(NULL)
+      add(stats::setNames(colSums((X != 0) * w), seq_len(ncol(X))))
+    }
+    seen <- unique(lapply(jaba_occurrences(r, v), `[[`, "idx"))
+    if (length(products) > 0L) seen <- Filter(length, seen)
+    for (o in seen) {
       o <- o %||% list()
       ix <- lapply(o[!vapply(seq_along(o), \(k) identical(o[[k]], quote(expr = )), logical(1))], \(i) tryCatch(eval(i, data, model$env), error = \(e) NULL))
       if (any(vapply(ix, is.null, logical(1)))) return(NULL)
       ix <- Filter(\(i) length(i) == length(y), ix)
       key <- if (length(ix)) do.call(paste, ix) else if (!length(o)) as.character(seq_along(y)) else return(NULL)
-      k <- tapply(w, key, sum)
-      new <- setdiff(names(k), names(n))
-      n <- c(n, stats::setNames(numeric(length(new)), new))
-      n[names(k)] <- n[names(k)] + k
+      add(tapply(w, key, sum))
     }
   }
   if (is.null(n)) NULL else as.numeric(n)
+}
+# 式子裡每個 X %*% v 的 X
+jaba_matrix_products <- function(e, v) {
+  if (!is.call(e)) return(list())
+  own <- if (identical(e[[1L]], as.name("%*%")) && identical(e[[3L]], as.name(v))) list(e[[2L]])
+  c(own, unlist(lapply(as.list(e)[-1L], \(x) if (missing(x)) list() else jaba_matrix_products(x, v)), recursive = FALSE))
 }
 jaba_check_laplace <- function(model, data, vars, crossed, least = 8, warn = TRUE) {
   if (!inherits(model, "jaba_dsl")) return(NULL)
