@@ -83,25 +83,31 @@ jaba_monomial <- function(e, kinds, latent = character(), power = 1) {
   if (fn == "/" && length(e) == 3L) return(both(jaba_monomial(e[[2L]], kinds, latent, power), jaba_monomial(e[[3L]], kinds, latent, -power)))
   if (fn == "sqrt") return(jaba_monomial(e[[2L]], kinds, latent, power / 2))
   if (fn == "^" && is.numeric(k <- jaba_number(e[[3L]]))) return(jaba_monomial(e[[2L]], kinds, latent, power * k))
-  if (fn == "exp") {
-    q <- e[[2L]]
-    k <- 1
-    while (is.call(q)) {
-      h <- as.character(q[[1L]])[1L]
-      if (h == "(") q <- q[[2L]]
-      else if (h == "*" && !is.null(jaba_number(q[[2L]]))) { k <- k * jaba_number(q[[2L]]); q <- q[[3L]] }
-      else if (h == "*" && !is.null(jaba_number(q[[3L]]))) { k <- k * jaba_number(q[[3L]]); q <- q[[2L]] }
-      else if (h == "/" && !is.null(jaba_number(q[[3L]]))) { k <- k / jaba_number(q[[3L]]); q <- q[[2L]] }
-      else if (h == "-" && length(q) == 2L) { k <- -k; q <- q[[2L]] }
-      else break
-    }
-    qi <- is.call(q) && identical(q[[1L]], as.name("["))
-    v <- if (is.name(q)) as.character(q) else if (qi && is.name(q[[2L]])) as.character(q[[2L]]) else ""
-    if (v %in% names(kinds) && kinds[[v]] == "identity") {
-      return(list(terms = list(list(var = v, power = power * k, idx = if (qi) as.list(q)[-(1:2)], log = TRUE, neg = FALSE)), ok = TRUE))
-    }
-  }
+  if (fn == "exp") return(jaba_log_sum(e[[2L]], kinds, latent, power))
   none(!length(intersect(all.vars(e), c(names(kinds), latent))))
+}
+# exp(q) 的 q 寫成 常數 + sum_k power_k q_k：exp(1 + ls) 和 exp(ls) 只差一個常數
+jaba_log_sum <- function(q, kinds, latent = character(), power = 1) {
+  if (!length(intersect(all.vars(q), c(names(kinds), latent)))) return(list(terms = list(), ok = TRUE))
+  again <- function(q, power) jaba_log_sum(q, kinds, latent, power)
+  h <- if (is.call(q) && is.name(q[[1L]])) as.character(q[[1L]]) else ""
+  if (h == "(") return(again(q[[2L]], power))
+  if (h %in% c("+", "-")) {
+    sign <- if (h == "-") -1 else 1
+    if (length(q) == 2L) return(again(q[[2L]], sign * power))
+    x <- again(q[[2L]], power)
+    y <- again(q[[3L]], sign * power)
+    return(list(terms = c(x$terms, y$terms), ok = x$ok && y$ok))
+  }
+  if (h == "*" && !is.null(k <- jaba_number(q[[2L]]))) return(again(q[[3L]], power * k))
+  if (h == "*" && !is.null(k <- jaba_number(q[[3L]]))) return(again(q[[2L]], power * k))
+  if (h == "/" && !is.null(k <- jaba_number(q[[3L]]))) return(again(q[[2L]], power / k))
+  qi <- h == "["
+  v <- if (is.name(q)) as.character(q) else if (qi && is.name(q[[2L]])) as.character(q[[2L]]) else ""
+  if (v %in% names(kinds) && kinds[[v]] == "identity") {
+    return(list(terms = list(list(var = v, power = power, idx = if (qi) as.list(q)[-(1:2)], log = TRUE, neg = FALSE)), ok = TRUE))
+  }
+  list(terms = list(), ok = FALSE)
 }
 jaba_number <- function(e) {
   if (missing(e) || identical(e, quote(expr = ))) return(NULL)
