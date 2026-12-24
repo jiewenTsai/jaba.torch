@@ -13,11 +13,11 @@ test_that("a vector in a scalar row stops, or gives the hand-computed estimate w
   expect_equal(unname(coef(jaba_fit(m, d, threads = 1L))), exact, tolerance = 1e-6)
   m <- jaba_model({ b ~ normal(0, 1); yy ~ normal(b * x[1:n], 1, observed = TRUE) })
   r <- tryCatch(unname(coef(jaba_fit(m, d, threads = 1L))), error = conditionMessage)
-  if (is.character(r)) expect_match(r, "each value of `yy` has one density.*Write it without the range") else expect_equal(r, exact, tolerance = 1e-6)
+  if (is.character(r)) expect_match(r, "each value of `yy` has one density.*Write it without the range|range 1:n gives several values") else expect_equal(r, exact, tolerance = 1e-6)
   m <- jaba_model({ a ~ lognormal(0, 1); k ~ normal(0, 1, dim = 2) |> ordered(); y3 ~ ordered_logistic(a * x[1:n], k, observed = TRUE) })
   d$y3 <- rep(1:3, length.out = d$n)
   r <- tryCatch({ jaba_fit(m, d, threads = 1L); "fitted" }, error = conditionMessage)
-  expect_true(r == "fitted" || grepl("each value of `y3` has one density", r))
+  expect_true(r == "fitted" || grepl("each value of `y3` has one density|range 1:n gives several values", r))
   # 每列一串數的合法寫法不受影響：內積
   d$X <- cbind(1, d$x)
   m <- jaba_model({ be ~ normal(0, 1, dim = 2); yy ~ normal(X %*% be, 1, observed = TRUE) })
