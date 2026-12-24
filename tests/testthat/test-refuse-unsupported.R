@@ -49,3 +49,18 @@ test_that("hidden Markov and several class variables stop with what to write", {
     z ~ markov(p0, P, dim = c(N, J)) |> enumerate(); yy ~ normal(b[z[p, i]], 1, observed = TRUE) })
   expect_error(jaba_fit(m, d), "markov\\(\\)` \\(hidden Markov.*not supported here")
 })
+
+test_that("a density with a kink that depends on an integrated variable stops; quantile regression is fitted", {
+  d <- ref_dat()
+  for (r in list(quote(asymmetric_laplace(b + u[p], 1, 0.25, observed = TRUE)), quote(double_exponential(b + u[p], 1, observed = TRUE)))) {
+    m <- eval(bquote(jaba_model({ b ~ normal(0, 1); u ~ normal(0, 1, dim = N) |> quadrature(); yy ~ .(r) })))
+    expect_error(jaba_fit(m, d, threads = 1L), "density of `yy` has a kink.*`u`.*cond_gibbs", info = deparse1(r))
+  }
+  m <- jaba_model({ b ~ normal(0, 1); u ~ asymmetric_laplace(0, 1, 0.25, dim = N) |> quadrature(); yy ~ normal(b + u[p], 1, observed = TRUE) })
+  expect_error(jaba_fit(m, d, threads = 1L), "density of `u` has a kink")
+  m <- jaba_model({ b0 ~ normal(0, 100); b1 ~ normal(0, 100); yy ~ asymmetric_laplace(b0 + b1 * x, 0.3, 0.25, observed = TRUE) })
+  loss <- function(b) { u <- d$yy - b[1] - b[2] * d$x; sum(u * (0.25 - (u < 0))) }
+  fit <- suppressWarnings(coef(jaba_fit(m, d, threads = 1L)))
+  best <- optim(c(0, 0), loss, control = list(maxit = 5000, reltol = 1e-14))$value
+  expect_lt(loss(fit), best * 1.001)
+})

@@ -13,13 +13,16 @@ Models that were computed wrong now stop, or are computed right:
   continuous. A vector in a row that needs one number (`y ~ normal(b * x[1:n], 1)`) stops as well: every `y` was paired
   with every `x`. The messages for `markov()` and for two `enumerate()` variables say what to write instead.
 
+- `asymmetric_laplace()` and `double_exponential()` densities that depend on an integrated variable stop with the reason
+  and the name of a package that can fit them. They used to end with "the objective cannot be evaluated".
+
 Checks and output:
 
 - `print()` and `summary()` of a fit say how each latent variable was handled (exact sum, quadrature with its points,
   Laplace, variational), which slope prior is active and whether the one in the model is unused, which parameters have
   a boundary-avoiding term or why none has, and what the standard errors are.
 - `jaba_fit()` warns when the effects integrated by the Laplace approximation have a median below 8 binary observations
-  each. The counts are in `fit$records$laplace_counts`.
+  each. The counts are in `fit$records$laplace_counts`. For `X %*% u` they count the rows where a column is not 0.
 - The quadrature check also refines the specific factors of a bifactor model. They are integrated at fixed points,
   which the check left alone: a model with 5 points passed.
 - Standard errors of a bifactor model no longer need many GB of memory (29 GB with 30 items and 21 points for the
