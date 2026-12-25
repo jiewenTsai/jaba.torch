@@ -208,7 +208,9 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' * They count: give `theta` in `data` with the known values and `NA` for the others, and write
 #'   `theta ~ normal(0, s, observed = TRUE)`. The missing elements are integrated out. Known classes are given in the
-#'   same way: `z ~ categorical(w, observed = TRUE) |> enumerate()`.
+#'   same way: `z ~ categorical(w, observed = TRUE) |> enumerate()`, without `enumerate()` when all of them are known.
+#'   A variable that the units have in common (raters, random item effects) cannot be given in part here; use
+#'   `jaba::cond_gibbs()` with `fix()`.
 #' * They do not count: write `known[person] + free[person] * theta[person]` in place of `theta[person]`, with `known`
 #'   (the fixed values, 0 for the others) and `free` (0 for a fixed element, 1 for the others) in `data`.
 #'
@@ -216,11 +218,22 @@ print.jaba_check_result <- function(x, ...) {
 #' @section Latent classes:
 #' Without `inits` the parameters of all classes (`b[item, z[person]]`) usually have the same starting values. The
 #' gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
-#' not a maximum. When a fit ends there, or uses only one class, it is started again from 10 random points (`seed` makes
-#' them reproducible, and your own random numbers are not affected), the best result is kept, and a message says how many
-#' of the 10 reached it. `fit$records$class_starts` has their objectives. The numbers of the classes have no order;
-#' `|> ordered()` or `inits` sets one. When classes still have the same estimates, or `inits` gives them the same
-#' values, the fit has `convergence = 1` and a warning.
+#' usually not the maximum. When classes have the same or almost the same estimates, or the fit uses only one class, it
+#' is started again from 10 random points (`seed` makes them reproducible, and your own random numbers are not affected):
+#'
+#' * A better fit is found, and you gave no `inits` for the classes: the best result is kept, and a message says how many
+#'   of the 10 reached it.
+#' * A better fit is found, and you gave `inits` for the classes: your result is kept with `convergence = 1` and a
+#'   warning. `fit$records$class_starts$inits` has the starting values of the better fit.
+#' * Nothing better is found and the information matrix is positive definite: this is the best fit found, and the data and
+#'   the priors do not ask for that many classes. `convergence` does not change, and a message says which classes are equal.
+#' * Nothing better is found and the information matrix is not positive definite: the data do not tell the classes apart,
+#'   and the fit has `convergence = 1` and a warning.
+#'
+#' `fit$records$class_starts` has the objectives of the 10 fits. They take about 10 times as long as one fit without
+#' standard errors; `inits` that differ between the classes avoid them. The starts lie around the first fit, and a fit with
+#' different classes is not checked, so a better maximum can exist: compare several sets of `inits`. The numbers of the
+#' classes have no order; `|> ordered()` or `inits` sets one.
 #' @section Hidden Markov models and latent transitions:
 #' `markov()` is not supported. For a few time points and few states use one class for each path through the states, with
 #' the paths in `data`. For two states, four time points and data in long form (`y`, `id`, `t`):
@@ -500,7 +513,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   }
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
-  if (!is.null(fit$records$class_starts) && inherits(model, "jaba_dsl")) {
+  if (isTRUE(fit$records$class_starts$replaced) && inherits(model, "jaba_dsl")) {
     ci <- gm$classes
     inits[names(ci$vars)] <- Map(\(x, e) if (length(e$dims) > 1L) array(x, e$dims) else x,
       ci$value(if (is.function(gm$bounded)) gm$bounded(fit$par) else fit$par), ci$vars)
@@ -589,6 +602,10 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #'   misspecified. Both stages need the same latent variable of the units, integrated by `quadrature()`, and no other
 #'   integrated layer.
 #' * `"naive"` takes the cut parameters as known.
+#'
+#' The prior of a cut parameter may have an unknown parameter, `b ~ normal(0, sb, dim = J) |> cut()`. Stage 1 then
+#' estimates `sb` and integrates `b` out with the Laplace approximation; the values that stage 2 gets are the modes of
+#' `b`. When another variable is marked, for example with `quadrature()`, write `|> laplace() |> cut()`.
 #'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.

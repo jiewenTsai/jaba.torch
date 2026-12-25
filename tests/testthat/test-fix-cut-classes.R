@@ -47,6 +47,62 @@ test_that("fix() on a variable that is integrated out stops, in every function a
   }), z), "`z` is a class.*give `z` in `data`")
 })
 
+test_that("the fix() message offers only forms that run", {
+  skip_if_no_torch()
+  # 單位共用的變數：不能只估幾個元素，「算資料」的寫法只有 cond_gibbs() 做得到
+  set.seed(4)
+  N <- 40L
+  R <- 6L
+  d <- list(N = N, R = R, p = rep(1:N, R), r = rep(1:R, each = N), fr = c(0, rep(NA, R - 1L)), known = numeric(R), free = c(0, rep(1, R - 1L)))
+  d$y <- rnorm(N)[d$p] + c(0, rnorm(R - 1L, 0, 0.7))[d$r] + rnorm(N * R, 0, 0.8)
+  e <- tryCatch(jaba_fit(jaba_model({
+    sp ~ half_normal(2); sr ~ half_normal(2); s ~ half_normal(2); th ~ normal(0, sp, dim = N); u ~ normal(0, sr, dim = R) |> fix(fr)
+    y ~ normal(th[p] + u[r], s, observed = TRUE)
+  }), d), error = conditionMessage)
+  expect_match(e, "Counted as data: use jaba::cond_gibbs()", fixed = TRUE)
+  expect_no_match(e, "observed = TRUE", fixed = TRUE)
+  f <- jaba_fit(jaba_model({
+    sp ~ half_normal(2); sr ~ half_normal(2); s ~ half_normal(2); th ~ normal(0, sp, dim = N); u ~ normal(0, sr, dim = R)
+    y ~ normal(th[p] + known[r] + free[r] * u[r], s, observed = TRUE)
+  }), d, boundary = FALSE)
+  o <- optim(c(0, -0.3, -0.2), \(q) {
+    if (any(abs(q) > 4)) return(1e6)
+    v <- exp(q)
+    L <- chol(v[1]^2 * outer(d$p, d$p, "==") + v[2]^2 * outer(d$r, d$r, "==") * (d$r != 1) + diag(v[3]^2, N * R))
+    sum(log(diag(L))) + 0.5 * sum(backsolve(L, d$y, transpose = TRUE)^2) - sum(dnorm(v, 0, 2, log = TRUE))
+  }, method = "BFGS", control = list(reltol = 1e-11))
+  expect_equal(unname(coef(f)[c("sp", "sr", "s")]), exp(o$par), tolerance = 1e-3)
+  # 正值的變數：換成 exp(z)，兩種寫法都等於手算
+  J <- 12L
+  n <- 40L
+  set.seed(2)
+  d <- list(J = J, item = rep(1:J, each = n), fx = c(rep(NA, 4), rep(3, 8)))
+  d$y <- rnorm(J * n, c(1, 2, 1.5, 0.6, rep(3, 8))[d$item], 1)
+  expect_error(jaba_fit(jaba_model({ sg ~ gamma(20, 10); lam ~ lognormal(0, sg, dim = J) |> fix(fx); y ~ normal(lam[item], 1, observed = TRUE) }), d),
+    "`lam` has values fixed.*positive or a probability.*exp\\(z.*cond_gibbs")
+  expect_error(jaba_fit(jaba_model({ r ~ gamma(2, 1); lam ~ exponential(r, dim = J) |> fix(fx); y ~ normal(lam[item], 1, observed = TRUE) }), d),
+    "`lam` has values fixed.*positive or a probability.*cond_gibbs")
+  yb <- tapply(d$y, d$item, mean)
+  mode_of <- function(counted) optimize(\(s) dgamma(s, 20, 10, log = TRUE) + counted * 8 * dnorm(log(3), 0, s, log = TRUE) +
+    sum(vapply(1:4, \(j) log(integrate(\(z) dnorm(yb[j], exp(z), 1 / sqrt(n)) * dnorm(z, 0, s), -8, 3, subdivisions = 2000L, rel.tol = 1e-10)$value), 1)),
+    c(0.05, 6), maximum = TRUE, tol = 1e-9)$maximum
+  f <- jaba_fit(jaba_model({ sg ~ gamma(20, 10); z ~ normal(0, sg, observed = TRUE); y ~ normal(exp(z[item]), 1, observed = TRUE) }),
+    c(d, list(z = log(d$fx))), boundary = FALSE)
+  expect_equal(coef(f)[["sg"]], mode_of(1), tolerance = 1e-3)
+  f <- jaba_fit(jaba_model({ sg ~ gamma(20, 10); z ~ normal(0, sg, dim = J); y ~ normal(known[item] + free[item] * exp(z[item]), 1, observed = TRUE) }),
+    c(d, list(known = ifelse(is.na(d$fx), 0, d$fx), free = as.numeric(is.na(d$fx)))), boundary = FALSE)
+  expect_equal(coef(f)[["sg"]], mode_of(0), tolerance = 1e-3)
+  # 全部的類別都已知：不要 enumerate()
+  z <- list(n = 6L, y = c(-1, 0, 1, 2, 3, 4), zc = c(1, 1, 1, 2, 2, 2), id = 1:6)
+  expect_error(jaba_fit(jaba_model({
+    m ~ normal(0, 2, dim = 2); w ~ dirichlet(c(2, 2)); z ~ categorical(w, dim = n) |> fix(zc); y ~ normal(m[z[id]], 1, observed = TRUE)
+  }), z), "All of its values are known.*without enumerate")
+  f <- jaba_fit(jaba_model({
+    m ~ normal(0, 2, dim = 2); w ~ dirichlet(c(2, 2)); z ~ categorical(w, observed = TRUE); y ~ normal(m[z[id]], 1, observed = TRUE)
+  }), c(z, list(z = z$zc)))
+  expect_equal(unname(coef(f)[1:2]), c(0, 9) / 3.25, tolerance = 1e-6)
+})
+
 test_that("the two forms the fix() message gives equal integration by hand", {
   skip_if_no_torch()
   d <- fx_data()
@@ -164,6 +220,44 @@ test_that("jaba_cut() with fix() equals two stages by hand", {
   expect_equal(unname(coef(f$stage2)[["g"]]), optimize(\(k) -ll(b, k * d$x, 1), c(-2, 3), tol = 1e-8)$minimum, tolerance = 2e-3)
 })
 
+test_that("jaba_cut() with an unknown parameter in the prior of the cut parameter equals two stages by hand", {
+  skip_if_no_torch()
+  d <- cut_data()
+  m <- function(p) eval(bquote(jaba_model({
+    sb ~ half_normal(1); b ~ .(p); g ~ normal(0, 2); th ~ normal(g * x, 1, dim = N) |> quadrature(points = 31)
+    y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
+  })))
+  f <- jaba_cut(m(quote(normal(0, sb, dim = J) |> laplace() |> cut())), d)
+  Y <- matrix(d$y, d$N)
+  g <- seq(-9, 9, length.out = 61)
+  lik <- function(b) exp(vapply(g, \(t) colSums(dbinom(t(Y), 1, plogis(t - b), log = TRUE)), numeric(d$N)))
+  wt <- g[2] - g[1]
+  # 第一步：b 用 Laplace 積掉，sb 與能力的 SD 是最大概似
+  inner <- function(b, q) -sum(log(lik(b) %*% (dnorm(g, 0, exp(q[2])) * wt))) - sum(dnorm(b, 0, exp(q[1]), log = TRUE))
+  at <- function(q) optim(numeric(d$J), inner, q = q, method = "BFGS", control = list(reltol = 1e-13))
+  o <- optim(c(-0.3, 0.2), \(q) {
+    r <- at(q)
+    r$value + 0.5 * determinant(optimHess(r$par, inner, q = q))$modulus - d$J / 2 * log(2 * pi)
+  }, control = list(reltol = 1e-8))
+  b <- at(o$par)$par
+  expect_equal(as.vector(f$cut_values$b), b, tolerance = 2e-3)
+  two <- optim(c(0, 0.5), \(u) -sum(log(rowSums(lik(b) * vapply(g, \(t) dnorm(t, u[1] + u[2] * d$x, 1), numeric(d$N)) * wt))), method = "BFGS",
+    control = list(reltol = 1e-12))
+  expect_equal(unname(coef(f$stage2)[["g"]]), two$par[2], tolerance = 2e-3)
+  expect_true(all(f$se > sqrt(diag(f$vcov_naive))))
+  # 沒有標記時自動分層，結果相同
+  a <- m(quote(normal(0, sb, dim = J) |> cut()))
+  a$expr[[5]] <- quote(th ~ normal(g * x, 1, dim = N))
+  expect_equal(as.vector(jaba_cut(a, d)$cut_values$b), b, tolerance = 3e-3)
+  # 訊息裡只用使用者的名字
+  d$ft <- replace(rep(NA_real_, d$N), 1:5, 1)
+  e <- tryCatch(jaba_cut(jaba_model({
+    b ~ normal(0, 2, dim = J) |> cut(); g ~ normal(0, 2); th ~ normal(g * x, 1, dim = N) |> fix(ft); y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
+  }), d), error = conditionMessage)
+  expect_match(e, "the SD of `th` that jaba_cut() estimates", fixed = TRUE)
+  expect_no_match(e, "cut_sd_|cond_gibbs")
+})
+
 lca_data <- function() {
   set.seed(3)
   N <- 200L
@@ -187,7 +281,7 @@ test_that("latent classes without starting values: the classes separate and equa
   ll <- function(w, b) sum(log(exp(vapply(1:2, \(k) log(w[k]) + colSums(dbinom(t(Y), 1, plogis(b[, k]), log = TRUE)), numeric(d$N))) %*% c(1, 1)))
   set.seed(7)
   before <- .Random.seed
-  expect_message(f <- jaba_fit(lca_model(), d), "same for every class of `z`.*10 of the 10 starts")
+  expect_message(f <- jaba_fit(lca_model(), d), "classes 1, 2 of `z` are the same.*10 of the 10 starts")
   expect_identical(.Random.seed, before)
   expect_equal(f$convergence, 0L)
   expect_true(all(f$se > 0))
@@ -221,9 +315,14 @@ test_that("starting values that tell the classes apart are not changed; equal on
   expect_no_message(f <- jaba_fit(lca_model(), d, inits = list(b = b0)))
   expect_null(f$records$class_starts)
   expect_equal(f$convergence, 0L)
-  expect_warning(expect_warning(f <- jaba_fit(lca_model(), d, inits = list(b = 0 * b0)), "classes 1, 2 of `z` have the same estimates.*Give `b` different values"),
+  best <- f$value
+  expect_warning(expect_warning(f <- jaba_fit(lca_model(), d, inits = list(b = 0 * b0)), "classes 1, 2 of `z` have the same estimates, and this is not the maximum"),
     "not positive definite")
   expect_equal(f$convergence, 1L)
+  # 訊息裡說的兩種做法都得到最大值
+  expect_no_warning(g <- jaba_fit(lca_model(), d, inits = f$records$class_starts$inits))
+  expect_equal(c(g$value, g$convergence), c(best, 0), tolerance = 1e-6)
+  expect_equal(suppressMessages(jaba_fit(lca_model(), d))$value, best, tolerance = 1e-6)
   # 起始值不同的已知比例：本來就分得開
   m <- lca_model()
   m$expr[[2]] <- NULL
@@ -247,6 +346,103 @@ test_that("starting values that tell the classes apart are not changed; equal on
   }), list(n = 200L, eta = eta, y = as.vector(y), id = rep(1:200, 4), item = rep(1:4, each = 200))))
   expect_equal(f$convergence, 0L)
   expect_null(f$records$same_classes)
+})
+
+# 常態混合分配的 MAP 目標，手算
+mix_model <- function(p) eval(bquote(jaba_model({
+  w ~ dirichlet(c(2, 2, 2)); mu ~ .(p); s ~ half_normal(2); z ~ categorical(w, dim = n) |> enumerate(); y ~ normal(mu[z[id]], s, observed = TRUE)
+})))
+mix_obj <- function(y) function(u) {
+  w <- exp(c(u[1:2], 0)) / sum(exp(c(u[1:2], 0)))
+  s <- exp(u[6])
+  -sum(log(drop(vapply(1:3, \(k) dnorm(y, u[2 + k], s), numeric(length(y))) %*% w))) - log(120) - sum(log(w)) -
+    sum(dnorm(u[3:5], 0, 5, log = TRUE)) - dnorm(s, 0, 2, log = TRUE) - log(2)
+}
+mix_best <- function(y, starts) min(apply(starts, 1L, \(m) optim(c(0, 0, m, 0), mix_obj(y), method = "BFGS", control = list(maxit = 500, reltol = 1e-13))$value))
+
+test_that("equal classes at the maximum are not a failure: convergence stays 0", {
+  skip_if_no_torch()
+  m <- jaba_model({
+    w ~ dirichlet(c(2, 2, 2)); b ~ normal(0, 0.5, dim = c(4, 3)); z ~ categorical(w, dim = N) |> enumerate()
+    y ~ bernoulli(logit = b[item, z[person]], observed = TRUE)
+  })
+  b0 <- cbind(rep(1, 4), rep(0, 4), rep(-1, 4))
+  for (sd in 2:3) {
+    set.seed(sd)
+    Y <- matrix(rbinom(600, 1, 0.75), 150)
+    d <- list(N = 150L, person = rep(1:150, 4), item = rep(1:4, each = 150), y = as.vector(Y))
+    expect_no_warning(expect_message(f <- jaba_fit(m, d, inits = list(b = b0)), "classes 2, 3 of `z` have the same estimates.*found nothing better"))
+    expect_equal(f$convergence, 0L)
+    expect_true(all(f$se > 0))
+    expect_equal(f$records$same_classes, 2:3)
+    hand <- function(u) {
+      w <- exp(c(u[1:2], 0)) / sum(exp(c(u[1:2], 0)))
+      b <- matrix(u[-(1:2)], 4)
+      -sum(log(drop(vapply(1:3, \(k) exp(colSums(dbinom(t(Y), 1, plogis(b[, k]), log = TRUE))), numeric(150)) %*% w))) - log(120) - sum(log(w)) -
+        sum(dnorm(b, 0, 0.5, log = TRUE))
+    }
+    set.seed(1)
+    best <- min(replicate(4, optim(rnorm(14, 0, 0.7), hand, method = "BFGS", control = list(maxit = 400, reltol = 1e-12))$value))
+    expect_equal(f$value, best, tolerance = 1e-6)
+    g <- suppressMessages(jaba_fit(m, d))
+    expect_equal(c(g$value, g$convergence), c(best, 0), tolerance = 1e-6)
+  }
+  # 沒有標準誤時也一樣
+  expect_message(f <- jaba_fit(m, d, inits = list(b = b0), se = FALSE), "found nothing better")
+  expect_equal(f$convergence, 0L)
+})
+
+test_that("classes that are almost equal are found too, with ordered() and with `inits`", {
+  skip_if_no_torch()
+  set.seed(19)
+  y <- rnorm(150, c(-4, -1, 1.5)[rep(1:3, 50)], 0.7)
+  d <- list(n = 150L, id = 1:150, y = y)
+  best <- mix_best(y, rbind(c(-4, -1, 1.5), c(-1, 1, 2), c(-4, 0, 1)))
+  expect_message(f <- jaba_fit(mix_model(quote(normal(0, 5, dim = 3) |> ordered())), d, boundary = FALSE), "classes 1, 2 of `z` are the same")
+  expect_equal(c(f$value, f$convergence), c(best, 0), tolerance = 1e-6)
+  expect_true(all(diff(coef(f)[4:6]) > 1))
+  # 局部最大值（訊息矩陣正定）上兩類相同，起始值是使用者給的：結果不換，convergence = 1，並給出更好的起始值
+  m <- mix_model(quote(normal(0, 5, dim = 3)))
+  for (sd in c(5, 9)) {
+    set.seed(sd)
+    y <- rnorm(200, c(-2, 2)[rep(1:2, 100)], 1)
+    d <- list(n = 200L, id = 1:200, y = y)
+    best <- mix_best(y, rbind(c(-2, 1.5, 2.5), c(-3, -1.5, 2), c(-2, 0, 2), c(-2, 2, 4), c(-4, -2, 2)))
+    expect_warning(f <- jaba_fit(m, d, inits = list(mu = c(-2, 0.5, 2)), boundary = FALSE), "classes 2, 3 of `z` have the same estimates, and this is not the maximum")
+    expect_equal(f$convergence, 1L)
+    expect_gt(f$value, best + 0.1)
+    expect_no_warning(g <- jaba_fit(m, d, inits = f$records$class_starts$inits, boundary = FALSE))
+    expect_equal(c(g$value, g$convergence), c(best, 0), tolerance = 1e-6)
+  }
+})
+
+test_that("`inits` for a parameter that all classes share does not count as starting values of the classes", {
+  skip_if_no_torch()
+  set.seed(8)
+  n <- 200L
+  y <- rnorm(n, c(-2, 2)[rep(1:2, c(80, 120))])
+  m <- jaba_model({
+    m1 ~ normal(0, 5); m2 ~ normal(0, 5); s ~ half_normal(3); w ~ beta(2, 2); g ~ bernoulli(w, dim = n) |> enumerate()
+    y ~ normal(ifelse(g == 1, m2, m1), s, observed = TRUE)
+  })
+  a <- suppressMessages(jaba_fit(m, list(n = n, y = y)))
+  expect_no_warning(f <- suppressMessages(jaba_fit(m, list(n = n, y = y), inits = list(s = 1))))
+  expect_equal(c(f$value, f$convergence), c(a$value, 0), tolerance = 1e-6)
+  expect_warning(expect_warning(f <- suppressMessages(jaba_fit(m, list(n = n, y = y), inits = list(m1 = 1, m2 = 1))), "leave `m1`, `m2` out"),
+    "not positive definite")
+  expect_equal(f$convergence, 1L)
+})
+
+test_that("classes the data cannot tell apart give convergence = 1", {
+  skip_if_no_torch()
+  # 一題二元、兩類，沒有先驗：概似只決定一個比例
+  set.seed(1)
+  d <- list(n = 100L, id = 1:100, y = rbinom(100, 1, 0.6))
+  m <- jaba_model({
+    w ~ beta(1, 1); p ~ beta(1, 1, dim = 2); g ~ bernoulli(w, dim = n) |> enumerate(); y ~ bernoulli(p[g[id] + 1], observed = TRUE)
+  })
+  expect_warning(expect_warning(f <- jaba_fit(m, d, method = "mml"), "do not tell these classes apart, and convergence is set to 1.*Use fewer classes"), "not positive definite")
+  expect_equal(f$convergence, 1L)
 })
 
 test_that("class models of other kinds separate too: ifelse(), categorical answers, a trait, jaba_cut()", {
@@ -294,7 +490,7 @@ test_that("class models of other kinds separate too: ifelse(), categorical answe
   dl <- lca_data()
   mc <- lca_model()
   mc$expr[[3]] <- quote(b ~ normal(0, 2, dim = c(J, 2)) |> cut())
-  expect_message(f <- jaba_cut(mc, dl), "jaba_cut: the default starting values are the same")
+  expect_message(f <- jaba_cut(mc, dl), "jaba_cut: the default starting values led to a fit in which classes")
   expect_gt(min(abs(f$cut_values$b[, 1] - f$cut_values$b[, 2])), 1)
 })
 

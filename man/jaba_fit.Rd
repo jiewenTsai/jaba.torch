@@ -140,7 +140,9 @@ with \code{tie()}) stops the fit: it is not settled whether the fixed values cou
 \itemize{
 \item They count: give \code{theta} in \code{data} with the known values and \code{NA} for the others, and write
 \code{theta ~ normal(0, s, observed = TRUE)}. The missing elements are integrated out. Known classes are given in the
-same way: \code{z ~ categorical(w, observed = TRUE) |> enumerate()}.
+same way: \code{z ~ categorical(w, observed = TRUE) |> enumerate()}, without \code{enumerate()} when all of them are known.
+A variable that the units have in common (raters, random item effects) cannot be given in part here; use
+\code{jaba::cond_gibbs()} with \code{fix()}.
 \item They do not count: write \code{known[person] + free[person] * theta[person]} in place of \code{theta[person]}, with \code{known}
 (the fixed values, 0 for the others) and \code{free} (0 for a fixed element, 1 for the others) in \code{data}.
 }
@@ -152,11 +154,23 @@ A model with \code{cut()} stops as well: its estimates come from two stages, see
 
 Without \code{inits} the parameters of all classes (\code{b[item, z[person]]}) usually have the same starting values. The
 gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
-not a maximum. When a fit ends there, or uses only one class, it is started again from 10 random points (\code{seed} makes
-them reproducible, and your own random numbers are not affected), the best result is kept, and a message says how many
-of the 10 reached it. \code{fit$records$class_starts} has their objectives. The numbers of the classes have no order;
-\verb{|> ordered()} or \code{inits} sets one. When classes still have the same estimates, or \code{inits} gives them the same
-values, the fit has \code{convergence = 1} and a warning.
+usually not the maximum. When classes have the same or almost the same estimates, or the fit uses only one class, it
+is started again from 10 random points (\code{seed} makes them reproducible, and your own random numbers are not affected):
+\itemize{
+\item A better fit is found, and you gave no \code{inits} for the classes: the best result is kept, and a message says how many
+of the 10 reached it.
+\item A better fit is found, and you gave \code{inits} for the classes: your result is kept with \code{convergence = 1} and a
+warning. \code{fit$records$class_starts$inits} has the starting values of the better fit.
+\item Nothing better is found and the information matrix is positive definite: this is the best fit found, and the data and
+the priors do not ask for that many classes. \code{convergence} does not change, and a message says which classes are equal.
+\item Nothing better is found and the information matrix is not positive definite: the data do not tell the classes apart,
+and the fit has \code{convergence = 1} and a warning.
+}
+
+\code{fit$records$class_starts} has the objectives of the 10 fits. They take about 10 times as long as one fit without
+standard errors; \code{inits} that differ between the classes avoid them. The starts lie around the first fit, and a fit with
+different classes is not checked, so a better maximum can exist: compare several sets of \code{inits}. The numbers of the
+classes have no order; \verb{|> ordered()} or \code{inits} sets one.
 }
 
 \section{Hidden Markov models and latent transitions}{
