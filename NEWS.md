@@ -1,5 +1,35 @@
 # jaba.torch (development version)
 
+`jaba_cut()` has a new rule for the origin and the unit of a latent variable. This changes estimates.
+
+- The first stage held the mean of the latent variable at 0 and, with free slopes, its SD at 1. The second stage added
+  `cut_loc_<name>` and `cut_scale_<name>` in some models only. This went by how the equations were written, and the numbers
+  could be wrong without a message. jaba now works out from the model itself what sets the origin and the unit. The rule is
+  the one of `cut()` in jaba.rtmb. On 32 test models the two packages give the same estimates, and the same corrected standard
+  errors on 31. On the other one jaba.torch agrees with a calculation by hand. These models were wrong:
+    - Free thresholds (`ordered_logistic()`, `ordered_probit()`, `partial_credit()`) with a latent mean that is not 0. In one
+      model a slope was 0.37 for 0.72. The second stage now adds `cut_loc_<name>`.
+    - Origin set by a difficulty that is fixed (`|> fix()`) or in `data`, or by a model without intercepts. The first stage now
+      has a free mean (`cut_mean_<name>`). In one model with known difficulties a slope was 0.52 for 0.66.
+    - One difficulty fixed at a value that is not 0, with free slopes and no intercept. In one model a slope was 0.29 for 0.68.
+    - Structural parts that cannot take up the change, such as a latent mean that is known, and models with more data that read
+      the latent variable. The measurement part now reads a converted latent variable, such as `cut_loc + cut_scale * theta`,
+      and the structural parameters keep the units of your model.
+    - Two groups with a latent variable each and common items. The first stage held both means at 0.
+- `cut_loc_<name>` is no longer added next to a free intercept. The two could not be told apart, and the fit had no standard
+  errors.
+- `jaba_cut()` stops, and says what to write, where the two stages differ also in large samples: items or covariates that go
+  together with the predictors of the latent variable (R^2 of 0.1 or more), and observations that read two related latent
+  variables. When the relation is weak (R^2 below 0.1), it fits the model and prints a note with the R^2.
+- `jaba_cut()` stops when the data of the first stage do not determine a cut parameter, such as a DIF parameter that is cut
+  without the difficulties.
+- A latent variable without a mark and with SD 1 is integrated out in the first stage. The first stage estimated it person
+  by person, and `jaba_cut()` stopped because there was no covariance.
+- `jaba_cut()` warns when a latent variable is partly in `data`: its distribution then helps to estimate the cut parameters.
+- With the package jaba.rtmb loaded as well, `max()`, `min()`, `ilogit()` and some other functions in a model were evaluated one
+  row at a time, which was slow. They are evaluated for all rows at once again. The numbers do not change.
+- `print()` names the added parameters and says in which units the structural parameters are and where the origin is.
+
 Elements held by `|> fix()` follow one rule in every engine now. This changes estimates.
 
 - The fixed values do not count as data for the parameters of their prior. In `u ~ normal(0, s, dim = 12) |> fix(v)` with
@@ -35,7 +65,7 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
 - Other models with `fix()` keep their estimates.
 - `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
   and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
-- `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its scale.
+- `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its origin and scale.
 - `fix()` on classes stops, and the message says how to give known classes in `data`. It had no effect before.
 - Needs jaba.ir 0.7.0 and lumos 0.9.1.
 

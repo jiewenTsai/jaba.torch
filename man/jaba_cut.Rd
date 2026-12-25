@@ -28,8 +28,9 @@ model decides.}
 \value{
 A \code{cut_fit} object: a list with the fits \code{stage1} and \code{stage2}, the values of the cut parameters
 (\code{cut_values}) and their covariance (\code{vcov_cut}), \code{par}, \code{se}, \code{vcov} (unconstrained scale), \code{vcov_naive},
-\code{se_kind} and \code{shared_units}, the latent variables of the units that both stages use. \code{summary()} gives the
-estimates and SEs of stage 2 on the natural scale.
+\code{se_kind} and \code{shared_units}, the latent variables of the units that both stages use. \code{added} names the parameters that
+stage 2 got for the origin and the unit, \code{mapped} the latent variables that the measurement part reads converted, and
+\code{notes} holds the printed notes. \code{summary()} gives the estimates and SEs of stage 2 on the natural scale.
 }
 \description{
 Stage 1 estimates the parameters marked with \code{cut()} from their own part of the data. Stage 2 estimates the rest with
@@ -59,3 +60,28 @@ parameter keep their values and places in \code{cut_values}, with a variance of 
 fixed (\code{theta ~ normal(g * x, 1, dim = N) |> fix(v)}), they set its scale: stage 1 estimates its mean and SD, and stage 2
 uses the model as it is written.
 }
+\section{Origin and unit of the latent variable}{
+
+Both stages must use the same origin and unit of a latent variable. \code{jaba_cut()} works out from the model what sets them,
+with the rule of \code{cut()} in the package jaba.rtmb:
+\itemize{
+\item Free difficulties, intercepts or thresholds do not set the origin. Stage 1 holds the mean at 0. Stage 2 adds
+\verb{cut_loc_<name>}, unless the model has a free intercept.
+\item Free slopes or loadings do not set the unit. Stage 1 holds the SD at 1. Stage 2 adds \verb{cut_scale_<name>}, unless the
+model has a free SD.
+\item A fixed difficulty, difficulties in \code{data}, or a model without intercepts set the origin. Stage 1 estimates the mean
+(\verb{cut_mean_<name>}).
+\item A fixed loading, or a Rasch model, sets the unit. Stage 1 estimates the SD (\verb{cut_sd_<name>}).
+}
+
+Sometimes the distribution of the latent variable cannot take up the added parameters, for example when its mean is
+known. The measurement part then reads a converted latent variable, and the structural parameters keep the units of your
+model. \code{print()} names what was added and says in which units the structural parameters are.
+
+Stage 1 leaves out the predictors of the latent variable. When these go together with the items or covariates that a
+person has, or when an observation reads two related latent variables, the cut parameters are wrong also in large
+samples. With R^2 of 0.1 or more, \code{jaba_cut()} stops. A smaller R^2 that is not chance (p < 0.0001) gives a note with its
+size: compare the result with a fit without \code{cut()}. \code{jaba_cut()} also stops when the data of stage 1 do not determine a cut
+parameter, for example a DIF parameter that is cut without the difficulties.
+}
+

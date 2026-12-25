@@ -16,7 +16,7 @@
 cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), h = 1e-4, ...) {
   se_given <- !missing(se)
   se <- match.arg(se)
-  mods <- cut_modules(model, data)
+  mods <- cut_modules(model, data, inits)
   psi_c <- mods$psi
   # 模式裡 cut(se = ) 是 naive、corrected 或 sandwich、而且沒有給 se 引數時照模式
   if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "sandwich", "naive")) se <- as.character(mods$se)
@@ -30,6 +30,8 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   }
   shared <- cut_shared_units(mods)
   if (se == "sandwich") cut_sandwich_ok(mods, shared)
+  if (!is.null(mods$loose)) stop("jaba_cut: ", cut_text_loose(mods$loose), call. = FALSE)
+  for (note in mods$notes) message("jaba_cut: ", note)
   # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
   if (!is.null(mods$se) && !as.character(mods$se) %in% c("auto", se)) {
     warning(sprintf("cut_fit: the model asks for cut(se = \"%s\"); the two-step fit uses se = \"%s\" (the `se` argument)",
@@ -37,7 +39,13 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   }
   unused <- c(if (isTRUE(mods$feedback)) "feedback", if (!is.null(mods$draws) && !identical(as.numeric(mods$draws), 50)) "draws")
   if (length(unused)) warning("cut_fit: cut(", paste(unused, collapse = ", "), ") only applies to sampling; ignored here", call. = FALSE)
-  start_of <- function(m) inits[intersect(names(inits), all.vars(m$expr))]
+  # 起始值：使用者給的照用；jaba_cut() 加的 SD 與尺度從 1、位置與平均數從 0 開始
+  start_of <- function(m) {
+    nm <- all.vars(m$expr)
+    st <- inits[intersect(names(inits), nm)]
+    own <- mods$starts[intersect(names(mods$starts), setdiff(nm, names(st)))]
+    c(st, own[lengths(own) > 0])
+  }
   # ... 分流（2026-12-20 審查）：產生器的引數（points、coords、latent、share）給 gen_model()，
   # 節點與 Hessian 的設定（K、nodes、node_scale、hessian、seed……）給 lumos_setup()，其餘（threads、maxit、chunk……）給 lumos_fit()
   dots <- list(...)
@@ -50,18 +58,11 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   setup_args <- dots[intersect(names(dots), setup_keys)]
   fit_args <- dots[intersect(names(dots), fit_keys)]
   if (!is.null(dots$points)) setup_args$points <- dots$points
-  own_names <- function(txt) {
-    for (nm in unlist(lapply(names(mods$latent), \(v) paste0(c("cut_sd_", "cut_loc_", "cut_scale_"), v)))) {
-      txt <- gsub(sprintf("`%s`", nm), sprintf("the %s of `%s` that jaba_cut() estimates", if (startsWith(nm, "cut_loc_")) "mean" else "SD",
-        sub("^cut_(sd|loc|scale)_", "", nm)), txt, fixed = TRUE)
-    }
-    txt
-  }
   build <- function(m, dat, st) {
     g <- do.call(gen_model, c(list(m, dat, inits = st), gen_args))
     if (!gen_ok(g)) {
       # 第一步換上的平均數與 SD 不在使用者的模式裡
-      why <- own_names(attr(g, "why"))
+      why <- cut_own_names(attr(g, "why"))
       stop("cut_fit: a module could not be turned into a function: ", why, call. = FALSE)
     }
     g
@@ -77,7 +78,8 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   }
   run <- function(m, dat, st, stage, se_fit = TRUE) {
     g <- build(m, dat, st)
-    if (length(g$held_notes)) g$held_notes <- own_names(g$held_notes)
+    # jaba_cut() 自己固定的（第一步沒有定住的平均數與 SD）不用說；其餘的說明不能有 cut_ 開頭的名稱
+    g$held_notes <- cut_own_names(grep("holds [^`]*`cut_(mean|sd|loc|scale)_", g$held_notes, value = TRUE, invert = TRUE))
     for (h in g$held_notes) message("jaba_cut, stage ", stage, ": ", h)
     fa <- fit_args
     fa$fixed <- NULL
@@ -113,7 +115,8 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
   k2 <- length(lumos_pack(f2$par[th2]))
-  out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive", shared_units = shared)
+  out <- list(stage1 = s1$fit, stage2 = f2, cut = psi_c, cut_values = vals, vcov_cut = v1, par = f2$par, value = f2$value, vcov_naive = f2$vcov, vcov = f2$vcov, se_kind = "naive", shared_units = shared,
+    added = mods$added, mapped = mods$mapped, notes = mods$notes)
   if (se != "naive" && !is.null(f2$vcov)) {
     x1 <- nat$est[pick_idx]
     # 固定沿用第二步實際擬合完的節點數與後端算梯度，不重跑自動加節點迴圈或最佳化器
@@ -239,6 +242,26 @@ cut_sandwich_ok <- function(mods, shared) {
   }
 }
 
+# 第二步加的參數，與結構參數的單位（和 jaba.rtmb 的 cut_note_added() 相同）。mapped：測量式讀換算過的潛在變數
+cut_note_added <- function(added, mapped = character(), say = \(...) cat(paste0(...), "\n", sep = "")) {
+  if (length(added) == 0) return(invisible())
+  say("added by jaba for the origin and the scale set in stage 1: ", paste(added, collapse = ", "))
+  if (length(mapped) > 0) {
+    say(paste(mapped, collapse = ", "), ": converted inside the measurement part only; structural parameters are in the units of your model")
+  }
+  own <- setdiff(sub("^cut_scale_", "", grep("^cut_scale_", added, value = TRUE)), mapped)
+  if (length(own) > 0) {
+    say("structural parameters on ", paste(own, collapse = ", "), " are in the units stage 1 set; to keep the units of a marker indicator, fix its ",
+      "loading before cut(), e.g. `|> fix(c(1, NA, NA)) |> cut()`, and give the latent variable a free SD")
+  }
+  moved <- setdiff(sub("^cut_loc_", "", grep("^cut_loc_", added, value = TRUE)), mapped)
+  if (length(moved) > 0) {
+    say(paste(moved, collapse = ", "), ": the origin is the one stage 1 set (mean 0 there), not the one of your model; intercepts that are ",
+      "not cut are relative to it")
+  }
+  invisible()
+}
+
 #' @export
 print.cut_fit <- function(x, digits = 4L, ...) {
   cat(sprintf("cut_fit: two stages, cut parameters %s\n", paste(sprintf("`%s`", x$cut), collapse = ", ")))
@@ -247,10 +270,12 @@ print.cut_fit <- function(x, digits = 4L, ...) {
   for (k in 1:2) for (l in x[[paste0("stage", k)]]$records$methods) {
     cat(strwrap(sprintf("stage %d, %s", k, l), width = max(getOption("width"), 60L), indent = 2L, exdent = 4L), sep = "\n")
   }
+  say <- function(...) cat(strwrap(paste0(...), width = max(getOption("width"), 60L), exdent = 2L), sep = "\n")
+  cut_note_added(x$added, x$mapped, say)
+  for (note in x$notes) say("note: ", note)
   tab <- summary(x)
   print(utils::head(tab, 20L), digits = digits, row.names = FALSE)
   if (nrow(tab) > 20L) cat(sprintf("... (%d more parameters; use summary())\n", nrow(tab) - 20L))
-  say <- function(...) cat(strwrap(paste0(...), width = max(getOption("width"), 60L), exdent = 2L), sep = "\n")
   sh <- paste(sprintf("`%s`", x$shared_units), collapse = ", ")
   switch(x$se_kind,
     corrected = {

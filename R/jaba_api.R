@@ -687,6 +687,28 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' fixed (`theta ~ normal(g * x, 1, dim = N) |> fix(v)`), they set its scale: stage 1 estimates its mean and SD, and stage 2
 #' uses the model as it is written.
 #'
+#' @section Origin and unit of the latent variable:
+#' Both stages must use the same origin and unit of a latent variable. `jaba_cut()` works out from the model what sets them,
+#' with the rule of `cut()` in the package jaba.rtmb:
+#'
+#' * Free difficulties, intercepts or thresholds do not set the origin. Stage 1 holds the mean at 0. Stage 2 adds
+#'   `cut_loc_<name>`, unless the model has a free intercept.
+#' * Free slopes or loadings do not set the unit. Stage 1 holds the SD at 1. Stage 2 adds `cut_scale_<name>`, unless the
+#'   model has a free SD.
+#' * A fixed difficulty, difficulties in `data`, or a model without intercepts set the origin. Stage 1 estimates the mean
+#'   (`cut_mean_<name>`).
+#' * A fixed loading, or a Rasch model, sets the unit. Stage 1 estimates the SD (`cut_sd_<name>`).
+#'
+#' Sometimes the distribution of the latent variable cannot take up the added parameters, for example when its mean is
+#' known. The measurement part then reads a converted latent variable, and the structural parameters keep the units of your
+#' model. `print()` names what was added and says in which units the structural parameters are.
+#'
+#' Stage 1 leaves out the predictors of the latent variable. When these go together with the items or covariates that a
+#' person has, or when an observation reads two related latent variables, the cut parameters are wrong also in large
+#' samples. With R^2 of 0.1 or more, `jaba_cut()` stops. A smaller R^2 that is not chance (p < 0.0001) gives a note with its
+#' size: compare the result with a fit without `cut()`. `jaba_cut()` also stops when the data of stage 1 do not determine a cut
+#' parameter, for example a DIF parameter that is cut without the difficulties.
+#'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.
 #' @param inits Optional named list of starting values.
@@ -696,8 +718,9 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #'   [lumos::lumos_fit()] (`threads`, `maxit`, `fixed`, ...). `fixed` is on the unconstrained scale here (the log of an SD).
 #' @return A `cut_fit` object: a list with the fits `stage1` and `stage2`, the values of the cut parameters
 #'   (`cut_values`) and their covariance (`vcov_cut`), `par`, `se`, `vcov` (unconstrained scale), `vcov_naive`,
-#'   `se_kind` and `shared_units`, the latent variables of the units that both stages use. `summary()` gives the
-#'   estimates and SEs of stage 2 on the natural scale.
+#'   `se_kind` and `shared_units`, the latent variables of the units that both stages use. `added` names the parameters that
+#'   stage 2 got for the origin and the unit, `mapped` the latent variables that the measurement part reads converted, and
+#'   `notes` holds the printed notes. `summary()` gives the estimates and SEs of stage 2 on the natural scale.
 #' @export
 jaba_cut <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), ...) {
   if (is.data.frame(data)) data <- as.list(data)

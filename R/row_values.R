@@ -103,9 +103,10 @@ row_elementwise <- c("+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<="
   "tanh", "asinh", "acosh", "atanh", "gamma", "lgamma", "digamma", "trigamma", "beta", "lbeta", "choose", "lchoose", "factorial", "lfactorial",
   "pmin", "pmax", "is.na", "as.numeric", "as.double", "as.integer", "ilogit", "expit", "logit", "iprobit", "phi", "probit", "icloglog", "cloglog",
   "pow", "equals", "step", "logfact", "loggam")
-# 名稱是上面的，內容也要是 R 或 jaba.ir 自己的，不是使用者登記的同名函數
+# 名稱是上面的，內容也要是 R 或 jaba.ir 自己的，不是使用者登記的同名函數。
+# jaba.rtmb 載入時 jaba.ir::ir_fun_env() 給的是 jaba.rtmb 的版本（max()、pmin()、ilogit()……），意思和數字相同
 row_plain_fun <- function(fn, env) {
   if (!is.null(getOption("jaba.ir.custom_funs", list())[[fn]])) return(FALSE)
   f <- get0(fn, envir = env, mode = "function")
-  is.primitive(f) || (is.function(f) && environmentName(topenv(environment(f))) %in% c("base", "stats", "jaba.ir"))
+  is.primitive(f) || (is.function(f) && environmentName(topenv(environment(f))) %in% c("base", "stats", "jaba.ir", "jaba.rtmb"))
 }
