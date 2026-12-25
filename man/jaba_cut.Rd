@@ -23,7 +23,7 @@ jaba_cut(
 model decides.}
 
 \item{...}{Arguments of the model generator (\code{points}, \code{coords}), of \code{\link[lumos:lumos-fit]{lumos::lumos_setup()}} and of
-\code{\link[lumos:lumos-fit]{lumos::lumos_fit()}} (\code{threads}, \code{maxit}, \code{fixed}, ...).}
+\code{\link[lumos:lumos-fit]{lumos::lumos_fit()}} (\code{threads}, \code{maxit}, \code{fixed}, ...). \code{fixed} is on the unconstrained scale here (the log of an SD).}
 }
 \value{
 A \code{cut_fit} object: a list with the fits \code{stage1} and \code{stage2}, the values of the cut parameters

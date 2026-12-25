@@ -20,6 +20,14 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   psi_c <- mods$psi
   # 模式裡 cut(se = ) 是 naive、corrected 或 sandwich、而且沒有給 se 引數時照模式
   if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "sandwich", "naive")) se <- as.character(mods$se)
+  # 全部固定的參數沒有第一步可以估
+  for (v in psi_c) {
+    fx <- jaba_fixed_values(mods$m1, v, data)
+    if (length(fx) && !anyNA(fx)) {
+      stop(sprintf(paste0("jaba_cut: all values of `%s` are fixed by fix(), so there is nothing to estimate in the first stage. Give `%s` in `data`, ",
+        "take its statement out of the model, and use jaba_fit()"), v, v), call. = FALSE)
+    }
+  }
   shared <- cut_shared_units(mods)
   if (se == "sandwich") cut_sandwich_ok(mods, shared)
   # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
@@ -64,7 +72,10 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
       if (length(fx)) fa$fixed <- fx
     }
-    f <- jaba_run_fit(c(list(setup(g), se = se_fit), fa), g)
+    fa <- c(list(spec = setup(g), se = se_fit), fa)
+    again <- jaba_class_fit(fa, g, setup, seed = setup_args$seed %||% 1L, caller = "jaba_cut")
+    f <- again$fit
+    g <- again$gm
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
     f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
@@ -172,6 +183,17 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   }
   out$se <- sqrt(diag(out$vcov))
   structure(out, class = "cut_fit")
+}
+
+# 敘述 v ~ ... |> fix(x) 的 x；沒有 fix() 或算不出來時是 NULL
+jaba_fixed_values <- function(model, v, data) {
+  for (s in as.list(model$expr)[-1L]) {
+    if (!is.call(s) || !identical(s[[1L]], as.name("~")) || !identical(s[[2L]], as.name(v))) next
+    for (w in cut_peel(s[[3L]])$wraps) {
+      if (identical(w[[1L]], as.name("fix")) && length(w) == 3L) return(tryCatch(eval(w[[3L]], data, model$env), error = \(e) NULL))
+    }
+  }
+  NULL
 }
 
 # 兩步共用的單位層潛在變項：同一批人的資料進了兩步

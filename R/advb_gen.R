@@ -158,6 +158,48 @@ gen_fix_at_end <- function(ir, fix, float = character(), always = FALSE) {
   }
 }
 
+# fix() 的變數被自動積掉（先驗含未知數，或是離散的）：積分不看固定值，結果和沒有寫 fix() 相同。
+# fix() 配 tie() 時固定值進得了概似，但不進超參數的先驗。固定的元素算不算超參數的資料還沒有定，兩種都停下，請使用者寫明是哪一種
+gen_fix_integrated <- function(ir, tr, integrated, data_names) {
+  has <- function(x) !is.null(x) && any(!is.na(x))
+  held <- names(Filter(has, tr$fix))
+  hit <- intersect(held, integrated)
+  for (v in names(tr$tie)) if (has(tr$tie[[v]]$fixed) && tr$tie[[v]]$free_var %in% integrated) hit <- c(hit, v)
+  if (!length(hit)) return(invisible())
+  v <- hit[1L]
+  own <- c(v, tr$tie[[v]]$free_var)
+  ds <- Filter(\(d) identical(d$type, "stoch") && d$target %in% own, ir$decls)
+  if (any(vapply(ds, \(d) d$dist %in% gen_integer_dists, logical(1)))) {
+    gen_stop(sprintf(paste0("`%s` is a class (or another integer) that is summed over, and the sum does not use the values of fix(). ",
+      "Take fix() off, give `%s` in `data` with the known values and NA for the unknown ones, and write `%s ~ dist(..., observed = TRUE) |> enumerate()`"),
+      v, v, v))
+  }
+  unknown <- jaba.ir::ir_unknown_vars(ir, data_names)
+  up <- unique(unlist(lapply(ds, \(d) all.vars(as.call(c(quote(list), as.list(d$rhs)))))))
+  repeat {
+    new <- setdiff(unlist(lapply(ir$decls, \(d) if (!identical(d$type, "stoch") && d$target %in% up) all.vars(d$rhs))), up)
+    if (!length(new)) break
+    up <- c(up, new)
+  }
+  up <- setdiff(intersect(up, unknown), own)
+  nm <- paste(sprintf("`%s`", up), collapse = ", ")
+  known <- up[vapply(up, \(p) !is.null(tr$fix[[p]]) && !anyNA(tr$fix[[p]]), logical(1))]
+  if (length(up) && length(known) == length(up)) {
+    gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior depends on %s. This engine takes %s for an unknown and integrates `%s` out, ",
+      "and the integral does not use the fixed values. All of %s is fixed too: write its value in the prior of `%s`, or give it in `data` and take out ",
+      "its own statement"), v, nm, nm, v, nm, v))
+  }
+  gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior has an unknown parameter (%s), so this engine integrates `%s` out. ",
+    "%s, because it is not settled whether they count as data for %s. Write the one you mean. ",
+    "Counted as data: take fix() off, give `%s` in `data` with the fixed values and NA for the others, and write `%s ~ dist(..., observed = TRUE)`; ",
+    "jaba::cond_gibbs() with fix() does the same. ",
+    "Not counted: take fix() off and write `known[...] + free[...] * %s[...]` in place of `%s[...]`, with `known` (the fixed values, 0 for the others) and ",
+    "`free` (0 for a fixed element, 1 for the others) in `data`. A prior with known numbers, such as normal(0, 2), needs no change"),
+    v, if (length(up)) nm else "another element of it", v,
+    if (v %in% held) "The integral does not use the fixed values, and the fit stops" else "The fit stops",
+    if (length(up)) nm else "the prior", v, v, v, v))
+}
+
 gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
   root <- environment()
   slim <- function(f) gen_slim(f, root)
@@ -193,8 +235,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
   # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
   if (isTRUE(mz$is_markov)) {
-    gen_stop(sprintf(paste0("`%s ~ markov()` (hidden Markov, latent transition) is not supported here: it needs the forward algorithm. ",
-      "Use the package jaba.rtmb, or categorical() |> enumerate() when the classes do not depend on each other"), mz$z %||% "z"))
+    z <- mz$z %||% "z"
+    gen_stop(sprintf(paste0("`%s ~ markov()` (hidden Markov, latent transition) is not supported here, nor in jaba or jaba.rtmb: it needs the forward ",
+      "algorithm. For a few time points write one class variable for each time point, `%s1 ~ categorical(p = p0, dim = N) |> enumerate()`, ",
+      "`%s2 ~ categorical(p = P[%s1[id], ], dim = N) |> enumerate()`, and so on (id = 1:N in `data`), with one statement for the data of each time point, ",
+      "`y1 ~ dist(mu[%s1[id]], ...)`. jaba::cond_ecm(), jaba::cond_gibbs() and jaba.rtmb::jaba() fit this form; the sum has K^T terms for K classes ",
+      "and T time points. This engine takes one class variable: use one class for each path of K^T, see the section on hidden Markov models in ?jaba_fit"),
+      z, z, z, z, z))
   }
   if (length(lay$marginalize) > 1L) {
     gen_stop("only one enumerate() variable per model is supported, and this model has ", length(lay$marginalize), " (",
@@ -1762,7 +1809,9 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
     psi_method = prog$meta$psi_method %||% "laplace",
     cvi_psi_vars = prog$meta$cvi_psi_vars %||% character(),
-    rules = gp$rules, vi_vars = prog$meta$vi_vars %||% character())
+    rules = gp$rules, vi_vars = prog$meta$vi_vars %||% character(),
+    # cut()：聯合擬合要停下（jaba_fit_once()）；classes：各類起始值相同時重新出發（class_starts.R）
+    cut = prog$meta$cut, classes = if (!is.null(mz)) gen_class_info(ir, mz, prog, fx, new_E))
   # 含 Jacobian 的目標：有界限的參數也換到沒有界限的尺度
   if (isTRUE(out$jacobian)) {
     out <- gen_unbound(out)

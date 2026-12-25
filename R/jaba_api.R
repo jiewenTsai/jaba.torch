@@ -59,6 +59,9 @@ print.jaba_check_result <- function(x, ...) {
     cat(sprintf("  Outer parameters (%d total): %s\n", sum(cnts),
       paste(sprintf("%s[%d]", outer_nm, cnts), collapse = ", ")))
   }
+  if (length(gm$cut)) {
+    cat(sprintf("  cut(): %s; estimate with jaba_cut(model, data), jaba_fit() stops\n", paste(gm$cut, collapse = ", ")))
+  }
   bkt <- gp$buckets %||% list()
   integ_parts <- character()
   if (length(bkt$quadrature %||% character()) > 0L) {
@@ -113,6 +116,7 @@ print.jaba_check_result <- function(x, ...) {
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`. For a bifactor model with folded
 #'   specific factors `"auto"` is `"exact"`: the row-by-row algorithm of `"fixed"` needs many GB there.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
+#'   Integrated latent variables cannot be fixed; see the section on fixed values.
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
 #'   rounds: the smaller of `maxit` and the default 20 rounds is used, unless `cvi = list(max_rounds = )` is given.
@@ -123,7 +127,7 @@ print.jaba_check_result <- function(x, ...) {
 #'   `"cvi"` asks for collapsed variational inference on a model written with `|> laplace()`; it needs a variable
 #'   integrated by quadrature for each unit. `"laplace"` uses the Laplace approximation and warns when it
 #'   overrides a `|> variational()` in the model.
-#' @param seed Integer random seed.
+#' @param seed Integer random seed. It also sets the random starting values of latent classes, see that section.
 #' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
 #'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates; the specific
 #'   factors of a bifactor model, which are integrated at fixed points, get more than twice as many); it warns when
@@ -196,6 +200,47 @@ print.jaba_check_result <- function(x, ...) {
 #' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
 #' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
 #' the bound; `fit$records$psi_check` the check that doubles `S`.
+#' @section Fixed values:
+#' `|> fix(values)` holds elements of a parameter whose prior has known numbers, for example
+#' `b ~ normal(0, 2, dim = J) |> fix(c(0, rep(NA, J - 1)))`. A variable whose prior has an unknown parameter
+#' (`theta ~ normal(0, s) |> fix(values)` with `s` unknown), or a class, is integrated out, and there `fix()` (also
+#' with `tie()`) stops the fit: it is not settled whether the fixed values count as data for `s`. Write the one you mean:
+#'
+#' * They count: give `theta` in `data` with the known values and `NA` for the others, and write
+#'   `theta ~ normal(0, s, observed = TRUE)`. The missing elements are integrated out. Known classes are given in the
+#'   same way: `z ~ categorical(w, observed = TRUE) |> enumerate()`.
+#' * They do not count: write `known[person] + free[person] * theta[person]` in place of `theta[person]`, with `known`
+#'   (the fixed values, 0 for the others) and `free` (0 for a fixed element, 1 for the others) in `data`.
+#'
+#' A model with `cut()` stops as well: its estimates come from two stages, see [jaba_cut()].
+#' @section Latent classes:
+#' Without `inits` the parameters of all classes (`b[item, z[person]]`) usually have the same starting values. The
+#' gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
+#' not a maximum. When a fit ends there, or uses only one class, it is started again from 10 random points (`seed` makes
+#' them reproducible, and your own random numbers are not affected), the best result is kept, and a message says how many
+#' of the 10 reached it. `fit$records$class_starts` has their objectives. The numbers of the classes have no order;
+#' `|> ordered()` or `inits` sets one. When classes still have the same estimates, or `inits` gives them the same
+#' values, the fit has `convergence = 1` and a warning.
+#' @section Hidden Markov models and latent transitions:
+#' `markov()` is not supported. For a few time points and few states use one class for each path through the states, with
+#' the paths in `data`. For two states, four time points and data in long form (`y`, `id`, `t`):
+#'
+#' ```r
+#' state <- as.matrix(expand.grid(rep(list(1:2), 4)))  # one row for each of the 2^4 paths
+#' m <- jaba_model({
+#'   mu ~ normal(0, 2, dim = 2) |> ordered()
+#'   p0 ~ dirichlet(c(2, 2))
+#'   P ~ dirichlet(c(2, 2), dim = 2)
+#'   path <- p0[s1] * P[s1, s2] * P[s2, s3] * P[s3, s4]
+#'   z ~ categorical(p = path, dim = N) |> enumerate()
+#'   y ~ normal(mu[state[z[id], t]], 1, observed = TRUE)
+#' })
+#' fit <- jaba_fit(m, list(N = N, y = y, id = id, t = t, state = state,
+#'   s1 = state[, 1], s2 = state[, 2], s3 = state[, 3], s4 = state[, 4]))
+#' ```
+#'
+#' The likelihood is that of the forward algorithm. With one class variable for each time point
+#' (`z2 ~ categorical(p = P[z1[id], ], dim = N) |> enumerate()`) the packages jaba and jaba.rtmb fit the same model.
 #' @section AIC and BIC:
 #' `logLik()` of a MAP fit is the log-likelihood at the posterior mode, without the priors, with the latent variables
 #' integrated out. `AIC()` and `BIC()` use it and the number of outer parameters. The mode does not maximize the
@@ -215,6 +260,7 @@ jaba_fit <- function(model, data = NULL,
   slope_prior <- match.arg(slope_prior)
   psi <- match.arg(psi)
   hessian <- match.arg(hessian)
+  if (inherits(model, "jaba_dsl")) jaba_refuse_cut(names(jaba_cut_vars(model)))
   run <- function(points) {
     jaba_fit_once(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks, jacobian, boundary,
       slope_prior, psi, method_missing, ...)
@@ -241,6 +287,27 @@ jaba_fit <- function(model, data = NULL,
   emit <- FALSE
   out$records$refit <- list(from = as.integer(fit$spec$points), to = more, difference = r$difference)
   out
+}
+
+# cut() 是兩步的模式：聯合擬合讓全部資料一起估計被切斷的參數，得到的是另一個量。不靜默忽略
+jaba_cut_vars <- function(model) {
+  out <- list()
+  for (s in as.list(model$expr)[-1L]) {
+    if (!is.call(s) || !identical(s[[1L]], as.name("~")) || length(s) < 3L) next
+    r <- s[[3L]]
+    while (is.call(r) && is.name(r[[1L]]) && length(r) > 1L && is.null(jaba.ir::dsl_dists[[as.character(r[[1L]])]])) {
+      if (identical(r[[1L]], as.name("cut"))) out[[deparse1(s[[2L]])]] <- TRUE
+      r <- r[[2L]]
+    }
+  }
+  out
+}
+jaba_refuse_cut <- function(vars) {
+  if (!length(vars)) return(invisible())
+  v <- paste(sprintf("`%s`", vars), collapse = ", ")
+  stop(sprintf(paste0("jaba_fit: the model has cut() on %s, and jaba_fit() estimates all parameters together, which lets all the data change %s. ",
+    "Use jaba_cut(model, data), which estimates %s first and then the rest. For the joint estimates take cut() out of the model"), v,
+    if (length(vars) > 1L) "them" else "it", v), call. = FALSE)
 }
 
 # 預設的點數不夠時要用的點數，不必或太貴時是 NULL。只看計算量，不看花了多少時間：同一份資料每次的結果要相同
@@ -317,6 +384,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   if (inherits(gm, "gen_refused")) {
     stop("jaba_fit: ", attr(gm, "why"), call. = FALSE)
   }
+  if (is.list(gm)) jaba_refuse_cut(gm$cut)
   # 雙變數 bifactor 的 g |> vi() + s |> quadrature() 仍屬單位層 VI（gm$vi_vars 非空且 gm$psi_method != "cvi"），維持 method = "elbo"
   if (method_missing && length(gm$vi_vars %||% character()) > 0L && !identical(gm$psi_method, "cvi")) {
     method <- "elbo"
@@ -410,7 +478,9 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     lv <- c(if (identical(psi_method_eff, "laplace")) gm$psi, if (method == "laplace") setdiff(gm$graph_plan$buckets$quadrature, gm$psi))
     lap <- jaba_check_laplace(model, data, lv, crossed = as.integer(gm$d %||% 0L) > 0L && method != "laplace")
   }
-  fit <- jaba_run_fit(fit_args, gm)
+  again <- jaba_class_fit(fit_args, gm, \(g) do.call(lumos_setup, utils::modifyList(setup_args, list(module = g))), seed = seed)
+  fit <- again$fit
+  gm <- again$gm
   if (is.list(gm) && isTRUE(se)) fit <- jaba_bound_se(fit, warn = isTRUE(checks))
   if (is.list(gm) && isTRUE(checks) && method %in% c("mml", "map", "laplace", "iwvi")) {
     fit <- jaba_bend_check(jaba_dense_check(fit, method = method))
@@ -429,6 +499,12 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   }
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
+  # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
+  if (!is.null(fit$records$class_starts) && inherits(model, "jaba_dsl")) {
+    ci <- gm$classes
+    inits[names(ci$vars)] <- Map(\(x, e) if (length(e$dims) > 1L) array(x, e$dims) else x,
+      ci$value(if (is.function(gm$bounded)) gm$bounded(fit$par) else fit$par), ci$vars)
+  }
   # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
@@ -520,7 +596,7 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' @param se `"corrected"` (default), `"sandwich"` or `"naive"`, see Details. When not given, a `cut(se = )` in the
 #'   model decides.
 #' @param ... Arguments of the model generator (`points`, `coords`), of [lumos::lumos_setup()] and of
-#'   [lumos::lumos_fit()] (`threads`, `maxit`, `fixed`, ...).
+#'   [lumos::lumos_fit()] (`threads`, `maxit`, `fixed`, ...). `fixed` is on the unconstrained scale here (the log of an SD).
 #' @return A `cut_fit` object: a list with the fits `stage1` and `stage2`, the values of the cut parameters
 #'   (`cut_values`) and their covariance (`vcov_cut`), `par`, `se`, `vcov` (unconstrained scale), `vcov_naive`,
 #'   `se_kind` and `shared_units`, the latent variables of the units that both stages use. `summary()` gives the
