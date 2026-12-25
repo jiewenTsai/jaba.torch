@@ -144,6 +144,7 @@ jaba_held_fit <- function(fit, gm) {
   if (!is.null(fit$hessian) && nrow(fit$hessian) == sum(free)) dimnames(fit$hessian) <- list(lab[free], lab[free])
   if (length(fit$records$fixed)) fit$records$fixed <- lab[!free]
   fit$units <- jaba_held_units(fit$units, gm$unit_held)
+  class(fit) <- unique(c("jaba_held_fit", class(fit)))
   at <- jaba_held_psi(gm, len)
   if (!length(at)) return(fit)
   if (length(fit$records$cvi$psi_sd)) fit$records$cvi$psi_sd[at] <- 0
@@ -154,6 +155,11 @@ jaba_held_fit <- function(fit, gm) {
     if (length(fit$se) == nrow(fit$vcov)) fit$se[k + at] <- 0
   }
   fit
+}
+#' @export
+nobs.jaba_held_fit <- function(object, type = c("auto", "units", "rows"), ...) {
+  n <- object$spec$module$n_held
+  if (match.arg(type) == "auto" && length(n) && n > 0L) n else NextMethod()
 }
 # 單位層的結果（每個單位一列）放回變數的位置：固定的元素是固定值，SD 0
 jaba_held_units <- function(units, at) {
