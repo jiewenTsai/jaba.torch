@@ -9,6 +9,14 @@ New:
 - `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
   the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
   evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
+- An expression of data inside a statement is computed for each row, as it is written. Terms such as
+  `x + min(visits, 1)`, `X %*% w + min(visits, 1)` or `x * sum(X[1:3, 1:3])` could give wrong estimates without a
+  message: all rows were computed at once, `min()` then took the smallest value of all rows, and only the first and the
+  last row were checked. `min(visits, 1)` alone was right. Please refit models with such a term. `jaba_simulate()` uses
+  the same rule, so simulated data and fit agree.
+- Your own functions: one that puts the rows together, for example with `min(x, 0)` in a loop, now stops with its name
+  (it gave wrong numbers when applied to a parameter); one with `if ()` works on data; arguments given by name in another
+  order are matched.
 - Checks after a fit with `psi = "cvi"`: the check for bends (`max(b, 0)`) uses the objective of the variational fit. It
   used the Laplace objective and could warn at a correct maximum. An estimate next to a bound of its prior is noted, and
   a posterior mode on a bend is explained, as in the other fits.
