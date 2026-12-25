@@ -20,10 +20,11 @@ Imports:
     stats,
     utils
 Suggests:
-    Matrix,
     loo,
-    posterior,
+    Matrix,
+    mgcv,
     partykit,
+    posterior,
     strucchange,
     testthat (>= 3.0.0)
 Remotes:

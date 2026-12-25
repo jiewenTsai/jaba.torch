@@ -7,6 +7,9 @@
 # [n, S, R]，列的加總是那一維上的遮罩加總。沒有 index_add，沒有依節點平移的索引。
 # 不支援的模式回傳長度 0 的 list，原因在 attr(, "why")（R 的 NULL 不能掛屬性）。用 gen_ok() 判斷
 
+gen_integer_dists <- c("dbern", "dbern_logit", "dbern_probit", "dbern_cloglog", "dbern_3pl", "dbin", "dbin_logit", "dbin_probit", "dbin_cloglog",
+  "dbetabin", "dcat", "dcatlogit", "dcatlogit_cols", "dcat_sum_one", "dmulti", "dpois", "dpois_log", "dnegbin", "dnegbin_log", "dzipois",
+  "dzipois_logit", "dzinb", "dordlogit", "dordprobit", "dordlogit_cols", "dordprobit_cols", "dpcm", "dtppcm", "dpcm_cols", "dtppcm_cols")
 gen_stop <- function(...) stop(structure(class = c("gen_refuse", "error", "condition"), list(message = paste0(...), call = NULL)))
 gen_refuse <- function(why) structure(list(), why = why, class = "gen_refused")
 gen_ok <- function(m) {
@@ -29,6 +32,26 @@ gen_free <- function(e) {
     if (!missing(el)) out <- c(out, gen_free(el))
   }
   out
+}
+
+# e 裡讀到 vars 的 fns 呼叫（文字）
+gen_calls_on <- function(e, fns, vars) {
+  if (!is.call(e)) return(character())
+  own <- if (is.name(e[[1L]]) && as.character(e[[1L]]) %in% fns && any(gen_free(e) %in% vars)) deparse1(e)
+  c(own, unlist(lapply(as.list(e)[-1L], \(x) if (missing(x)) character() else gen_calls_on(x, fns, vars))))
+}
+# 文字裡的呼叫最後讀到哪些未知數（穿過決定性變數）
+gen_roots <- function(txt, ir, unknown) {
+  seen <- character()
+  todo <- unique(unlist(lapply(txt, \(z) regmatches(z, gregexpr("[A-Za-z.][A-Za-z0-9._]*", z))[[1L]])))
+  while (length(todo)) {
+    v <- todo[1L]
+    todo <- todo[-1L]
+    if (v %in% seen) next
+    seen <- c(seen, v)
+    for (d in ir$decls) if (!identical(d$type, "stoch") && identical(d$target, v)) todo <- c(todo, gen_free(d$rhs))
+  }
+  intersect(unknown, seen)
 }
 
 # 把產生的閉包搬到只裝它用到的變數的小環境（父環境是套件的命名空間）。產生器的框架（root）裡有 IR、長格式資料、
@@ -86,14 +109,56 @@ gen_mass_dists <- c("dnorm", "dlnorm", "dlogis", "dexp", "dweib", "dshash")
 # outer：外層目標的調整（bayes 時用）。jacobian：目標含未受限尺度的 log|Jacobian|（抽樣與 Laplace 要；MAP 預設不含，
 # 和 Stan optimize、PyMC find_MAP 相同，眾數在自然尺度）。extra：function(E) 回傳加到 log 密度的項。drop：這些變數自己的先驗不算
 gen_model <- function(model, data = NULL, inits = list(), bayes = FALSE, latent = c("own", "std"), points = NULL,
-                           share = TRUE, check = TRUE, coords = NULL, outer = list()) {
+                           share = TRUE, check = TRUE, coords = NULL, outer = list(), fold_fine = FALSE) {
   latent <- match.arg(latent)
-  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords, outer = outer),
+  tryCatch(gen_build(model, data, inits, bayes, latent, points, share, check, coords = coords, outer = outer, fold_fine = fold_fine),
     gen_refuse = \(e) gen_refuse(conditionMessage(e)),
-    error = \(e) gen_refuse(paste0("generator error: ", conditionMessage(e))))
+    # jaba.ir 的訊息已經是給使用者看的
+    error = \(e) gen_refuse(if (grepl("^jaba", conditionMessage(e))) conditionMessage(e) else paste0("generator error: ", conditionMessage(e))))
 }
 
-gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list()) {
+# 點數：一個 1 以上的整數。grid(nodes = ) 給的是節點的位置，這個引擎自己放節點
+gen_check_points <- function(grid, lay, rules, points) {
+  if (!is.null(grid)) {
+    v <- names(grid)[1L] %||% c(lay$vars$sr, "theta")[1L]
+    g <- grid[[1L]]
+    whole <- is.numeric(g) && length(g) == 1L && is.finite(g) && g >= 2 && g == round(g)
+    n <- if (whole) g else if (is.numeric(g) && length(unique(g)) > 1L) length(unique(g)) else 21L
+    gen_stop(sprintf(paste0("`%s |> grid(nodes = )`: this engine places the nodes itself, around the peak of each unit, so it cannot use given nodes. ",
+      "Write `|> quadrature(points = %d)` for %d nodes per unit. The package jaba.rtmb takes the positions of the nodes, for example grid(nodes = seq(-6, 6, 0.2))"),
+      v, as.integer(n), as.integer(n)))
+  }
+  ok <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 1 && x == round(x)
+  if (!is.null(points) && !ok(points)) gen_stop("`points` must be one whole number of 1 or more, for example points = 21, not ", deparse1(points))
+  for (v in names(rules)) {
+    p <- rules[[v]]$points
+    if (!is.null(p) && !ok(p)) gen_stop(sprintf("`%s |> quadrature(points = %s)`: `points` must be one whole number of 1 or more, for example 21", v, deparse1(p)))
+  }
+}
+
+# fix() 把參數設成先驗範圍的端點（猜測 0、鑑別度 0）：先驗密度或 log、logit 在那裡是無限大。at：估計尺度上算不出來的情形
+gen_fix_at_end <- function(ir, fix, float = character(), always = FALSE) {
+  for (v in names(fix)) {
+    ds <- unique(unlist(lapply(ir$decls, \(d) if (identical(d$type, "stoch") && identical(d$target, v)) d$dist)))
+    x <- as.numeric(fix[[v]])
+    beta <- "dbeta" %in% ds
+    if (!beta && !(always && any(ds %in% c(positive_dists, "dnorm")))) next
+    at <- which(!is.na(x) & (x == 0 | beta & x == 1))
+    if (!length(at)) next
+    k <- ir$vars[[v]]$dims %||% length(x)
+    nm <- if (length(x) == 1L) v else if (length(k) > 1L) sprintf("%s[%s]", v, apply(arrayInd(at, k), 1L, paste, collapse = ", ")) else sprintf("%s[%d]", v, at)
+    nm <- paste0(paste(sprintf("`%s`", utils::head(nm, 3L)), collapse = ", "), if (length(nm) > 3L) ", ...")
+    gen_stop(sprintf("fix() sets %s to %s, the end of the range of its prior, and %s. ", nm,
+      paste(unique(x[at]), collapse = " and "), if (beta) "this engine works with the logit of a beta() parameter, which is infinite there" else
+        if (v %in% float) "the default prior of the slopes (slope_prior = \"float\") uses log slopes, which are infinite there" else "the log density of the prior is infinite there"),
+      if (beta) sprintf("Use a prior that allows the end, `%s ~ uniform(0, 1)`, or ", v) else if (v %in% float) "Use slope_prior = \"model\", or " else
+        sprintf("Use a prior that allows 0, for example `%s ~ normal(1, 0.5, lower = 0)`, with slope_prior = \"model\", or ", v),
+      if (beta && any(x[at] == 1)) "a value inside (0, 1)" else if (length(x) == 1L) sprintf("leave `%s` out of the model", v) else
+        sprintf("take the element out of the model: a vector `use` of 0 and 1 in the data and `use[item] * %s[item]` in place of `%s[item]`, without fix()", v, v))
+  }
+}
+
+gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
   root <- environment()
   slim <- function(f) gen_slim(f, root)
   ir_decl_rows <- jaba.ir::ir_decl_rows
@@ -108,18 +173,180 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   ir <- prog$meta$ir
   if (is.null(ir)) gen_stop("`model` is neither a jaba model nor a compiled program")
+  known <- gen_known_funs()
+  for (k in seq_along(ir$decls)) {
+    e <- ir$decls[[k]]$rhs
+    if (!is.call(e)) next
+    if (identical(ir$decls[[k]]$type, "stoch")) {
+      # 最外面是分配的名稱，不是函數
+      for (j in seq_along(e)[-1L]) if (is.call(e[[j]])) e[[j]] <- gen_inline_funs(e[[j]], known)
+      gen_check_names(unlist(lapply(as.list(e)[-1L], \(x) setdiff(all.names(x), all.vars(x)))))
+    } else {
+      gen_check_names(setdiff(all.names(e), all.vars(e)))
+      e <- gen_inline_funs(e, known)
+    }
+    ir$decls[[k]]$rhs <- e
+  }
   lay <- ir$layer$vars
   mz <- ir$layer$mz
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
   # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
   # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
-  if (isTRUE(mz$is_markov)) gen_stop("markov() |> enumerate() (HMM/LTA forward algorithm) is not supported yet")
+  if (isTRUE(mz$is_markov)) {
+    gen_stop(sprintf(paste0("`%s ~ markov()` (hidden Markov, latent transition) is not supported here: it needs the forward algorithm. ",
+      "Use the package jaba.rtmb, or categorical() |> enumerate() when the classes do not depend on each other"), mz$z %||% "z"))
+  }
   if (length(lay$marginalize) > 1L) {
-    gen_stop("multiple enumerate() variables in one model are not supported yet (",
-      paste(lay$marginalize, collapse = ", "), ")")
+    gen_stop("only one enumerate() variable per model is supported, and this model has ", length(lay$marginalize), " (",
+      paste(sprintf("`%s`", lay$marginalize), collapse = ", "), "). Write one class variable with one class for every combination of their values")
   }
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
-  if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
+  gen_check_points(prog$meta$sr_grid, ir$layer, prog$meta$rules, points)
+
+  # 有尖角的分配（分位數迴歸、Laplace）碰到積分的變數：眾數可能正好在尖角上，那裡沒有二階導數，
+  # 適應式求積與 Laplace 近似都放不了格點
+  integrated <- c(lay$random, lay$sr)
+  if (length(integrated) > 0L) {
+    reads <- integrated
+    for (k in ir$order) {
+      dk <- ir$decls[[k]]
+      hit <- any(all.vars(as.call(c(quote(list), as.list(dk$rhs)))) %in% reads)
+      if (!identical(dk$type, "stoch")) {
+        if (hit) reads <- c(reads, dk$target)
+        next
+      }
+      if (!(hit || dk$target %in% integrated) || dk$dist != "dald") next
+      gen_stop(sprintf(paste0("the density of `%s` has a kink (asymmetric_laplace(), double_exponential()) and depends on a variable that is ",
+        "integrated out (%s). Quadrature and the Laplace approximation need a smooth density. Use jaba::cond_gibbs() for this model"),
+        dk$target, paste(sprintf("`%s`", integrated), collapse = ", ")))
+    }
+  }
+
+  # 連續未知數的階梯函數（ifelse(theta > b, ...)、step()）：梯度到處是 0，最佳化看不到它，求積的節點也跨不過跳躍。
+  # 有折角的函數（max()、abs()）可以求積，但眾數可能正好在折角上，擬合後要用細格點檢查
+  unknown <- c(lay$fixed, integrated)
+  steps <- c("==", "!=", "<", ">", "<=", ">=", "equals", "nimEquals", "step", "nimStep", "sign", "floor", "ceiling", "round", "trunc")
+  bends <- c("max", "min", "pmax", "pmin", "abs")
+  cont <- unknown
+  # 給使用者看的式子：去掉 jaba.ir 加上的迴圈索引（theta[person[i]] 寫成 theta[person]）
+  short <- function(x) {
+    loop <- unique(unlist(lapply(ir$decls, \(d) colnames(d$grid))))
+    if (length(loop)) x <- gsub(sprintf("\\[(%s)(, (%s))*\\]", paste(loop, collapse = "|"), paste(loop, collapse = "|")), "", x)
+    if (nchar(x) > 80L) paste0(substr(x, 1L, 77L), "...") else x
+  }
+  # 換不成式子的自己的函數：看它的內容
+  own <- setdiff(unique(unlist(lapply(ir$decls, \(d) all.names(d$rhs)))), known)
+  own <- own_funs <- Filter(\(f) !is.null(gen_user_fun(f)) && !is.primitive(gen_user_fun(f)), own)
+  uses <- function(set) Filter(\(f) any(all.names(body(gen_user_fun(f))) %in% set), own)
+  steps <- c(steps, uses(c(steps, "findInterval", "cut", "as.integer", "signif", "%%", "%/%")))
+  bends <- c(bends, uses(c(bends, "ifelse", "if")))
+  # 決定性變數換成它的定義（只有一個敘述時），整個引數才看得出在門檻兩邊接不接得起來
+  defs <- Filter(\(d) !identical(d$type, "stoch"), ir$decls)
+  def_name <- vapply(defs, \(d) d$target, "")
+  whole <- function(e, depth = 0L) {
+    if (depth > 30L) return(e)
+    idx <- list()
+    v <- if (is.name(e)) as.character(e) else if (is.call(e) && identical(e[[1L]], as.name("[")) && is.name(e[[2L]])) as.character(e[[2L]]) else ""
+    if (nzchar(v)) {
+      if (is.call(e)) idx <- as.list(e)[-(1:2)]
+      if (sum(def_name == v) != 1L) return(e)
+      d <- defs[[which(def_name == v)]]
+      at <- if (is.call(d$lhs)) as.list(d$lhs)[-(1:2)] else list()
+      if (length(at) != length(idx) || !all(vapply(at, is.name, logical(1)))) return(e)
+      return(whole(do.call(substitute, list(d$rhs, stats::setNames(idx, vapply(at, as.character, "")))), depth + 1L))
+    }
+    if (is.call(e)) for (k in seq_along(e)[-1L]) if (!is.null(e[[k]])) e[[k]] <- whole(e[[k]], depth)
+    e
+  }
+  jump_env <- jaba.ir::ir_fun_env()
+  for (f in own) assign(f, gen_user_fun(f), envir = jump_env)
+  # 有門檻的函數接得起來時只是折角；有折角的函數也可能跳（abs(x) / x）
+  jumps_in <- function(dk) {
+    parts <- c(ir_dist_args(dk), as.list(dk$rhs)[c("lower_", "upper_")])
+    parts <- Filter(\(e) is.call(e) || is.name(e) && nzchar(as.character(e)), parts)
+    any(vapply(parts, function(e) {
+      e <- whole(e)
+      if (!length(gen_calls_on(e, c(steps, bends, "ifelse"), cont))) return(FALSE)
+      hit <- gen_has_jump(e, cont, jump_env)
+      # if () 對一整個向量算不出來；套在一個元素的張量上會默默固定在某一邊
+      if (is.na(hit) && length(o <- intersect(all.names(e), own))) gen_fun_refusal(o[1L])
+      is.na(hit) || hit
+    }, logical(1)))
+  }
+  jump_of <- list()
+  bend_of <- list()
+  bent <- list()
+  bent_outer <- character()
+  for (k in ir$order) {
+    dk <- ir$decls[[k]]
+    e <- as.call(c(quote(list), as.list(dk$rhs)))
+    if (!identical(dk$type, "stoch")) e <- as.call(list(quote(list), dk$rhs))
+    vars <- all.vars(e)
+    jumps <- c(gen_calls_on(e, steps, cont), unlist(jump_of[intersect(vars, names(jump_of))]))
+    turn <- c(gen_calls_on(e, bends, cont), unlist(bend_of[intersect(vars, names(bend_of))]))
+    if (!identical(dk$type, "stoch")) {
+      if (any(vars %in% cont)) cont <- c(cont, dk$target)
+      if (length(jumps)) jump_of[[dk$target]] <- jumps
+      if (length(turn)) bend_of[[dk$target]] <- turn
+      next
+    }
+    if (length(jumps) + length(turn) > 0L && !jumps_in(dk)) {
+      turn <- c(turn, jumps)
+      jumps <- character()
+    } else if (!length(jumps)) {
+      jumps <- turn
+    }
+    if (length(jumps)) {
+      w <- gen_roots(jumps, ir, unknown)
+      gen_stop(sprintf(paste0("`%s` depends on %s through a jump (%s%s). %s ",
+        "Write a steep curve in its place, for example plogis(10 * (x - y)) for x > y, or use jaba::cond_gibbs()"), dk$target,
+        paste(sprintf("`%s`", w), collapse = ", "), short(jumps[1L]),
+        if (length(turn)) "" else ": a comparison, ifelse(), step() or rounding",
+        if (any(w %in% integrated)) "Quadrature, the Laplace approximation and the gradient need a function without jumps." else
+          "The gradient is 0 on both sides of a jump, so the optimizer would leave the starting value where it is."))
+    }
+    if (length(turn)) {
+      w <- intersect(gen_roots(turn, ir, unknown), integrated)
+      if (length(l <- intersect(w, lay$random))) {
+        gen_stop(sprintf(paste0("`%s` depends on `%s` through a function with a bend (%s). The Laplace approximation needs a smooth function. ",
+          "Use `|> quadrature()` for `%s` if every unit has its own, or a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0)"),
+          dk$target, l[1L], short(turn[1L]), l[1L]))
+      }
+      if (length(w)) bent[[dk$target]] <- list(vars = w, call = short(turn[1L]))
+      own <- unlist(lapply(turn, \(z) if (length(o <- intersect(gen_roots(z, ir, unknown), lay$fixed))) short(z)))
+      if (length(own)) bent_outer <- unique(c(bent_outer, own))
+    }
+  }
+
+  # 積掉的變數只在數線的一段上有值：格點與 Laplace 近似會放到界限外面，算出來的是沒有界限的模式
+  for (k in ir$order) {
+    dk <- ir$decls[[k]]
+    v <- dk$target
+    if (!identical(dk$type, "stoch") || !v %in% integrated || !any(!ir$observed[[v]])) next
+    how <- if (v %in% lay$random) "laplace()" else "quadrature()"
+    cut <- isTRUE(dk$truncated) || identical(dk$dist, "dunif")
+    if (!cut && !(v %in% lay$sr && dk$dist %in% c(positive_dists, "dbeta"))) next
+    gen_stop(sprintf(paste0("the latent variable `%s` %s, and |> %s needs a latent variable that can take every value. ",
+      "Write it as a function of a normal variable, for example `z ~ normal(0, 1)` and `exp(z)` or `plogis(z)` in place of `%s`, ",
+      "or use jaba::cond_gibbs()"), v, if (cut) "has a bound (lower, upper, half_normal() or uniform())" else "is positive or a probability", how, v))
+  }
+
+  # 沒有觀測、又沒有 enumerate() 的整數變數：引擎會把它當成連續的參數或潛在變項，算出來的不是它的分配
+  for (k in ir$order) {
+    dk <- ir$decls[[k]]
+    v <- dk$target
+    if (!identical(dk$type, "stoch") || !v %in% c(lay$fixed, lay$random, lay$sr) || v %in% lay$marginalize) next
+    if (!dk$dist %in% gen_integer_dists) next
+    count <- grepl("^d(pois|negbin|zip|zinb)", dk$dist)
+    gen_stop(sprintf("`%s` is an unknown integer (%s), and this engine treats every unknown as a continuous number. %s", v,
+      if (count) "a count" else if (grepl("^dbern", dk$dist)) "0 or 1" else "a category or a number of successes",
+      if (count) {
+        sprintf(paste0("Sum it out yourself, for example with loglik(), or write the mixture directly: a poisson() count with a gamma() mean ",
+          "is negative_binomial(). A count with few possible values can be `%s ~ categorical(p) |> enumerate()`"), v)
+      } else {
+        sprintf("Write `%s ~ categorical(p) |> enumerate()`, which sums over its values", v)
+      }))
+  }
 
   # ---- 檢查觀測反應變項支撐（防二元資料編成 1/2 靜默跑出天價目標） ----
   obs_summary <- list()
@@ -169,6 +396,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     sd_sp <- jaba.ir::ir_row_param(ir, g_sp1, "sd")
     if (!is.finite(mu_sp) || !is.finite(sd_sp) || sd_sp <= 0) return(NULL)
     q_sp <- as.integer(gp$rules[[sp_v]]$points %||% points %||% 10L)
+    # fold_fine：求積檢查用，特定因素的固定節點加到兩倍多（固定節點加 2 點看不出誤差）
+    if (fold_fine) q_sp <- 2L * q_sp + 1L
     gh_sp <- lumos::lumos_ghq_1d(q_sp)
     b_slot <- stats::ave(seq_along(person_vec), person_vec, FUN = seq_along)
     list(gen = gen_v, spec = sp_v, person = person_vec,
@@ -310,7 +539,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       gen_stop("laplace() variable `", v, "` is only partly estimated")
     }
   }
-  par0 <- c(lapply(stats::setNames(fx, fx), \(v) tt(unname(prog$par[names(prog$par) == v]))),
+  # abs(b) 在 b = 0 的梯度是 0，從 0 出發不會動：在折角函數裡的參數從 0 旁邊出發
+  bend_vars <- gen_roots(bent_outer, ir, lay$fixed)
+  par0 <- c(lapply(stats::setNames(fx, fx), \(v) {
+      x <- unname(prog$par[names(prog$par) == v])
+      if (v %in% bend_vars) x[x == 0 & prog$upper[names(prog$par) == v] > 0.1] <- 0.1
+      tt(x)
+    }),
     lapply(stats::setNames(psi, psi), \(v) {
       x <- as.numeric(ir$values[[v]])
       x[is.na(x)] <- psi_start(ir, v)
@@ -337,6 +572,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   determ_names <- unique(unlist(lapply(ir$decls, \(dd) if (identical(dd$type, "determ")) dd$target)))
   fun_env <- jaba.ir::ir_fun_env()
   assign("[", jaba.ir::ir_elementwise_bracket, envir = fun_env)
+  for (f in own_funs) assign(f, gen_user_fun(f), envir = fun_env)
   sv <- ir$inputs
   for (nm in setdiff(names(ir$vars)[is_data], names(sv))) sv[[nm]] <- ir$values[[nm]]
   static_env <- list2env(sv, parent = fun_env)
@@ -613,6 +849,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     mat <- full_rows(el, ctx)
     un <- lat_unit[[v]][mat]
     kk <- matrix(lat_k[[v]][mat], nrow(mat))
+    # ifelse() 沒選到的列：值不用，讀自己單位的元素就好
+    if (!is.null(ctx$use)) un <- ifelse(rep(ctx$use, length.out = length(un)), un, rep(ctx$unit, length.out = length(un)))
     if (anyNA(un)) gen_stop("a row reads an element of `", v, "` that is not estimated")
     if (any(un != ctx$unit)) gen_stop("a row reads `", v, "` of another unit")
     if (el$ns > 1L) gen_stop("`", v, "` is read as a matrix")
@@ -733,13 +971,29 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       if (all(is_u) || !any(is_u)) return(signed_sum(tm))
       return(nary(\(a, b) a + b, list(signed_sum(tm[is_u]), signed_sum(tm[!is_u]))))
     }
+    if (fn == "ifelse") return(cmp_ifelse(a, ctx, depth))
     nd <- lapply(a, cmp, ctx = ctx, depth = depth)
+    # 使用者自己的函數，換不成式子的：逐元素套在張量上
+    user <- gen_user_fun(fn)
+    if (is.function(user)) {
+      own_fn <- gen_safe_fn(user)
+      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd))
+    }
+    if (fn %in% c("max", "min", "pmax", "pmin") && length(nd) >= 1L) {
+      two <- if (fn %in% c("max", "pmax")) torch::torch_maximum else torch::torch_minimum
+      # max()、min() 和 R 一樣把每個引數的整串數收成一個；pmax()、pmin() 逐元素
+      if (fn %in% c("max", "min")) nd <- lapply(nd, reduce_last, fun = if (fn == "max") \(t, rowd) t$amax(-1L, keepdim = !rowd) else \(t, rowd) t$amin(-1L, keepdim = !rowd))
+      return(Reduce(\(x, y) nary(two, list(x, y)), nd))
+    }
     if (length(nd) == 2L) {
       op <- switch(fn, `*` = \(a, b) a * b, `/` = \(a, b) a / b, `^` = , pow = \(a, b) torch::torch_pow(a, b),
-        max = , pmax = \(a, b) torch::torch_maximum(a, b), min = , pmin = \(a, b) torch::torch_minimum(a, b),
         equals = , nimEquals = \(a, b) (a == b)$to(dtype = dt64()))
       if (!is.null(op)) return(nary(op, nd))
       if (fn == "inprod") return(reduce_last(nary(\(a, b) a * b, nd), \(t, rowd) t$sum(-1L, keepdim = !rowd)))
+    }
+    if (fn == "!" && length(nd) == 1L) return(nary(\(a) (a == 0)$to(dtype = dt64()), nd))
+    if (length(nd) == 2L && fn %in% c("&", "|")) {
+      return(nary(if (fn == "&") \(a, b) ((a != 0) & (b != 0))$to(dtype = dt64()) else \(a, b) ((a != 0) | (b != 0))$to(dtype = dt64()), nd))
     }
     if (length(nd) == 2L && fn %in% c("==", "!=", "<", ">", "<=", ">=")) {
       op <- get(fn, envir = baseenv())
@@ -757,6 +1011,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       mix <- links$log_mix_k
       return(node(\(E) do.call(mix, lapply(fs, \(f) f(E))), any(vapply(nd, `[[`, logical(1), "rowd")), FALSE, any(vapply(nd, `[[`, logical(1), "u"))))
     }
+    # 條件是未知數的 ifelse()：沒選到的分支裡 sqrt()、log() 的負數不能把梯度變成 NaN
+    if (isTRUE(ctx$guard) && fn %in% c("sqrt", "log") && length(nd) == 1L) {
+      g <- links[[fn]]
+      return(nary(\(x) torch::torch_where(x < 0, tt(NaN), g(x$clamp(min = 1e-300))), nd))
+    }
     if (fn %in% names(links)) return(nary(links[[fn]], nd))
     # jaba.ir 的 mixture() 把每個成分寫成 lpdf_<分配>(觀測值, 引數 = ...)（再交給 log_mix／log_mix_k）：
     # 用 lumos 的逐元素密度表。0.4.6 合併編譯器時漏掉了（原本在 gen_outer.R），2026-12-21 補回
@@ -773,13 +1032,39 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       return(reduce_last(nd[[1L]], switch(fn, sum = \(t, rowd) t$sum(-1L, keepdim = !rowd), prod = \(t, rowd) t$prod(-1L, keepdim = !rowd),
         mean = \(t, rowd) t$mean(-1L, keepdim = !rowd))))
     }
-    # 使用者登記的函數（jaba_register(fun = )）：逐元素套在張量上
-    user <- getOption("jaba.ir.custom_funs", list())[[fn]] %||% get0(fn, envir = globalenv(), mode = "function", inherits = FALSE)
-    if (is.function(user)) return(nary(gen_safe_fn(user), nd))
-    gen_stop("function `", fn, "` is not supported")
+    gen_stop(sprintf("the function `%s()` is not available in this engine. If it is your own, register it: options(jaba.ir.custom_funs = list(%s = %s))", fn, fn, fn))
   }
 
   # ---- 類別型的分配：觀測值是資料，在式子裡和類別編號比對成 one-hot ----
+  # ifelse()：條件由資料（或給定的類別）決定時，每個分支只在自己的列上算。沒選到的列借用一個選到的列的索引，
+  # 0 / 0、log(0) 或超出範圍的索引就不會讓梯度變成 NaN
+  cmp_ifelse <- function(a, ctx, depth) {
+    if (is.null(names(a)) || all(names(a) == "")) names(a) <- c("test", "yes", "no")[seq_along(a)]
+    if (length(a) != 3L || !setequal(names(a), c("test", "yes", "no"))) gen_stop("ifelse() needs a test, a value for yes and a value for no")
+    test <- cmp(a$test, ctx, depth)
+    if (is.list(test) && !is.null(test$num) && !test$vec) {
+      on <- rep_len(as.numeric(test$num) != 0, ctx$n)
+      used <- ctx$use %||% rep(TRUE, ctx$n)
+      if (!any(on & used)) return(cmp(a$no, ctx, depth))
+      if (!any(!on & used)) return(cmp(a$yes, ctx, depth))
+      part <- function(keep) {
+        cx <- ctx_env(as.list(ctx))
+        cx$use <- keep & used
+        first <- which(cx$use)[1L]
+        cx$sub <- lapply(ctx$sub, \(s) replace(s, !cx$use, s[first]))
+        cx
+      }
+      yes <- cmp(a$yes, part(on), depth)
+      no <- cmp(a$no, part(!on), depth)
+      test <- num_node(ctx, matrix(on + 0, ncol = 1L), FALSE)
+    } else {
+      cx <- ctx_env(as.list(ctx))
+      cx$guard <- TRUE
+      yes <- cmp(a$yes, cx, depth)
+      no <- cmp(a$no, cx, depth)
+    }
+    nary(\(t, y, n) torch::torch_where(t != 0, y, n), list(test, yes, no))
+  }
   y_onehot <- function(x, k, shift = 0) {
     if (is.null(x$num) || x$vec) gen_stop("a categorical outcome must be observed data")
     ar <- tt(seq_len(k) + shift)
@@ -923,33 +1208,42 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   # 截斷的 log(F(hi) − F(lo))。gen_mass_dists 的分配可微（參數可以是未知數）；對稱分配從位置參數起的半邊是 1/2；
   # 其餘的分配只在參數都已知時支援（質量是常數，用 R 的分配函數算）
-  trunc_mass <- function(dist, args, lo, hi, ctx) {
+  trunc_mass <- function(dist, args, lo, hi, ctx, target) {
     if (dist %in% gen_mass_dists) return(mass_node(dist, args, lo, hi, ctx))
     const <- function(v) num_node(ctx, matrix(v, ncol = 1L), FALSE)
     if (dist %in% c("dflat", "dhalfflat")) return(const(0))
-    loc <- if (dist == "dt") args$mu$num
+    loc <- if (dist == "dt" && !is.null(args$mu$num) && !args$mu$vec) rep_len(as.numeric(args$mu$num), ctx$n)
     if (!is.null(loc) && ((all(lo == loc) && all(hi == Inf)) || (all(hi == loc) && all(lo == -Inf)))) return(const(log(0.5)))
     if (!all(vapply(args, \(z) !is.null(z$num) && !z$vec, logical(1)))) {
-      gen_stop("truncation of `", dist, "` with unknown parameters is not supported")
+      gen_stop(sprintf(paste0("the bounds of `%s` cut a distribution (%s) whose parameters are unknown. This works for normal(), ",
+        "lognormal() and exponential(). Use one of these, fix the parameters of the distribution, or leave out the bounds"),
+        target, sub("^d", "", dist)))
     }
     a <- lapply(args, \(z) rep_len(as.numeric(z$num), ctx$n))
-    cdf <- switch(dist,
-      dt = \(q) stats::pt((q - a$mu) / a$sigma, df = a$df),
-      dgamma = \(q) stats::pgamma(q, shape = a$shape, scale = a$scale),
-      dinvgamma = \(q) ifelse(q <= 0, 0, ifelse(is.infinite(q), 1, stats::pgamma(1 / pmax(q, 1e-300), shape = a$shape, rate = 1 / a$rate, lower.tail = FALSE))),
-      dbeta = \(q) stats::pbeta(q, a$shape1, a$shape2),
-      dunif = \(q) stats::punif(q, a$min, a$max),
-      dpc_sd = \(q) stats::pexp(pmax(q, 0), -log(a$alpha) / a$u),
+    p <- switch(dist,
+      dt = \(q, low) stats::pt((q - a$mu) / a$sigma, df = a$df, lower.tail = low, log.p = TRUE),
+      dgamma = \(q, low) stats::pgamma(q, shape = a$shape, scale = a$scale, lower.tail = low, log.p = TRUE),
+      dinvgamma = \(q, low) stats::pgamma(1 / pmax(q, 0), shape = a$shape, rate = 1 / a$rate, lower.tail = !low, log.p = TRUE),
+      dbeta = \(q, low) stats::pbeta(q, a$shape1, a$shape2, lower.tail = low, log.p = TRUE),
+      dunif = \(q, low) stats::punif(q, a$min, a$max, lower.tail = low, log.p = TRUE),
+      dpc_sd = \(q, low) stats::pexp(pmax(q, 0), -log(a$alpha) / a$u, lower.tail = low, log.p = TRUE),
       gen_stop("truncation is not supported for distribution `", dist, "`"))
-    mass <- cdf(hi) - cdf(lo)
-    if (any(!is.finite(mass) | mass <= 0)) gen_stop("a truncation interval of `", dist, "` has zero probability")
-    const(log(mass))
+    # 在 log 尺度、從比較小的那一邊尾巴算：遠在尾巴的區間機率可以小到 1 - F 捨入成 0
+    left <- p(hi, TRUE) <= p(lo, FALSE)
+    big <- ifelse(left, p(hi, TRUE), p(lo, FALSE))
+    small <- ifelse(left, p(lo, TRUE), p(hi, FALSE))
+    mass <- big + log(-expm1(small - big))
+    if (any(!is.finite(mass))) {
+      gen_stop(sprintf("the bounds of `%s` leave an interval where its distribution (%s) has probability zero", target, sub("^d", "", dist)))
+    }
+    const(mass)
   }
   sub_ctx <- function(ctx, keep) {
     unit <- ctx$unit[keep]
     per <- tabulate(unit, nbins = ctx$nu)
     ctx_env(list(n = length(keep), unit = unit, pos = stats::ave(seq_along(unit), unit, FUN = seq_along), R = max(per), full = all(per == max(per)), per = per,
-      nu = ctx$nu, outer = ctx$outer, b_idx = if (!is.null(ctx$b_idx)) ctx$b_idx[keep], B_max = ctx$B_max, sub = lapply(ctx$sub, `[`, keep)))
+      nu = ctx$nu, outer = ctx$outer, b_idx = if (!is.null(ctx$b_idx)) ctx$b_idx[keep], B_max = ctx$B_max, use = ctx$use[keep],
+      sub = lapply(ctx$sub, `[`, keep)))
   }
   # 一個宣告的對數密度節點 → 每個單位的和 [n 或 1, S 或 1]（或 bifactor 子單位的和 [n 或 1, S 或 1, B_max]）
   finish <- function(lp, ctx, target) {
@@ -1029,6 +1323,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     finish(mass_node(dy$dist, y_args, lo[keep], hi[keep], cx), cx, dk$target)
   }
 
+  # 結果每列一個數、引數每列一串數（`y ~ normal(b * x[1:n], 1)`）：以前把一串密度加起來，等於每個 y 和每個 x 都配一次
+  scalar_row <- function(dk, x, raw, args, ctx) {
+    if (x$vec || (identical(dk$dist, "dloglik") && ctx$n == 1L)) return(invisible())
+    for (i in seq_along(args)) {
+      a <- args[[i]]
+      if (is.null(a) || !isTRUE(a$vec) || identical(as.integer(a$cdim), 1L)) next
+      txt <- deparse1(raw[[i]])
+      gen_stop(sprintf(paste0("each value of `%s` has one density, but the argument `%s` has %s for every value of `%s`. ",
+        "Write it without the range (`x`, not `x[1:n]`) to pair the values one by one, or take one number per row with sum()"),
+        dk$target, txt, if (is.null(a$cdim)) "several values" else sprintf("%d values", as.integer(a$cdim)), dk$target))
+    }
+  }
   build_decl <- function(k, ctx) {
     dk <- ir$decls[[k]]
     if (identical(dk$dist, "dinterval")) return(build_censor(k, ctx))
@@ -1054,6 +1360,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     lp <- if (dist %in% names(row_dists)) {
       if (is.null(names(args)) && length(args) > 0L) gen_stop("unnamed arguments of `", dist, "`")
       if (is.null(row_dists[[dist]])) gen_stop("distribution `", dist, "` is not available")
+      scalar_row(dk, x, raw, args, ctx)
       nary(row_dists[[dist]], c(list(x), args), c("x", names(args)))
     } else if (dist %in% c("dmnorm", "dmnorm_rows")) {
       if (!identical(sort(names(args)), c("cov", "mean")) || !isTRUE(args$cov$mat)) gen_stop("multi_normal needs a mean and a covariance matrix that is the same for all rows")
@@ -1103,10 +1410,12 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       keep <- !(x$rowd || args$alpha$rowd)
       node(\(E) fe(E)$sum(-1L, keepdim = keep) + torch::torch_lgamma(fa(E)$sum(-1L, keepdim = keep)), !keep, FALSE, el$u)
     } else if (dist == "dordprobit") {
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       ord_logit(x, args$eta, args$cut, probit = TRUE)
     } else if (dist == "dordprobit_cols") {
       ord_logit(x, args[[1L]], with_cdim(stack_nodes(args[-1L]), length(args) - 1L), probit = TRUE)
     } else if (dist == "dordlogit") {
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       ord_logit(x, args$eta, args$cut)
     } else if (dist == "dordlogit_cols") {
       ord_logit(x, args[[1L]], with_cdim(stack_nodes(args[-1L]), length(args) - 1L))
@@ -1120,8 +1429,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       p$f <- slim(\(E) fp(E)$clamp(min = 1e-300)$log())
       pick_cat(x, p, if (dist == "dcat") \(z) z$logsumexp(-1L) else \(z) 0)
     } else if (dist == "dpcm") {
+      scalar_row(dk, x, raw[c("eta", "disc")], args[c("eta", "disc")], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dtppcm") {
+      # disc 每一步一個（a[item, ]），和 cut 一樣是向量
+      scalar_row(dk, x, raw["eta"], args["eta"], ctx)
       pcm(x, args$eta, args$cut, args$disc)
     } else if (dist == "dpcm_cols") {
       pcm(x, args[[1L]], with_cdim(stack_nodes(args[-(1:2)]), length(args) - 2L), args[[2L]])
@@ -1149,7 +1461,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       if (!is.null(x$num) && any(rep_len(as.numeric(x$num), ctx$n) < lo | rep_len(as.numeric(x$num), ctx$n) > hi)) {
         gen_stop("an observation of `", dk$target, "` lies outside its truncation bounds")
       }
-      lp <- nary(\(a, b) a - b, list(lp, trunc_mass(dk$dist, lapply(raw0, cmp, ctx = ctx), lo, hi, ctx)))
+      lp <- nary(\(a, b) a - b, list(lp, trunc_mass(dk$dist, lapply(raw0, cmp, ctx = ctx), lo, hi, ctx, dk$target)))
     }
     finish(lp, ctx, dk$target)
   }
@@ -1490,13 +1802,21 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
     fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, graph_data = graph_data, nz_pattern = gp$nz_pattern,
-    obs_summary = obs_summary,
+    obs_summary = obs_summary, bends = bent, bends_outer = bent_outer,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
     psi_method = prog$meta$psi_method %||% "laplace",
     cvi_psi_vars = prog$meta$cvi_psi_vars %||% character(),
     rules = gp$rules, vi_vars = prog$meta$vi_vars %||% character())
+  # 含 Jacobian 的目標：有界限的參數也換到沒有界限的尺度
+  if (isTRUE(out$jacobian)) {
+    out <- gen_unbound(out)
+    par0 <- out$par
+    prior <- out$prior
+    lj_list <- if (is.function(out$lj)) list(out$lj) else out$lj %||% list()
+  }
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
+      gen_fix_at_end(ir, prog$meta$tr$fix, names(outer$info$slope), always = TRUE)
       gen_stop("the outer part of the objective is not finite at the starting values")
     }
     if (d_u == 0L && length(lj_list) > 0L) {
@@ -1833,7 +2153,7 @@ gen_program <- function(ir, map = list()) {
         fix_c <- add_const(as.numeric(val0)[est_idx[fix_local]])
         e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, sel = sel, unique_pos = pos,
           free_pos_t = if (any(sel)) tl(pos[lev]), unique_pos_t = if (n_free > 0L) tl(pos),
-          fix_const_t = if (length(fix_c) > 0L) tl(fix_c), ord_t = tl(order(c(which(sel), fix_local))),
+          fix_const_t = if (length(fix_c) > 0L) tl(fix_c), lev = lev, ord_t = tl(order(c(which(sel), fix_local))),
           free_elem_idx = est_idx[first])
       }
       rem <- setdiff(seq_len(n_tot), est_idx)
@@ -1868,50 +2188,83 @@ gen_program <- function(ir, map = list()) {
   }
   names(par_vec) <- par_names
   bounds <- gen_bounds(ir, entries, length(par_vec))
+  # 起點在界限內
+  par_vec <- pmin(pmax(par_vec, bounds$lower), bounds$upper)
   list(par = par_vec, lower = stats::setNames(bounds$lower, par_names), upper = stats::setNames(bounds$upper, par_names),
     bayes = bayes, entries = entries,
     unpack = gen_unpack(fixed, entries, if (length(const_vals) > 0L) tt(const_vals), bayes),
     meta = list(ir = ir, map = map))
 }
 
-# identity 尺度的自由參數的自然支撐（正值分配、dbeta、dunif、T(L, U)）：界限往內縮 1e-8
+# 自由參數的自然支撐（正值分配、dbeta、dunif、lower = 與 upper =）：界限往內縮 1e-8，再換到參數自己的尺度（log、logit）。
+# 綁在一起的元素（tie）取交集。有序參數的界限沒有對應的 par 界限：不能忽略，停下
 gen_bounds <- function(ir, entries, n_par) {
   lower <- rep(-Inf, n_par)
   upper <- rep(Inf, n_par)
   empty <- function(z) is.null(z) || (is.symbol(z) && !nzchar(as.character(z)))
+  # 一個元素的自然尺度界限 c(lo, hi)
+  natural <- function(v, el) {
+    out <- c(-Inf, Inf)
+    g <- ir$def[[v]][el]
+    if (is.null(g) || is.na(g) || !isTRUE(ir$row_stoch[g])) return(out)
+    dk <- ir$row_decl[g]
+    d <- ir$decls[[dk]]
+    r <- g - ir$gid0[dk]
+    env <- list2env(c(ir$inputs, ir$values), parent = baseenv())
+    if (ncol(d$grid) > 0L && r >= 1L && r <= nrow(d$grid)) {
+      for (ax in seq_len(ncol(d$grid))) env[[colnames(d$grid)[ax]]] <- as.integer(d$grid[r, ax])
+    }
+    num <- function(z) tryCatch(as.numeric(eval(z, env))[1L], error = function(err) NA_real_)
+    if (d$dist %in% c(positive_dists, "dbeta")) out[1L] <- 0
+    if (identical(d$dist, "dbeta")) out[2L] <- 1
+    if (identical(d$dist, "dunif")) {
+      da <- ir_dist_args(d)
+      lo <- num(da$min)
+      hi <- num(da$max)
+      if (is.finite(lo) && is.finite(hi) && hi > lo) out <- c(lo, hi) + c(1e-8, -1e-8) * (hi - lo)
+    }
+    if (isTRUE(d$truncated)) {
+      va <- as.list(d$rhs)
+      lo <- if (empty(va[["lower_"]])) NA_real_ else num(va[["lower_"]])
+      hi <- if (empty(va[["upper_"]])) NA_real_ else num(va[["upper_"]])
+      if (is.finite(lo)) out[1L] <- max(out[1L], lo + 1e-8)
+      if (is.finite(hi)) out[2L] <- min(out[2L], hi - 1e-8)
+    }
+    out
+  }
   for (v in names(entries)) {
     e <- entries[[v]]
-    if (!identical(e$kind, "identity")) next
+    if (identical(e$kind, "ordered")) {
+      b <- vapply(unlist(e$blocks), \(el) natural(v, el), numeric(2))
+      if (any(b[2L, ] < Inf) || any(b[1L, ] > if (e$positive) 1e-7 else -Inf)) {
+        gen_stop(sprintf(paste0("`%s` is ordered() and its prior has a bound (lower, upper or uniform()). This engine cannot keep ordered ",
+          "parameters inside bounds. Leave out the bound, or use jaba::cond_gibbs()"), v))
+      }
+      next
+    }
+    if (!e$kind %in% c("identity", "log", "logit")) next
+    # 每個參數管到的元素：沒有 tie() 時一個，綁在一起時全部
+    els <- if (is.null(e$sel)) as.list(e$free_elem_idx) else split(e$est_idx[e$sel], e$lev)
     for (ii in seq_along(e$unique_pos)) {
+      b <- vapply(els[[ii]], \(el) natural(v, el), numeric(2))
+      lo <- max(b[1L, ])
+      hi <- min(b[2L, ])
+      if (lo > hi) gen_stop(sprintf("the bounds of the prior of `%s` leave no value for an element (or for elements tied together)", v))
       p <- e$unique_pos[ii]
-      g <- ir$def[[v]][e$free_elem_idx[ii]]
-      if (is.null(g) || is.na(g) || !isTRUE(ir$row_stoch[g])) next
-      dk <- ir$row_decl[g]
-      d <- ir$decls[[dk]]
-      r <- g - ir$gid0[dk]
-      env <- list2env(c(ir$inputs, ir$values), parent = baseenv())
-      if (ncol(d$grid) > 0L && r >= 1L && r <= nrow(d$grid)) {
-        for (ax in seq_len(ncol(d$grid))) env[[colnames(d$grid)[ax]]] <- as.integer(d$grid[r, ax])
+      if (e$kind == "log") {
+        lo <- if (lo > 0) log(lo) else -Inf
+        hi <- if (hi > 0) log(hi) else gen_stop(sprintf("the upper bound of `%s` is not above 0, and `%s` is positive", v, v))
+      } else if (e$kind == "logit") {
+        if (hi <= 0 || lo >= 1) gen_stop(sprintf("the bounds of `%s` leave no value between 0 and 1", v))
+        lo <- if (lo > 0) stats::qlogis(lo) else -Inf
+        hi <- if (hi < 1) stats::qlogis(hi) else Inf
+      } else {
+        # 沒有變換的正值參數
+        if (lo == 0) lo <- 1e-8
+        if (hi == 1) hi <- 1 - 1e-8
       }
-      num <- function(z) tryCatch(as.numeric(eval(z, env))[1L], error = function(err) NA_real_)
-      if (d$dist %in% c(positive_dists, "dbeta")) lower[p] <- max(lower[p], 1e-8)
-      if (identical(d$dist, "dbeta")) upper[p] <- min(upper[p], 1 - 1e-8)
-      if (identical(d$dist, "dunif")) {
-        da <- ir_dist_args(d)
-        lo <- num(da$min)
-        hi <- num(da$max)
-        if (is.finite(lo) && is.finite(hi) && hi > lo) {
-          lower[p] <- max(lower[p], lo + 1e-8 * (hi - lo))
-          upper[p] <- min(upper[p], hi - 1e-8 * (hi - lo))
-        }
-      }
-      if (isTRUE(d$truncated)) {
-        va <- as.list(d$rhs)
-        lo <- if (empty(va[["lower_"]])) NA_real_ else num(va[["lower_"]])
-        hi <- if (empty(va[["upper_"]])) NA_real_ else num(va[["upper_"]])
-        if (is.finite(lo)) lower[p] <- max(lower[p], lo + 1e-8)
-        if (is.finite(hi)) upper[p] <- min(upper[p], hi - 1e-8)
-      }
+      lower[p] <- lo
+      upper[p] <- hi
     }
   }
   list(lower = lower, upper = upper)

@@ -1,5 +1,7 @@
 # jaba.torch (development version)
 
+New:
+
 - New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
   collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
   It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
@@ -7,43 +9,115 @@
 - `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
   the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
   evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
-- `logLik()` of a MAP fit is the log-likelihood at the mode without the priors, and `AIC()` and `BIC()` use it. They
-  used to count the priors and to warn. Needs a lumos that reads it.
-- `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every
-  model with a latent variable used to stop with "the generated function cannot be recorded".
-- `print()` of a fit notes when the objective is nearly flat in one direction and names the parameters involved
-  (from lumos). A 2PL with free slopes and a free standard deviation of the latent variable is reported this way.
-- The README example carries its own data. Messages and the help page name the jaba.rtmb package.
-
+- `smooth_curve(fit, basis)` gives a smooth curve with its band from a `jaba_fit()` result. `smooth_basis()` and
+  `smooth_curve()` are re-exported from jaba.ir; `?smooth_basis` shows how to write the model.
+- `partial_credit()` takes a discrimination for each step (`disc = a[item, ]`), as the other packages do.
+- `ifelse()` works when its condition comes from the data or from a class that is summed over (`enumerate()`). A row
+  computes only the branch it takes, so `0 / 0` or `log(0)` in the other branch does no harm.
+- `max()`, `min()`, `pmax()` and `pmin()` take any number of arguments, and `max(b)` of a parameter vector works. So do
+  `&`, `|` and `!` on unknowns.
+- Your own functions (`options(jaba.ir.custom_funs = list(f = f))`) may use `ifelse()`, `pmin()`, `plogis()` and
+  assignments: the function is written out as an expression, and the checks for bends and jumps see what is in it. A
+  function that cannot be written out, for example one with `if ()`, stops with its name. Your function is also used when
+  it has the name of a built-in one (`tanh`, `cloglog`, `gamma`, `abs`, `step`, ...); the built-in one was used without
+  a message. `exp()`, `log()`, `sqrt()`, `ifelse()`, `max()` and the like cannot be replaced: registering one stops the fit.
+- When neither the model nor `points =` gives a number of points and the default of 10 is found to be too few,
+  `jaba_fit()` refits once with 61 points (21 for two latent variables per unit) and says so.
 - When a factor indexes a parameter (`a[item]` with `item` a factor), the elements are named by the levels:
   `a[q01]`, not `a[1]`. The integer codes of a factor follow the order of its levels, which need not be the order
   in the data, so `a[1]` could be any item. Named dimensions with `coords` label the elements in the same way.
   Integer indices keep `a[1]`, `a[2]`. `jaba_profile(fit, "a[q01]")` takes the label. Needs jaba.ir with
   `dsl_translate()$labels`.
-
-- `nobs()` of a fit with latent variables at the unit level is the number of units (persons); it was the number
-  of responses. `BIC()` changes accordingly and agrees with mirt and lavaan. `nobs(fit, type = "rows")` gives
-  the number of observed rows (lumos).
-
 - Collapsed variational inference is documented in `?jaba_fit`: `|> quadrature()` on the latent variable of each
   unit with `|> variational()` (the same as `|> vi()`) on the shared one, `psi = "cvi"`, and `cvi = list(...)`.
   `jaba_fit(maxit = )` now caps its outer rounds, and an unknown name in `cvi = list()` is an error.
-- Two errors point to the cause. Two crossed latent variables both at the unit level ("a unit has 52 latent
-  dimensions") says that they do not split into independent units and how to mark them. A latent variable left
-  without a rule when another one has one says so, in place of "has a prior in the BUGS code but is in no layer".
-- `confint()` on a fit gives the intervals of `summary()` (it returned NA for every parameter), and the default
-  `jaba_profile()` interval no longer has NA bounds when the profile is wider than a quadratic (lumos).
-- Guards: a misspelled argument of `jaba_fit()` is an error with the nearest name; responses outside the support
-  of their distribution (binary data coded 1 and 2) stop before fitting; a latent variable with 30 or more free
-  elements and no integration rule warns; `psi = "laplace"` warns when it overrides `|> variational()`.
 - `jaba_mermaid()`, `jaba_dot()` and `jaba_plot_graph()` draw the model graph (jaba.ir). Bifactor models with several specific
   factors per unit are folded to one-dimensional quadratures.
 
+Models that were computed wrong now stop, or are computed right:
+
+- Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They
+  were ignored without a message. `student_t()` with a bound runs. Bounds can be one number or one per element.
+- An estimate on a bound of its prior has no standard error (shown as 0, with a warning), and the other standard errors
+  take it as fixed there. The curvature at a bound is not a variance. `jaba_draws()` samples parameters with bounds on
+  a scale without bounds.
+- A latent variable with a bound (`u ~ normal(0, 1, lower = 0)` with `quadrature()` or `laplace()`), and `ordered()`
+  parameters whose prior has a bound, stop with what to write instead. The bound was ignored.
+- `jaba_fit()` checks the integral of each unit on a second, fine grid at the estimates and warns when the
+  log-likelihood is wrong. The old check added two points at the same place, so it missed posteriors with two peaks:
+  a model with `theta^2` and 61 points was wrong by 6.4 and passed. The fine grid is used only for the units that need
+  it: a small grid around the mode is enough when the posterior has one peak and half of its nodes give the same integral.
+- Jumps in an unknown number (`step(theta - b)`, `ifelse(theta > b, 1, 0)`, `abs(x) / x`) stop. Quadrature
+  gave a wrong integral, and a parameter inside a jump stayed at its starting value. A condition whose two sides meet,
+  such as `(theta > 0) * theta`, is a bend and not a jump, also inside `exp()`: `poisson(log = b + w * max(x - k, 0))`.
+- Functions with a bend (`max(theta, 0)`, `abs(theta)`) are checked: the fit is right, warns, or stops with the name of
+  the function. The error was "the outer optimizer ended at a point where the objective cannot be evaluated". A warning
+  tells when the optimizer stopped at a bend of a function of the parameters. When the objective still gets
+  better in one direction there, the fit has `convergence = 1`.
+- `jaba_fit()` stops when the SD of a latent variable and its slopes are both free under the floating slope prior
+  (`slope_prior = "float"`, the default of MAP): that prior fixes only the ratios of the slopes, so the scale was
+  not identified. The same holds for `s * theta` with a fixed SD of `theta`. Fix the SD at 1 or use
+  `slope_prior = "model"`.
+- The boundary-avoiding term of MAP no longer depends on how the model is written. `normal(0, s)`, `s * z`,
+  `normal(0, sqrt(v))`, `normal(0, 1 / sqrt(tau))`, `normal(0, exp(ls))` and `normal(0, exp(1 + ls))` give the same
+  estimates; only the first got the term before, so estimates of models written in the other ways change. A parameter
+  that appears twice counts twice: `normal(0, s * s)` is `normal(0, s^2)`.
+- `fix()` at the end of the range of a prior (a guessing parameter with a `beta()` prior or a slope with a `gamma()` prior
+  fixed at 0) stops with the name of the element and what to write.
+- `grid(nodes = )` stops with the `quadrature(points = )` to write in its place, and `points` must be one whole number.
+  `points = 2.5` was used as 2, and `points = 0` ended in an error of torch.
+- A prior whose range lies far in its tail (`beta(2, 30, lower = .8)`) is fitted. It stopped with "zero probability".
+- Unknown integers that are not summed over (`k ~ poisson(3)` as a latent variable) stop. They were treated as
+  continuous. A vector in a row that needs one number (`y ~ normal(b * x[1:n], 1)`) stops as well: every `y` was paired
+  with every `x`. The messages for `markov()` and for two `enumerate()` variables say what to write instead.
+- `asymmetric_laplace()` and `double_exponential()` densities that depend on an integrated variable stop with the reason
+  and the name of a package that can fit them. They used to end with "the objective cannot be evaluated".
+
+Checks, messages and output:
+
+- `print()` and `summary()` of a fit say how each latent variable was handled (exact sum, quadrature with its points,
+  Laplace, variational), which slope prior is active and whether the one in the model is unused, which parameters have
+  a boundary-avoiding term or why none has, and what the standard errors are.
+- `print()` of a fit notes when the objective is nearly flat in one direction and names the parameters involved
+  (from lumos). A 2PL with free slopes and a free standard deviation of the latent variable is reported this way.
+- `jaba_fit()` warns when the effects integrated by the Laplace approximation have a median below 8 binary observations
+  each. The counts are in `fit$records$laplace_counts`. For `X %*% u` they count the rows where a column is not 0.
+- The quadrature check also refines the specific factors of a bifactor model. They are integrated at fixed points,
+  which the check left alone: a model with 5 points passed.
+- Guards: a misspelled argument of `jaba_fit()` is an error with the nearest name; responses outside the support
+  of their distribution (binary data coded 1 and 2) stop before fitting; a latent variable with 30 or more free
+  elements and no integration rule warns; `psi = "laplace"` warns when it overrides `|> variational()`.
+- Two errors point to the cause. Two crossed latent variables both at the unit level ("a unit has 52 latent
+  dimensions") says that they do not split into independent units and how to mark them. A latent variable left
+  without a rule when another one has one says so, in place of "has a prior in the BUGS code but is in no layer".
+- When the integral cannot be computed at all (`theta^2` with `laplace()`), the message names the latent variable, the
+  probable cause and what to use instead.
+- `logLik()` of a MAP fit is the log-likelihood at the mode without the priors, and `AIC()` and `BIC()` use it. They
+  used to count the priors and to warn. Needs a lumos that reads it.
+- `nobs()` of a fit with latent variables at the unit level is the number of units (persons); it was the number
+  of responses. `BIC()` changes accordingly and agrees with mirt and lavaan. `nobs(fit, type = "rows")` gives
+  the number of observed rows (lumos).
+- `confint()` on a fit gives the intervals of `summary()` (it returned NA for every parameter), and the default
+  `jaba_profile()` interval no longer has NA bounds when the profile is wider than a quadratic (lumos).
+- `jaba_cut(se = "sandwich")` gives the stacked sandwich SE from the scores of every unit in both stages: the sampling
+  SD of the two-stage estimates when the same persons enter both stages. The default stays the SE of the cut posterior
+  and is now called that. `print()` and `summary()` of a cut fit are new and note when both stages use the same units.
+- `jaba_draws(units = TRUE)` draws the latent variables from their continuous posterior (needs the new lumos).
+- Standard errors of a bifactor model no longer need many GB of memory (29 GB with 30 items and 21 points for the
+  specific factors): `hessian = "auto"` uses the exact Hessian there, which needs less than 0.3 GB.
+- `?jaba_fit` says that `"iwvi"` ends with up to 3 Newton steps, that the value of a variational fit is not a guaranteed
+  bound, and that the standard errors of MAP are a Laplace approximation. `?jaba_psis` says when it applies.
+
+Other changes:
+
+- `jaba_fit()` and `jaba_casewise()` work with a lumos without the C++ engine, which is the lumos of Windows. Every
+  model with a latent variable used to stop with "the generated function cannot be recorded".
+- `jaba_casewise()` with one latent dimension: the quadrature nodes are copied (a one-column matrix was borrowed from R).
 - Two guards for the code of the package (`R/aaa_tensor.R`): every tensor made from R data goes through one function that
   copies it and makes doubles float64, and `+ - * / ^` give an R number or vector the dtype of the tensor it meets. Code
   outside the package is not changed. A test fails when a function calls `torch::torch_tensor()` directly. Both can go
   when R torch fixes the two traps (mlverse/torch pull requests 1471 and 1496).
-- `jaba_casewise()` with one latent dimension: the quadrature nodes are copied (a one-column matrix was borrowed from R).
+- The README example carries its own data. Messages and the help page name the jaba.rtmb package.
 
 # jaba.torch 0.8.0
 
