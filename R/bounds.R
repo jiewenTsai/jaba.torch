@@ -57,6 +57,7 @@ gen_unbound <- function(gm) {
   }
   lj0 <- gm$lj
   prior0 <- gm$prior
+  stacked0 <- gm$prior_stacked
   nat0 <- gm$transform$to_natural
   unc0 <- gm$transform$to_unconstrained
   wrap <- function(f) {
@@ -68,6 +69,15 @@ gen_unbound <- function(gm) {
     out <- prior0(bounded(par))
     for (v in names(sp)) out <- out - unbound_forward(sp[[v]], par[[v]]$reshape(-1L))$jac
     out
+  }
+  # 疊 S 組抽樣點的目標是 S 組的和：界限的 Jacobian 也要算 S 次
+  if (is.function(stacked0)) gm$prior_stacked <- function(S) {
+    f <- stacked0(S)
+    function(par) {
+      out <- f(bounded(par))
+      for (v in names(sp)) out <- out - unbound_forward(sp[[v]], par[[v]]$reshape(-1L))$jac * S
+      out
+    }
   }
   gm$transform$to_natural <- function(par) nat0(bounded(par))
   gm$transform$to_unconstrained <- function(fixed) {
@@ -99,7 +109,8 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   hi <- md$upper
   if (length(lo) != length(x) || length(hi) != length(x)) return(fit)
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(x)))
-  tol <- 1e-7 * pmax(1, abs(x))
+  # CVI 的外層解法在步長小於 tol_p 時停：離界限不到這個距離，就分不出是不是在界限上
+  tol <- (if (identical(fit$spec$psi_method, "cvi")) fit$spec$cvi$tol_p %||% 5e-4 else 1e-7) * pmax(1, abs(x))
   act <- which(free & ((is.finite(lo) & x <= lo + tol) | (is.finite(hi) & x >= hi - tol)))
   nm <- unlist(lapply(th, \(v) {
     n <- fit$par[[v]]$numel()

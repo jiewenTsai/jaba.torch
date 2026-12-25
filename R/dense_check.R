@@ -244,13 +244,30 @@ jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, cal
 # 外層參數在 max()、abs() 裡：最佳化可能卡在折角上（其他參數還沒到最佳的位置），或者最佳點就在折角上。
 # 兩種情形梯度都不是 0，在折角上的曲率也不是 SE
 # 折角上自動微分給的梯度可能是 0（abs() 在 0）：每個參數往兩邊各走一小步，看目標是不是直線地變、有沒有變小
-bend_at_estimate <- function(fit, V, k) {
+# 目標與梯度：eval(par, grad)。CVI 的擬合裡引擎算的是 Laplace 的目標，在 CVI 的估計值上梯度不是 0。
+# 這裡把 q（平均數、精度、抽樣點）固定在擬合的結果：對外層參數的梯度和 CVI 的目標相同（包絡定理），而且值不會比它小，
+# 所以往某個方向變小就是真的變小
+bend_objective <- function(fit) {
+  if (!identical(fit$spec$psi_method, "cvi")) return(fit$engine$eval)
+  cv <- fit$records$cvi
+  cp <- cv$pattern
+  fn <- \(f) getFromNamespace(f, "lumos")
+  Z <- fn("cvi_antithetic_Z")(length(cv$mu_perm), cv$S, seed = cv$seed)
+  X <- (cv$mu_perm + fn("cvi_tri_fwd")(as.integer(cp$col_ptr), as.integer(cp$li - 1L), cv$L_val, Z))[cp$inv_perm, , drop = FALSE]
+  function(par, grad = TRUE) {
+    p <- tt(lumos_pack(par[setdiff(names(par), fit$spec$psi)]))
+    r <- lapply(seq_len(ncol(X)), \(s) fit$engine$um_fn("fg_both", p, tt(X[, s])))
+    list(f = mean(vapply(r, \(z) as.numeric(z[[1L]]), 0)), g = Reduce(`+`, lapply(r, \(z) as.numeric(z[[2L]]))) / length(r))
+  }
+}
+bend_at_estimate <- function(fit, V, k, eval = fit$engine$eval) {
   md <- fit$spec$module
-  x <- lumos_pack(fit$par)
+  th <- if (identical(fit$spec$psi_method, "cvi")) setdiff(names(fit$par), fit$spec$psi) else names(fit$par)
+  x <- lumos_pack(fit$par[th])
   if (length(x) != k) return(FALSE)
   skip <- fit$records$fixed_mask %||% rep(FALSE, k)
   h <- if (!is.null(V) && nrow(V) == k) 0.01 * sqrt(pmax(diag(V), 0)) else rep(0.01, k)
-  f <- function(y) tryCatch(fit$engine$eval(lumos_unpack(y, fit$par), grad = FALSE)$f, error = \(e) NA_real_)
+  f <- function(y) tryCatch(eval(lumos_unpack(y, fit$par[th]), grad = FALSE)$f, error = \(e) NA_real_)
   f0 <- f(x)
   on_bend <- FALSE
   for (j in which(!skip & h > 0)) {
@@ -267,15 +284,18 @@ bend_at_estimate <- function(fit, V, k) {
 jaba_bend_check <- function(fit, warn = TRUE, caller = "jaba_fit") {
   b <- fit$spec$module$bends_outer
   if (!length(b)) return(fit)
-  g <- tryCatch(fit$engine$eval(fit$par)$g, error = \(e) NULL)
+  eval <- tryCatch(bend_objective(fit), error = \(e) NULL)
+  g <- tryCatch(eval(fit$par)$g, error = \(e) NULL)
   if (is.null(g)) return(fit)
   V <- fit$vcov
+  # CVI：共變異數也含共用層
+  if (identical(fit$spec$psi_method, "cvi") && !is.null(V)) V <- V[seq_along(g), seq_along(g), drop = FALSE]
   move <- if (!is.null(V) && nrow(V) == length(g)) {
     v <- diag(V)
     if (any(v > 0)) max(abs(g[v > 0]) * sqrt(v[v > 0])) else 0
   } else max(abs(g))
   hit <- !is.finite(move) || move > 0.01
-  side <- if (length(g) <= 100L) bend_at_estimate(fit, V, length(g)) else FALSE
+  side <- if (length(g) <= 100L) bend_at_estimate(fit, V, length(g), eval) else FALSE
   # 還有更好的方向：沒有收斂
   better <- identical(side, "better")
   hit <- hit || !identical(side, FALSE)
