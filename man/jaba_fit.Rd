@@ -51,7 +51,7 @@ message, unless the data are very large. \code{fit$records$refit} says so.}
 \item{K}{Optional integer node count (Halton for d >= 4 or IWVI).}
 \item{hessian}{Outer Hessian algorithm: \code{"auto"} (default), \code{"fixed"}, or \code{"exact"}. For a bifactor model with folded
 specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \code{"fixed"} needs many GB there.}
-\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements). Integrated latent variables cannot be fixed; see the section on fixed values.}
+\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements). This argument does not take variables that are integrated out. \code{|> fix()} in the model does, see the section on fixed values.}
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations. With collapsed variational inference it caps the outer rounds: the smaller of \code{maxit} and the default 20 rounds is used, unless \code{cvi = list(max_rounds = )} is given.}
 \item{psi}{How the shared latent layer is handled (latent variables that the units have in common, such as raters or random item effects, marked \code{|> laplace()} or \code{|> variational()}). \code{"auto"} (default) follows the model: \code{|> variational()} (or its short form \code{|> vi()}) on the shared variable together with \code{|> quadrature()} on the variable of each unit gives collapsed variational inference, otherwise Laplace. \code{"cvi"} asks for collapsed variational inference on a model written with \code{|> laplace()}; it needs a variable integrated by quadrature for each unit. \code{"laplace"} uses the Laplace approximation and warns when it overrides a \code{|> variational()} in the model.}
@@ -145,14 +145,28 @@ values from the same population.
 
 Each fit prints which rule it used, and \code{print()} and \code{summary()} repeat it. When the prior has no unknown parameters
 both give the same estimates. The rule also holds for the default prior of the slopes (\code{slope_prior = "float"}): a fixed
-slope is in the mean of the log slopes only with \code{as_data = TRUE}.
+slope is in the mean of the log slopes only with \code{as_data = TRUE}. This changes the estimates also when the prior in the
+model has no unknown parameters.
+
+When all elements that inform a parameter are fixed, for example the effects of group 2 in
+\code{u ~ normal(0, tau[group], dim = J) |> fix(v)}, there are no data for \code{tau[2]}. The fit names such parameters. Do not
+interpret their values.
 
 \code{coef()}, \code{summary()} and \code{jaba_draws()} show fixed elements at their values. They have no uncertainty (the standard error
 is 0, the layer in \code{summary()} is \code{fixed}) and are not in \code{vcov(natural = TRUE)} or in the number of parameters of \code{AIC()}
-and \code{BIC()}. \code{nobs()} counts the units that have a free latent variable. With \code{as_data = TRUE} the density of the fixed
-values is part of \code{logLik()}, so compare \code{AIC()} only between fits with the same rule.
+and \code{BIC()}. With \code{as_data = TRUE} the density of the fixed values is part of \code{logLik()}, so compare \code{AIC()} only between
+fits with the same rule.
 
-A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. It works with
+\code{nobs()}, which \code{BIC()} uses, counts one for each unit with a free latent variable. The responses of a person whose
+latent variable is fixed are independent given the parameters, so each of them counts one: 60 free and 60 fixed persons
+with 6 responses each give 60 + 360 = 420. With \code{as_data = TRUE} each fixed value counts one more when the prior has
+unknown parameters. jaba.rtmb counts in the same way. When no variable is integrated by quadrature (only the Laplace
+approximation of effects together), \code{nobs()} is the number of observations, with or without \code{fix()}.
+
+A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. The
+boundary-avoiding term for its SD (\code{boundary = TRUE}) and the floating slope prior are only used with a marked variable, so
+a model that loses its mark because of \code{fix()} uses the priors that are written in the model. To compare it with the
+model without \code{fix()}, fit both without the mark, or both with \code{boundary = FALSE} and \code{slope_prior = "model"}. \code{fix()} works with
 \code{tie()}. In \code{multi_normal()} some elements of a row can be fixed; the free ones then have their marginal distribution, and
 with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
 classes in \code{data} with \code{NA} for the others and write \code{z ~ categorical(w, observed = TRUE) |> enumerate()}. They count as data
@@ -213,7 +227,7 @@ likelihood, so they are a little larger than those of \code{method = "mml"}. Wit
 overstates how flexible the model is.
 }
 \value{
-\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list, in which elements held by \code{fix()} keep their place, with their value and an SD of 0.
+\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list, in which elements held by \code{fix()} keep their place, with their value and an SD of 0, also together with \code{tie()}.
 }
 \description{
 Compile, check and fit hierarchical latent-variable models with \pkg{lumos}. \code{jaba_fit()} only optimizes (or fits a variational approximation); sampling is done by \code{jaba_draws()}.

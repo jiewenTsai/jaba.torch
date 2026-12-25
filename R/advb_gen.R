@@ -199,10 +199,42 @@ gen_fix_classes <- function(held, dists) {
 }
 
 # 固定元素的一行說明（jaba.ir 寫好的 held$note），三個引擎的字相同
-gen_held_notes <- function(held, lost = character()) {
+# float：用預設鑑別度先驗的斜率。模式裡的先驗沒有用到，固定值算不算資料改變的是 log 斜率的平均
+# idle：只有固定的元素讀到的未知數，還在參數裡，但是沒有資料
+gen_held_notes <- function(held, lost = character(), float = character(), idle = character(), bayes = FALSE) {
+  mean_of <- "the mean of the log slopes (slope_prior = \"float\")"
+  for (v in intersect(float, names(held))) {
+    h <- held[[v]]
+    what <- sprintf("holds %d of the %d elements of `%s`", h$n_fixed, h$n, v)
+    held[[v]]$note <- if (isTRUE(h$as_data)) sprintf("fix(as_data = TRUE) %s, and the fixed values count as data for %s", what, mean_of) else
+      sprintf("fix() %s, and the fixed values do not count as data for %s. fix(as_data = TRUE) counts them", what, mean_of)
+  }
   c(unlist(lapply(held, `[[`, "note"), use.names = FALSE),
+    if (length(idle)) sprintf("only fixed elements depend on %s, so there are no data for %s: %s", paste(sprintf("`%s`", idle), collapse = ", "),
+      if (length(idle) > 1L) "them" else "it", if (bayes) "the result is the mode of the prior" else "the result stays near the starting value and means nothing"),
     if (length(lost)) sprintf("%s %s no data and %s not estimated", paste(sprintf("`%s`", lost), collapse = ", "),
       if (length(lost) > 1L) "have" else "has", if (length(lost) > 1L) "are" else "is"))
+}
+
+# nobs()、BIC() 的 n，和 jaba.rtmb 的數法相同：有自由潛在變項的單位各算一個，讀到固定的元素、不讀自由潛在變項的觀測
+# （能力固定的人的答案）一列算一個。固定值算資料、先驗又有未知數時，每個固定值也算一個。
+# 沒有單位層時（n_unit = 0）本來就是一列一個
+gen_held_nobs <- function(ir, held, row_unit, n_unit, n_obs, psi, lay, obs_rows) {
+  below <- function(rows) seq_along(row_unit) %in% jaba.ir::ir_dependents(ir, unique(rows[!is.na(rows)]), through_stoch = FALSE)
+  own <- unlist(lapply(held, \(h) if (length(h$unknown)) h$data_var), use.names = FALSE)
+  own <- ir$row_stoch & ir$row_obs & vapply(ir$decls, \(d) d$target %in% own, logical(1))[ir$row_decl]
+  if (n_unit == 0L) return(as.integer(n_obs + sum(own)))
+  # 固定的外層參數（題目難度）不是潛在變項：整個固定的純量也不是
+  lat <- Filter(\(v) if (is.null(f <- held[[v]]$free_var)) held[[v]]$n > 1L else f %in% c(lay$random, lay$sr), names(held))
+  # 設限資料的 dinterval 列是 y 的另一種寫法，y 有值時不重複算
+  twice <- vapply(ir$decls, \(d) identical(d$dist, "dinterval"), logical(1))[ir$row_decl] & obs_rows
+  twice[twice] <- vapply(which(twice), \(g) any(ir$row_obs[jaba.ir::ir_stoch_parents(ir, g)]), logical(1))
+  alone <- is.na(row_unit) & (own | obs_rows & !twice & below(unlist(lapply(lat, \(v) ir$def[[v]][which(!is.na(held[[v]]$values))]))))
+  if (length(psi)) alone <- alone & !below(unlist(lapply(psi, \(v) ir$def[[v]][ir$layer$idx[[v]]])))
+  alone <- sum(alone)
+  # 共用的隨機效果把所有單位連成一個時取大的
+  one <- length(psi) && unit_labels(ir, c(psi, lay$sr), lay$marginalize)$n_unit == 1L
+  as.integer(if (one) max(n_unit, 1L + alone) else n_unit + alone)
 }
 
 # ψ 層固定元素的那一格：normal(固定值, 1)
@@ -535,18 +567,27 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       off <- off + length(idx)
     }
     # 固定的元素不在任何單位的 u 裡：記住每個位置是哪個單位的哪一維，結果照變數的位置排
-    n_row <- unique(vapply(sr_core, \(v) as.integer(ir$vars[[v]]$dims %||% length(ir$values[[v]]))[1L], integer(1)))
-    if (length(intersect(sr_core, names(held_at))) && length(n_row) == 1L) {
+    # 有 tie() 時積分的是 <name>_free：照 tie() 的對應放回原來的變數
+    place <- lapply(stats::setNames(sr_core, sr_core), \(v) {
+      ti <- Filter(\(t) identical(t$free_var, v), (prog$meta$tr$tie %||% list())[names(held)])
+      if (!length(ti)) return(list(dims = ir$vars[[v]]$dims %||% length(ir$values[[v]]), at = seq_along(ir$values[[v]]), value = as.numeric(ir$values[[v]])))
+      h <- held[[names(ti)]]$values
+      list(dims = dim(h) %||% length(h), at = as.integer(ti[[1L]]$map), value = as.numeric(h))
+    })
+    tied <- any(vapply(sr_core, \(v) length(place[[v]]$at) != length(ir$values[[v]]), logical(1)))
+    n_row <- unique(vapply(place, \(p) as.integer(p$dims)[1L], integer(1)))
+    if ((tied || length(intersect(sr_core, names(held_at)))) && length(n_row) == 1L) {
       by_row <- function(x) do.call(cbind, lapply(sr_core, \(v) matrix(x(v), n_row)))
-      free <- by_row(\(v) !is.na(lat_unit[[v]]))
-      unit_held <- list(value = by_row(\(v) as.numeric(ir$values[[v]])), free = free,
-        cell = cbind(by_row(\(v) lat_unit[[v]])[free], by_row(\(v) lat_k[[v]])[free]))
+      free <- by_row(\(v) !is.na(lat_unit[[v]][place[[v]]$at]))
+      unit_held <- list(value = by_row(\(v) place[[v]]$value), free = free,
+        cell = cbind(by_row(\(v) lat_unit[[v]][place[[v]]$at])[free], by_row(\(v) lat_k[[v]][place[[v]]$at])[free]))
       unit_held$value[free] <- NA
     }
     ru <- (if (is.null(bf_fold)) uc$ru_init else NULL) %||% ir_lat_row_units(ir, sr_core, ul)
     row_unit <- ru$row_unit
     child <- jaba.ir::ir_adjacency(ir, "down")
-    frontier <- ru$lat_rows
+    # fix() 固定的元素沒有單位：從它們出發會把讀到它們的列蓋成 NA（一列可以同時讀到自由的與固定的元素）
+    frontier <- ru$lat_rows[!is.na(row_unit[ru$lat_rows])]
     while (length(frontier) > 0L) {
       to <- unlist(child[frontier], use.names = FALSE)
       from <- rep(frontier, lengths(child[frontier]))
@@ -1853,6 +1894,14 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   obs_rows <- ir$row_stoch & ir$row_obs
   if (length(held_data)) obs_rows <- obs_rows & !vapply(ir$decls, \(d) d$target %in% held_data, logical(1))[ir$row_decl]
   n_obs <- as.integer(sum(obs_rows))
+  n_held <- if (length(held)) gen_held_nobs(ir, held, row_unit, n_unit, n_obs, psi, lay, obs_rows)
+  # 只有固定的元素讀到的外層參數元素（那一組的效果全部固定時的 SD）：沒有資料，說出是哪一個
+  idle <- unlist(lapply(intersect(unlist(lapply(held, `[[`, "unknown")), fx), \(v) {
+    at <- setdiff(ir$layer$idx[[v]], held_at[[v]])
+    child_rows <- setdiff(which(ir$row_stoch & ir$layer$row_in_obj), ir$def[[v]])
+    at <- at[!ir$def[[v]][at] %in% jaba.ir::ir_ancestors(ir, child_rows)]
+    if (length(at)) el_names(v, at)
+  }))
   bayes_out <- isTRUE(prog$bayes)
   gp_slim <- list(
     est_vars = gp$est_vars,
@@ -1889,7 +1938,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    fixed_meta = fixed_meta, held_notes = gen_held_notes(held, prog$meta$held_lost), psi_held = lapply(psi_held, `[[`, "at"), unit_held = unit_held, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
+    fixed_meta = fixed_meta, held_notes = gen_held_notes(held, prog$meta$held_lost, names(outer$info$slope), idle, bayes_out), n_held = n_held, psi_held = lapply(psi_held, `[[`, "at"), unit_held = unit_held, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, graph_data = graph_data, nz_pattern = gp$nz_pattern,
     obs_summary = obs_summary, bends = bent, bends_outer = bent_outer,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,

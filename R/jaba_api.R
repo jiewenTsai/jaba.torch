@@ -117,7 +117,8 @@ print.jaba_check_result <- function(x, ...) {
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`. For a bifactor model with folded
 #'   specific factors `"auto"` is `"exact"`: the row-by-row algorithm of `"fixed"` needs many GB there.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
-#'   Integrated latent variables cannot be fixed; see the section on fixed values.
+#'   This argument does not take variables that are integrated out. `|> fix()` in the model does, see the section on
+#'   fixed values.
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
 #'   rounds: the smaller of `maxit` and the default 20 rounds is used, unless `cvi = list(max_rounds = )` is given.
@@ -213,14 +214,28 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' Each fit prints which rule it used, and `print()` and `summary()` repeat it. When the prior has no unknown parameters
 #' both give the same estimates. The rule also holds for the default prior of the slopes (`slope_prior = "float"`): a fixed
-#' slope is in the mean of the log slopes only with `as_data = TRUE`.
+#' slope is in the mean of the log slopes only with `as_data = TRUE`. This changes the estimates also when the prior in the
+#' model has no unknown parameters.
+#'
+#' When all elements that inform a parameter are fixed, for example the effects of group 2 in
+#' `u ~ normal(0, tau[group], dim = J) |> fix(v)`, there are no data for `tau[2]`. The fit names such parameters. Do not
+#' interpret their values.
 #'
 #' `coef()`, `summary()` and `jaba_draws()` show fixed elements at their values. They have no uncertainty (the standard error
 #' is 0, the layer in `summary()` is `fixed`) and are not in `vcov(natural = TRUE)` or in the number of parameters of `AIC()`
-#' and `BIC()`. `nobs()` counts the units that have a free latent variable. With `as_data = TRUE` the density of the fixed
-#' values is part of `logLik()`, so compare `AIC()` only between fits with the same rule.
+#' and `BIC()`. With `as_data = TRUE` the density of the fixed values is part of `logLik()`, so compare `AIC()` only between
+#' fits with the same rule.
 #'
-#' A variable with `fix()` cannot be marked with `quadrature()` or `laplace()`: the method is chosen for it. It works with
+#' `nobs()`, which `BIC()` uses, counts one for each unit with a free latent variable. The responses of a person whose
+#' latent variable is fixed are independent given the parameters, so each of them counts one: 60 free and 60 fixed persons
+#' with 6 responses each give 60 + 360 = 420. With `as_data = TRUE` each fixed value counts one more when the prior has
+#' unknown parameters. jaba.rtmb counts in the same way. When no variable is integrated by quadrature (only the Laplace
+#' approximation of effects together), `nobs()` is the number of observations, with or without `fix()`.
+#'
+#' A variable with `fix()` cannot be marked with `quadrature()` or `laplace()`: the method is chosen for it. The
+#' boundary-avoiding term for its SD (`boundary = TRUE`) and the floating slope prior are only used with a marked variable, so
+#' a model that loses its mark because of `fix()` uses the priors that are written in the model. To compare it with the
+#' model without `fix()`, fit both without the mark, or both with `boundary = FALSE` and `slope_prior = "model"`. `fix()` works with
 #' `tie()`. In `multi_normal()` some elements of a row can be fixed; the free ones then have their marginal distribution, and
 #' with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
 #' classes in `data` with `NA` for the others and write `z ~ categorical(w, observed = TRUE) |> enumerate()`. They count as data
@@ -724,7 +739,7 @@ jaba_report <- function(fit, level = 0.95) {
 #'
 #' @param fit An `lumos_fit` or `lumos_draws` object fitted with `units = TRUE`.
 #' @return A list containing unit-level posterior means and SDs (or draws). Elements held by `fix()` keep their place, with
-#'   the fixed value and an SD of 0.
+#'   the fixed value and an SD of 0, also together with `tie()`.
 #' @export
 jaba_ranef <- function(fit) {
   if (is.null(fit$units)) stop("jaba_ranef: refit with units = TRUE", call. = FALSE)

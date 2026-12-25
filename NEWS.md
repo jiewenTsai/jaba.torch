@@ -9,7 +9,10 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
   variable was integrated out as if nothing was fixed. It now works for variables that are integrated out, with every
   method, with `tie()`, and for some elements of a `multi_normal()` row.
 - Estimates of MAP change when some slopes are fixed: the default slope prior (`slope_prior = "float"`) takes the mean over
-  the free slopes only. With `as_data = TRUE` it takes all slopes, as before.
+  the free slopes only. With `as_data = TRUE` it takes all slopes, as before. The printed line says so.
+- `nobs()`, and so `BIC()`, counts one for each unit with a free latent variable and one for each observation of a unit
+  whose latent variable is fixed, as jaba.rtmb does.
+- The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
 - Other models with `fix()` keep their estimates.
 - `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
   and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
