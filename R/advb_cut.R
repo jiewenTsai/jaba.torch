@@ -52,7 +52,18 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   if (!is.null(dots$points)) setup_args$points <- dots$points
   build <- function(m, dat, st) {
     g <- do.call(gen_model, c(list(m, dat, inits = st), gen_args))
-    if (!gen_ok(g)) stop("cut_fit: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
+    if (!gen_ok(g)) {
+      # 第一步換上的平均數與 SD 不在使用者的模式裡
+      why <- attr(g, "why")
+      for (nm in unlist(lapply(names(mods$latent), \(v) paste0(c("cut_sd_", "cut_loc_", "cut_scale_"), v)))) {
+        why <- gsub(sprintf("`%s`", nm), sprintf("the %s of `%s` that jaba_cut() estimates", if (startsWith(nm, "cut_loc_")) "mean" else "SD",
+          sub("^cut_(sd|loc|scale)_", "", nm)), why, fixed = TRUE)
+      }
+      # cond_gibbs() 不讀 cut()
+      why <- sub("; jaba::cond_gibbs() with fix() does the same", "", why, fixed = TRUE)
+      why <- sub("use jaba::cond_gibbs() with the model as it is; this engine cannot do it for", "not available for", why, fixed = TRUE)
+      stop("cut_fit: a module could not be turned into a function: ", why, call. = FALSE)
+    }
     g
   }
   setup <- function(g, extra = list()) do.call(lumos_setup, c(list(g), utils::modifyList(setup_args, extra)))

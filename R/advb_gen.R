@@ -160,7 +160,8 @@ gen_fix_at_end <- function(ir, fix, float = character(), always = FALSE) {
 
 # fix() 的變數被自動積掉（先驗含未知數，或是離散的）：積分不看固定值，結果和沒有寫 fix() 相同。
 # fix() 配 tie() 時固定值進得了概似，但不進超參數的先驗。固定的元素算不算超參數的資料還沒有定，兩種都停下，請使用者寫明是哪一種
-gen_fix_integrated <- function(ir, tr, integrated, data_names) {
+# shared：跨單位共用、用 Laplace 積掉的變數，這個引擎不能只估其中幾個元素，所以「放進 data」的寫法不能用
+gen_fix_integrated <- function(ir, tr, integrated, data_names, shared = character()) {
   has <- function(x) !is.null(x) && any(!is.na(x))
   held <- names(Filter(has, tr$fix))
   hit <- intersect(held, integrated)
@@ -170,6 +171,10 @@ gen_fix_integrated <- function(ir, tr, integrated, data_names) {
   own <- c(v, tr$tie[[v]]$free_var)
   ds <- Filter(\(d) identical(d$type, "stoch") && d$target %in% own, ir$decls)
   if (any(vapply(ds, \(d) d$dist %in% gen_integer_dists, logical(1)))) {
+    if (!is.null(tr$fix[[v]]) && !anyNA(tr$fix[[v]])) {
+      gen_stop(sprintf("`%s` is a class (or another integer) that is summed over, and the sum does not use the values of fix(). All of its values are known: take fix() off, give `%s` in `data`, and write `%s ~ dist(..., observed = TRUE)` without enumerate()",
+        v, v, v))
+    }
     gen_stop(sprintf(paste0("`%s` is a class (or another integer) that is summed over, and the sum does not use the values of fix(). ",
       "Take fix() off, give `%s` in `data` with the known values and NA for the unknown ones, and write `%s ~ dist(..., observed = TRUE) |> enumerate()`"),
       v, v, v))
@@ -189,15 +194,27 @@ gen_fix_integrated <- function(ir, tr, integrated, data_names) {
       "and the integral does not use the fixed values. All of %s is fixed too: write its value in the prior of `%s`, or give it in `data` and take out ",
       "its own statement"), v, nm, nm, v, nm, v))
   }
+  # 正值或機率的變數不能用求積：要換成常態變數的函數，或用抽樣
+  if (any(vapply(ds, \(d) d$dist %in% c(positive_dists, "dbeta", "dunif"), logical(1)))) {
+    gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior has an unknown parameter (%s), so this engine would have to integrate `%s` out, ",
+      "which it cannot do for a variable that is positive or a probability. %sjaba::cond_gibbs() takes the model as it is and counts the fixed values as data for %s"),
+      v, if (length(up)) nm else "another element of it", v,
+      if (any(vapply(ds, \(d) identical(d$dist, "dlnorm"), logical(1)))) sprintf(paste0("Write it as exp() of a normal variable, `z ~ normal(m, s)` and `exp(z[...])` ",
+        "in place of `%s[...]`. To count the fixed values as data for %s, give `z` in `data` with their logs and NA for the others, and write `z ~ normal(m, s, observed = TRUE)`. ",
+        "Not to count them, write `known[...] + free[...] * exp(z[...])`, with `known` (the fixed values, 0 for the others) and `free` (0 for a fixed element, 1 for the others) in `data`. "),
+        v, if (length(up)) nm else "the prior") else "", if (length(up)) nm else "the prior"))
+  }
   gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior has an unknown parameter (%s), so this engine integrates `%s` out. ",
     "%s, because it is not settled whether they count as data for %s. Write the one you mean. ",
-    "Counted as data: take fix() off, give `%s` in `data` with the fixed values and NA for the others, and write `%s ~ dist(..., observed = TRUE)`; ",
-    "jaba::cond_gibbs() with fix() does the same. ",
+    "Counted as data: %s. ",
     "Not counted: take fix() off and write `known[...] + free[...] * %s[...]` in place of `%s[...]`, with `known` (the fixed values, 0 for the others) and ",
     "`free` (0 for a fixed element, 1 for the others) in `data`. A prior with known numbers, such as normal(0, 2), needs no change"),
     v, if (length(up)) nm else "another element of it", v,
     if (v %in% held) "The integral does not use the fixed values, and the fit stops" else "The fit stops",
-    if (length(up)) nm else "the prior", v, v, v, v))
+    if (length(up)) nm else "the prior",
+    if (any(own %in% shared)) sprintf("use jaba::cond_gibbs() with the model as it is; this engine cannot do it for `%s`, which the units have in common", v) else
+      sprintf(paste0("take fix() off, give `%s` in `data` with the fixed values and NA for the others, and write `%s ~ dist(..., observed = TRUE)`; ",
+        "jaba::cond_gibbs() with fix() does the same"), v, v), v, v))
 }
 
 gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {

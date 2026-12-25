@@ -36,9 +36,13 @@ Models that were computed wrong now stop, or are computed right:
 - `jaba_fit()`, `fit()` and `jaba_draws()` stop on a model with `cut()` and name `jaba_cut()`. They ignored `cut()` and
   gave the joint estimates. `jaba_check()` still accepts the model and says which function estimates it.
 - Latent classes without starting values: all classes started at the same values, and the fit ended there with equal
-  classes and `convergence = 0`. `jaba_fit()` and `jaba_cut()` now start again from 10 random points (`seed`) and keep the
-  best, with a message. Classes that still have the same estimates, or the same values in `inits`, give
-  `convergence = 1` and a warning. Fits that told the classes apart are not changed. See `?jaba_fit`.
+  classes and `convergence = 0`. When classes have the same or almost the same estimates, `jaba_fit()` and `jaba_cut()` now
+  start again from 10 random points (`seed`) and keep the best, with a message. If you gave `inits` for the classes and a
+  better fit exists, your result is kept with `convergence = 1`, a warning, and better starting values in
+  `fit$records$class_starts$inits`. Equal classes at the maximum keep `convergence = 0`. Fits that told the classes apart
+  are not changed. See `?jaba_fit`.
+- `jaba_cut()` accepts a cut parameter whose prior has an unknown parameter, `b ~ normal(0, sb) |> cut()`. It stopped with a
+  message about `sb`.
 - The message for `markov()` no longer sends you to jaba.rtmb, which does not support it either. It gives the form with one
   class variable for each time point (jaba, jaba.rtmb), and `?jaba_fit` the form that works here.
 - Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They

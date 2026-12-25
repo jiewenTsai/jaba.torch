@@ -49,4 +49,8 @@ misspecified. Both stages need the same latent variable of the units, integrated
 integrated layer.
 \item \code{"naive"} takes the cut parameters as known.
 }
+
+The prior of a cut parameter may have an unknown parameter, \code{b ~ normal(0, sb, dim = J) |> cut()}. Stage 1 then
+estimates \code{sb} and integrates \code{b} out with the Laplace approximation; the values that stage 2 gets are the modes of
+\code{b}. When another variable is marked, for example with \code{quadrature()}, write \verb{|> laplace() |> cut()}.
 }
