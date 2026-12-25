@@ -136,85 +136,82 @@ gen_check_points <- function(grid, lay, rules, points) {
   }
 }
 
-# fix() 把參數設成先驗範圍的端點（猜測 0、鑑別度 0）：先驗密度或 log、logit 在那裡是無限大。at：估計尺度上算不出來的情形
-gen_fix_at_end <- function(ir, fix, float = character(), always = FALSE) {
-  for (v in names(fix)) {
-    ds <- unique(unlist(lapply(ir$decls, \(d) if (identical(d$type, "stoch") && identical(d$target, v)) d$dist)))
-    x <- as.numeric(fix[[v]])
-    beta <- "dbeta" %in% ds
-    if (!beta && !(always && any(ds %in% c(positive_dists, "dnorm")))) next
+# fix() 的變數在模式裡寫的分配。固定的元素在 IR 裡沒有先驗那一列，全部固定時整個變數都沒有
+gen_held_dist <- function(dsl, held) {
+  out <- list()
+  for (s in jaba_statements(dsl)) {
+    if (!is.name(s[[2L]]) || !as.character(s[[2L]]) %in% names(held)) next
+    d <- jaba_unpipe(s[[3L]])$dist
+    if (is.call(d)) out[[as.character(s[[2L]])]] <- d
+  }
+  out
+}
+
+gen_family <- function(d) if (is.call(d)) as.character(d[[1L]])[1L] else ""
+
+# fix() 把參數設成先驗範圍的端點（猜測 0、鑑別度 0）：先驗的 log 密度、log 或 logit 在那裡是無限大。
+# slopes：預設的鑑別度先驗（在 log a 上）管的參數。zero_end：先驗的 log 密度在 0 是無限大的變數（gen_zero_end()）
+gen_fix_at_end <- function(held, dists, slopes = character(), zero_end = character()) {
+  for (v in names(held)) {
+    x <- as.numeric(held[[v]]$values)
+    beta <- gen_family(dists[[v]]) %in% c("beta", "beta_proportion")
+    if (!beta && !v %in% c(slopes, zero_end)) next
     at <- which(!is.na(x) & (x == 0 | beta & x == 1))
     if (!length(at)) next
-    k <- ir$vars[[v]]$dims %||% length(x)
+    k <- dim(held[[v]]$values) %||% length(x)
     nm <- if (length(x) == 1L) v else if (length(k) > 1L) sprintf("%s[%s]", v, apply(arrayInd(at, k), 1L, paste, collapse = ", ")) else sprintf("%s[%d]", v, at)
     nm <- paste0(paste(sprintf("`%s`", utils::head(nm, 3L)), collapse = ", "), if (length(nm) > 3L) ", ...")
     gen_stop(sprintf("fix() sets %s to %s, the end of the range of its prior, and %s. ", nm,
-      paste(unique(x[at]), collapse = " and "), if (beta) "this engine works with the logit of a beta() parameter, which is infinite there" else
-        if (v %in% float) "the default prior of the slopes (slope_prior = \"float\") uses log slopes, which are infinite there" else "the log density of the prior is infinite there"),
-      if (beta) sprintf("Use a prior that allows the end, `%s ~ uniform(0, 1)`, or ", v) else if (v %in% float) "Use slope_prior = \"model\", or " else
+      paste(unique(x[at]), collapse = " and "), if (beta) "beta() does not allow the ends: its log density or its logit is infinite there" else
+        if (v %in% slopes) "the default prior of the slopes (slope_prior = \"float\") is a prior of their logs, which are infinite there" else "the log density of the prior is infinite there"),
+      if (beta) sprintf("Use a prior that allows the end, `%s ~ uniform(0, 1)`, or ", v) else if (v %in% slopes) "Use slope_prior = \"model\", or " else
         sprintf("Use a prior that allows 0, for example `%s ~ normal(1, 0.5, lower = 0)`, with slope_prior = \"model\", or ", v),
       if (beta && any(x[at] == 1)) "a value inside (0, 1)" else if (length(x) == 1L) sprintf("leave `%s` out of the model", v) else
         sprintf("take the element out of the model: a vector `use` of 0 and 1 in the data and `use[item] * %s[item]` in place of `%s[item]`, without fix()", v, v))
   }
 }
+# gamma()、weibull() 的形狀不是 1（或是未知數）時，先驗在 0 的密度是 0 或無限大
+gen_zero_end <- function(held, dists, data) {
+  Filter(function(v) {
+    if (!gen_family(dists[[v]]) %in% c("gamma", "weibull") || !any(held[[v]]$values == 0, na.rm = TRUE)) return(FALSE)
+    shape <- jaba_dist_arg(dists[[v]], if (gen_family(dists[[v]]) == "gamma") "alpha" else "shape")
+    shape <- tryCatch(eval(shape, data, baseenv()), error = \(e) NULL)
+    !(is.numeric(shape) && length(shape) > 0L && all(shape == 1))
+  }, names(held))
+}
 
-# fix() 的變數被自動積掉（先驗含未知數，或是離散的）：積分不看固定值，結果和沒有寫 fix() 相同。
-# fix() 配 tie() 時固定值進得了概似，但不進超參數的先驗。固定的元素算不算超參數的資料還沒有定，兩種都停下，請使用者寫明是哪一種
-# shared：跨單位共用、用 Laplace 積掉的變數，這個引擎不能只估其中幾個元素，所以「放進 data」的寫法不能用
-gen_fix_integrated <- function(ir, tr, integrated, data_names, shared = character()) {
-  has <- function(x) !is.null(x) && any(!is.na(x))
-  held <- names(Filter(has, tr$fix))
-  hit <- intersect(held, integrated)
-  for (v in names(tr$tie)) if (has(tr$tie[[v]]$fixed) && tr$tie[[v]]$free_var %in% integrated) hit <- c(hit, v)
-  if (!length(hit)) return(invisible())
-  v <- hit[1L]
-  own <- c(v, tr$tie[[v]]$free_var)
-  ds <- Filter(\(d) identical(d$type, "stoch") && d$target %in% own, ir$decls)
-  if (any(vapply(ds, \(d) d$dist %in% gen_integer_dists, logical(1)))) {
-    if (!is.null(tr$fix[[v]]) && !anyNA(tr$fix[[v]])) {
-      gen_stop(sprintf("`%s` is a class (or another integer) that is summed over, and the sum does not use the values of fix(). All of its values are known: take fix() off, give `%s` in `data`, and write `%s ~ dist(..., observed = TRUE)` without enumerate()",
-        v, v, v))
-    }
-    gen_stop(sprintf(paste0("`%s` is a class (or another integer) that is summed over, and the sum does not use the values of fix(). ",
-      "Take fix() off, give `%s` in `data` with the known values and NA for the unknown ones, and write `%s ~ dist(..., observed = TRUE) |> enumerate()`"),
-      v, v, v))
+# 固定的類別（和其他整數）：加總的程式不看固定值，停下並說明怎麼寫
+gen_fix_classes <- function(held, dists) {
+  whole <- c("categorical", "bernoulli", "binomial", "poisson", "negative_binomial", "zero_inflated_poisson", "ordered_logistic", "ordered_probit",
+    "partial_credit")
+  for (v in names(held)) {
+    if (!gen_family(dists[[v]]) %in% whole) next
+    known <- !anyNA(held[[v]]$values)
+    gen_stop(sprintf(paste0("`%s` is a class (or another integer), and fix() on a class is not available in this engine. ", if (known) {
+      paste0("All of its values are known: take fix() off, give `%s` in `data`, and write `%s ~ dist(..., observed = TRUE)` without enumerate(). ",
+        "The classes then count as data for the class probabilities. Not to count them, leave the statement of `%s` out")
+    } else {
+      paste0("Take fix() off, give `%s` in `data` with the known values and NA for the unknown ones, and write `%s ~ dist(..., observed = TRUE) |> enumerate()`. ",
+        "The known classes then count as data for the class probabilities. Not to count them, write the outcomes with a known class as an observed ",
+        "variable of their own, with the class in `data` in place of `%s`")
+    }), v, v, v, v))
   }
-  unknown <- jaba.ir::ir_unknown_vars(ir, data_names)
-  up <- unique(unlist(lapply(ds, \(d) all.vars(as.call(c(quote(list), as.list(d$rhs)))))))
-  repeat {
-    new <- setdiff(unlist(lapply(ir$decls, \(d) if (!identical(d$type, "stoch") && d$target %in% up) all.vars(d$rhs))), up)
-    if (!length(new)) break
-    up <- c(up, new)
-  }
-  up <- setdiff(intersect(up, unknown), own)
-  nm <- paste(sprintf("`%s`", up), collapse = ", ")
-  known <- up[vapply(up, \(p) !is.null(tr$fix[[p]]) && !anyNA(tr$fix[[p]]), logical(1))]
-  if (length(up) && length(known) == length(up)) {
-    gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior depends on %s. This engine takes %s for an unknown and integrates `%s` out, ",
-      "and the integral does not use the fixed values. All of %s is fixed too: write its value in the prior of `%s`, or give it in `data` and take out ",
-      "its own statement"), v, nm, nm, v, nm, v))
-  }
-  # 正值或機率的變數不能用求積：要換成常態變數的函數，或用抽樣
-  if (any(vapply(ds, \(d) d$dist %in% c(positive_dists, "dbeta", "dunif"), logical(1)))) {
-    gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior has an unknown parameter (%s), so this engine would have to integrate `%s` out, ",
-      "which it cannot do for a variable that is positive or a probability. %sjaba::cond_gibbs() takes the model as it is and counts the fixed values as data for %s"),
-      v, if (length(up)) nm else "another element of it", v,
-      if (any(vapply(ds, \(d) identical(d$dist, "dlnorm"), logical(1)))) sprintf(paste0("Write it as exp() of a normal variable, `z ~ normal(m, s)` and `exp(z[...])` ",
-        "in place of `%s[...]`. To count the fixed values as data for %s, give `z` in `data` with their logs and NA for the others, and write `z ~ normal(m, s, observed = TRUE)`. ",
-        "Not to count them, write `known[...] + free[...] * exp(z[...])`, with `known` (the fixed values, 0 for the others) and `free` (0 for a fixed element, 1 for the others) in `data`. "),
-        v, if (length(up)) nm else "the prior") else "", if (length(up)) nm else "the prior"))
-  }
-  gen_stop(sprintf(paste0("`%s` has values fixed by fix(), and its prior has an unknown parameter (%s), so this engine integrates `%s` out. ",
-    "%s, because it is not settled whether they count as data for %s. Write the one you mean. ",
-    "Counted as data: %s. ",
-    "Not counted: take fix() off and write `known[...] + free[...] * %s[...]` in place of `%s[...]`, with `known` (the fixed values, 0 for the others) and ",
-    "`free` (0 for a fixed element, 1 for the others) in `data`. A prior with known numbers, such as normal(0, 2), needs no change"),
-    v, if (length(up)) nm else "another element of it", v,
-    if (v %in% held) "The integral does not use the fixed values, and the fit stops" else "The fit stops",
-    if (length(up)) nm else "the prior",
-    if (any(own %in% shared)) sprintf("use jaba::cond_gibbs() with the model as it is; this engine cannot do it for `%s`, which the units have in common", v) else
-      sprintf(paste0("take fix() off, give `%s` in `data` with the fixed values and NA for the others, and write `%s ~ dist(..., observed = TRUE)`; ",
-        "jaba::cond_gibbs() with fix() does the same"), v, v), v, v))
+}
+
+# 固定元素的一行說明（jaba.ir 寫好的 held$note），三個引擎的字相同
+gen_held_notes <- function(held, lost = character()) {
+  c(unlist(lapply(held, `[[`, "note"), use.names = FALSE),
+    if (length(lost)) sprintf("%s %s no data and %s not estimated", paste(sprintf("`%s`", lost), collapse = ", "),
+      if (length(lost) > 1L) "have" else "has", if (length(lost) > 1L) "are" else "is"))
+}
+
+# ψ 層固定元素的那一格：normal(固定值, 1)
+gen_held_dummy <- function(v, at, value) {
+  force(v)
+  it <- tl(at)
+  x0 <- tt(value)
+  const <- 0.5 * length(at) * log(2 * pi)
+  function(E) (E$psi[[v]]$index_select(1L, it) - x0)$pow(2)$sum() * (-0.5) - const
 }
 
 gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
@@ -248,6 +245,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   lay <- ir$layer$vars
   mz <- ir$layer$mz
+  # fix() 固定的元素：值是常數，位置在 ir$held。held_all：整個變數都固定
+  held <- prog$meta$held %||% list()
+  held_at <- ir$held %||% list()
+  held_all <- setdiff(names(held_at)[vapply(names(held_at), \(v) length(held_at[[v]]) == length(ir$values[[v]]), logical(1))], unlist(lay))
+  held_data <- unlist(lapply(held, `[[`, "data_var"), use.names = FALSE)
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
   # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
   # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
@@ -418,7 +420,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     dk <- ir$decls[[k]]
     if (!identical(dk$type, "stoch")) next
     v <- dk$target
-    if (!isTRUE(ir$vars[[v]]$data)) next
+    if (!isTRUE(ir$vars[[v]]$data) || v %in% held_data) next
     vals <- as.numeric(ir$values[[v]])
     obs_m <- ir$observed[[v]]
     if (!is.null(obs_m)) vals <- vals[as.logical(obs_m)]
@@ -496,14 +498,18 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   child <- NULL
   lat_unit <- list()
   lat_k <- list()
+  unit_pad <- NULL
+  unit_held <- NULL
   if (has_sr) {
     ul <- if (is.null(bf_fold)) uc$ul else NULL
     ul <- ul %||% unit_labels(ir, sr_core, if (!is.null(mz)) mz$z else character(), ir$layer$idx[sr_core])
     n_unit <- ul$n_unit
     if (anyNA(ul$elem_unit)) gen_stop("some elements of the quadrature() variable have no distribution")
     cnt <- tabulate(ul$elem_unit, nbins = n_unit)
-    d_u <- as.integer(cnt[1L])
-    if (any(cnt != d_u)) gen_stop("units have different numbers of latent elements")
+    d_u <- as.integer(max(cnt))
+    # 有些單位的一部分元素由 fix() 固定：缺的維度補標準常態，積分是 1，不改變概似
+    if (any(cnt != d_u) && !length(intersect(sr_core, names(held_at)))) gen_stop("units have different numbers of latent elements")
+    if (any(cnt != d_u)) unit_pad <- (matrix(cnt, n_unit, d_u) < matrix(seq_len(d_u), n_unit, d_u, byrow = TRUE)) + 0
     if (d_u > 6L) {
       # 常見的原因：交叉設計的兩個潛在變項（人與評分者）都放在單位層，資料拆不成彼此獨立的單位，全部併成一個
       why <- if (length(sr_core) > 1L && n_unit < length(ul$elem_unit) / 6) {
@@ -527,6 +533,15 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       lat_unit[[v]] <- mu
       lat_k[[v]] <- mk
       off <- off + length(idx)
+    }
+    # 固定的元素不在任何單位的 u 裡：記住每個位置是哪個單位的哪一維，結果照變數的位置排
+    n_row <- unique(vapply(sr_core, \(v) as.integer(ir$vars[[v]]$dims %||% length(ir$values[[v]]))[1L], integer(1)))
+    if (length(intersect(sr_core, names(held_at))) && length(n_row) == 1L) {
+      by_row <- function(x) do.call(cbind, lapply(sr_core, \(v) matrix(x(v), n_row)))
+      free <- by_row(\(v) !is.na(lat_unit[[v]]))
+      unit_held <- list(value = by_row(\(v) as.numeric(ir$values[[v]])), free = free,
+        cell = cbind(by_row(\(v) lat_unit[[v]])[free], by_row(\(v) lat_k[[v]])[free]))
+      unit_held$value[free] <- NA
     }
     ru <- (if (is.null(bf_fold)) uc$ru_init else NULL) %||% ir_lat_row_units(ir, sr_core, ul)
     row_unit <- ru$row_unit
@@ -598,11 +613,21 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     gen_stop("the outer parameter vector is not grouped by variable")
   }
   psi <- lay$random %||% character()
+  if (length(held) && !length(fx) && !length(psi)) {
+    gen_stop("nothing is left to estimate: fix() holds all values of ", paste(sprintf("`%s`", held_all), collapse = ", "), ". ",
+      gen_held_notes(list(), prog$meta$held_lost))
+  }
   for (v in psi) {
-    if (!identical(as.integer(ir$layer$idx[[v]]), seq_along(ir$values[[v]]))) {
+    if (!setequal(c(ir$layer$idx[[v]], held_at[[v]]), seq_along(ir$values[[v]]))) {
       gen_stop("laplace() variable `", v, "` is only partly estimated")
     }
   }
+  # ψ 層的向量保留固定的元素（名稱與形狀照整個變數）。模式讀到的是常數；向量裡的那一格給 normal(固定值, 1)，
+  # 眾數是固定值，積分是 1，也不和別的元素相關，所以不改變概似與其他元素的 Hessian
+  psi_held <- Filter(\(h) length(h$at) > 0L, lapply(stats::setNames(psi, psi), \(v) {
+    at <- as.integer(held_at[[v]])
+    list(v = v, at = at, value = as.numeric(ir$values[[v]])[at])
+  }))
   # abs(b) 在 b = 0 的梯度是 0，從 0 出發不會動：在折角函數裡的參數從 0 旁邊出發
   bend_vars <- gen_roots(bent_outer, ir, lay$fixed)
   par0 <- c(lapply(stats::setNames(fx, fx), \(v) {
@@ -629,7 +654,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # ---- 靜態（只含資料、常數、迴圈索引）的式子在 R 裡逐列算好 ----
   is_data <- vapply(ir$vars, \(x) isTRUE(x$data), logical(1))
   layered <- c(lay$fixed, lay$random, lay$sr)
-  dyn_names <- union(names(ir$vars)[!is_data], layered)
+  dyn_names <- setdiff(union(names(ir$vars)[!is_data], layered), held_all)
   # 列舉變數與 bifactor 單位內一維折疊的特定因素在各節點／各類別下是已知常數：當成靜態的
   if (!is.null(mz)) dyn_names <- setdiff(dyn_names, mz$z)
   if (length(bf_folds) > 0L) dyn_names <- setdiff(dyn_names, vapply(bf_folds, `[[`, character(1), "spec"))
@@ -638,7 +663,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   assign("[", jaba.ir::ir_elementwise_bracket, envir = fun_env)
   for (f in own_funs) assign(f, gen_user_fun(f), envir = fun_env)
   sv <- ir$inputs
-  for (nm in setdiff(names(ir$vars)[is_data], names(sv))) sv[[nm]] <- ir$values[[nm]]
+  for (nm in setdiff(c(names(ir$vars)[is_data], held_all), names(sv))) sv[[nm]] <- ir$values[[nm]]
   static_env <- list2env(sv, parent = fun_env)
   # 沒有迴圈索引的式子（S[1:2, 1:2]）照 R 原本的索引取整塊；有迴圈索引的用逐列配對的索引
   base_env <- new.env(parent = static_env)
@@ -890,9 +915,36 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     kk <- matrix(lat_k[[v]][mat], nrow(mat))
     # ifelse() 沒選到的列：值不用，讀自己單位的元素就好
     if (!is.null(ctx$use)) un <- ifelse(rep(ctx$use, length.out = length(un)), un, rep(ctx$unit, length.out = length(un)))
+    # 同一個單位裡讀到 fix() 固定的元素：那一格是資料
+    fixed_here <- is.na(un) & matrix(mat %in% held_at[[v]], nrow(mat))
+    if (any(fixed_here) && el$ns <= 1L) {
+      known <- matrix(0, nrow(mat), ncol(mat))
+      known[fixed_here] <- as.numeric(ir$values[[v]])[mat[fixed_here]]
+      kn <- num_node(ctx, known, el$ns == 1L)
+      if (all(fixed_here)) return(kn)
+      un[fixed_here] <- matrix(ctx$unit, nrow(mat), ncol(mat))[fixed_here]
+      kk[fixed_here] <- 0L
+    } else {
+      kn <- NULL
+    }
     if (anyNA(un)) gen_stop("a row reads an element of `", v, "` that is not estimated")
     if (any(un != ctx$unit)) gen_stop("a row reads `", v, "` of another unit")
     if (el$ns > 1L) gen_stop("`", v, "` is read as a matrix")
+    if (!is.null(kn)) {
+      cc <- ncol(kk)
+      oh <- array(0, c(ctx$n, cc, d_u))
+      on <- which(kk > 0L, arr.ind = TRUE)
+      oh[cbind(on, kk[on])] <- 1
+      arr <- pad(ctx, matrix(oh, ctx$n))
+      dim(arr) <- c(n_unit, ctx$R, cc, d_u)
+      key <- add_data(arr)
+      one <- el$ns == 0L
+      free <- node(function(E) {
+        x <- (E$th$unsqueeze(3L)$unsqueeze(4L) * E$dat[[key]]$unsqueeze(2L))$sum(5L)
+        if (one) x$squeeze(4L) else x
+      }, TRUE, !one, u = TRUE, cdim = if (!one) cc)
+      return(nary(\(a, b) a + b, list(free, kn)))
+    }
     if (el$ns == 0L) {
       if (d_u == 1L) return(node(\(E) E$th, TRUE, FALSE, u = TRUE))
       k1 <- kk[1L, 1L]
@@ -1540,7 +1592,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # outer 可以是函數：拿到各外層參數的變換種類（log、identity……）後才決定調整（jaba_map_outer()）
   if (is.function(outer)) {
     kinds_now <- vapply(stats::setNames(fx, fx), \(v) prog$entries[[v]]$kind %||% ir$layer$transform[[v]]$kind %||% "identity", character(1))
-    outer <- outer(kinds_now)
+    outer <- outer(kinds_now, held)
+    if (isTRUE(prog$bayes)) gen_fix_at_end(held, prog$meta$held_dist, names(outer$info$slope), gen_zero_end(held, prog$meta$held_dist, prog$meta$data_used))
   }
   use_jac <- isTRUE(outer$jacobian %||% TRUE)
   extra_f <- outer$extra %||% list()
@@ -1556,13 +1609,17 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       if (!is.null(fin)) outer_f <- c(outer_f, list(slim(\(E) fin(E)$sum())))
     }
   }
+  for (h in psi_held) outer_f <- c(outer_f, list(gen_held_dummy(h$v, h$at, h$value)))
   det_all <- unique(unlist(lapply(outer_k, \(st) if (identical(ir$decls[[st$k]]$type, "determ")) ir$decls[[st$k]]$target)))
+  # 有固定元素的變數不是算出來的量（tie() 的除外，它的自由元素讀 <name>_free）
+  det_all <- setdiff(det_all, c(lay$fixed, lay$random, lay$sr, held_all))
   # 一次求值的環境：val 是各變數的值（外層參數換回自然尺度、ψ、算好的決定性變數），dat 是這一批單位的資料
   new_E <- slim(function(par, dat = NULL) {
     E <- new.env(parent = emptyenv())
     up <- unpack_fn(if (length(fx) > 0L) torch::torch_cat(lapply(unname(par[fx]), \(t) t$reshape(-1L))) else none)
     E$val <- lapply(up$ph, \(t) t$reshape(-1L))
     for (v in psi) E$val[[v]] <- par[[v]]$reshape(-1L)
+    E$psi <- E$val[names(psi_held)]
     E$jac <- up$jac_t
     E$dat <- dat
     E$cache <- list()
@@ -1693,11 +1750,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (length(decl_f) == 0L && is.null(std_term)) gen_stop("no rows belong to the units")
 
     ninf_t <- tt(-Inf)
+    pad_key <- if (!is.null(unit_pad)) add_data(unit_pad)
     lj_of <- function(decl_f, mask_key = NULL) slim(function(par, u, dat) {
       E <- new_E(par, dat)
       E$th <- theta_f(E, u)
       out <- if (!is.null(std_term)) std_term(u) else u$narrow(3L, 1L, 1L)$squeeze(3L) * 0
       for (f in decl_f) out <- out + f(E)
+      if (!is.null(pad_key)) out <- out - 0.5 * ((u$pow(2) + log(2 * pi)) * dat[[pad_key]]$unsqueeze(2L))$sum(3L)
       if (!is.null(mask_key)) out <- torch::torch_where(dat[[mask_key]]$unsqueeze(2L) > 0.5, out, ninf_t)
       out
     })
@@ -1721,13 +1780,17 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       dims = as.integer(dims_of(v)),
       est_idx = as.integer(e$est_idx %||% seq_len(prod(dims_of(v)))),
       n_par = par0[[v]]$numel(),
-      tr_info = if (!is.null(tr) && kind %in% c("simplex", "ordered", "pd")) tr$info else NULL
+      tr_info = if (!is.null(tr) && kind %in% c("simplex", "ordered", "pd")) tr$info else NULL,
+      held = if (length(held_at[[v]])) replace(rep(NA_real_, length(ir$values[[v]])), held_at[[v]], as.numeric(ir$values[[v]])[held_at[[v]]])
     )
   })
   nat_idx <- lapply(stats::setNames(fx, fx), \(v) {
     ix <- phi_entries[[v]]$est_idx
-    if (is.null(ix) || length(ix) == 0L) seq_len(prod(dims_of(v))) else as.integer(ix)
+    # fix() 固定的元素照位置列在裡面，種類是 "fixed"：值是固定值，標準誤 0，不算參數
+    if (is.null(ix) || length(ix) == 0L) seq_len(prod(dims_of(v))) else sort(as.integer(union(ix, held_at[[v]])))
   })
+  # 整個變數都固定的也列出來（元素太多的不列，例如每個人的能力）
+  held_out <- held_all[vapply(held_all, \(v) length(ir$values[[v]]) <= 400L, logical(1))]
   det_val <- function(par) new_E(par)$val[det_all]
   derived <- character()
   if (length(det_all) > 0L) {
@@ -1743,9 +1806,10 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }, error = \(e) character())
   }
   nat_it <- lapply(nat_idx, tl)
+  held_val <- lapply(stats::setNames(held_out, held_out), \(v) tt(as.numeric(ir$values[[v]])))
   natural <- slim(function(par) {
     val <- new_E(par)$val
-    c(lapply(stats::setNames(fx, fx), \(v) val[[v]]$index_select(1L, nat_it[[v]])), val[derived])
+    c(lapply(stats::setNames(fx, fx), \(v) val[[v]]$index_select(1L, nat_it[[v]])), val[derived], held_val)
   })
   # 元素名稱：v[1]、v[2,3]。那一軸有標籤（索引它的因子的水準，或 coords）時用標籤：v[item08]
   axis_labels <- prog$meta$tr$labels %||% list()
@@ -1760,11 +1824,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     })
     sprintf("%s[%s]", v, do.call(paste, c(parts, sep = ",")))
   }
-  nat_names <- c(unlist(lapply(fx, \(v) el_names(v, nat_idx[[v]]))), unlist(lapply(derived, \(v) el_names(v, seq_len(prod(dims_of(v)))))))
-  nat_kind <- c(rep("outer", sum(lengths(nat_idx))), rep("derived", length(nat_names) - sum(lengths(nat_idx))))
+  nat_names <- c(unlist(lapply(fx, \(v) el_names(v, nat_idx[[v]]))), unlist(lapply(c(derived, held_out), \(v) el_names(v, seq_len(prod(dims_of(v)))))))
+  nat_kind <- c(unlist(lapply(fx, \(v) ifelse(nat_idx[[v]] %in% held_at[[v]], "fixed", "outer"))),
+    unlist(lapply(derived, \(v) ifelse(seq_len(prod(dims_of(v))) %in% held_at[[v]], "fixed", "derived"))),
+    rep("fixed", sum(vapply(held_out, \(v) length(ir$values[[v]]), integer(1)))))
   nat_shape <- c(
     lapply(stats::setNames(fx, fx), \(v) if (length(nat_idx[[v]]) == prod(dims_of(v))) as.integer(dims_of(v)) else length(nat_idx[[v]])),
-    lapply(stats::setNames(derived, derived), \(v) as.integer(dims_of(v))),
+    lapply(stats::setNames(c(derived, held_out), c(derived, held_out)), \(v) as.integer(dims_of(v))),
     lapply(stats::setNames(psi, psi), \(v) as.integer(dims_of(v)))
   )
   dat_t <- lapply(store$data, tt)
@@ -1783,7 +1849,10 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     full = if (length(stoch_k) > 0L) vapply(ctxs[as.character(stoch_k)], \(cx) cx$full, logical(1)) else logical(0),
     cells = if (length(dat_t) > 0L) sum(vapply(dat_t, \(t) t$numel(), numeric(1))) else 0)
   # 觀測數（nobs()、BIC() 用）：有觀測的隨機列數；bayes：目標含先驗與 Jacobian（MAP），logLik() 據此警告
-  n_obs <- as.integer(sum(ir$row_stoch & ir$row_obs))
+  # fix(as_data = TRUE) 的固定值是超參數的資料，不是觀測，不算進 n
+  obs_rows <- ir$row_stoch & ir$row_obs
+  if (length(held_data)) obs_rows <- obs_rows & !vapply(ir$decls, \(d) d$target %in% held_data, logical(1))[ir$row_decl]
+  n_obs <- as.integer(sum(obs_rows))
   bayes_out <- isTRUE(prog$bayes)
   gp_slim <- list(
     est_vars = gp$est_vars,
@@ -1820,7 +1889,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    fixed_meta = fixed_meta, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
+    fixed_meta = fixed_meta, held_notes = gen_held_notes(held, prog$meta$held_lost), psi_held = lapply(psi_held, `[[`, "at"), unit_held = unit_held, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, graph_data = graph_data, nz_pattern = gp$nz_pattern,
     obs_summary = obs_summary, bends = bent, bends_outer = bent_outer,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
@@ -1838,7 +1907,6 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
-      gen_fix_at_end(ir, prog$meta$tr$fix, names(outer$info$slope), always = TRUE)
       gen_stop("the outer part of the objective is not finite at the starting values")
     }
     if (d_u == 0L && length(lj_list) > 0L) {
@@ -1899,6 +1967,10 @@ gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
     fm <- fixed_meta[[nm]]
     v <- as.numeric(v_in)
     kind <- fm$kind %||% "identity"
+    # fix() 固定的元素不是參數：給了別的值時停下
+    if (length(v) == length(fm$held) && any(!is.na(v) & !is.na(fm$held) & abs(v - fm$held) > 1e-8)) {
+      stop(sprintf("jaba: fixed$%s has a value for an element that fix() in the model holds at another value", nm), call. = FALSE)
+    }
     if (kind %in% c("identity", "log", "logit")) {
       n_full <- prod(fm$dims)
       if (length(v) == fm$n_par) {
@@ -1943,9 +2015,6 @@ gen_to_unconstrained <- function(fixed_nat, fixed_meta, psi = character()) {
         }
         out[[nm]] <- as.numeric(raw_th)
       }
-    } else if (kind == "fixed_const") {
-      if (fm$n_par == 0L) next
-      stop("jaba: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
     } else {
       stop("jaba: unsupported fixed transform kind `", kind, "` on `", nm, "`", call. = FALSE)
     }
@@ -2121,7 +2190,7 @@ gen_psi_chol_pattern <- function(nz, q, max_dense_q = 250L) {
 ctx_env <- function(x) list2env(x, parent = emptyenv())
 
 # 外層參數：未受限尺度的參數向量 par、自然支撐的界限 lower／upper，與把 par 拆回各變數自然尺度值的 unpack()。
-# 轉換的種類照 ir$layer$transform：identity、log、logit、simplex、ordered、pd；|> fix() 的遮罩在 map。
+# 轉換的種類照 ir$layer$transform：identity、log、logit、simplex、ordered、pd。|> fix() 固定的元素是常數，不在 par 裡。
 # 轉換本身用 lumos 的 bijector。torch 的小建構子（dt64、tt、tl）也放這裡，全套件共用。
 
 `%||%` <- function(x, y) if (is.null(x)) y else x
@@ -2131,7 +2200,7 @@ tt <- function(x) torch_tensor(x, dtype = dt64())$clone()
 tl <- function(x) torch_tensor(as.integer(x), dtype = torch_long())$clone()
 
 # IR → 外層參數規格：par、lower、upper、bayes、unpack、entries，與 meta$ir
-gen_program <- function(ir, map = list()) {
+gen_program <- function(ir) {
   tr_plan <- ir$layer$transform %||% list()
   fixed <- names(tr_plan)
   bayes <- isTRUE(ir$layer$bayes)
@@ -2156,28 +2225,11 @@ gen_program <- function(ir, map = list()) {
     val0 <- ir$values[[v]]
     dims <- ir$vars[[v]]$dims %||% length(val0)
     n_tot <- length(val0)
-    fm <- map[[v]]
     if (kind %in% c("identity", "log", "logit")) {
       est_idx <- as.integer(info$idx)
       raw_th <- value_tr[[kind]]$forward(val0, info, v)
-      if (is.null(fm)) {
-        pos <- add_par(v, raw_th)
-        e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, free_pos_t = tl(pos), unique_pos = pos,
-          unique_pos_t = tl(pos), free_elem_idx = est_idx)
-      } else {
-        # |> fix() 的 factor 遮罩：NA 是固定值，相同的水準綁成一個參數（Jacobian 只算一次）
-        sel <- !is.na(fm)
-        lev <- as.integer(factor(fm[sel]))
-        n_free <- if (length(lev) > 0L) max(lev) else 0L
-        first <- vapply(seq_len(n_free), \(k) which(sel)[which(lev == k)[1L]], integer(1))
-        pos <- add_par(v, raw_th[first])
-        fix_local <- which(!sel)
-        fix_c <- add_const(as.numeric(val0)[est_idx[fix_local]])
-        e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, sel = sel, unique_pos = pos,
-          free_pos_t = if (any(sel)) tl(pos[lev]), unique_pos_t = if (n_free > 0L) tl(pos),
-          fix_const_t = if (length(fix_c) > 0L) tl(fix_c), lev = lev, ord_t = tl(order(c(which(sel), fix_local))),
-          free_elem_idx = est_idx[first])
-      }
+      pos <- add_par(v, raw_th)
+      e <- list(kind = kind, n_tot = n_tot, dims = dims, est_idx = est_idx, free_pos_t = tl(pos), unique_pos = pos)
       rem <- setdiff(seq_len(n_tot), est_idx)
       if (length(rem) > 0L) {
         e$rem_const_t <- tl(add_const(as.numeric(val0)[rem]))
@@ -2185,20 +2237,12 @@ gen_program <- function(ir, map = list()) {
       }
       entries[[v]] <- e
     } else if (kind %in% c("simplex", "pd", "ordered")) {
-      if (!is.null(fm)) {
-        if (!all(is.na(fm))) {
-          stop("jaba.torch: partial elementwise `fix()` on `", v, "` (", kind,
-            " constraint) is not supported; fix the entire variable or parameterize elementwise", call. = FALSE)
-        }
-        entries[[v]] <- list(kind = "fixed_const", n_tot = n_tot, dims = dims, const_t = tl(add_const(as.numeric(val0))))
-        next
-      }
       pos <- add_par(v, value_tr[[kind]]$forward(val0, info, v))
       # 每一塊在這個變數的參數裡佔的位置，與塊的元素在變數裡的位置
       n_th <- switch(kind, simplex = lengths(info$blocks) - 1L, ordered = lengths(info$blocks),
         pd = vapply(info$blocks, \(b) length(b$lt), integer(1)))
       out_pos <- unlist(if (kind == "pd") lapply(info$blocks, `[[`, "pos") else info$blocks)
-      rem <- if (kind == "ordered") setdiff(seq_len(n_tot), out_pos) else integer(0)
+      rem <- setdiff(seq_len(n_tot), out_pos)
       rem_c <- add_const(as.numeric(val0)[rem])
       ends <- cumsum(n_th)
       entries[[v]] <- list(kind = kind, positive = isTRUE(info$positive), n_tot = n_tot, dims = dims, blocks = info$blocks,
@@ -2215,11 +2259,11 @@ gen_program <- function(ir, map = list()) {
   list(par = par_vec, lower = stats::setNames(bounds$lower, par_names), upper = stats::setNames(bounds$upper, par_names),
     bayes = bayes, entries = entries,
     unpack = gen_unpack(fixed, entries, if (length(const_vals) > 0L) tt(const_vals), bayes),
-    meta = list(ir = ir, map = map))
+    meta = list(ir = ir))
 }
 
 # 自由參數的自然支撐（正值分配、dbeta、dunif、lower = 與 upper =）：界限往內縮 1e-8，再換到參數自己的尺度（log、logit）。
-# 綁在一起的元素（tie）取交集。有序參數的界限沒有對應的 par 界限：不能忽略，停下
+# 有序參數的界限沒有對應的 par 界限：不能忽略，停下
 gen_bounds <- function(ir, entries, n_par) {
   lower <- rep(-Inf, n_par)
   upper <- rep(Inf, n_par)
@@ -2265,13 +2309,11 @@ gen_bounds <- function(ir, entries, n_par) {
       next
     }
     if (!e$kind %in% c("identity", "log", "logit")) next
-    # 每個參數管到的元素：沒有 tie() 時一個，綁在一起時全部
-    els <- if (is.null(e$sel)) as.list(e$free_elem_idx) else split(e$est_idx[e$sel], e$lev)
     for (ii in seq_along(e$unique_pos)) {
-      b <- vapply(els[[ii]], \(el) natural(v, el), numeric(2))
-      lo <- max(b[1L, ])
-      hi <- min(b[2L, ])
-      if (lo > hi) gen_stop(sprintf("the bounds of the prior of `%s` leave no value for an element (or for elements tied together)", v))
+      b <- natural(v, e$est_idx[ii])
+      lo <- b[1L]
+      hi <- b[2L]
+      if (lo > hi) gen_stop(sprintf("the bounds of the prior of `%s` leave no value for an element", v))
       p <- e$unique_pos[ii]
       if (e$kind == "log") {
         lo <- if (lo > 0) log(lo) else -Inf
@@ -2311,22 +2353,10 @@ gen_unpack <- function(fixed, entries, const_t, bayes) {
     add_jac <- function(j) if (bayes && !is.null(j)) jac_t <<- jac_t + j
     for (v in fixed) {
       e <- entries[[v]]
-      if (e$kind == "fixed_const") {
-        ph[[v]] <- const_t$index_select(1L, e$const_t)
-      } else if (e$kind %in% c("identity", "log", "logit")) {
-        if (is.null(e$sel)) {
-          res <- scalar_tr(e$kind, p_t$index_select(1L, e$free_pos_t))
-          vals <- res$x
-          add_jac(res$jac)
-        } else {
-          parts <- list()
-          if (any(e$sel)) {
-            parts <- list(scalar_tr(e$kind, p_t$index_select(1L, e$free_pos_t))$x)
-            add_jac(scalar_tr(e$kind, p_t$index_select(1L, e$unique_pos_t))$jac)
-          }
-          if (!is.null(e$fix_const_t)) parts <- c(parts, list(const_t$index_select(1L, e$fix_const_t)))
-          vals <- (if (length(parts) == 1L) parts[[1L]] else torch::torch_cat(parts, dim = 1L))$index_select(1L, e$ord_t)
-        }
+      if (e$kind %in% c("identity", "log", "logit")) {
+        res <- scalar_tr(e$kind, p_t$index_select(1L, e$free_pos_t))
+        vals <- res$x
+        add_jac(res$jac)
         ph[[v]] <- if (is.null(e$rem_const_t)) vals else {
           torch::torch_cat(list(vals, const_t$index_select(1L, e$rem_const_t)), dim = 1L)$index_select(1L, e$rem_ord_t)
         }

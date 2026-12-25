@@ -33,7 +33,7 @@ gen_class_info <- function(ir, mz, prog, fx, new_E) {
     e <- prog$entries[[v]]
     u <- tryCatch(jaba.ir::ir_prior_scale(ir, v, data), error = \(err) 1)
     list(kind = e$kind, dims = as.integer(ir$vars[[v]]$dims %||% e$n_tot), axis = if (!isTRUE(mz$multi)) axis[[v]],
-      free = e$free_elem_idx, blocks = e$blocks, scale = u)
+      free = e$est_idx, blocks = e$blocks, scale = u)
   }
   list(z = z, n_class = as.integer(mz$n_class), nominal = identical(ir$decls[[mz$z_decl]]$dist, "dcat") && !isTRUE(mz$multi),
     vars = lapply(stats::setNames(vars, vars), one), weight = weight, given = intersect(vars, prog$meta$user_init_vars),

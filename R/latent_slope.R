@@ -52,8 +52,11 @@ jaba_check_slopes <- function(model, fit, steep = 5, flat = 0.05, warn = TRUE) {
   one <- grepl("^[A-Za-z._][A-Za-z0-9._]*\\[[^]]*\\]$", sl$term)
   lab <- ifelse(is.na(sl$element), sl$term,
     ifelse(one, sprintf("%s[%d]", sub("\\[.*$", "", sl$term), sl$element), sprintf("%s element %d", sl$term, sl$element)))
-  hi <- abs(sl$slope) > steep
-  lo <- abs(sl$slope) < flat
+  # fix() 固定的斜率不是估計值
+  fm <- fit$spec$module$fixed_meta
+  own <- mapply(\(t, k) { h <- fm[[sub("\\[.*$", "", t)]]$held; is.null(h) || is.na(k) || is.na(h[k]) }, sl$term, sl$element)
+  hi <- own & abs(sl$slope) > steep
+  lo <- own & abs(sl$slope) < flat
   fmt <- function(i) paste(sprintf("%s = %.3g", lab[i], sl$slope[i]), collapse = ", ")
   if (warn && any(hi)) warning(sprintf(paste0(
     "jaba_fit: steep effect of the latent variable (%s, in latent SD units, threshold %g). ",

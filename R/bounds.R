@@ -101,13 +101,7 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(x)))
   tol <- 1e-7 * pmax(1, abs(x))
   act <- which(free & ((is.finite(lo) & x <= lo + tol) | (is.finite(hi) & x >= hi - tol)))
-  nm <- unlist(lapply(th, \(v) {
-    n <- fit$par[[v]]$numel()
-    # 有標籤的元素用標籤（b[item08]）
-    lab <- md$transform$names[md$transform$kinds == "outer"]
-    lab <- lab[sub("\\[.*", "", lab) == v]
-    if (n == 1L) v else if (length(lab) == n) lab else sprintf("%s[%d]", v, seq_len(n))
-  }))
+  nm <- casewise_labels(md, th, vapply(fit$par, \(t) as.integer(t$numel()), integer(1)))
   k <- length(x)
   V <- fit$vcov
   if (length(act)) {

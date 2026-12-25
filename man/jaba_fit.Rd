@@ -78,7 +78,7 @@ effects integrated by the Laplace approximation have a median below 8 binary obs
 \item{k}{Number of smallest eigenvalues / flattest directions to display.}
 \item{top}{Number of largest loadings to display per direction.}
 \item{par}{Outer parameter name to profile.}
-\item{index}{Element index within \code{par} (default \code{1L}).}
+\item{index}{Element index within \code{par} (default \code{1L}). With \code{fix()} it is the position in the variable.}
 \item{grid}{Optional numeric vector of natural-scale grid values.}
 \item{n_points}{Number of profile grid points when \code{grid} is \code{NULL}.}
 \item{span}{Half-width of the grid in unconstrained SEs when \code{grid} is \code{NULL}. The default (\code{NULL}) is 1.5 times the Wald half-width (about 2.94 SEs at \code{level = 0.95}), so that the profile reaches the cutoff on both sides when it is wider than a quadratic. A bound the grid does not reach is \code{NA}, and printing says so.}
@@ -133,21 +133,32 @@ Each unit's latent variable is integrated out by quadrature, the shared layer ge
 }
 \section{Fixed values}{
 
-\verb{|> fix(values)} holds elements of a parameter whose prior has known numbers, for example
-\code{b ~ normal(0, 2, dim = J) |> fix(c(0, rep(NA, J - 1)))}. A variable whose prior has an unknown parameter
-(\code{theta ~ normal(0, s) |> fix(values)} with \code{s} unknown), or a class, is integrated out, and there \code{fix()} (also
-with \code{tie()}) stops the fit: it is not settled whether the fixed values count as data for \code{s}. Write the one you mean:
+\verb{|> fix(values)} holds elements of a variable at known values (\code{NA} = free): \code{b ~ normal(0, 2, dim = J) |> fix(v)}. This
+works for parameters and for variables that are integrated out, such as the abilities of some persons in
+\code{theta ~ normal(0, s, dim = N) |> fix(v)}.
 \itemize{
-\item They count: give \code{theta} in \code{data} with the known values and \code{NA} for the others, and write
-\code{theta ~ normal(0, s, observed = TRUE)}. The missing elements are integrated out. Known classes are given in the
-same way: \code{z ~ categorical(w, observed = TRUE) |> enumerate()}, without \code{enumerate()} when all of them are known.
-A variable that the units have in common (raters, random item effects) cannot be given in part here; use
-\code{jaba::cond_gibbs()} with \code{fix()}.
-\item They do not count: write \code{known[person] + free[person] * theta[person]} in place of \code{theta[person]}, with \code{known}
-(the fixed values, 0 for the others) and \code{free} (0 for a fixed element, 1 for the others) in \code{data}.
+\item By default the fixed values do not count as data for the parameters of the prior: \code{s} is estimated from the free
+elements only. The observations that depend on a fixed element are in the likelihood as always.
+\item \verb{|> fix(v, as_data = TRUE)} counts them, as if the fixed values were observed draws from the prior. Use it for known
+values from the same population.
 }
 
-A model with \code{cut()} stops as well: its estimates come from two stages, see \code{\link[=jaba_cut]{jaba_cut()}}.
+Each fit prints which rule it used, and \code{print()} and \code{summary()} repeat it. When the prior has no unknown parameters
+both give the same estimates. The rule also holds for the default prior of the slopes (\code{slope_prior = "float"}): a fixed
+slope is in the mean of the log slopes only with \code{as_data = TRUE}.
+
+\code{coef()}, \code{summary()} and \code{jaba_draws()} show fixed elements at their values. They have no uncertainty (the standard error
+is 0, the layer in \code{summary()} is \code{fixed}) and are not in \code{vcov(natural = TRUE)} or in the number of parameters of \code{AIC()}
+and \code{BIC()}. \code{nobs()} counts the units that have a free latent variable. With \code{as_data = TRUE} the density of the fixed
+values is part of \code{logLik()}, so compare \code{AIC()} only between fits with the same rule.
+
+A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. It works with
+\code{tie()}. In \code{multi_normal()} some elements of a row can be fixed; the free ones then have their marginal distribution, and
+with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
+classes in \code{data} with \code{NA} for the others and write \code{z ~ categorical(w, observed = TRUE) |> enumerate()}. They count as data
+for \code{w}. \code{fix()} at the end of the range of a prior, such as a guessing parameter with a \code{beta()} prior at 0, stops.
+
+A model with \code{cut()} stops: its estimates come from two stages, see \code{\link[=jaba_cut]{jaba_cut()}}.
 }
 
 \section{Latent classes}{
@@ -202,7 +213,7 @@ likelihood, so they are a little larger than those of \code{method = "mml"}. Wit
 overstates how flexible the model is.
 }
 \value{
-\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list.
+\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list, in which elements held by \code{fix()} keep their place, with their value and an SD of 0.
 }
 \description{
 Compile, check and fit hierarchical latent-variable models with \pkg{lumos}. \code{jaba_fit()} only optimizes (or fits a variational approximation); sampling is done by \code{jaba_draws()}.

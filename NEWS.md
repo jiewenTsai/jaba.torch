@@ -1,5 +1,22 @@
 # jaba.torch (development version)
 
+Elements held by `|> fix()` follow one rule in every engine now. This changes estimates.
+
+- The fixed values do not count as data for the parameters of their prior. In `u ~ normal(0, s, dim = 12) |> fix(v)` with
+  8 fixed elements, `s` is estimated from the 4 free ones. `|> fix(v, as_data = TRUE)` counts the 8 values as data for `s`.
+  Each fit prints which rule it used, and `print()` and `summary()` show it.
+- Estimates change when the prior of the variable has an unknown parameter. Before, `fix()` had no effect there: the
+  variable was integrated out as if nothing was fixed. It now works for variables that are integrated out, with every
+  method, with `tie()`, and for some elements of a `multi_normal()` row.
+- Estimates of MAP change when some slopes are fixed: the default slope prior (`slope_prior = "float"`) takes the mean over
+  the free slopes only. With `as_data = TRUE` it takes all slopes, as before.
+- Other models with `fix()` keep their estimates.
+- `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
+  and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
+- `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its scale.
+- `fix()` on classes stops, and the message says how to give known classes in `data`. It had no effect before.
+- Needs jaba.ir 0.7.0.
+
 New:
 
 - `smooth_curve(fit, basis)` gives a smooth curve with its band from a `jaba_fit()` result. `smooth_basis()` and
@@ -29,10 +46,6 @@ New:
 
 Models that were computed wrong now stop, or are computed right:
 
-- `fix()` on a variable that is integrated out stops. `theta ~ normal(0, s) |> fix(values)` with an unknown `s`, and fixed
-  classes, gave the same estimates as without `fix()`: the integral did not use the values. The message says how to write
-  the model with the fixed values as data for `s` and without. `fix()` with `tie()` on such a variable stops too, because it
-  took one of the two without saying so. `fix()` on a parameter whose prior has known numbers works as before.
 - `jaba_fit()`, `fit()` and `jaba_draws()` stop on a model with `cut()` and name `jaba_cut()`. They ignored `cut()` and
   gave the joint estimates. `jaba_check()` still accepts the model and says which function estimates it.
 - Latent classes without starting values: all classes started at the same values, and the fit ended there with equal
