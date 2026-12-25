@@ -51,11 +51,11 @@ message, unless the data are very large. \code{fit$records$refit} says so.}
 \item{K}{Optional integer node count (Halton for d >= 4 or IWVI).}
 \item{hessian}{Outer Hessian algorithm: \code{"auto"} (default), \code{"fixed"}, or \code{"exact"}. For a bifactor model with folded
 specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \code{"fixed"} needs many GB there.}
-\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements).}
+\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements). Integrated latent variables cannot be fixed; see the section on fixed values.}
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations. With collapsed variational inference it caps the outer rounds: the smaller of \code{maxit} and the default 20 rounds is used, unless \code{cvi = list(max_rounds = )} is given.}
 \item{psi}{How the shared latent layer is handled (latent variables that the units have in common, such as raters or random item effects, marked \code{|> laplace()} or \code{|> variational()}). \code{"auto"} (default) follows the model: \code{|> variational()} (or its short form \code{|> vi()}) on the shared variable together with \code{|> quadrature()} on the variable of each unit gives collapsed variational inference, otherwise Laplace. \code{"cvi"} asks for collapsed variational inference on a model written with \code{|> laplace()}; it needs a variable integrated by quadrature for each unit. \code{"laplace"} uses the Laplace approximation and warns when it overrides a \code{|> variational()} in the model.}
-\item{seed}{Integer random seed.}
+\item{seed}{Integer random seed. It also sets the random starting values of latent classes, see that section.}
 
 \item{checks}{Run the default checks (\code{TRUE}). With \code{method = "mml"} or \code{"map"}: the quadrature check
 (\code{\link[lumos:lumos-fit]{lumos::lumos_callback_quad_check()}}, two more points, one more evaluation at the estimates; the specific
@@ -131,6 +131,56 @@ fit <- jaba_fit(m, data)
 
 Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The printed objective is an estimate of that bound from \code{S} draws and quadrature, so it is not itself guaranteed to lie below the log-likelihood (\code{logLik()} warns that it is not a log-likelihood). \code{summary()} and \code{confint()} report the outer parameters with profiled linear-response standard errors and the shared layer with its posterior means and standard deviations. \code{fit$records$cvi} holds the number of draws, the rounds and the bound; \code{fit$records$psi_check} the check that doubles \code{S}.
 }
+\section{Fixed values}{
+
+\verb{|> fix(values)} holds elements of a parameter whose prior has known numbers, for example
+\code{b ~ normal(0, 2, dim = J) |> fix(c(0, rep(NA, J - 1)))}. A variable whose prior has an unknown parameter
+(\code{theta ~ normal(0, s) |> fix(values)} with \code{s} unknown), or a class, is integrated out, and there \code{fix()} (also
+with \code{tie()}) stops the fit: it is not settled whether the fixed values count as data for \code{s}. Write the one you mean:
+\itemize{
+\item They count: give \code{theta} in \code{data} with the known values and \code{NA} for the others, and write
+\code{theta ~ normal(0, s, observed = TRUE)}. The missing elements are integrated out. Known classes are given in the
+same way: \code{z ~ categorical(w, observed = TRUE) |> enumerate()}.
+\item They do not count: write \code{known[person] + free[person] * theta[person]} in place of \code{theta[person]}, with \code{known}
+(the fixed values, 0 for the others) and \code{free} (0 for a fixed element, 1 for the others) in \code{data}.
+}
+
+A model with \code{cut()} stops as well: its estimates come from two stages, see \code{\link[=jaba_cut]{jaba_cut()}}.
+}
+
+\section{Latent classes}{
+
+Without \code{inits} the parameters of all classes (\code{b[item, z[person]]}) usually have the same starting values. The
+gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
+not a maximum. When a fit ends there, or uses only one class, it is started again from 10 random points (\code{seed} makes
+them reproducible, and your own random numbers are not affected), the best result is kept, and a message says how many
+of the 10 reached it. \code{fit$records$class_starts} has their objectives. The numbers of the classes have no order;
+\verb{|> ordered()} or \code{inits} sets one. When classes still have the same estimates, or \code{inits} gives them the same
+values, the fit has \code{convergence = 1} and a warning.
+}
+
+\section{Hidden Markov models and latent transitions}{
+
+\code{markov()} is not supported. For a few time points and few states use one class for each path through the states, with
+the paths in \code{data}. For two states, four time points and data in long form (\code{y}, \code{id}, \code{t}):
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{state <- as.matrix(expand.grid(rep(list(1:2), 4)))  # one row for each of the 2^4 paths
+m <- jaba_model(\{
+  mu ~ normal(0, 2, dim = 2) |> ordered()
+  p0 ~ dirichlet(c(2, 2))
+  P ~ dirichlet(c(2, 2), dim = 2)
+  path <- p0[s1] * P[s1, s2] * P[s2, s3] * P[s3, s4]
+  z ~ categorical(p = path, dim = N) |> enumerate()
+  y ~ normal(mu[state[z[id], t]], 1, observed = TRUE)
+\})
+fit <- jaba_fit(m, list(N = N, y = y, id = id, t = t, state = state,
+  s1 = state[, 1], s2 = state[, 2], s3 = state[, 3], s4 = state[, 4]))
+}\if{html}{\out{</div>}}
+
+The likelihood is that of the forward algorithm. With one class variable for each time point
+(\code{z2 ~ categorical(p = P[z1[id], ], dim = N) |> enumerate()}) the packages jaba and jaba.rtmb fit the same model.
+}
+
 \section{AIC and BIC}{
 \code{logLik()} of a MAP fit is the log-likelihood at the posterior mode, without the priors, with the latent variables
 integrated out. \code{AIC()} and \code{BIC()} use it and the number of outer parameters. The mode does not maximize the

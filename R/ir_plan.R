@@ -154,6 +154,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   auto_lat <- tr$latent$auto %||% character()
   explicit_lat <- setdiff(latent_vars, auto_lat)
   auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
+  gen_fix_integrated(ir, tr, c(auto$random, auto$sr, auto$marginalize), names(data_used))
   fixed <- auto$fixed
   ordered_par <- tr$ordered %||% list()
   ord_names <- names(ordered_par) %||% character()
@@ -229,6 +230,8 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   prog <- gen_program(ir, map = tr$map %||% list())
   prog$meta$tr <- tr
   prog$meta$data_used <- data_used
+  prog$meta$user_init_vars <- user_init_vars
+  prog$meta$cut <- names(jaba_cut_vars(dsl))
   prog$meta$sr_adaptive <- tr$sr_adaptive
   prog$meta$sr_grid <- tr$sr_grid
   prog$meta$vi <- tr$vi

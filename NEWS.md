@@ -29,6 +29,18 @@ New:
 
 Models that were computed wrong now stop, or are computed right:
 
+- `fix()` on a variable that is integrated out stops. `theta ~ normal(0, s) |> fix(values)` with an unknown `s`, and fixed
+  classes, gave the same estimates as without `fix()`: the integral did not use the values. The message says how to write
+  the model with the fixed values as data for `s` and without. `fix()` with `tie()` on such a variable stops too, because it
+  took one of the two without saying so. `fix()` on a parameter whose prior has known numbers works as before.
+- `jaba_fit()`, `fit()` and `jaba_draws()` stop on a model with `cut()` and name `jaba_cut()`. They ignored `cut()` and
+  gave the joint estimates. `jaba_check()` still accepts the model and says which function estimates it.
+- Latent classes without starting values: all classes started at the same values, and the fit ended there with equal
+  classes and `convergence = 0`. `jaba_fit()` and `jaba_cut()` now start again from 10 random points (`seed`) and keep the
+  best, with a message. Classes that still have the same estimates, or the same values in `inits`, give
+  `convergence = 1` and a warning. Fits that told the classes apart are not changed. See `?jaba_fit`.
+- The message for `markov()` no longer sends you to jaba.rtmb, which does not support it either. It gives the form with one
+  class variable for each time point (jaba, jaba.rtmb), and `?jaba_fit` the form that works here.
 - Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They
   were ignored without a message. `student_t()` with a bound runs. Bounds can be one number or one per element.
 - An estimate on a bound of its prior has no standard error (shown as 0, with a warning), and the other standard errors
