@@ -318,6 +318,25 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     info[[v]] <- list(fix_scale = NA, added = character(), discrete = TRUE, n_classes = n_cls, pi = pi_name)
   }
   for (v in setdiff(latent, cat_latent)) {
+    # 有元素被 fix() 固定的潛在變項：固定值定了位置，兩個不同的固定值也定了尺度。模組 1 用平均數與 SD 都自由的常態分配，
+    # 模組 2 照原式（題目參數已經在固定值的量尺上，不補位置與尺度）
+    if (has_fix(v)) {
+      held <- as.numeric(jaba_fixed_values(model, v, data))
+      held <- unique(held[!is.na(held)])
+      mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
+      if (length(held) < 2L && length(mult[!vapply(mult, has_fix, logical(1))])) {
+        stop(sprintf(paste0("jaba_cut: fix() holds `%s` at one value only, which does not set its scale while `%s` is free. ",
+          "Fix two or more different values, or fix an element of `%s` in place of `%s`"), v, mult[1L], mult[1L], v), call. = FALSE)
+      }
+      la <- cut_normal_args(peeled[[v]]$dist, v)
+      loc <- fresh(paste0("cut_loc_", v))
+      sd_name <- fresh(paste0("cut_sd_", v))
+      m1[[loc]] <- call("~", as.name(loc), quote(normal(0, 5)))
+      m1[[sd_name]] <- call("~", as.name(sd_name), quote(half_normal(1)))
+      m1[[v]] <- call("~", as.name(v), cut_wrap(la$rebuild(as.name(loc), as.name(sd_name), "sd"), peeled[[v]]$wraps))
+      info[[v]] <- list(fix_scale = FALSE, added = character())
+      next
+    }
     # 乘在 θ 上、所有元素都自由的參數（鑑別度、負荷量）：尺度由它們決定，模組 1 的 SD 固定為 1（doc3 §4.2 第 4 條）
     mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
     mult_free <- mult[!vapply(mult, has_fix, logical(1))]

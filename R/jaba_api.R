@@ -72,7 +72,7 @@ print.jaba_check_result <- function(x, ...) {
   }
   if (length(gm$psi %||% character()) > 0L) {
     pm <- gm$psi_method %||% "laplace"
-    q_psi <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1)))
+    q_psi <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1))) - length(unlist(gm$psi_held))
     integ_parts <- c(integ_parts, sprintf("psi/%s (%d total): %s", pm, q_psi, paste(gm$psi, collapse = ", ")))
   }
   if (length(integ_parts) > 0L) {
@@ -80,6 +80,7 @@ print.jaba_check_result <- function(x, ...) {
   } else {
     cat("  Integrated latents: none (all unknown variables are outer parameters)\n")
   }
+  for (h in gm$held_notes) cat("  Fixed values: ", h, "\n", sep = "")
   if (length(gm$obs_summary %||% list()) > 0L) {
     obs_txt <- vapply(names(gm$obs_summary), \(v) {
       s <- gm$obs_summary[[v]]
@@ -201,20 +202,31 @@ print.jaba_check_result <- function(x, ...) {
 #' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
 #' the bound; `fit$records$psi_check` the check that doubles `S`.
 #' @section Fixed values:
-#' `|> fix(values)` holds elements of a parameter whose prior has known numbers, for example
-#' `b ~ normal(0, 2, dim = J) |> fix(c(0, rep(NA, J - 1)))`. A variable whose prior has an unknown parameter
-#' (`theta ~ normal(0, s) |> fix(values)` with `s` unknown), or a class, is integrated out, and there `fix()` (also
-#' with `tie()`) stops the fit: it is not settled whether the fixed values count as data for `s`. Write the one you mean:
+#' `|> fix(values)` holds elements of a variable at known values (`NA` = free): `b ~ normal(0, 2, dim = J) |> fix(v)`. This
+#' works for parameters and for variables that are integrated out, such as the abilities of some persons in
+#' `theta ~ normal(0, s, dim = N) |> fix(v)`.
 #'
-#' * They count: give `theta` in `data` with the known values and `NA` for the others, and write
-#'   `theta ~ normal(0, s, observed = TRUE)`. The missing elements are integrated out. Known classes are given in the
-#'   same way: `z ~ categorical(w, observed = TRUE) |> enumerate()`, without `enumerate()` when all of them are known.
-#'   A variable that the units have in common (raters, random item effects) cannot be given in part here; use
-#'   `jaba::cond_gibbs()` with `fix()`.
-#' * They do not count: write `known[person] + free[person] * theta[person]` in place of `theta[person]`, with `known`
-#'   (the fixed values, 0 for the others) and `free` (0 for a fixed element, 1 for the others) in `data`.
+#' * By default the fixed values do not count as data for the parameters of the prior: `s` is estimated from the free
+#'   elements only. The observations that depend on a fixed element are in the likelihood as always.
+#' * `|> fix(v, as_data = TRUE)` counts them, as if the fixed values were observed draws from the prior. Use it for known
+#'   values from the same population.
 #'
-#' A model with `cut()` stops as well: its estimates come from two stages, see [jaba_cut()].
+#' Each fit prints which rule it used, and `print()` and `summary()` repeat it. When the prior has no unknown parameters
+#' both give the same estimates. The rule also holds for the default prior of the slopes (`slope_prior = "float"`): a fixed
+#' slope is in the mean of the log slopes only with `as_data = TRUE`.
+#'
+#' `coef()`, `summary()` and `jaba_draws()` show fixed elements at their values. They have no uncertainty (the standard error
+#' is 0, the layer in `summary()` is `fixed`) and are not in `vcov(natural = TRUE)` or in the number of parameters of `AIC()`
+#' and `BIC()`. `nobs()` counts the units that have a free latent variable. With `as_data = TRUE` the density of the fixed
+#' values is part of `logLik()`, so compare `AIC()` only between fits with the same rule.
+#'
+#' A variable with `fix()` cannot be marked with `quadrature()` or `laplace()`: the method is chosen for it. It works with
+#' `tie()`. In `multi_normal()` some elements of a row can be fixed; the free ones then have their marginal distribution, and
+#' with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
+#' classes in `data` with `NA` for the others and write `z ~ categorical(w, observed = TRUE) |> enumerate()`. They count as data
+#' for `w`. `fix()` at the end of the range of a prior, such as a guessing parameter with a `beta()` prior at 0, stops.
+#'
+#' A model with `cut()` stops: its estimates come from two stages, see [jaba_cut()].
 #' @section Latent classes:
 #' Without `inits` the parameters of all classes (`b[item, z[person]]`) usually have the same starting values. The
 #' gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
@@ -274,9 +286,14 @@ jaba_fit <- function(model, data = NULL,
   psi <- match.arg(psi)
   hessian <- match.arg(hessian)
   if (inherits(model, "jaba_dsl")) jaba_refuse_cut(names(jaba_cut_vars(model)))
+  said <- FALSE
   run <- function(points) {
-    jaba_fit_once(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks, jacobian, boundary,
+    fit <- jaba_fit_once(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks, jacobian, boundary,
       slope_prior, psi, method_missing, ...)
+    # fix() 的固定值算不算先驗參數的資料：每次估計都說用了哪一種
+    if (!said && inherits(fit, "lumos_fit")) for (h in fit$spec$module$held_notes) message("jaba_fit: ", h)
+    said <<- TRUE
+    fit
   }
   if (!isTRUE(checks) || !is.null(points) || !method %in% c("map", "mml", "ml")) return(run(points))
   # 沒指定點數：預設的點數不夠時（細格點檢查有警告），用比較多的點數重配一次。第一次的警告留著，不重配才發出
@@ -494,6 +511,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   again <- jaba_class_fit(fit_args, gm, \(g) do.call(lumos_setup, utils::modifyList(setup_args, list(module = g))), seed = seed)
   fit <- again$fit
   gm <- again$gm
+  fit <- jaba_held_fit(fit, gm)
   if (is.list(gm) && isTRUE(se)) fit <- jaba_bound_se(fit, warn = isTRUE(checks))
   if (is.list(gm) && isTRUE(checks) && method %in% c("mml", "map", "laplace", "iwvi")) {
     fit <- jaba_bend_check(jaba_dense_check(fit, method = method))
@@ -607,6 +625,11 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' estimates `sb` and integrates `b` out with the Laplace approximation; the values that stage 2 gets are the modes of
 #' `b`. When another variable is marked, for example with `quadrature()`, write `|> laplace() |> cut()`.
 #'
+#' `fix()` follows the rule in [jaba_fit()] (section Fixed values), and each stage prints it. Fixed elements of a cut
+#' parameter keep their values and places in `cut_values`, with a variance of 0. When elements of the latent variable are
+#' fixed (`theta ~ normal(g * x, 1, dim = N) |> fix(v)`), they set its scale: stage 1 estimates its mean and SD, and stage 2
+#' uses the model as it is written.
+#'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.
 #' @param inits Optional named list of starting values.
@@ -660,7 +683,7 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
       stop("jaba_draws: some parameters of this fit have bounds (lower, upper or uniform()), and the sampler needs the unbounded scale. ",
         "Call jaba_draws(model, data)", call. = FALSE)
     }
-    return(lumos_draws(fit, sampler = sampler, ...))
+    return(jaba_held_draws(lumos_draws(fit, sampler = sampler, ...), fit))
   }
   # 模式：先算 MAP（含先驗與 Jacobian）與 SE。units 只給抽樣（單位層 SIR），seed、threads 兩邊都給
   dots <- list(...)
@@ -681,6 +704,7 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
   map_args[c("jacobian", "boundary", "slope_prior")] <- list(TRUE, FALSE, "model")
   map_fit <- do.call(jaba_fit, c(list(fit, data, method = "map", se = TRUE), map_args))
   out <- do.call(lumos_draws, c(list(map_fit, sampler = sampler), dots[intersect(names(dots), draw_keys)]))
+  out <- jaba_held_draws(out, map_fit)
   out$map_fit <- map_fit
   out
 }
@@ -699,7 +723,8 @@ jaba_report <- function(fit, level = 0.95) {
 #' Extract unit-level posterior summaries
 #'
 #' @param fit An `lumos_fit` or `lumos_draws` object fitted with `units = TRUE`.
-#' @return A list containing unit-level posterior means and SDs (or draws).
+#' @return A list containing unit-level posterior means and SDs (or draws). Elements held by `fix()` keep their place, with
+#'   the fixed value and an SD of 0.
 #' @export
 jaba_ranef <- function(fit) {
   if (is.null(fit$units)) stop("jaba_ranef: refit with units = TRUE", call. = FALSE)
@@ -721,7 +746,7 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #'
 #' @param fit An `lumos_fit` object fitted with solved embeddings and `objective = "mml"`.
 #' @param par Outer parameter name.
-#' @param index Element index within `par` (default `1L`).
+#' @param index Element index within `par` (default `1L`). With `fix()` it is the position in the variable.
 #' @param grid Optional numeric vector of fixed values on the **natural** scale.
 #' @param n_points Number of grid points when `grid` is `NULL`.
 #' @param span Half-width of the grid in unconstrained SEs when `grid` is `NULL`. The default (`NULL`) is 1.5 times
@@ -733,7 +758,13 @@ jaba_weak <- function(fit, k = 3L, top = 5L) {
 #' @return An `lumos_profile` object.
 #' @export
 jaba_profile <- function(fit, par, index = 1L, grid = NULL, n_points = 7L, span = NULL, level = 0.95, natural = TRUE, ...) {
-  lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
+  at <- jaba_held_index(fit, par, index)
+  if (is.null(at)) {
+    return(lumos_profile(fit, par = par, index = index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...))
+  }
+  out <- lumos_profile(at$fit, par = at$par, index = at$index, grid = grid, n_points = n_points, span = span, level = level, natural = natural, ...)
+  out$par <- at$label
+  out
 }
 
 #' Write a jaba model

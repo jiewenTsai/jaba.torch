@@ -28,6 +28,7 @@ Layer 3: jaba.torch  — IR -> lumos functional model compiler; jaba_* API; two-
   - `jaba_draws(fit)` samples from an existing fit; `jaba_draws(model, data)` fits the MAP first and uses its covariance. Sampling is only through `jaba_draws()` (`jaba_fit(method = "chees_hmc")` is deprecated).
 - **Identifiability, Profile Likelihood & Modular Inference**:
   - `fit$hessian` retained even when non-positive-definite; `jaba_weak(fit)` diagnoses flat directions and condition numbers.
+  - `|> fix(values)` holds elements at known values. They do not count as data for the parameters of their prior; `|> fix(values, as_data = TRUE)` counts them, and each fit prints which rule it used.
   - Natural-scale `fixed = list(...)` parameter fixing and `jaba_profile()` for profile-likelihood confidence intervals.
   - Two-stage Cut inference (`jaba_cut()`) with the standard errors of the cut posterior, or the stacked sandwich (`se = "sandwich"`) when the same units enter both stages.
 

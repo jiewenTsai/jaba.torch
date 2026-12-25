@@ -1,0 +1,519 @@
+# fix()：固定的元素預設不算先驗參數的資料，fix(values, as_data = TRUE) 才算。每一種積分方法的估計值與對數概似都和手算比
+
+he_fit <- function(...) suppressWarnings(suppressMessages(jaba_fit(...)))
+he_model <- function(e) eval(call("jaba_model", e))
+he_hess_max <- function(par, fn) optim(par, \(q) -fn(q), method = "BFGS", control = list(reltol = 1e-13, maxit = 500))
+
+# 12 個平均數，8 個固定在 3：y 是常態，積分有公式
+he_means <- function() {
+  set.seed(2)
+  J <- 12L
+  N <- 40L
+  item <- rep(seq_len(J), each = N)
+  lam <- c(rnorm(4, 0, 1.5), rep(3, 8))
+  list(J = J, N = N, item = item, y = rnorm(J * N, lam[item], 1), v = c(rep(NA, 4), rep(3, 8)), all3 = rep(3, J), pair = c("a", "a", rep(NA, 10)))
+}
+he_means_model <- function(prior) he_model(bquote({
+  sg ~ gamma(20, 10)
+  lam ~ .(prior)
+  y ~ normal(lam[item], 1, observed = TRUE)
+}))
+# 對數概似：k 個自由元素（各有 n 個觀測）的積分，加上固定元素的觀測，as：固定值也是資料的次數
+he_means_ll <- function(d, s, as = 0, free = as.list(1:4)) {
+  one <- function(j) {
+    y <- d$y[d$item %in% j]
+    n <- length(y)
+    sum(dnorm(y, mean(y), 1, log = TRUE)) + 0.5 * log(2 * pi / n) + dnorm(mean(y), 0, sqrt(s^2 + 1 / n), log = TRUE)
+  }
+  sum(vapply(free, one, 1)) + sum(dnorm(d$y[d$item > 4], 3, 1, log = TRUE)) + as * dnorm(3, 0, s, log = TRUE)
+}
+
+test_that("the fixed elements are no data for the prior by default, and are with as_data = TRUE, for each method", {
+  skip_if_no_torch()
+  d <- he_means()
+  top <- function(as, map) optimize(\(s) he_means_ll(d, s, as) + map * dgamma(s, 20, 10, log = TRUE), c(0.05, 8), maximum = TRUE, tol = 1e-10)$maximum
+  for (as in c(FALSE, TRUE)) {
+    m <- he_means_model(bquote(normal(0, sg, dim = J) |> fix(v, as_data = .(as))))
+    for (me in c("map", "mml", "laplace", "elbo", "iwvi")) {
+      f <- he_fit(m, d, method = me, boundary = FALSE)
+      s <- coef(f)[["sg"]]
+      expect_equal(s, top(8 * as, me == "map"), tolerance = 1e-4, info = paste(me, as))
+      ll <- suppressWarnings(logLik(f))
+      expect_equal(as.numeric(ll), he_means_ll(d, s, 8 * as), tolerance = 1e-7, info = paste(me, as))
+      expect_equal(attr(ll, "df"), 1L)
+    }
+  }
+  # 沒有引數就是 as_data = FALSE
+  expect_equal(coef(he_fit(he_means_model(quote(normal(0, sg, dim = J) |> fix(v))), d, method = "mml"))[["sg"]], top(0, 0), tolerance = 1e-4)
+})
+
+test_that("each fit prints which rule it used", {
+  skip_if_no_torch()
+  d <- he_means()
+  no <- "jaba_fit: fix() holds 8 of the 12 elements of `lam`, and the fixed values do not count as data for `sg`. fix(as_data = TRUE) counts them\n"
+  yes <- "jaba_fit: fix(as_data = TRUE) holds 8 of the 12 elements of `lam`, and the fixed values count as data for `sg`\n"
+  said <- function(e) vapply(testthat::capture_messages(e), as.character, "", USE.NAMES = FALSE)
+  m <- he_means_model(quote(normal(0, sg, dim = J) |> fix(v)))
+  m2 <- he_means_model(quote(normal(0, sg, dim = J) |> fix(v, as_data = TRUE)))
+  expect_identical(said(f <- jaba_fit(m, d)), no)
+  expect_identical(said(jaba_fit(m2, d, method = "mml")), yes)
+  flat <- function(x) gsub("\\s+", " ", paste(x, collapse = " "))
+  expect_match(flat(capture.output(print(f))), "do not count as data for `sg`. fix(as_data = TRUE) counts them", fixed = TRUE)
+  expect_match(flat(capture.output(print(summary(f)))), "do not count as data for `sg`", fixed = TRUE)
+  expect_match(flat(capture.output(print(jaba_check(m2, d)))), "the fixed values count as data for `sg`", fixed = TRUE)
+  expect_match(said(jaba_fit(he_model(quote({ lam ~ normal(0, 2, dim = J) |> fix(v); y ~ normal(lam[item], 1, observed = TRUE) })), d)),
+    "no unknown parameters: the fixed values are not in the joint density", fixed = TRUE)
+  # 沒有 fix() 就沒有這一行
+  expect_no_message(jaba_fit(he_means_model(quote(normal(0, sg, dim = J))), d))
+})
+
+test_that("a variable that is fixed completely", {
+  skip_if_no_torch()
+  d <- he_means()
+  f <- he_fit(he_means_model(quote(normal(0, sg, dim = J) |> fix(all3, as_data = TRUE))), d)
+  s <- optimize(\(s) 12 * dnorm(3, 0, s, log = TRUE) + dgamma(s, 20, 10, log = TRUE), c(0.05, 8), maximum = TRUE, tol = 1e-10)$maximum
+  expect_equal(coef(f), c(sg = s, stats::setNames(rep(3, 12), sprintf("lam[%d]", 1:12))), tolerance = 1e-5)
+  # 固定值的觀測屬於概似
+  expect_equal(as.numeric(logLik(f)), sum(dnorm(d$y, 3, 1, log = TRUE)) + 12 * dnorm(3, 0, s, log = TRUE), tolerance = 1e-7)
+  # 不算資料時 sg 沒有資料：沒有別的未知數就停下，有的話說它不估計
+  expect_error(he_fit(he_means_model(quote(normal(0, sg, dim = J) |> fix(all3))), d), "nothing is left to estimate.*`lam`.*`sg` has no data and is not estimated")
+  m <- he_model(quote({ s ~ half_normal(2); sg ~ gamma(20, 10); lam ~ normal(0, sg, dim = J) |> fix(all3); y ~ normal(lam[item], s, observed = TRUE) }))
+  expect_message(f <- jaba_fit(m, d, method = "mml"), "`sg` has no data and is not estimated")
+  expect_equal(coef(f)[["s"]], sqrt(mean((d$y - 3)^2)), tolerance = 1e-5)
+  expect_equal(attr(logLik(f), "df"), 1L)
+})
+
+test_that("coef(), summary(), vcov(), confint(), AIC(), draws and profiles keep the fixed elements at their values and their places", {
+  skip_if_no_torch()
+  set.seed(6)
+  J <- 6L
+  n <- 30L
+  b <- c(-1, 0.4, 0, 0.8, 1.5, -0.3)
+  d <- list(J = J, i = rep(1:J, each = n), v = c(NA, 0.4, NA, NA, 1.5, NA))
+  d$y <- rnorm(J * n, b[d$i], 1)
+  free <- which(is.na(d$v))
+  m <- he_model(quote({ s ~ half_normal(2); b ~ normal(0, 2, dim = J) |> fix(v); y ~ normal(b[i], s, observed = TRUE) }))
+  f <- he_fit(m, d, method = "mml")
+  hat <- replace(tapply(d$y, d$i, mean), c(2, 5), c(0.4, 1.5))
+  s <- sqrt(mean((d$y - hat[d$i])^2))
+  nm <- sprintf("b[%d]", 1:J)
+  expect_equal(coef(f), c(s = s, stats::setNames(as.vector(hat), nm)), tolerance = 1e-5)
+  expect_identical(unname(coef(f)[c("b[2]", "b[5]")]), c(0.4, 1.5))
+  tab <- as.data.frame(summary(f))
+  expect_identical(tab$par, c("s", nm))
+  expect_equal(tab$se[-1], ifelse(1:J %in% free, s / sqrt(n), 0), tolerance = 1e-4)
+  expect_identical(tab$layer[-1], ifelse(1:J %in% free, "outer", "fixed"))
+  V <- vcov(f, natural = TRUE)
+  expect_identical(rownames(V), c("s", nm[free]))
+  expect_equal(unname(sqrt(diag(V))[-1]), rep(s / sqrt(n), 4), tolerance = 1e-4)
+  expect_identical(rownames(f$hessian), c("s", nm[free]))
+  ll <- sum(dnorm(d$y, hat[d$i], s, log = TRUE))
+  expect_equal(c(logLik(f)), ll, tolerance = 1e-7)
+  expect_equal(AIC(f), -2 * ll + 2 * 5, tolerance = 1e-7)
+  expect_equal(BIC(f), -2 * ll + 5 * log(J * n), tolerance = 1e-7)
+  # as_data = TRUE：先驗沒有未知數，估計值不變；固定值不算觀測
+  m2 <- he_model(quote({ s ~ half_normal(2); b ~ normal(0, 2, dim = J) |> fix(v, as_data = TRUE); y ~ normal(b[i], s, observed = TRUE) }))
+  f2 <- he_fit(m2, d, method = "mml")
+  expect_equal(coef(f2), coef(f), tolerance = 1e-6)
+  expect_identical(nobs(f2), J * n)
+  expect_equal(c(logLik(f2)), ll + sum(dnorm(c(0.4, 1.5), 0, 2, log = TRUE)), tolerance = 1e-7)
+  # 抽樣：固定的元素是常數
+  dr <- suppressMessages(jaba_draws(m, d, n_samples = 60, n_warmup = 60, seed = 1))
+  st <- summary(dr)
+  expect_identical(st$mean[match(c("b[2]", "b[5]"), st$par)], c(0.4, 1.5))
+  expect_equal(st$sd[match(c("b[2]", "b[5]"), st$par)], c(0, 0))
+  expect_equal(st$mean[match(nm[free], st$par)], unname(coef(f)[nm[free]]), tolerance = 0.1)
+  # 剖面：index 是變數裡的位置，不是第幾個自由元素
+  p <- jaba_profile(f, "b[3]", grid = c(-0.1, 0, 0.1))
+  hand <- vapply(c(-0.1, 0, 0.1), \(x) { r <- d$y - replace(hat, 3, x)[d$i]; sum(dnorm(r, 0, sqrt(mean(r^2)), log = TRUE)) }, 1)
+  expect_equal(p$table$value - min(p$table$value), max(hand) - hand - min(max(hand) - hand), tolerance = 1e-3)
+  expect_equal(jaba_profile(f, "b", index = 3L, grid = c(-0.1, 0, 0.1))$table$value, p$table$value, tolerance = 1e-8)
+  expect_error(jaba_profile(f, "b", index = 2L), "`b\\[2\\]` is held by fix\\(\\)")
+  # fixed = 照變數裡的位置
+  g <- he_fit(m, d, method = "mml", fixed = list(b = c(0, NA, NA, NA, NA, NA)))
+  expect_equal(coef(g)[["b[1]"]], 0)
+  expect_equal(attr(logLik(g), "df"), 4L)
+  expect_identical(g$records$fixed, "b[1]")
+  expect_error(he_fit(m, d, fixed = list(b = c(NA, 1, NA, NA, NA, NA))), "fix\\(\\) in the model holds at another value")
+})
+
+# 能力固定的人（定錨）：其餘的人積分。用細格點手算
+he_irt <- function() {
+  set.seed(3)
+  N <- 80L
+  J <- 5L
+  th <- rnorm(N, 0, 1.5)
+  Y <- matrix(rbinom(N * J, 1, plogis(outer(th, seq(-1, 1, length.out = J), "-"))), N)
+  list(N = N, J = J, person = rep(1:N, J), item = rep(1:J, each = N), y = as.vector(Y), v = c(NA, th[2:30] + 1, rep(NA, N - 30L)))
+}
+he_irt_ll <- function(d, s, b, as) {
+  g <- seq(-14, 14, length.out = 801)
+  Y <- matrix(d$y, d$N)
+  on <- !is.na(d$v)
+  L <- vapply(g, \(t) colSums(dbinom(t(Y[!on, ]), 1, plogis(t - b), log = TRUE)), numeric(sum(!on)))
+  as * sum(dnorm(d$v[on], 0, s, log = TRUE)) + sum(dbinom(Y[on, ], 1, plogis(outer(d$v[on], b, "-")), log = TRUE)) +
+    sum(log(exp(L) %*% (dnorm(g, 0, s) * (g[2] - g[1]))))
+}
+
+test_that("fixed persons in an IRT model, integrated by quadrature and by the variational methods", {
+  skip_if_no_torch()
+  d <- he_irt()
+  for (as in c(FALSE, TRUE)) {
+    m <- he_model(bquote({
+      s ~ half_normal(2)
+      b ~ normal(0, 2, dim = J)
+      theta ~ normal(0, s, dim = N) |> fix(v, as_data = .(as))
+      y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+    }))
+    o <- he_hess_max(c(0.3, numeric(5)), \(q) he_irt_ll(d, exp(q[1]), q[-1], as))
+    f <- he_fit(m, d, method = "mml", points = 41, units = TRUE)
+    cf <- unname(coef(f))
+    expect_equal(cf, c(exp(o$par[1]), o$par[-1]), tolerance = 1e-3)
+    expect_equal(as.numeric(logLik(f)), he_irt_ll(d, cf[1], cf[-1], as), tolerance = 1e-6)
+    expect_equal(attr(logLik(f), "df"), 6L)
+    # 每個人的結果照人的位置，固定的人是固定值
+    r <- jaba_ranef(f)
+    expect_equal(as.numeric(as.matrix(r$mean))[2:30], d$v[2:30])
+    expect_equal(as.numeric(as.matrix(r$sd))[2:30], numeric(29))
+    post <- \(i) { g <- seq(-12, 12, length.out = 2001); w <- exp(colSums(dbinom(matrix(matrix(d$y, d$N)[i, ], 5, 2001), 1, plogis(outer(-cf[-1], g, "+")), log = TRUE))) * dnorm(g, 0, cf[1]); sum(g * w) / sum(w) }
+    expect_equal(as.numeric(as.matrix(r$mean))[c(1, 31, 80)], vapply(c(1, 31, 80), post, 1), tolerance = 0.03)
+    # MAP
+    f <- he_fit(m, d, points = 41, boundary = FALSE)
+    o <- he_hess_max(c(0.3, numeric(5)), \(q) he_irt_ll(d, exp(q[1]), q[-1], as) + dnorm(exp(q[1]), 0, 2, log = TRUE) + sum(dnorm(q[-1], 0, 2, log = TRUE)))
+    expect_equal(unname(coef(f)), c(exp(o$par[1]), o$par[-1]), tolerance = 1e-3)
+    # 變分：IWVI 收斂到 MML
+    f <- he_fit(m, d, method = "iwvi")
+    expect_equal(unname(coef(f)), cf, tolerance = 1e-3)
+  }
+})
+
+# 常態資料的多維潛在變項：每人 K 維，一部分的人固定一部分的維度。自由的維度用它們自己的邊際常態分配
+he_mvn <- function(K, N = 60L, seed = 5) {
+  set.seed(seed)
+  R <- 0.4 + 0.6 * diag(K)
+  th <- matrix(rnorm(N * K), N) %*% chol(R)
+  v <- matrix(NA_real_, N, K)
+  v[1:4, ] <- th[1:4, ]
+  v[5:10, 1] <- 0.5
+  v[11:14, K] <- -1
+  g <- expand.grid(p = 1:N, k = 1:K, r = 1:4)
+  list(N = N, K = K, zero = numeric(K), p = g$p, k = g$k, v = v, y = ifelse(is.na(v), th, v)[cbind(g$p, g$k)] + rnorm(nrow(g), 0, 0.8))
+}
+he_mvn_ll <- function(d, s, R, e) {
+  S <- outer(s, s) * R
+  sum(vapply(seq_len(d$N), \(i) {
+    on <- d$p == i
+    k <- d$k[on]
+    f <- which(is.na(d$v[i, ]))
+    Z <- outer(k, f, `==`) + 0
+    m <- ifelse(is.na(d$v[i, k]), 0, d$v[i, k])
+    V <- Z %*% S[f, f, drop = FALSE] %*% t(Z) + diag(e^2, length(k))
+    L <- chol(V)
+    -sum(log(diag(L))) - 0.5 * sum(backsolve(L, d$y[on] - m, transpose = TRUE)^2) - length(k) / 2 * log(2 * pi)
+  }, 1))
+}
+
+test_that("multi_normal() with some elements fixed: 2 dimensions by quadrature, 3 by the Laplace approximation", {
+  skip_if_no_torch()
+  for (K in 2:3) {
+    d <- he_mvn(K)
+    m <- he_model(quote({
+      s ~ half_normal(2, dim = K)
+      R ~ lkj_corr(2, dim = K)
+      e ~ half_normal(2)
+      th ~ multi_normal(zero, sd = s, corr = R, dim = N) |> fix(v)
+      y ~ normal(th[p, k], e, observed = TRUE)
+    }))
+    f <- he_fit(m, d, method = "mml", units = K == 2L)
+    expect_match(paste(f$records$methods, collapse = " "), if (K == 2L) "`th`: adaptive quadrature" else "`th`: Laplace approximation \\(158 effects together\\)")
+    cf <- coef(f)
+    R <- diag(K)
+    R[lower.tri(R)] <- cf[if (K == 2L) "R[2,1]" else c("R[2,1]", "R[3,1]", "R[3,2]")]
+    R[upper.tri(R)] <- t(R)[upper.tri(R)]
+    s <- unname(cf[sprintf("s[%d]", 1:K)])
+    e <- cf[["e"]]
+    expect_equal(as.numeric(logLik(f)), he_mvn_ll(d, s, R, e), tolerance = 1e-6)
+    expect_equal(attr(logLik(f), "df"), K + K * (K - 1) / 2 + 1)
+    # 最大值：各參數動一點，手算的對數概似都變小
+    top <- he_mvn_ll(d, s, R, e)
+    for (h in c(-0.02, 0.02)) {
+      expect_lt(he_mvn_ll(d, s * exp(h), R, e), top)
+      expect_lt(he_mvn_ll(d, s, R, e * exp(h)), top)
+      for (j in 1:K) expect_lt(he_mvn_ll(d, replace(s, j, s[j] * exp(h)), R, e), top)
+      R2 <- R
+      R2[1, 2] <- R2[2, 1] <- R[1, 2] + h
+      expect_lt(he_mvn_ll(d, s, R2, e), top)
+    }
+    fixed <- which(!is.na(d$v))
+    if (K == 2L) {
+      r <- as.matrix(jaba_ranef(f)$mean)
+      expect_equal(dim(r), c(60L, 2L))
+      expect_equal(r[fixed], d$v[fixed])
+      S <- outer(s, s) * R
+      yb <- tapply(d$y, list(d$p, d$k), mean)
+      expect_equal(r[20, ], as.vector(S %*% solve(S + diag(e^2 / 4, 2), yb[20, ])), tolerance = 1e-5)
+      expect_equal(r[7, 2], S[2, 2] / (S[2, 2] + e^2 / 4) * yb[7, 2], tolerance = 1e-5)
+    } else {
+      tab <- as.data.frame(summary(f))
+      tab <- tab[tab$layer == "psi", ]
+      expect_equal(tab$estimate[fixed], d$v[fixed])
+      expect_equal(tab$se[fixed], numeric(length(fixed)))
+      expect_true(all(tab$se[-fixed] > 0))
+    }
+    expect_error(he_fit(he_model(quote({
+      s ~ half_normal(2, dim = K); th ~ multi_normal(zero, sd = s, corr = diag(K), dim = N) |> fix(v, as_data = TRUE); y ~ normal(th[p, k], 1, observed = TRUE)
+    })), d), "as_data")
+  }
+})
+
+test_that("crossed effects with fixed elements: Laplace, collapsed variational inference, and draws", {
+  skip_if_no_torch()
+  set.seed(4)
+  N <- 40L
+  R <- 6L
+  d <- list(N = N, R = R, p = rep(1:N, R), r = rep(1:R, each = N), v = c(0.5, -1, rep(NA, R - 2L)))
+  d$y <- rnorm(N)[d$p] + c(0.5, -1, rnorm(R - 2L, 0, 0.7))[d$r] + rnorm(N * R, 0, 0.8)
+  ll <- function(x, as) {
+    L <- chol(x[1]^2 * outer(d$p, d$p, "==") + x[2]^2 * outer(d$r, d$r, "==") * (d$r > 2) + diag(x[3]^2, N * R))
+    -sum(log(diag(L))) - 0.5 * sum(backsolve(L, d$y - c(0.5, -1, 0, 0, 0, 0)[d$r], transpose = TRUE)^2) - N * R / 2 * log(2 * pi) +
+      as * sum(dnorm(c(0.5, -1), 0, x[2], log = TRUE))
+  }
+  for (as in c(FALSE, TRUE)) {
+    m <- he_model(bquote({
+      sp ~ half_normal(2); sr ~ half_normal(2); s ~ half_normal(2)
+      th ~ normal(0, sp, dim = N)
+      u ~ normal(0, sr, dim = R) |> fix(v, as_data = .(as))
+      y ~ normal(th[p] + u[r], s, observed = TRUE)
+    }))
+    o <- he_hess_max(c(0, -0.3, -0.2), \(q) if (any(abs(q) > 4)) -1e6 else ll(exp(q), as))
+    f <- he_fit(m, d, method = "mml")
+    expect_equal(unname(coef(f)[1:3]), exp(o$par), tolerance = 1e-4)
+    expect_equal(as.numeric(logLik(f)), -o$value, tolerance = 1e-7)
+    expect_identical(unname(coef(f)[c("u[1]", "u[2]")]), c(0.5, -1))
+    expect_equal(as.data.frame(summary(f))$se[4:5], c(0, 0))
+    expect_match(paste(f$records$methods, collapse = " "), "`u`: Laplace approximation (4 effects together)", fixed = TRUE)
+    # MAP
+    g <- he_fit(m, d, boundary = FALSE)
+    o2 <- he_hess_max(c(0, -0.3, -0.2), \(q) if (any(abs(q) > 4)) -1e6 else ll(exp(q), as) + sum(dnorm(exp(q), 0, 2, log = TRUE)))
+    expect_equal(unname(coef(g)[1:3]), exp(o2$par), tolerance = 1e-4)
+    # CVI：常態模式的變分分配是準的
+    g <- he_fit(m, d, method = "mml", psi = "cvi", cvi = list(S = 64))
+    expect_equal(unname(coef(g)[1:3]), exp(o$par), tolerance = 1e-3)
+    expect_equal(-g$value, -o$value, tolerance = 1e-5)
+    expect_equal(as.data.frame(summary(g))$se[4:5], c(0, 0))
+  }
+  dr <- suppressWarnings(suppressMessages(jaba_draws(m, d, n_samples = 40, n_warmup = 40, units = TRUE, seed = 1)))
+  expect_equal(unname(colMeans(dr$units$psi_draws)[1:2]), c(0.5, -1))
+  expect_equal(unname(dr$units$psi_sd[1:2]), c(0, 0))
+  expect_true(all(dr$units$psi_sd[-(1:2)] > 0))
+})
+
+test_that("jaba_cut() with fixed persons, fixed cut parameters and fixed parameters of stage 2", {
+  skip_if_no_torch()
+  set.seed(5)
+  N <- 150L
+  J <- 5L
+  x <- rnorm(N)
+  th <- 0.5 * x + rnorm(N)
+  d <- list(N = N, J = J, p = rep(1:N, J), i = rep(1:J, each = N), x = x, x2 = rnorm(N), v = c(NA, th[2:20], rep(NA, N - 20L)), one = c(1, rep(NA, N - 1L)),
+    y = rbinom(N * J, 1, plogis(th - rep(seq(-1, 1, length.out = J), each = N))), vb = c(NA, -0.5, NA, 0.6, NA), vg = c(NA, 0.3))
+  Y <- matrix(d$y, N)
+  g <- seq(-9, 9, length.out = 401)
+  on <- which(!is.na(d$v))
+  # held：第二個引數是固定的人
+  ll <- function(b, mu, s, as = 0, held = integer()) {
+    mu <- rep_len(mu, N)
+    L <- vapply(g, \(t) colSums(dbinom(t(Y), 1, plogis(t - b), log = TRUE)), numeric(N))
+    l <- log(rowSums(exp(L) * vapply(g, \(t) dnorm(t, mu, s) + numeric(N), numeric(N))) * (g[2] - g[1]))
+    if (length(held)) l[held] <- rowSums(dbinom(Y[held, ], 1, plogis(outer(d$v[held], b, "-")), log = TRUE)) + as * dnorm(d$v[held], mu[held], s, log = TRUE)
+    sum(l)
+  }
+  for (as in c(FALSE, TRUE)) {
+    m <- he_model(bquote({
+      b ~ normal(0, 2, dim = J) |> cut()
+      g ~ normal(0, 2)
+      th ~ normal(g * x, 1, dim = N) |> fix(v, as_data = .(as))
+      y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
+    }))
+    said <- testthat::capture_messages(f <- jaba_cut(m, d, points = 31))
+    expect_match(said, if (as) "^jaba_cut, stage [12]: fix\\(as_data = TRUE\\) holds 19 of the 150 elements of `th`" else "^jaba_cut, stage [12]: .*do not count as data")
+    expect_no_match(said, "cut_")
+    # 第一步：平均數與 SD 自由；第二步照原式，固定值已經在量尺上
+    o <- he_hess_max(numeric(J + 2L), \(q) ll(q[-(1:2)], q[1], exp(q[2]), as, on))
+    b <- o$par[-(1:2)]
+    expect_equal(as.vector(f$cut_values$b), b, tolerance = 1e-4)
+    expect_equal(coef(f$stage2)[["g"]], optimize(\(k) ll(b, k * x, 1, as, on), c(-2, 3), maximum = TRUE, tol = 1e-9)$maximum, tolerance = 1e-4)
+    expect_error(jaba_cut(m, d, se = "sandwich"), "sandwich")
+  }
+  # 只有一個固定值、鑑別度自由：尺度沒有定
+  expect_error(jaba_cut(he_model(quote({
+    a ~ lognormal(0, 0.5, dim = J) |> cut(); b ~ normal(0, 2, dim = J) |> cut(); g ~ normal(0, 2); th ~ normal(g * x, 1, dim = N) |> fix(one)
+    y ~ bernoulli(logit = a[i] * th[p] - b[i], observed = TRUE)
+  })), d), "one value only.*`a` is free")
+  # 中間的元素固定：cut_values 照位置，不是固定的排在後面
+  m <- function(p) he_model(bquote({
+    b ~ .(p)
+    g ~ normal(0, 2, dim = 2) |> fix(vg)
+    th ~ normal(g[1] * x + g[2] * x2, 1, dim = N) |> quadrature(points = 31)
+    y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
+  }))
+  o <- he_hess_max(numeric(5), \(q) ll(c(q[1], -0.5, q[2], 0.6, q[3]), 0, exp(q[4])))
+  b <- c(o$par[1], -0.5, o$par[2], 0.6, o$par[3])
+  for (p in expression(normal(0, 2, dim = J) |> fix(vb) |> cut(), normal(0, 2, dim = J) |> fix(vb, as_data = TRUE) |> cut())) {
+    f <- suppressMessages(jaba_cut(m(p), d))
+    expect_equal(as.vector(f$cut_values$b), b, tolerance = 1e-4)
+    expect_equal(unname(diag(f$vcov_cut) > 0), c(TRUE, FALSE, TRUE, FALSE, TRUE))
+    expect_equal(coef(f$stage2)[["g[1]"]], optimize(\(k) ll(b, k * x + 0.3 * d$x2, 1), c(-2, 3), maximum = TRUE, tol = 1e-9)$maximum, tolerance = 1e-4)
+    expect_identical(coef(f$stage2)[["g[2]"]], 0.3)
+    tab <- summary(f)
+    expect_identical(tab$par, c("g[1]", "g[2]"))
+    expect_equal(tab$se > 0, c(TRUE, FALSE))
+    expect_equal(tab$se[1], sqrt(f$vcov[1, 1]), tolerance = 1e-6)
+  }
+  expect_true(all(is.finite(suppressMessages(jaba_cut(m(quote(normal(0, 2, dim = J) |> fix(vb) |> cut())), d, se = "sandwich"))$se)))
+  expect_error(jaba_cut(m(quote(normal(0, 2, dim = J) |> fix(rep(0, J), as_data = TRUE) |> cut())), d), "all values of `b` are fixed")
+  # 先驗有未知數的 cut 參數（Laplace）
+  m <- he_model(quote({
+    sb ~ half_normal(1); b ~ normal(0, sb, dim = J) |> fix(vb) |> cut(); g ~ normal(0, 2); th ~ normal(g * x, 1, dim = N)
+    y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
+  }))
+  f <- suppressMessages(jaba_cut(m, d))
+  expect_identical(as.vector(f$cut_values$b)[c(2, 4)], c(-0.5, 0.6))
+  expect_equal(unname(diag(f$vcov_cut) > 0), c(TRUE, FALSE, TRUE, FALSE, TRUE))
+  inner <- \(q, h) optim(numeric(3), \(z) -ll(c(z[1], -0.5, z[2], 0.6, z[3]), 0, exp(h[2])) - sum(dnorm(z, 0, exp(h[1]), log = TRUE)), method = "BFGS", control = list(reltol = 1e-12))
+  s1 <- coef(f$stage1)
+  expect_equal(as.vector(f$cut_values$b)[c(1, 3, 5)], inner(NULL, log(c(s1[["sb"]], s1[["cut_sd_th"]])))$par, tolerance = 1e-3)
+})
+
+test_that("the default slope prior leaves the fixed slopes out, or counts them with as_data = TRUE", {
+  skip_if_no_torch()
+  set.seed(9)
+  N <- 300L
+  J <- 6L
+  a <- c(1, 1.6, 0.7, 1.2, 0.9, 1.4)
+  th <- rnorm(N)
+  d <- list(N = N, J = J, p = rep(1:N, J), i = rep(1:J, each = N), v = c(1, NA, NA, 2, NA, NA))
+  d$y <- rbinom(N * J, 1, plogis(a[d$i] * th[d$p] - seq(-1, 1, length.out = J)[d$i]))
+  Y <- matrix(d$y, N)
+  g <- seq(-7, 7, length.out = 201)
+  ll <- function(a, b) {
+    L <- vapply(g, \(t) colSums(dbinom(t(Y), 1, plogis(a * t - b), log = TRUE)), numeric(N))
+    sum(log(exp(L) %*% (dnorm(g) * (g[2] - g[1]))))
+  }
+  free <- which(is.na(d$v))
+  for (as in c(FALSE, TRUE)) for (sp in c("float", "model")) {
+    m <- he_model(bquote({
+      a ~ lognormal(0, 0.5, dim = J) |> fix(v, as_data = .(as))
+      b ~ normal(0, 2, dim = J)
+      th ~ normal(0, 1, dim = N) |> quadrature(points = 21)
+      y ~ bernoulli(logit = a[i] * th[p] - b[i], observed = TRUE)
+    }))
+    f <- he_fit(m, d, slope_prior = sp)
+    obj <- function(q) {
+      full <- replace(d$v, free, exp(q[1:4]))
+      l <- if (sp == "model" || as) log(full) else log(full[free])
+      pr <- if (sp == "float") -sum((l - mean(l))^2) / (2 * 0.5^2) else sum(dlnorm(if (as) full else full[free], 0, 0.5, log = TRUE))
+      ll(full, q[-(1:4)]) + pr + sum(dnorm(q[-(1:4)], 0, 2, log = TRUE))
+    }
+    o <- he_hess_max(numeric(10), obj)
+    cf <- unname(coef(f))
+    expect_equal(cf[1:6], replace(d$v, free, exp(o$par[1:4])), tolerance = 2e-3, info = paste(as, sp))
+    expect_equal(cf[7:12], o$par[5:10], tolerance = 2e-3)
+    expect_identical(cf[c(1, 4)], c(1, 2))
+    # logLik() 不含先驗；as_data = TRUE 的固定值照模式裡的先驗算進去
+    expect_equal(as.numeric(logLik(f)), ll(cf[1:6], cf[7:12]) + as * sum(dlnorm(c(1, 2), 0, 0.5, log = TRUE)), tolerance = 1e-6)
+    expect_equal(attr(logLik(f), "df"), 10L)
+  }
+  # 分數照題號
+  cw <- jaba_casewise(f)
+  expect_identical(colnames(cw$scores), c(sprintf("a[%d]", free), sprintf("b[%d]", 1:J)))
+  # 只剩一個自由的斜率：floating 先驗是常數，用模式裡的
+  d$v <- c(1, 1.5, 0.8, 1.2, 1, NA)
+  m <- he_model(quote({
+    a ~ lognormal(0, 0.5, dim = J) |> fix(v); b ~ normal(0, 2, dim = J); th ~ normal(0, 1, dim = N) |> quadrature(points = 21)
+    y ~ bernoulli(logit = a[i] * th[p] - b[i], observed = TRUE)
+  }))
+  expect_equal(coef(he_fit(m, d)), coef(he_fit(m, d, slope_prior = "model")), tolerance = 1e-6)
+})
+
+test_that("fixed elements in the other integrals equal the model with the values written in", {
+  skip_if_no_torch()
+  same <- function(m1, m2, d, par, ...) {
+    f <- he_fit(m1, d, method = "mml", ...)
+    g <- he_fit(m2, d, method = "mml", ...)
+    expect_equal(as.numeric(logLik(f)), as.numeric(logLik(g)), tolerance = 1e-7)
+    expect_equal(coef(f)[par], coef(g)[par], tolerance = 1e-4)
+    invisible(f)
+  }
+  # 類別：各類的平均數有一個固定，加總是準的
+  set.seed(12)
+  n <- 150L
+  z <- sample(1:3, n, TRUE, c(0.3, 0.3, 0.4))
+  d <- list(n = n, id = 1:n, y = rnorm(n, c(-2, 0, 2.5)[z], 0.8), v = c(NA, 0, NA), al = c(2, 2, 2))
+  f <- he_fit(he_model(quote({
+    w ~ dirichlet(al); mu ~ normal(0, 5, dim = 3) |> fix(v); s ~ half_normal(2); z ~ categorical(w, dim = n) |> enumerate()
+    y ~ normal(mu[z[id]], s, observed = TRUE)
+  })), d, method = "mml", inits = list(mu = c(-1, 0, 1)))
+  cf <- unname(coef(f))
+  dens <- \(q) { w <- exp(c(q[1:2], 0)); w <- w / sum(w); sum(log(w[1] * dnorm(d$y, q[3], exp(q[5])) + w[2] * dnorm(d$y, 0, exp(q[5])) + w[3] * dnorm(d$y, q[4], exp(q[5])))) }
+  o <- he_hess_max(c(0, 0, -1, 1, 0), dens)
+  expect_equal(as.numeric(logLik(f)), o$value * -1, tolerance = 1e-6)
+  expect_equal(cf[4:7], c(o$par[3], 0, o$par[4], exp(o$par[5])), tolerance = 1e-3)
+  expect_equal(attr(logLik(f), "df"), 5L)
+  # 雙因素：一般因素與特定因素的元素固定，題目難度固定
+  set.seed(8)
+  N <- 80L
+  J <- 8L
+  g <- rnorm(N)
+  sp <- matrix(rnorm(2 * N, 0, 0.8), N)
+  d <- list(N = N, J = J, S = 2L, p = rep(1:N, J), i = rep(1:J, each = N), vg = c(1, -1, 0.5, rep(NA, N - 3L)), vb = c(NA, -0.4, rep(NA, J - 2L)))
+  d$k <- rep(1:2, each = 4)[d$i]
+  d$vs <- replace(matrix(NA_real_, N, 2), c(2, 5, 83), c(0.3, 0.2, -0.6))
+  d$y <- rbinom(N * J, 1, plogis(g[d$p] + sp[cbind(d$p, d$k)] - seq(-1, 1, length.out = J)[d$i]))
+  for (v in c("vg", "vs", "vb")) {
+    d[[sub("v", "x", v)]] <- replace(d[[v]], is.na(d[[v]]), 0)
+    d[[sub("v", "o", v)]] <- is.na(d[[v]]) + 0
+  }
+  bf <- function(g, s, b, y) he_model(bquote({
+    sg ~ half_normal(1); ss ~ half_normal(1); b ~ .(b); g ~ .(g); s ~ .(s); y ~ bernoulli(logit = .(y), observed = TRUE)
+  }))
+  G <- quote(normal(0, sg, dim = N))
+  E <- quote(normal(0, ss, dim = c(N, S)))
+  B <- quote(normal(0, 2, dim = J))
+  at <- quote(g[p] + s[p, k] - b[i])
+  par <- c("sg", "ss", "b[1]", "b[3]", "b[8]")
+  same(bf(bquote(.(G) |> fix(vg)), E, B, at), bf(G, E, B, quote(xg[p] + og[p] * g[p] + s[p, k] - b[i])), d, par)
+  same(bf(G, bquote(.(E) |> fix(vs)), B, at), bf(G, E, B, quote(g[p] + xs[p, k] + os[p, k] * s[p, k] - b[i])), d, par)
+  same(bf(G, E, bquote(.(B) |> fix(vb)), at), bf(G, E, B, quote(g[p] + s[p, k] - xb[i] - ob[i] * b[i])), d, par, se = FALSE)
+  # 四維，擬蒙地卡羅節點：負荷量固定
+  set.seed(3)
+  N <- 120L
+  d <- expand.grid(p = 1:N, k = 1:4, r = 1:3) |> as.list()
+  th <- matrix(rnorm(4 * N), N) %*% chol(0.3 + 0.7 * diag(4))
+  d <- c(d, list(N = N, zero = numeric(4), C = 0.3 + 0.7 * diag(4), v = c(1, NA, 0.8, NA), x = c(1, 0, 0.8, 0), o = c(0, 1, 0, 1)))
+  d$y <- c(1, 1.2, 0.8, 0.7)[d$k] * th[cbind(d$p, d$k)] + rnorm(length(d$p), 0, 0.7)
+  hal <- function(l, y) he_model(bquote({
+    l ~ .(l); e ~ half_normal(2); th ~ multi_normal(zero, cov = C, dim = N) |> quadrature(); y ~ normal(.(y), e, observed = TRUE)
+  }))
+  f <- same(hal(quote(normal(1, 1, dim = 4) |> fix(v)), quote(l[k] * th[p, k])), hal(quote(normal(1, 1, dim = 4)), quote((x[k] + o[k] * l[k]) * th[p, k])),
+    d, c("l[2]", "l[4]", "e"), se = FALSE, K = 128L, inits = list(l = c(1, 1, 0.8, 1)))
+  expect_match(f$records$methods[1], "quasi-Monte Carlo")
+  expect_equal(unname(coef(f)[1:4])[c(1, 3)], c(1, 0.8))
+})
+
+test_that("fix() with tie(): one label is one value, and the fixed values follow the same rule", {
+  skip_if_no_torch()
+  d <- he_means()
+  ll <- function(s, as) he_means_ll(d, s, 0, list(1:2, 3, 4)) + as * 8 * dnorm(3, 0, s, log = TRUE)
+  for (as in c(FALSE, TRUE)) {
+    f <- he_fit(he_means_model(bquote(normal(0, sg, dim = J) |> fix(v, as_data = .(as)) |> tie(pair))), d, method = "mml")
+    s <- coef(f)[["sg"]]
+    expect_equal(s, optimize(ll, c(0.05, 8), as = as, maximum = TRUE, tol = 1e-10)$maximum, tolerance = 1e-4)
+    expect_equal(as.numeric(logLik(f)), ll(s, as), tolerance = 1e-7)
+  }
+  f <- he_fit(he_model(quote({ lam ~ normal(0, 2, dim = J) |> fix(v) |> tie(pair); y ~ normal(lam[item], 1, observed = TRUE) })), d)
+  yb <- tapply(d$y, d$item, mean)
+  expect_equal(unname(coef(f)), c(mean(yb[1:2]) * 80 / 80.25, yb[[3]] * 40 / 40.25, yb[[4]] * 40 / 40.25, rep(3, 8)), tolerance = 1e-6)
+  expect_identical(names(coef(f))[4:11], sprintf("lam[%d]", 5:12))
+  expect_equal(attr(logLik(f), "df"), 3L)
+})

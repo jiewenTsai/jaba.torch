@@ -450,14 +450,18 @@ jaba_refuse_free_scale <- function(model, kinds, slopes, fixed = NULL) {
 
 # 目標裡的項只帶自己的引數（不帶模式物件與它的環境，見 P0-4 的測試）
 # t：jaba_boundary_terms() 的一項。power * log(參數)，log = TRUE 時參數本身就在 log 尺度
-map_ba_term <- function(t) {
+# held：fix() 固定的元素不加項（那個 SD 不估計）
+map_ba_term <- function(t, held = NULL) {
   v <- t$var
+  free <- if (!is.null(held)) which(is.na(as.numeric(held$values)))
+  if (!is.null(free) && !is.null(t$el)) free <- intersect(free, t$el)
+  if (!is.null(free)) free <- tl(free)
   k <- t$power
   is_log <- t$log
   el <- t$el
   function(E) {
     x <- E$val[[v]]
-    if (!is.null(el)) x <- x$reshape(-1L)$narrow(1L, el, 1L)
+    if (!is.null(free)) x <- x$reshape(-1L)$index_select(1L, free) else if (!is.null(el)) x <- x$reshape(-1L)$narrow(1L, el, 1L)
     (if (is_log) x else x$log())$sum() * k
   }
 }
@@ -471,11 +475,14 @@ map_ba_logdet_term <- function(v) {
 }
 # 先驗定義在 log a 上（normal），眾數也在 log a 上（E16 驗證的版本）。不加 lognormal 在 a 尺度的 -log a：
 # 中心跟著 log a 的平均走，-log a 沒有回拉的力量，會把所有 a 往 0 壓（D13 試跑：a 平均從 0.8 掉到 0.6）
-map_float_term <- function(v, s2, pos = TRUE) {
+# free：fix() 固定的斜率不算先驗的資料時，只有自由的元素進平均與離差
+map_float_term <- function(v, s2, pos = TRUE, free = NULL) {
   force(v)
   force(s2)
+  free <- if (!is.null(free)) tl(free)
   function(E) {
     x <- E$val[[v]]
+    if (!is.null(free)) x <- x$reshape(-1L)$index_select(1L, free)
     la <- if (pos) x$log() else x
     d <- la - la$mean()
     (d * d)$sum()$neg() / s2
@@ -485,8 +492,10 @@ map_float_term <- function(v, s2, pos = TRUE) {
 # gen_model(outer = ) 的設定：回傳一個函數，產生器拿到各外層參數的變換種類（kinds）後呼叫它
 jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.5, data = NULL, fixed = NULL) {
   force(fixed); force(model); force(jacobian); force(boundary); force(slope_prior); force(slope_sd); force(data)
-  function(kinds) {
+  function(kinds, held = list()) {
   outer <- names(kinds)
+  # fix() 固定、不算先驗的資料的元素
+  free_of <- function(v) if (!is.null(h <- held[[v]]) && !isTRUE(h$as_data)) which(is.na(as.numeric(h$values)))
   positive <- outer[kinds == "log"]
   extra <- list()
   info <- list(jacobian = jacobian, boundary = character(), slope = list(), slope_written = jaba_written_slopes(model, kinds))
@@ -495,10 +504,12 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
     if (n) info$no_boundary <- if (jacobian) "the objective includes the Jacobian (jacobian = TRUE)" else "boundary = FALSE"
   } else {
     bt <- jaba_boundary_terms(model, kinds, data)
-    for (t in bt$add) extra <- c(extra, list(map_ba_term(t)))
+    for (t in bt$add) extra <- c(extra, list(map_ba_term(t, held[[t$var]])))
     bs <- unique(vapply(bt$add, \(t) t$var, ""))
     info$no_boundary <- bt$why
     bc <- jaba_hier_corr(model, data)
+    # 整個固定的相關矩陣不估計
+    bc <- bc[!vapply(bc, \(v) !is.null(held[[v]]) && !anyNA(held[[v]]$values), logical(1))]
     for (v in bc) extra <- c(extra, list(map_ba_logdet_term(v)))
     info$boundary <- c(bs, bc)
   }
@@ -506,9 +517,9 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
   if (slope_prior == "float") {
     sp <- jaba_slope_params(model, positive, outer)
     # 只有一個斜率時 floating 先驗是常數（log a 減自己的平均恆為 0）：保留使用者的先驗
-    sp <- sp[!vapply(names(sp), \(v) jaba_scalar_param(model, v), logical(1))]
+    sp <- sp[!vapply(names(sp), \(v) jaba_scalar_param(model, v) || length(free_of(v)) == 1L, logical(1))]
     for (v in names(sp)) {
-      extra <- c(extra, list(map_float_term(v, 2 * slope_sd^2, sp[[v]] == "positive")))
+      extra <- c(extra, list(map_float_term(v, 2 * slope_sd^2, sp[[v]] == "positive", free_of(v))))
     }
     drop <- names(sp)
     info$slope <- sp
@@ -530,6 +541,8 @@ jaba_check_boundary <- function(model, fit, tol_scale = 1e-3, tol = 1e-8) {
   pw <- stats::setNames(vapply(hier, \(t) t$power, numeric(1)), vapply(hier, \(t) t$var, ""))
   hit <- unlist(lapply(pos, \(v) {
     x <- as.numeric(nat[[v]])
+    # fix() 固定的元素不是估計值（列出元素時照位置，所以長度相同才對得上）
+    if (length(h <- fm[[v]]$held) == length(x)) x[!is.na(h)] <- NA
     k <- if (v %in% names(pw)) pw[[v]] else 1
     low <- which.min(x^k)
     if (x[low]^k < if (v %in% names(pw)) tol_scale else tol) sprintf("%s = %.2g", if (length(x) > 1L) sprintf("%s[%d]", v, low) else v, x[low])
