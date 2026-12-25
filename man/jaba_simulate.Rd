@@ -19,5 +19,6 @@ latent variables).
 }
 \description{
 Draws the latent variables and the observed variables from the model with the outer parameters at their estimates.
-Covariates, indices and the design stay as in the data of the fit.
+Covariates, indices and the design stay as in the data of the fit. Elements held by \verb{|> fix()} keep their values, also
+with \code{as_data = TRUE}.
 }

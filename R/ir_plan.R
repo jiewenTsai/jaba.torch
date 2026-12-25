@@ -159,7 +159,14 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   #   把共用 |> vi() 路由進 ψ 層並預設啟用 CVI（psi_method = "cvi"），零新增語法關鍵字。
   rules <- tr$rules %||% list()
   vi_vars <- names(Filter(\(r) identical(r$rule, "vi"), rules))
-  quad_explicit <- unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid))
+  latent_vars <- unique(c(unlist(tr$latent, use.names = FALSE), vi_vars)) %||% character()
+  auto_lat <- tr$latent$auto %||% character()
+  explicit_lat <- setdiff(latent_vars, auto_lat)
+  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
+  # fix() 不能和 quadrature()、laplace() 寫在一起，所以有固定元素的變數一律自動分層，其他變數有標記時也是。
+  # 自動分到單位層的，和寫了 quadrature() 的一樣算
+  held_free <- unlist(lapply(held, `[[`, "free_var"), use.names = FALSE)
+  quad_explicit <- unique(c(tr$latent$sr, tr$latent$quadrature, tr$latent$grid, intersect(held_free, auto$sr)))
   cvi_psi_vars <- character()
   if (length(vi_vars) > 0L && length(quad_explicit) > 0L) {
     # 檢查是否為 bifactor 星狀樹（例如 g |> vi() + s |> quadrature()）：若是則維持單位層折疊 + 學的 VI
@@ -172,12 +179,6 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
       vi_vars <- character()
     }
   }
-  latent_vars <- unique(c(unlist(tr$latent, use.names = FALSE), vi_vars, cvi_psi_vars)) %||% character()
-  auto_lat <- tr$latent$auto %||% character()
-  explicit_lat <- setdiff(latent_vars, auto_lat)
-  auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
-  # fix() 不能和 quadrature()、laplace() 寫在一起，所以有固定元素的變數一律自動分層，其他變數有標記時也是
-  held_free <- unlist(lapply(held, `[[`, "free_var"), use.names = FALSE)
   has_explicit <- length(explicit_lat) > 0L || length(auto_lat) > 0L
   auto_lat <- union(auto_lat, setdiff(intersect(held_free, c(auto$random, auto$sr)), explicit_lat))
   fixed <- auto$fixed

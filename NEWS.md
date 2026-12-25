@@ -15,6 +15,8 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
 - With MAP a variable that is integrated out and has `fix()` gets the defaults of a variable marked `quadrature()` or
   `laplace()`: the boundary term for its SD and the floating slope prior. It cannot be marked, so adding `fix()` used to drop
   them without a message. The fit prints which defaults it used. `boundary = FALSE` and `slope_prior = "model"` turn them off.
+- `fix()` follows the same rule with `psi = "cvi"`. When the shared variable is marked `|> variational()` and the variable of
+  each unit has `fix()`, the model is fitted by collapsed variational inference; `fix()` counts as the mark it replaces.
 - The warning about many free outer elements says how to integrate a variable with `fix()` whose prior has no unknown
   parameter, such as `theta ~ normal(0, 1, dim = N) |> fix(v)`.
 - With two kinds of slopes in one model, `a[item]` and `exp(la[item])`, the floating slope prior used the scale of the last one
@@ -42,7 +44,7 @@ New:
 - New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
   collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
   It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
-  sets from a fit.
+  sets from a fit. Elements held by `fix()` keep their values in the simulated data, also with `as_data = TRUE`.
 - `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
   the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
   evaluation. `fit$records$cvi$stacked` tells which one was used.
