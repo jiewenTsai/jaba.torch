@@ -239,6 +239,7 @@ print.jaba_check_result <- function(x, ...) {
 #' A variable with `fix()` is integrated out only when its prior has an unknown parameter. With `theta ~ normal(0, 1, dim = N)
 #' |> fix(v)` the free abilities are estimated as parameters, which is not what `quadrature()` does. Write
 #' `s ~ half_normal(1)`, `theta ~ normal(0, s, dim = N) |> fix(v)` and `jaba_fit(fixed = list(s = 1))`.
+#' A variable of the units with `fix()` together with `|> variational()` on the shared one gives collapsed variational inference.
 #' `fix()` works with `tie()`. In `multi_normal()` some elements of a row can be fixed; the free ones then have their marginal distribution, and
 #' with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
 #' classes in `data` with `NA` for the others and write `z ~ categorical(w, observed = TRUE) |> enumerate()`. They count as data

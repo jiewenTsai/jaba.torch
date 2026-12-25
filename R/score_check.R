@@ -46,7 +46,7 @@ sim_plan <- function(fit) {
   dat_all <- c(data[names(data) %in% used], constants[names(constants) %in% used])
   mod <- fit$spec$module
   nat <- lapply(mod$transform$to_natural(fit$par), as.numeric)
-  # |> fix() 與綁在一起的參數由模組給自然尺度的值；元素不完整的變數（部分固定）不支援
+  # 綁在一起的參數由模組給自然尺度的值。fix() 固定的元素在 IR 裡是常數，外層變數的也在 nat 裡
   ir0 <- jaba.ir::ir_compile(tr$code, dat_all)
   outer <- setdiff(intersect(names(nat), names(ir0$vars)), names(dat_all))
   for (v in outer) {
@@ -57,7 +57,9 @@ sim_plan <- function(fit) {
   g <- seq_len(jaba.ir::ir_n_rows(ir0))
   # 外層參數已有值，它們的先驗列不抽
   tgt <- vapply(ir0$decls, `[[`, character(1), "target")[ir0$row_decl]
-  g <- g[!(tgt %in% outer & ir0$row_stoch)]
+  # fix(as_data = TRUE) 另外有一份固定值當作先驗的觀測值：固定的元素不重抽，這一份也不抽
+  copies <- unlist(lapply(tr$held, `[[`, "data_var"), use.names = FALSE)
+  g <- g[!(tgt %in% c(outer, copies) & ir0$row_stoch)]
   lev <- jaba.ir::ir_row_levels(ir0, g)
   key <- paste(lev, ir0$row_decl[g])
   grp <- split(g, factor(key, levels = unique(key[order(lev, ir0$row_decl[g])])))
@@ -72,7 +74,9 @@ sim_plan <- function(fit) {
   for (v in obs) if (anyNA(dat_all[[v]])) fail("`", v, "` has missing values; this is not supported yet")
   # 使用者寫在工作環境裡、沒有登記的函數，擬合時也找得到
   own <- Filter(is.function, sapply(setdiff(used, names(dat_all)), gen_user_fun, simplify = FALSE))
-  list(ir = ir0, groups = grp, observed = obs, latent = setdiff(drawn, obs), data = data, funs = own)
+  # tie()：抽的是 <name>_free，使用者的變數（元素照它的位置，fix() 固定的也在裡面）一起給
+  tied <- names(Filter(\(t) (t$free_var %||% "") %in% drawn, tr$tie %||% list()))
+  list(ir = ir0, groups = grp, observed = obs, latent = c(setdiff(drawn, obs), intersect(tied, names(ir0$values))), data = data, funs = own)
 }
 
 # 一批列的引數：每個引數一個向量（每列一個數）。式子能一次算完的（row_values()）一次算完，其他的一列一列算。
@@ -139,7 +143,8 @@ sim_data <- function(pl, values) {
 #' Simulate data sets from a fitted model
 #'
 #' Draws the latent variables and the observed variables from the model with the outer parameters at their estimates.
-#' Covariates, indices and the design stay as in the data of the fit.
+#' Covariates, indices and the design stay as in the data of the fit. Elements held by `|> fix()` keep their values, also
+#' with `as_data = TRUE`.
 #'
 #' @param fit A fit of [jaba_fit()].
 #' @param nsim Number of data sets.
@@ -227,7 +232,7 @@ jaba_score_check <- function(fit, nsim = 100L, n_draws = 200L, points_ref = NULL
   tot <- shift(G$method - G$reference)
   sh <- shift(G$method - G$reference_coarse)
   un <- shift(G$reference_coarse - G$reference)
-  nm <- unlist(lapply(th, \(k) if (fit$par[[k]]$numel() == 1L) k else sprintf("%s[%d]", k, seq_len(fit$par[[k]]$numel()))))
+  nm <- casewise_labels(sp$module, th, vapply(fit$par, \(t) as.integer(t$numel()), integer(1)))
   b <- colMeans(tot)
   m <- mc(tot)
   tab <- data.frame(parameter = nm, bias = b, mcse = m, lower = b - 1.96 * m, upper = b + 1.96 * m,

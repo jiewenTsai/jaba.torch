@@ -244,13 +244,24 @@ gen_held_nobs <- function(ir, held, row_unit, n_unit, n_obs, psi, lay, obs_rows)
   as.integer(if (one) max(n_unit, 1L + alone) else n_unit + alone)
 }
 
-# ψ 層固定元素的那一格：normal(固定值, 1)
-gen_held_dummy <- function(v, at, value) {
+# ψ 層固定元素的那一格：normal(固定值, 1)。len：整個變數的長度；ψ 疊了 S 組時（E$draw）每一組都要算
+gen_held_dummy <- function(v, at, value, len) {
   force(v)
+  force(len)
   it <- tl(at)
   x0 <- tt(value)
   const <- 0.5 * length(at) * log(2 * pi)
-  function(E) (E$psi[[v]]$index_select(1L, it) - x0)$pow(2)$sum() * (-0.5) - const
+  function(E) {
+    x <- E$psi[[v]]
+    S <- as.integer(x$numel() / len)
+    if (S > 1L) {
+      E$hit <- TRUE
+      x <- x$reshape(c(S, len))$index_select(2L, it)
+    } else {
+      x <- x$index_select(1L, it)
+    }
+    (x - x0)$pow(2)$sum() * (-0.5) - const * S
+  }
 }
 
 gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
@@ -1650,7 +1661,12 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         val <- f(E)
         if (is_mat) val <- val$t()
         flat <- val$reshape(shp)$expand(c(n, cc))$reshape(-1L)
-        E$val[[v]] <- if (whole) flat else (E$val[[v]] %||% torch::torch_zeros(n_tot, dtype = dt64()))$scatter(1L, pt, flat)
+        old <- E$val[[v]]
+        # fix() 固定的元素在 ψ 裡，而且 ψ 疊了 S 組：每一組都要寫進固定值
+        S <- if (v %in% psi && !is.null(old)) as.integer(old$numel() / n_tot) else 1L
+        E$val[[v]] <- if (whole) flat else if (S > 1L) {
+          old$scatter(1L, tl(outer(as.integer(t(pos)), (seq_len(S) - 1L) * n_tot, `+`)), flat$`repeat`(S))
+        } else (old %||% torch::torch_zeros(n_tot, dtype = dt64()))$scatter(1L, pt, flat)
         NULL
       })
     }
@@ -1679,7 +1695,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       if (!is.null(fin)) outer_f <- c(outer_f, list(slim(\(E) fin(E)$sum())))
     }
   }
-  for (h in psi_held) outer_f <- c(outer_f, list(gen_held_dummy(h$v, h$at, h$value)))
+  for (h in psi_held) outer_f <- c(outer_f, list(gen_held_dummy(h$v, h$at, h$value, length(ir$values[[h$v]]))))
   det_all <- unique(unlist(lapply(outer_k, \(st) if (identical(ir$decls[[st$k]]$type, "determ")) ir$decls[[st$k]]$target)))
   # 有固定元素的變數不是算出來的量（tie() 的除外，它的自由元素讀 <name>_free）
   det_all <- setdiff(det_all, c(lay$fixed, lay$random, lay$sr, held_all))
