@@ -92,3 +92,127 @@ test_that("a derived function of the shared layer falls back to the separate eva
   expect_equal(coef(r$a)[1:2], coef(r$b)[1:2], tolerance = 1e-4)
   if (!r$b$records$cvi$stacked) expect_match(r$b$records$cvi$stacked_why, "cannot be stacked|differs")
 })
+
+# What the generator learnt apart from the stacked evaluation: bounds, bends, own functions, ifelse(), smooth curves
+binary <- function(d, eta = d$eta) as.integer(eta + rlogis(length(eta)) > 0)
+
+test_that("prior bounds on the scale without bounds (jacobian = TRUE) are stacked", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  d <- sim()
+  x <- rnorm(length(d$eta))
+  dat <- c(d[1:4], list(x = x, y = binary(d, d$eta + 0.7 * x)))
+  m <- jaba_model({
+    b0 ~ normal(0, 5, lower = -1, upper = 3)
+    g ~ normal(0, 1, lower = 0.05)
+    s_u ~ lognormal(0, 1, upper = 2)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    u ~ normal(0, s_u, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + g * x + theta[person] + u[rater], observed = TRUE)
+  })
+  same_fit(two_ways(m, dat, jacobian = TRUE))
+  same_fit(two_ways(m, dat))
+  gm <- jaba.torch:::gen_model(m, dat, bayes = TRUE)
+  expect_true(gm$jacobian)
+  # three equal draws: three times the separate prior, Jacobian included
+  par <- gm$par
+  par$u <- lumos::lumos_tensor(seq(-1, 1, length.out = 10L))
+  p3 <- par
+  p3$u <- lumos::lumos_tensor(rep(seq(-1, 1, length.out = 10L), 3L))
+  expect_equal(as.numeric(gm$prior_stacked(3L)(p3)), 3 * as.numeric(gm$prior(par)), tolerance = 1e-12)
+})
+
+test_that("own functions, ifelse(), a bend of a parameter and a smooth curve are stacked", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  old <- options(jaba.ir.custom_funs = list(soft = function(x) log(1 + exp(2 * x)) / 2, half = function(x, k = 0.5) {
+    z <- plogis(x)
+    k * z + (1 - k) * x
+  }))
+  on.exit(options(old))
+  d <- sim()
+  x <- rnorm(length(d$eta))
+  dat <- c(d[1:4], list(x = x, group = rep(0:1, length.out = length(x)), y = binary(d, d$eta + 0.8 * x)))
+  m <- jaba_model({
+    b0 ~ normal(0, 5)
+    g ~ normal(0, 2)
+    s_u ~ half_normal(2)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    u ~ normal(0, s_u, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + max(g, 0) * x + half(theta[person]) + ifelse(group == 1, u[rater], soft(u[rater])), observed = TRUE)
+  })
+  same_fit(two_ways(m, dat))
+  b <- jaba.ir::smooth_basis(round(runif(length(x), 6, 18), 1))
+  m2 <- jaba_model({
+    b0 ~ normal(0, 5)
+    slope ~ normal(0, 1)
+    curve_sd ~ gamma(2, 2)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    w ~ normal(0, curve_sd, dim = K) |> laplace()
+    y ~ bernoulli(logit = b0 + theta[person] + slope * line + wiggle %*% w, observed = TRUE)
+  })
+  same_fit(two_ways(m2, c(dat, b[c("line", "wiggle", "K")])))
+})
+
+test_that("the check for bends uses the objective of the variational fit", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  # two answers per person and few per rater: the Laplace gradient at the variational estimates is far from 0
+  set.seed(3)
+  n <- 60L
+  r <- 45L
+  d <- list(N = n, R = r, person = rep(seq_len(n), each = 2L), rater = as.integer(replicate(n, sample(r, 2L))), x = rnorm(2L * n))
+  eta <- rnorm(n)[d$person] + rnorm(r, 0, 2)[d$rater]
+  m <- jaba_model({
+    b0 ~ normal(0, 5)
+    g ~ normal(0, 2)
+    s_t ~ half_normal(2)
+    s_u ~ half_normal(2)
+    theta ~ normal(0, s_t, dim = N) |> quadrature(points = 9)
+    u ~ normal(0, s_u, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + max(g, 0) * x + theta[person] + u[rater], observed = TRUE)
+  })
+  fit <- function(b) {
+    set.seed(4)
+    suppressWarnings(jaba_fit(m, c(d, list(y = as.integer(eta + b * d$x + rlogis(2L * n) > 0))), psi = "cvi", seed = 1L, threads = 1L))
+  }
+  f <- fit(1)
+  expect_gt(coef(f)[["g"]], 0.2)
+  expect_false(f$records$bend_check$warned)
+  expect_lt(f$records$bend_check$gradient_se, 1e-2)
+  f0 <- fit(-1)
+  expect_lt(abs(coef(f0)[["g"]]), 1e-3)
+  # exactly on the bend
+  f0$par$g <- f0$par$g * 0
+  expect_warning(f0 <- jaba.torch:::jaba_bend_check(f0), "stopped at a bend")
+  expect_true(f0$records$bend_check$warned)
+})
+
+test_that("a mode on a bend is explained with psi = \"cvi\" too, and an estimate on a bound is noted", {
+  skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
+  d <- sim()
+  set.seed(6)
+  x <- rnorm(length(d$eta))
+  dat <- c(d[1:4], list(x = x, y = binary(d, d$eta - 0.9 * x)))
+  m <- jaba_model({
+    b0 ~ normal(0, 5)
+    s_u ~ half_normal(2)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 21)
+    u ~ normal(0, s_u, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + pmax(theta[person], -0.5) + u[rater], observed = TRUE)
+  })
+  expect_error(suppressWarnings(jaba_fit(m, dat, psi = "cvi", threads = 1L)), "has a bend")
+  m2 <- jaba_model({
+    b0 ~ normal(0, 5)
+    g ~ normal(0, 1, lower = 0.1)
+    s_u ~ half_normal(2)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    u ~ normal(0, s_u, dim = R) |> laplace()
+    y ~ bernoulli(logit = b0 + g * x + theta[person] + u[rater], observed = TRUE)
+  })
+  f <- suppressWarnings(jaba_fit(m2, dat, psi = "cvi", threads = 1L))
+  expect_equal(f$convergence, 0L)
+  expect_equal(f$records$at_bound, "g")
+  expect_equal(f$se[["g"]], 0)
+})
