@@ -23,7 +23,7 @@ jaba_cut(
 model decides.}
 
 \item{...}{Arguments of the model generator (\code{points}, \code{coords}), of \code{\link[lumos:lumos-fit]{lumos::lumos_setup()}} and of
-\code{\link[lumos:lumos-fit]{lumos::lumos_fit()}} (\code{threads}, \code{maxit}, \code{fixed}, ...).}
+\code{\link[lumos:lumos-fit]{lumos::lumos_fit()}} (\code{threads}, \code{maxit}, \code{fixed}, ...). \code{fixed} is on the unconstrained scale here (the log of an SD).}
 }
 \value{
 A \code{cut_fit} object: a list with the fits \code{stage1} and \code{stage2}, the values of the cut parameters
@@ -49,4 +49,13 @@ misspecified. Both stages need the same latent variable of the units, integrated
 integrated layer.
 \item \code{"naive"} takes the cut parameters as known.
 }
+
+The prior of a cut parameter may have an unknown parameter, \code{b ~ normal(0, sb, dim = J) |> cut()}. Stage 1 then
+estimates \code{sb} and integrates \code{b} out with the Laplace approximation; the values that stage 2 gets are the modes of
+\code{b}. When another variable is marked, for example with \code{quadrature()}, write \verb{|> laplace() |> cut()}.
+
+\code{fix()} follows the rule in \code{\link[=jaba_fit]{jaba_fit()}} (section Fixed values), and each stage prints it. Fixed elements of a cut
+parameter keep their values and places in \code{cut_values}, with a variance of 0. When elements of the latent variable are
+fixed (\code{theta ~ normal(g * x, 1, dim = N) |> fix(v)}), they set its scale: stage 1 estimates its mean and SD, and stage 2
+uses the model as it is written.
 }

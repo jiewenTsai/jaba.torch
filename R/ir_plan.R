@@ -96,6 +96,26 @@ normalize_tie_inits <- function(inits, tr, caller = "jaba_check") {
   list(inits = inits, mapped_free = mapped_free, alias_of = alias_of)
 }
 
+# 目標函數只留讀到未知數的列。只讀到 fix() 固定值的觀測列（能力固定的人在難度固定的題目上的答案）是常數，
+# 但是屬於概似：留下來，logLik() 與 AIC 才不會少算。as_data = TRUE 時固定值自己的列也是
+gen_held_rows <- function(ir, held) {
+  at <- unlist(lapply(names(ir$held), \(v) ir$def[[v]][ir$held[[v]]]), use.names = FALSE)
+  below <- jaba.ir::ir_dependents(ir, at[!is.na(at)], through_stoch = FALSE)
+  own <- vapply(ir$decls, \(d) d$target %in% unlist(lapply(held, `[[`, "data_var")), logical(1))[ir$row_decl]
+  add <- which(ir$row_stoch & ir$row_obs & !ir$layer$row_in_obj & (own | seq_along(ir$row_obs) %in% below))
+  if (!length(add)) return(ir)
+  l <- ir$layer
+  l$keep_row[add] <- TRUE
+  l$row_in_obj[add] <- TRUE
+  l$row_layer[add] <- "data"
+  det <- setdiff(jaba.ir::ir_ancestors(ir, add), which(ir$row_stoch | l$need_det))
+  l$need_det[det] <- TRUE
+  l$row_in_obj[det] <- TRUE
+  l$row_layer[det] <- "determ"
+  ir$layer <- l
+  ir
+}
+
 # jaba_model() 的物件與資料 → 分好層、補好起始值的 IR、靜態計算圖計畫（ir_graph_plan）與外層參數規格（gen_program()）
 gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
                      coords = NULL, inference = NULL) {
@@ -120,16 +140,18 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     used <- all.names(tr$code)
     data_used <- data[names(data) %in% used]
     const_used <- constants[names(constants) %in% used]
-    for (v in names(tr$fix)) {
-      fv <- tr$fix[[v]]
-      x <- inits[[v]] %||% fv
-      x[!is.na(fv)] <- fv[!is.na(fv)]
-      inits[[v]] <- x
-    }
     dat_all <- c(data_used, const_used)
     ir <- jaba.ir::ir_compile(tr$code, dat_all, inits = inits)
-    gen_fix_at_end(ir, tr$fix)
   }
+  # fix()：固定的元素在 IR 裡是常數（位置在 ir$held），哪些固定、算不算先驗的資料在 tr$held（jaba.ir 0.7.0）
+  held <- tr$held %||% list()
+  for (v in intersect(names(held), names(ir$values))) {
+    x <- as.numeric(held[[v]]$values)
+    ir$values[[v]][!is.na(x)] <- x[!is.na(x)]
+  }
+  held_dist <- gen_held_dist(dsl, held)
+  gen_fix_classes(held, held_dist)
+  gen_fix_at_end(held, held_dist)
 
   # 逐變數推論規則表（jaba.ir 0.6.0）：
   # - 純單位層 |> vi()（或 bifactor 一般因素 |> vi() + 特定因素 |> quadrature()）走單位層變分嵌入（u）。
@@ -154,6 +176,10 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   auto_lat <- tr$latent$auto %||% character()
   explicit_lat <- setdiff(latent_vars, auto_lat)
   auto <- auto_layers(ir, names(data_used), latent = latent_vars, bayes = bayes, assigned = explicit_lat)
+  # fix() 不能和 quadrature()、laplace() 寫在一起，所以有固定元素的變數一律自動分層，其他變數有標記時也是
+  held_free <- unlist(lapply(held, `[[`, "free_var"), use.names = FALSE)
+  has_explicit <- length(explicit_lat) > 0L || length(auto_lat) > 0L
+  auto_lat <- union(auto_lat, setdiff(intersect(held_free, c(auto$random, auto$sr)), explicit_lat))
   fixed <- auto$fixed
   ordered_par <- tr$ordered %||% list()
   ord_names <- names(ordered_par) %||% character()
@@ -169,12 +195,10 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     mult = jaba.ir::ir_product_factors(tr$code, names(dat_all)),
     roles = roles,
     scale = scale,
-    fix = tr$fix %||% list(),
     ordered = ordered_par,
     user_init_vars = user_init_vars
   )
 
-  has_explicit <- length(explicit_lat) > 0L || length(auto_lat) > 0L
   rnd_vars <- if (has_explicit) {
     setdiff(unique(c(tr$latent$random, tr$latent$laplace, cvi_psi_vars, intersect(auto$random, auto_lat))), vi_vars)
   } else {
@@ -219,16 +243,23 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
           "`|> variational()` on the shared one gives collapsed variational inference")
       } else ""), call. = FALSE)
   })
+  if (length(held)) ir <- gen_held_rows(ir, held)
   jaba.ir::ir_validate(ir)
   gp <- jaba.ir::ir_graph_plan(ir,
     rules = eff_rules,
-    fix = tr$fix %||% list(),
     ordered = ordered_par,
     prior = if (bayes) "map" else "ml"
   )
-  prog <- gen_program(ir, map = tr$map %||% list())
+  prog <- gen_program(ir)
   prog$meta$tr <- tr
+  prog$meta$held <- held
+  prog$meta$held_dist <- held_dist
+  # 固定值不算資料、又沒有自由元素時，先驗的未知數沒有資料，不估計：說出來，不要無聲消失
+  free_stoch <- unique(vapply(ir$decls[ir$row_decl[ir$row_stoch & !ir$row_obs]], `[[`, character(1), "target"))
+  prog$meta$held_lost <- setdiff(intersect(unlist(lapply(held, `[[`, "unknown")), free_stoch), c(fixed, rnd_vars, sr_vars, mz_vars))
   prog$meta$data_used <- data_used
+  prog$meta$user_init_vars <- user_init_vars
+  prog$meta$cut <- names(jaba_cut_vars(dsl))
   prog$meta$sr_adaptive <- tr$sr_adaptive
   prog$meta$sr_grid <- tr$sr_grid
   prog$meta$vi <- tr$vi

@@ -33,7 +33,7 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
   }
   if (length(bk$enumerate)) out <- c(out, sprintf("%s: exact sum over the classes", nm(bk$enumerate)))
   if (length(gm$psi)) {
-    q <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1)))
+    q <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1))) - length(unlist(gm$psi_held))
     out <- c(out, if (identical(sp$psi_method, "cvi")) {
       sprintf("%s: collapsed variational inference (%s draws); the objective estimates a lower bound and is not itself a guaranteed bound",
         nm(gm$psi), fit$records$cvi$S %||% sp$cvi$S %||% 16L)
@@ -41,6 +41,7 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
       sprintf("%s: Laplace approximation (%d effects together)", nm(gm$psi), q)
     })
   }
+  out <- c(out, gm$held_notes)
   if (!is.null(map)) {
     fl <- map$slope_params
     if (length(fl) && identical(map$slope_prior, "float")) {
