@@ -357,7 +357,8 @@ test_that("jaba_cut() with fixed persons, fixed cut parameters and fixed paramet
     th ~ normal(g[1] * x + g[2] * x2, 1, dim = N) |> quadrature(points = 31)
     y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
   }))
-  o <- he_hess_max(numeric(5), \(q) ll(c(q[1], -0.5, q[2], 0.6, q[3]), 0, exp(q[4])))
+  # 固定的難度定住原點：第一步的平均數也自由
+  o <- he_hess_max(numeric(5), \(q) ll(c(q[1], -0.5, q[2], 0.6, q[3]), q[5], exp(q[4])))
   b <- c(o$par[1], -0.5, o$par[2], 0.6, o$par[3])
   for (p in expression(normal(0, 2, dim = J) |> fix(vb) |> cut(), normal(0, 2, dim = J) |> fix(vb, as_data = TRUE) |> cut())) {
     f <- suppressMessages(jaba_cut(m(p), d))
@@ -380,9 +381,9 @@ test_that("jaba_cut() with fixed persons, fixed cut parameters and fixed paramet
   f <- suppressMessages(jaba_cut(m, d))
   expect_identical(as.vector(f$cut_values$b)[c(2, 4)], c(-0.5, 0.6))
   expect_equal(unname(diag(f$vcov_cut) > 0), c(TRUE, FALSE, TRUE, FALSE, TRUE))
-  inner <- \(q, h) optim(numeric(3), \(z) -ll(c(z[1], -0.5, z[2], 0.6, z[3]), 0, exp(h[2])) - sum(dnorm(z, 0, exp(h[1]), log = TRUE)), method = "BFGS", control = list(reltol = 1e-12))
+  inner <- \(q, h) optim(numeric(3), \(z) -ll(c(z[1], -0.5, z[2], 0.6, z[3]), h[3], exp(h[2])) - sum(dnorm(z, 0, exp(h[1]), log = TRUE)), method = "BFGS", control = list(reltol = 1e-12))
   s1 <- coef(f$stage1)
-  expect_equal(as.vector(f$cut_values$b)[c(1, 3, 5)], inner(NULL, log(c(s1[["sb"]], s1[["cut_sd_th"]])))$par, tolerance = 1e-3)
+  expect_equal(as.vector(f$cut_values$b)[c(1, 3, 5)], inner(NULL, c(log(c(s1[["sb"]], s1[["cut_sd_th"]])), s1[["cut_mean_th"]]))$par, tolerance = 1e-3)
 })
 
 test_that("the default slope prior leaves the fixed slopes out, or counts them with as_data = TRUE", {

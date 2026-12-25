@@ -177,8 +177,9 @@ test_that("jaba_cut() with fix() equals two stages by hand", {
     L <- vapply(g, \(t) colSums(dbinom(t(Y), 1, plogis(t - b), log = TRUE)), numeric(d$N))
     sum(log(rowSums(exp(L) * vapply(g, \(t) dnorm(t, mu, s) + numeric(d$N), numeric(d$N))) * (g[2] - g[1])))
   }
-  o <- optim(numeric(d$J), \(u) -ll(c(-1, u[-1]), 0, exp(u[1])), method = "BFGS", control = list(reltol = 1e-12))
-  b <- c(-1, o$par[-1])
+  # 固定的難度定住原點：第一步的平均數也自由
+  o <- optim(numeric(d$J + 1L), \(u) -ll(c(-1, u[-(1:2)]), u[2], exp(u[1])), method = "BFGS", control = list(reltol = 1e-12))
+  b <- c(-1, o$par[-(1:2)])
   expect_equal(as.vector(f$cut_values$b), b, tolerance = 1e-3)
   expect_equal(unname(coef(f$stage2)[["g"]]), optimize(\(k) -ll(b, k * d$x, 1), c(-2, 3), tol = 1e-8)$minimum, tolerance = 2e-3)
 })
