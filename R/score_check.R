@@ -73,7 +73,8 @@ sim_plan <- function(fit) {
   list(ir = ir0, groups = grp, observed = obs, latent = setdiff(drawn, obs), data = data)
 }
 
-# 一批列的引數。先整批向量化算（`[` 逐元素取值），長度不對才一列一列算
+# 一批列的引數。先整批向量化算（`[` 逐元素取值），長度不對才一列一列算。max(x, 0)、sum()、B %*% w 在整批上會把全部的列
+# 併成一個數：讀到迴圈索引卻只有一個值就是併過了；其他的再抽幾列對答案
 sim_args <- function(ir, rows, values, by_row) {
   d <- ir$decls[[ir$row_decl[rows[1L]]]]
   ex <- jaba.ir::ir_dist_args(d)
@@ -81,7 +82,17 @@ sim_args <- function(ir, rows, values, by_row) {
     grid <- as.list(as.data.frame(d$grid[rows - ir$gid0[d$id], , drop = FALSE]))
     env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = jaba.ir::ir_fun_env())
     a <- tryCatch(lapply(ex, \(e) as.numeric(eval(e, c(grid, list(`[` = jaba.ir::ir_elementwise_bracket)), env))), error = \(e) NULL)
-    if (!is.null(a) && all(lengths(a) %in% c(1L, length(rows))) && !anyNA(unlist(a))) return(a)
+    n <- length(rows)
+    pooled <- !is.null(a) && n > 1L && any(lengths(a) == 1L & vapply(ex, \(e) any(all.vars(e) %in% names(grid)), logical(1)))
+    if (!is.null(a) && !pooled && all(lengths(a) %in% c(1L, n)) && !anyNA(unlist(a))) {
+      at <- unique(round(seq(1, n, length.out = min(n, 8L))))
+      b <- sim_args(ir, rows[at], values, TRUE)
+      same <- vapply(names(ex), \(nm) {
+        v <- lapply(b, `[[`, nm)
+        all(lengths(v) == 1L) && isTRUE(all.equal(as.numeric(unlist(v)), rep_len(a[[nm]], n)[at]))
+      }, logical(1))
+      if (all(same)) return(a)
+    }
   }
   lapply(rows, \(g) lapply(stats::setNames(names(ex), names(ex)), \(nm) jaba.ir::ir_row_param(ir, g, nm, values)))
 }
@@ -214,7 +225,8 @@ jaba_score_check <- function(fit, nsim = 100L, n_draws = 200L, points_ref = NULL
   V <- fit$vcov[seq_len(P), seq_len(P), drop = FALSE]
   se <- sqrt(diag(V))
   # 目標是負的對數概似：偏誤 = -V * E[梯度差]，換成 SE 單位
-  shift <- \(D) -sweep(D %*% V, 2L, se, "/")
+  # 停在先驗界限上的參數沒有 SE（0），也就沒有以 SE 為單位的偏誤：NA
+  shift <- \(D) -sweep(D %*% V, 2L, ifelse(se > 0, se, NA), "/")
   mc <- \(B) apply(B, 2L, stats::sd) / sqrt(nrow(B))
   tot <- shift(G$method - G$reference)
   sh <- shift(G$method - G$reference_coarse)
@@ -226,6 +238,7 @@ jaba_score_check <- function(fit, nsim = 100L, n_draws = 200L, points_ref = NULL
     shared = colMeans(sh), unit = colMeans(un))
   tab$verdict <- ifelse(pmax(abs(tab$lower), abs(tab$upper)) < limit, "ok",
     ifelse(tab$lower > limit | tab$upper < -limit, "large", "unclear"))
+  tab$verdict[!(se > 0)] <- "at bound"
   rownames(tab) <- NULL
   structure(list(table = tab, method = if (identical(sp$psi_method, "cvi")) "cvi" else "laplace", limit = limit,
     nsim = length(res), n_draws = n_draws, accept = vapply(res, `[[`, 0, "accept"), failed = sum(bad),
@@ -257,6 +270,8 @@ print.jaba_score_check <- function(x, digits = 3L, ...) {
       if (x$method == "laplace") "consider psi = \"cvi\"" else "consider more draws, cvi = list(S = ...)"))
   }
   if (length(unc)) cat(sprintf("Not decided at %d data sets: %s. Raise nsim.\n", x$nsim, paste(unc, collapse = ", ")))
-  if (!length(big) && !length(unc)) cat(sprintf("All parameters are within %.2f SE.\n", x$limit))
+  edge <- x$table$parameter[x$table$verdict == "at bound"]
+  if (length(edge)) cat(sprintf("On a bound of the prior, without a standard error, so not checked: %s.\n", paste(edge, collapse = ", ")))
+  if (!length(big) && !length(unc)) cat(sprintf("All %sparameters are within %.2f SE.\n", if (length(edge)) "other " else "", x$limit))
   invisible(x)
 }
