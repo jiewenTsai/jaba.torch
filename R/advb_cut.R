@@ -20,6 +20,14 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   psi_c <- mods$psi
   # 模式裡 cut(se = ) 是 naive、corrected 或 sandwich、而且沒有給 se 引數時照模式
   if (!se_given && !is.null(mods$se) && as.character(mods$se) %in% c("corrected", "sandwich", "naive")) se <- as.character(mods$se)
+  # 全部固定的參數沒有第一步可以估
+  for (v in psi_c) {
+    fx <- jaba_fixed_values(mods$m1, v, data)
+    if (length(fx) && !anyNA(fx)) {
+      stop(sprintf(paste0("jaba_cut: all values of `%s` are fixed by fix(), so there is nothing to estimate in the first stage. Give `%s` in `data`, ",
+        "take its statement out of the model, and use jaba_fit()"), v, v), call. = FALSE)
+    }
+  }
   shared <- cut_shared_units(mods)
   if (se == "sandwich") cut_sandwich_ok(mods, shared)
   # 模式裡 cut() 的設定：這條路（兩步的 ML / MAP）只認 se；draws、feedback 是抽樣用的。不靜默忽略
@@ -42,9 +50,20 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   setup_args <- dots[intersect(names(dots), setup_keys)]
   fit_args <- dots[intersect(names(dots), fit_keys)]
   if (!is.null(dots$points)) setup_args$points <- dots$points
+  own_names <- function(txt) {
+    for (nm in unlist(lapply(names(mods$latent), \(v) paste0(c("cut_sd_", "cut_loc_", "cut_scale_"), v)))) {
+      txt <- gsub(sprintf("`%s`", nm), sprintf("the %s of `%s` that jaba_cut() estimates", if (startsWith(nm, "cut_loc_")) "mean" else "SD",
+        sub("^cut_(sd|loc|scale)_", "", nm)), txt, fixed = TRUE)
+    }
+    txt
+  }
   build <- function(m, dat, st) {
     g <- do.call(gen_model, c(list(m, dat, inits = st), gen_args))
-    if (!gen_ok(g)) stop("cut_fit: a module could not be turned into a function: ", attr(g, "why"), call. = FALSE)
+    if (!gen_ok(g)) {
+      # 第一步換上的平均數與 SD 不在使用者的模式裡
+      why <- own_names(attr(g, "why"))
+      stop("cut_fit: a module could not be turned into a function: ", why, call. = FALSE)
+    }
     g
   }
   setup <- function(g, extra = list()) do.call(lumos_setup, c(list(g), utils::modifyList(setup_args, extra)))
@@ -56,22 +75,28 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       stop("cut_fit: fixed names that are not parameters of either module: ", paste(setdiff(names(fixed_all), owners), collapse = ", "), call. = FALSE)
     }
   }
-  run <- function(m, dat, st, se_fit = TRUE) {
+  run <- function(m, dat, st, stage, se_fit = TRUE) {
     g <- build(m, dat, st)
+    if (length(g$held_notes)) g$held_notes <- own_names(g$held_notes)
+    for (h in g$held_notes) message("jaba_cut, stage ", stage, ": ", h)
     fa <- fit_args
     fa$fixed <- NULL
     if (!is.null(fixed_all)) {
       fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
       if (length(fx)) fa$fixed <- fx
     }
-    f <- jaba_run_fit(c(list(setup(g), se = se_fit), fa), g)
+    fa <- c(list(spec = setup(g), se = se_fit), fa)
+    again <- jaba_class_fit(fa, g, setup, seed = setup_args$seed %||% 1L, caller = "jaba_cut")
+    f <- again$fit
+    g <- again$gm
+    f <- jaba_held_fit(f, g)
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
     f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
     list(gen = g, fit = f)
   }
   # naive：第一步只要 ψc 的值，不算它的 Hessian 與共變數
-  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), se_fit = se != "naive")
+  s1 <- run(mods$m1, cut_data1(mods, data), start_of(mods$m1), 1L, se_fit = se != "naive")
   # 第一步：ψc 在自然尺度的值與共變數。統一照 psi_c 順序索引，避免與 nat$var 順序不同造成張冠李戴
   nat <- lumos_natural(s1$fit)
   if (!all(psi_c %in% nat$var)) stop("cut_fit: cut variables must be parameters of the first module: ", paste(setdiff(psi_c, nat$var), collapse = ", "), call. = FALSE)
@@ -84,7 +109,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
   v1 <- if (!is.null(nat$vcov)) nat$vcov[pick_idx, pick_idx, drop = FALSE]
   if (se != "naive" && is.null(v1)) stop("cut_fit: the first module has no covariance (its Hessian is not positive definite); use se = \"naive\"", call. = FALSE)
-  s2 <- run(mods$m2, c(data, vals), start_of(mods$m2))
+  s2 <- run(mods$m2, c(data, vals), start_of(mods$m2), 2L)
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
   k2 <- length(lumos_pack(f2$par[th2]))
@@ -172,6 +197,21 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   }
   out$se <- sqrt(diag(out$vcov))
   structure(out, class = "cut_fit")
+}
+
+# 敘述 v ~ ... |> fix(x) 的 x；沒有 fix() 或算不出來時是 NULL
+jaba_fixed_values <- function(model, v, data) {
+  for (s in as.list(model$expr)[-1L]) {
+    if (!is.call(s) || !identical(s[[1L]], as.name("~")) || !identical(s[[2L]], as.name(v))) next
+    for (w in cut_peel(s[[3L]])$wraps) {
+      if (!identical(w[[1L]], as.name("fix"))) next
+      # fix(values)、fix(values = , as_data = )：不是 as_data 的那一個引數
+      a <- as.list(w)[-(1:2)]
+      a <- a[!(names(a) %||% rep("", length(a))) %in% "as_data"]
+      if (length(a)) return(tryCatch(eval(a[[1L]], data, model$env), error = \(e) NULL))
+    }
+  }
+  NULL
 }
 
 # 兩步共用的單位層潛在變項：同一批人的資料進了兩步

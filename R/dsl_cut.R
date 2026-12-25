@@ -201,6 +201,19 @@ cut_modules <- function(model, data, latent_arg = NULL) {
       "example `%s ~ dnorm(0, sd = 10)`, so that it can be estimated in the first step"), no_decl[1], no_decl[1]),
       call. = FALSE)
   }
+  # 先驗含未知超參數的參數（b ~ normal(0, sb)）在第一步用 Laplace 積掉，可以寫明 laplace()
+  stoch_unknown <- name_of[is_stoch & !is_obs]
+  hier <- vapply(psi, \(v) {
+    up <- all.vars(peeled[[v]]$dist)
+    repeat {
+      new <- setdiff(unlist(lapply(rhs_of[intersect(up, name_of[!is_stoch])], all.vars)), up)
+      if (!length(new)) break
+      up <- c(up, new)
+    }
+    any(setdiff(stoch_unknown, v) %in% up)
+  }, logical(1))
+  marks <- lapply(wrap_names[psi], intersect, integ)
+  is_latent_marked[psi] <- lengths(marks) > 0L & !(hier & vapply(marks, identical, logical(1), "laplace"))
   if (any(is_latent_marked[psi])) {
     stop(sprintf("jaba_model: `%s` is integrated out, so it cannot be cut; cut() is for parameters such as item parameters",
       psi[is_latent_marked[psi]][1]), call. = FALSE)
@@ -305,6 +318,25 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     info[[v]] <- list(fix_scale = NA, added = character(), discrete = TRUE, n_classes = n_cls, pi = pi_name)
   }
   for (v in setdiff(latent, cat_latent)) {
+    # 有元素被 fix() 固定的潛在變項：固定值定了位置，兩個不同的固定值也定了尺度。模組 1 用平均數與 SD 都自由的常態分配，
+    # 模組 2 照原式（題目參數已經在固定值的量尺上，不補位置與尺度）
+    if (has_fix(v)) {
+      held <- as.numeric(jaba_fixed_values(model, v, data))
+      held <- unique(held[!is.na(held)])
+      mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
+      if (length(held) < 2L && length(mult[!vapply(mult, has_fix, logical(1))])) {
+        stop(sprintf(paste0("jaba_cut: fix() holds `%s` at one value only, which does not set its scale while `%s` is free. ",
+          "Fix two or more different values, or fix an element of `%s` in place of `%s`"), v, mult[1L], mult[1L], v), call. = FALSE)
+      }
+      la <- cut_normal_args(peeled[[v]]$dist, v)
+      loc <- fresh(paste0("cut_loc_", v))
+      sd_name <- fresh(paste0("cut_sd_", v))
+      m1[[loc]] <- call("~", as.name(loc), quote(normal(0, 5)))
+      m1[[sd_name]] <- call("~", as.name(sd_name), quote(half_normal(1)))
+      m1[[v]] <- call("~", as.name(v), cut_wrap(la$rebuild(as.name(loc), as.name(sd_name), "sd"), peeled[[v]]$wraps))
+      info[[v]] <- list(fix_scale = FALSE, added = character())
+      next
+    }
     # 乘在 θ 上、所有元素都自由的參數（鑑別度、負荷量）：尺度由它們決定，模組 1 的 SD 固定為 1（doc3 §4.2 第 4 條）
     mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
     mult_free <- mult[!vapply(mult, has_fix, logical(1))]
@@ -359,7 +391,17 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   }
   body1 <- as.call(c(list(as.name("{")), unname(m1)))
   # 第二步：ψ 的敘述拿掉（ψ 在 data 裡），其餘照原模式（潛在變項加位置、尺度）
-  body2 <- as.call(c(list(as.name("{")), unname(c(st2, stmts[!name_of %in% psi]))))
+  # 只有 ψ 的先驗用到的超參數（b ~ normal(0, sb) |> cut() 的 sb）只屬於第一步：第二步沒有敘述用它，留著會停下
+  m2 <- c(st2, stmts[!name_of %in% psi])
+  above <- unlist(lapply(rhs_of[psi], all.vars))
+  repeat {
+    drop <- vapply(names(m2), \(v) v %in% above && (v %in% params1 || v %in% name_of[!is_stoch] && uses_any(rhs_of[[v]], params1)) &&
+      !any(vapply(m2[names(m2) != v], \(s) uses_any(s[[3L]], v), logical(1))), logical(1))
+    if (!any(drop)) break
+    above <- c(above, unlist(lapply(rhs_of[names(m2)[drop]], all.vars)))
+    m2 <- m2[!drop]
+  }
+  body2 <- as.call(c(list(as.name("{")), unname(m2)))
   # 交叉 Hessian 用的聯合模式：第二步的模式加回 ψ 的敘述
   body_joint <- as.call(c(list(as.name("{")), unname(c(st2, stmts))))
   # 回饋檢查（F）用的完整模式：原模式拿掉 cut()，不加位置、尺度

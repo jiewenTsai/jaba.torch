@@ -51,11 +51,11 @@ message, unless the data are very large. \code{fit$records$refit} says so.}
 \item{K}{Optional integer node count (Halton for d >= 4 or IWVI).}
 \item{hessian}{Outer Hessian algorithm: \code{"auto"} (default), \code{"fixed"}, or \code{"exact"}. For a bifactor model with folded
 specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \code{"fixed"} needs many GB there.}
-\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements).}
+\item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements). This argument does not take variables that are integrated out. \code{|> fix()} in the model does, see the section on fixed values. Not available with \code{method = "iwvi"}.}
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations. With collapsed variational inference it caps the outer rounds: the smaller of \code{maxit} and the default 20 rounds is used, unless \code{cvi = list(max_rounds = )} is given.}
 \item{psi}{How the shared latent layer is handled (latent variables that the units have in common, such as raters or random item effects, marked \code{|> laplace()} or \code{|> variational()}). \code{"auto"} (default) follows the model: \code{|> variational()} (or its short form \code{|> vi()}) on the shared variable together with \code{|> quadrature()} on the variable of each unit gives collapsed variational inference, otherwise Laplace. \code{"cvi"} asks for collapsed variational inference on a model written with \code{|> laplace()}; it needs a variable integrated by quadrature for each unit. \code{"laplace"} uses the Laplace approximation and warns when it overrides a \code{|> variational()} in the model.}
-\item{seed}{Integer random seed.}
+\item{seed}{Integer random seed. It also sets the random starting values of latent classes, see that section.}
 
 \item{checks}{Run the default checks (\code{TRUE}). With \code{method = "mml"} or \code{"map"}: the quadrature check
 (\code{\link[lumos:lumos-fit]{lumos::lumos_callback_quad_check()}}, two more points, one more evaluation at the estimates; the specific
@@ -78,7 +78,7 @@ effects integrated by the Laplace approximation have a median below 8 binary obs
 \item{k}{Number of smallest eigenvalues / flattest directions to display.}
 \item{top}{Number of largest loadings to display per direction.}
 \item{par}{Outer parameter name to profile.}
-\item{index}{Element index within \code{par} (default \code{1L}).}
+\item{index}{Element index within \code{par} (default \code{1L}). With \code{fix()} it is the position in the variable.}
 \item{grid}{Optional numeric vector of natural-scale grid values.}
 \item{n_points}{Number of profile grid points when \code{grid} is \code{NULL}.}
 \item{span}{Half-width of the grid in unconstrained SEs when \code{grid} is \code{NULL}. The default (\code{NULL}) is 1.5 times the Wald half-width (about 2.94 SEs at \code{level = 0.95}), so that the profile reaches the cutoff on both sides when it is wider than a quadratic. A bound the grid does not reach is \code{NA}, and printing says so.}
@@ -131,6 +131,98 @@ fit <- jaba_fit(m, data)
 
 Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The printed objective is an estimate of that bound from \code{S} draws and quadrature, so it is not itself guaranteed to lie below the log-likelihood (\code{logLik()} warns that it is not a log-likelihood). \code{summary()} and \code{confint()} report the outer parameters with profiled linear-response standard errors and the shared layer with its posterior means and standard deviations. \code{fit$records$cvi} holds the number of draws, the rounds and the bound; \code{fit$records$psi_check} the check that doubles \code{S}.
 }
+\section{Fixed values}{
+
+\verb{|> fix(values)} holds elements of a variable at known values (\code{NA} = free): \code{b ~ normal(0, 2, dim = J) |> fix(v)}. This
+works for parameters and for variables that are integrated out, such as the abilities of some persons in
+\code{theta ~ normal(0, s, dim = N) |> fix(v)}.
+\itemize{
+\item By default the fixed values do not count as data for the parameters of the prior: \code{s} is estimated from the free
+elements only. The observations that depend on a fixed element are in the likelihood as always.
+\item \verb{|> fix(v, as_data = TRUE)} counts them, as if the fixed values were observed draws from the prior. Use it for known
+values from the same population.
+}
+
+Each fit prints which rule it used, and \code{print()} and \code{summary()} repeat it. When the prior has no unknown parameters
+both give the same estimates. The rule also holds for the default prior of the slopes (\code{slope_prior = "float"}): a fixed
+slope is in the mean of the log slopes only with \code{as_data = TRUE}. This changes the estimates also when the prior in the
+model has no unknown parameters.
+
+When all elements that inform a parameter are fixed, for example the effects of group 2 in
+\code{u ~ normal(0, tau[group], dim = J) |> fix(v)}, there are no data for \code{tau[2]}. The fit names such parameters. Do not
+interpret their values.
+
+\code{coef()}, \code{summary()} and \code{jaba_draws()} show fixed elements at their values. They have no uncertainty (the standard error
+is 0, the layer in \code{summary()} is \code{fixed}) and are not in \code{vcov(natural = TRUE)} or in the number of parameters of \code{AIC()}
+and \code{BIC()}. With \code{as_data = TRUE} the density of the fixed values is part of \code{logLik()}, so compare \code{AIC()} only between
+fits with the same rule.
+
+\code{nobs()}, which \code{BIC()} uses, counts one for each unit with a free latent variable. The responses of a person whose
+latent variable is fixed are independent given the parameters, so each of them counts one: 60 free and 60 fixed persons
+with 6 responses each give 60 + 360 = 420. With \code{as_data = TRUE} each fixed value counts one more when the prior has
+unknown parameters. jaba.rtmb counts in the same way. When no variable is integrated by quadrature (only the Laplace
+approximation of effects together), \code{nobs()} is the number of observations, with or without \code{fix()}.
+
+A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. With
+\code{method = "map"} it gets the defaults of a marked variable, the boundary-avoiding term for its SD (\code{boundary = TRUE}) and
+the floating slope prior, and the fit prints this. A variable without \code{fix()} and without a mark does not get them. To
+compare it with the same model with \code{fix()}, mark it, or fit both with \code{boundary = FALSE} and \code{slope_prior = "model"}.
+A variable with \code{fix()} is integrated out only when its prior has an unknown parameter. With \code{theta ~ normal(0, 1, dim = N)
+|> fix(v)} the free abilities are estimated as parameters, which is not what \code{quadrature()} does. Write
+\code{s ~ half_normal(1)}, \code{theta ~ normal(0, s, dim = N) |> fix(v)} and \code{jaba_fit(fixed = list(s = 1))}.
+\code{fix()} works with \code{tie()}. In \code{multi_normal()} some elements of a row can be fixed; the free ones then have their marginal distribution, and
+with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
+classes in \code{data} with \code{NA} for the others and write \code{z ~ categorical(w, observed = TRUE) |> enumerate()}. They count as data
+for \code{w}. \code{fix()} at the end of the range of a prior, such as a guessing parameter with a \code{beta()} prior at 0, stops.
+
+A model with \code{cut()} stops: its estimates come from two stages, see \code{\link[=jaba_cut]{jaba_cut()}}.
+}
+
+\section{Latent classes}{
+
+Without \code{inits} the parameters of all classes (\code{b[item, z[person]]}) usually have the same starting values. The
+gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
+usually not the maximum. When classes have the same or almost the same estimates, or the fit uses only one class, it
+is started again from 10 random points (\code{seed} makes them reproducible, and your own random numbers are not affected):
+\itemize{
+\item A better fit is found, and you gave no \code{inits} for the classes: the best result is kept, and a message says how many
+of the 10 reached it.
+\item A better fit is found, and you gave \code{inits} for the classes: your result is kept with \code{convergence = 1} and a
+warning. \code{fit$records$class_starts$inits} has the starting values of the better fit.
+\item Nothing better is found and the information matrix is positive definite: this is the best fit found, and the data and
+the priors do not ask for that many classes. \code{convergence} does not change, and a message says which classes are equal.
+\item Nothing better is found and the information matrix is not positive definite: the data do not tell the classes apart,
+and the fit has \code{convergence = 1} and a warning.
+}
+
+\code{fit$records$class_starts} has the objectives of the 10 fits. They take about 10 times as long as one fit without
+standard errors; \code{inits} that differ between the classes avoid them. The starts lie around the first fit, and a fit with
+different classes is not checked, so a better maximum can exist: compare several sets of \code{inits}. The numbers of the
+classes have no order; \verb{|> ordered()} or \code{inits} sets one.
+}
+
+\section{Hidden Markov models and latent transitions}{
+
+\code{markov()} is not supported. For a few time points and few states use one class for each path through the states, with
+the paths in \code{data}. For two states, four time points and data in long form (\code{y}, \code{id}, \code{t}):
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{state <- as.matrix(expand.grid(rep(list(1:2), 4)))  # one row for each of the 2^4 paths
+m <- jaba_model(\{
+  mu ~ normal(0, 2, dim = 2) |> ordered()
+  p0 ~ dirichlet(c(2, 2))
+  P ~ dirichlet(c(2, 2), dim = 2)
+  path <- p0[s1] * P[s1, s2] * P[s2, s3] * P[s3, s4]
+  z ~ categorical(p = path, dim = N) |> enumerate()
+  y ~ normal(mu[state[z[id], t]], 1, observed = TRUE)
+\})
+fit <- jaba_fit(m, list(N = N, y = y, id = id, t = t, state = state,
+  s1 = state[, 1], s2 = state[, 2], s3 = state[, 3], s4 = state[, 4]))
+}\if{html}{\out{</div>}}
+
+The likelihood is that of the forward algorithm. With one class variable for each time point
+(\code{z2 ~ categorical(p = P[z1[id], ], dim = N) |> enumerate()}) the packages jaba and jaba.rtmb fit the same model.
+}
+
 \section{AIC and BIC}{
 \code{logLik()} of a MAP fit is the log-likelihood at the posterior mode, without the priors, with the latent variables
 integrated out. \code{AIC()} and \code{BIC()} use it and the number of outer parameters. The mode does not maximize the
@@ -138,7 +230,7 @@ likelihood, so they are a little larger than those of \code{method = "mml"}. Wit
 overstates how flexible the model is.
 }
 \value{
-\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list.
+\code{jaba_fit()} returns a \code{lumos_fit}; \code{jaba_check()} a \code{jaba_check_result}; \code{jaba_ranef()} the unit-level posterior list, in which elements held by \code{fix()} keep their place, with their value and an SD of 0, also together with \code{tie()}.
 }
 \description{
 Compile, check and fit hierarchical latent-variable models with \pkg{lumos}. \code{jaba_fit()} only optimizes (or fits a variational approximation); sampling is done by \code{jaba_draws()}.

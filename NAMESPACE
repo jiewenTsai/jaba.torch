@@ -6,6 +6,7 @@ S3method(summary,cut_fit)
 S3method(print,jaba_check_result)
 S3method(print,jaba_score_check)
 S3method(coef,jaba_scores)
+S3method(nobs,jaba_held_fit)
 S3method(fit,jaba_dsl)
 S3method(smooth_curve,lumos_fit)
 

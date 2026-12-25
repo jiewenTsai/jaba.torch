@@ -14,9 +14,9 @@ Depends:
     R (>= 4.4.0)
 Imports:
     generics,
-    jaba.ir (>= 0.6.0),
+    jaba.ir (>= 0.7.0),
     torch,
-    lumos (>= 0.9.0),
+    lumos (>= 0.9.1),
     stats,
     utils
 Suggests:

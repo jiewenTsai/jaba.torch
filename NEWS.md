@@ -1,14 +1,51 @@
 # jaba.torch (development version)
 
+Elements held by `|> fix()` follow one rule in every engine now. This changes estimates.
+
+- The fixed values do not count as data for the parameters of their prior. In `u ~ normal(0, s, dim = 12) |> fix(v)` with
+  8 fixed elements, `s` is estimated from the 4 free ones. `|> fix(v, as_data = TRUE)` counts the 8 values as data for `s`.
+  Each fit prints which rule it used, and `print()` and `summary()` show it.
+- Estimates change when the prior of the variable has an unknown parameter. Before, `fix()` had no effect there: the
+  variable was integrated out as if nothing was fixed. It now works for variables that are integrated out, with every
+  method, with `tie()`, and for some elements of a `multi_normal()` row.
+- Estimates of MAP change when some slopes are fixed: the default slope prior (`slope_prior = "float"`) takes the mean over
+  the free slopes only. With `as_data = TRUE` it takes all slopes, as before. The printed line says so.
+- `nobs()`, and so `BIC()`, counts one for each unit with a free latent variable and one for each observation of a unit
+  whose latent variable is fixed, as jaba.rtmb does.
+- With MAP a variable that is integrated out and has `fix()` gets the defaults of a variable marked `quadrature()` or
+  `laplace()`: the boundary term for its SD and the floating slope prior. It cannot be marked, so adding `fix()` used to drop
+  them without a message. The fit prints which defaults it used. `boundary = FALSE` and `slope_prior = "model"` turn them off.
+- The warning about many free outer elements says how to integrate a variable with `fix()` whose prior has no unknown
+  parameter, such as `theta ~ normal(0, 1, dim = N) |> fix(v)`.
+- With two kinds of slopes in one model, `a[item]` and `exp(la[item])`, the floating slope prior used the scale of the last one
+  for both. Each now has its own scale. MAP estimates of such models change.
+- `method = "elbo"` works when a parameter is called `m` or `s`. It stopped with "the outer optimizer ended at a point where
+  the objective cannot be evaluated", with and without `fix()`. The fault was in lumos and is repaired in 0.9.1.
+  When ELBO or IWVI finds no estimates, the message says why and what to do.
+- Poor starting values (`inits`) could give wrong estimates with `convergence` 0 and no warning. This is repaired in lumos 0.9.1.
+- The message about too few points and the warning about a wrong integral print the log-likelihood of the whole fit, the same as
+  `logLik()`. With fixed persons, or with effects shared by the units, they printed the part that the check computes. For a
+  variable with `fix()` they advise `points =` in `jaba_fit()`, because it cannot be marked with `quadrature()`.
+- `jaba_fit(method = "elbo", fixed = )` works. Before, it stopped.
+- `method = "elbo"` and `"iwvi"` say what to do when the units share a latent variable (crossed effects) or when no variable is
+  integrated out.
+- The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
+- Other models with `fix()` keep their estimates.
+- `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
+  and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
+- `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its scale.
+- `fix()` on classes stops, and the message says how to give known classes in `data`. It had no effect before.
+- Needs jaba.ir 0.7.0 and lumos 0.9.1.
+
 New:
 
 - New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
   collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
   It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
-  sets from a fit. Both need a lumos with `lumos_layer_score()`.
+  sets from a fit.
 - `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
   the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
-  evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
+  evaluation. `fit$records$cvi$stacked` tells which one was used.
 - An expression of data inside a statement is computed for each row, as it is written. Terms such as
   `x + min(visits, 1)`, `X %*% w + min(visits, 1)` or `x * sum(X[1:3, 1:3])` could give wrong estimates without a
   message: all rows were computed at once, `min()` then took the smallest value of all rows, and only the first and the
@@ -47,6 +84,18 @@ New:
 
 Models that were computed wrong now stop, or are computed right:
 
+- `jaba_fit()`, `fit()` and `jaba_draws()` stop on a model with `cut()` and name `jaba_cut()`. They ignored `cut()` and
+  gave the joint estimates. `jaba_check()` still accepts the model and says which function estimates it.
+- Latent classes without starting values: all classes started at the same values, and the fit ended there with equal
+  classes and `convergence = 0`. When classes have the same or almost the same estimates, `jaba_fit()` and `jaba_cut()` now
+  start again from 10 random points (`seed`) and keep the best, with a message. If you gave `inits` for the classes and a
+  better fit exists, your result is kept with `convergence = 1`, a warning, and better starting values in
+  `fit$records$class_starts$inits`. Equal classes at the maximum keep `convergence = 0`. Fits that told the classes apart
+  are not changed. See `?jaba_fit`.
+- `jaba_cut()` accepts a cut parameter whose prior has an unknown parameter, `b ~ normal(0, sb) |> cut()`. It stopped with a
+  message about `sb`.
+- The message for `markov()` no longer sends you to jaba.rtmb, which does not support it either. It gives the form with one
+  class variable for each time point (jaba, jaba.rtmb), and `?jaba_fit` the form that works here.
 - Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They
   were ignored without a message. `student_t()` with a bound runs. Bounds can be one number or one per element.
 - An estimate on a bound of its prior has no standard error (shown as 0, with a warning), and the other standard errors
