@@ -11,7 +11,9 @@ New:
   `&`, `|` and `!` on unknowns.
 - Your own functions (`options(jaba.ir.custom_funs = list(f = f))`) may use `ifelse()`, `pmin()`, `plogis()` and
   assignments: the function is written out as an expression, and the checks for bends and jumps see what is in it. A
-  function that cannot be written out, for example one with `if ()`, stops with its name.
+  function that cannot be written out, for example one with `if ()`, stops with its name. Your function is also used when
+  it has the name of a built-in one (`tanh`, `cloglog`, `gamma`, `abs`, `step`, ...); the built-in one was used without
+  a message. `exp()`, `log()`, `sqrt()`, `ifelse()`, `max()` and the like cannot be replaced: registering one stops the fit.
 - When neither the model nor `points =` gives a number of points and the default of 10 is found to be too few,
   `jaba_fit()` refits once with 61 points (21 for two latent variables per unit) and says so.
 - When a factor indexes a parameter (`a[item]` with `item` a factor), the elements are named by the levels:
@@ -36,10 +38,11 @@ Models that were computed wrong now stop, or are computed right:
   parameters whose prior has a bound, stop with what to write instead. The bound was ignored.
 - `jaba_fit()` checks the integral of each unit on a second, fine grid at the estimates and warns when the
   log-likelihood is wrong. The old check added two points at the same place, so it missed posteriors with two peaks:
-  a model with `theta^2` and 61 points was wrong by 6.4 and passed.
+  a model with `theta^2` and 61 points was wrong by 6.4 and passed. The fine grid is used only for the units that need
+  it: a small grid around the mode is enough when the posterior has one peak and half of its nodes give the same integral.
 - Jumps in an unknown number (`step(theta - b)`, `ifelse(theta > b, 1, 0)`, `abs(x) / x`) stop. Quadrature
   gave a wrong integral, and a parameter inside a jump stayed at its starting value. A condition whose two sides meet,
-  such as `(theta > 0) * theta`, is a bend and not a jump.
+  such as `(theta > 0) * theta`, is a bend and not a jump, also inside `exp()`: `poisson(log = b + w * max(x - k, 0))`.
 - Functions with a bend (`max(theta, 0)`, `abs(theta)`) are checked: the fit is right, warns, or stops with the name of
   the function. The error was "the outer optimizer ended at a point where the objective cannot be evaluated". A warning
   tells when the optimizer stopped at a bend of a function of the parameters.
@@ -51,6 +54,10 @@ Models that were computed wrong now stop, or are computed right:
   `normal(0, sqrt(v))`, `normal(0, 1 / sqrt(tau))`, `normal(0, exp(ls))` and `normal(0, exp(1 + ls))` give the same
   estimates; only the first got the term before, so estimates of models written in the other ways change. A parameter
   that appears twice counts twice: `normal(0, s * s)` is `normal(0, s^2)`.
+- `fix()` at the end of the range of a prior (a guessing parameter with a `beta()` prior or a slope with a `gamma()` prior
+  fixed at 0) stops with the name of the element and what to write.
+- `grid(nodes = )` stops with the `quadrature(points = )` to write in its place, and `points` must be one whole number.
+  `points = 2.5` was used as 2, and `points = 0` ended in an error of torch.
 - A prior whose range lies far in its tail (`beta(2, 30, lower = .8)`) is fitted. It stopped with "zero probability".
 - Unknown integers that are not summed over (`k ~ poisson(3)` as a latent variable) stop. They were treated as
   continuous. A vector in a row that needs one number (`y ~ normal(b * x[1:n], 1)`) stops as well: every `y` was paired

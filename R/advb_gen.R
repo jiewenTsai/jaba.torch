@@ -117,6 +117,47 @@ gen_model <- function(model, data = NULL, inits = list(), bayes = FALSE, latent 
     error = \(e) gen_refuse(if (grepl("^jaba", conditionMessage(e))) conditionMessage(e) else paste0("generator error: ", conditionMessage(e))))
 }
 
+# 點數：一個 1 以上的整數。grid(nodes = ) 給的是節點的位置，這個引擎自己放節點
+gen_check_points <- function(grid, lay, rules, points) {
+  if (!is.null(grid)) {
+    v <- names(grid)[1L] %||% c(lay$vars$sr, "theta")[1L]
+    g <- grid[[1L]]
+    whole <- is.numeric(g) && length(g) == 1L && is.finite(g) && g >= 2 && g == round(g)
+    n <- if (whole) g else if (is.numeric(g) && length(unique(g)) > 1L) length(unique(g)) else 21L
+    gen_stop(sprintf(paste0("`%s |> grid(nodes = )`: this engine places the nodes itself, around the peak of each unit, so it cannot use given nodes. ",
+      "Write `|> quadrature(points = %d)` for %d nodes per unit. The package jaba.rtmb takes the positions of the nodes, for example grid(nodes = seq(-6, 6, 0.2))"),
+      v, as.integer(n), as.integer(n)))
+  }
+  ok <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 1 && x == round(x)
+  if (!is.null(points) && !ok(points)) gen_stop("`points` must be one whole number of 1 or more, for example points = 21, not ", deparse1(points))
+  for (v in names(rules)) {
+    p <- rules[[v]]$points
+    if (!is.null(p) && !ok(p)) gen_stop(sprintf("`%s |> quadrature(points = %s)`: `points` must be one whole number of 1 or more, for example 21", v, deparse1(p)))
+  }
+}
+
+# fix() 把參數設成先驗範圍的端點（猜測 0、鑑別度 0）：先驗密度或 log、logit 在那裡是無限大。at：估計尺度上算不出來的情形
+gen_fix_at_end <- function(ir, fix, float = character(), always = FALSE) {
+  for (v in names(fix)) {
+    ds <- unique(unlist(lapply(ir$decls, \(d) if (identical(d$type, "stoch") && identical(d$target, v)) d$dist)))
+    x <- as.numeric(fix[[v]])
+    beta <- "dbeta" %in% ds
+    if (!beta && !(always && any(ds %in% c(positive_dists, "dnorm")))) next
+    at <- which(!is.na(x) & (x == 0 | beta & x == 1))
+    if (!length(at)) next
+    k <- ir$vars[[v]]$dims %||% length(x)
+    nm <- if (length(x) == 1L) v else if (length(k) > 1L) sprintf("%s[%s]", v, apply(arrayInd(at, k), 1L, paste, collapse = ", ")) else sprintf("%s[%d]", v, at)
+    nm <- paste0(paste(sprintf("`%s`", utils::head(nm, 3L)), collapse = ", "), if (length(nm) > 3L) ", ...")
+    gen_stop(sprintf("fix() sets %s to %s, the end of the range of its prior, and %s. ", nm,
+      paste(unique(x[at]), collapse = " and "), if (beta) "this engine works with the logit of a beta() parameter, which is infinite there" else
+        if (v %in% float) "the default prior of the slopes (slope_prior = \"float\") uses log slopes, which are infinite there" else "the log density of the prior is infinite there"),
+      if (beta) sprintf("Use a prior that allows the end, `%s ~ uniform(0, 1)`, or ", v) else if (v %in% float) "Use slope_prior = \"model\", or " else
+        sprintf("Use a prior that allows 0, for example `%s ~ normal(1, 0.5, lower = 0)`, with slope_prior = \"model\", or ", v),
+      if (beta && any(x[at] == 1)) "a value inside (0, 1)" else if (length(x) == 1L) sprintf("leave `%s` out of the model", v) else
+        sprintf("take the element out of the model: a vector `use` of 0 and 1 in the data and `use[item] * %s[item]` in place of `%s[item]`, without fix()", v, v))
+  }
+}
+
 gen_build <- function(model, data, inits, bayes, latent, points, share, check, coords = NULL, outer = list(), fold_fine = FALSE) {
   root <- environment()
   slim <- function(f) gen_slim(f, root)
@@ -133,7 +174,19 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   ir <- prog$meta$ir
   if (is.null(ir)) gen_stop("`model` is neither a jaba model nor a compiled program")
   known <- gen_known_funs()
-  for (k in seq_along(ir$decls)) if (!is.null(ir$decls[[k]]$rhs)) ir$decls[[k]]$rhs <- gen_inline_funs(ir$decls[[k]]$rhs, known)
+  for (k in seq_along(ir$decls)) {
+    e <- ir$decls[[k]]$rhs
+    if (!is.call(e)) next
+    if (identical(ir$decls[[k]]$type, "stoch")) {
+      # 最外面是分配的名稱，不是函數
+      for (j in seq_along(e)[-1L]) if (is.call(e[[j]])) e[[j]] <- gen_inline_funs(e[[j]], known)
+      gen_check_names(unlist(lapply(as.list(e)[-1L], \(x) setdiff(all.names(x), all.vars(x)))))
+    } else {
+      gen_check_names(setdiff(all.names(e), all.vars(e)))
+      e <- gen_inline_funs(e, known)
+    }
+    ir$decls[[k]]$rhs <- e
+  }
   lay <- ir$layer$vars
   mz <- ir$layer$mz
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
@@ -148,7 +201,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       paste(sprintf("`%s`", lay$marginalize), collapse = ", "), "). Write one class variable with one class for every combination of their values")
   }
   if (!is.null(mz) && latent == "std") gen_stop("latent = \"std\" is not available with enumerated (mixture) variables")
-  if (!is.null(prog$meta$sr_grid)) gen_stop("an explicit grid(nodes = ) is not supported")
+  gen_check_points(prog$meta$sr_grid, ir$layer, prog$meta$rules, points)
 
   # 有尖角的分配（分位數迴歸、Laplace）碰到積分的變數：眾數可能正好在尖角上，那裡沒有二階導數，
   # 適應式求積與 Laplace 近似都放不了格點
@@ -183,7 +236,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   # 換不成式子的自己的函數：看它的內容
   own <- setdiff(unique(unlist(lapply(ir$decls, \(d) all.names(d$rhs)))), known)
-  own <- Filter(\(f) !is.null(gen_user_fun(f)) && !is.primitive(gen_user_fun(f)), own)
+  own <- own_funs <- Filter(\(f) !is.null(gen_user_fun(f)) && !is.primitive(gen_user_fun(f)), own)
   uses <- function(set) Filter(\(f) any(all.names(body(gen_user_fun(f))) %in% set), own)
   steps <- c(steps, uses(c(steps, "findInterval", "cut", "as.integer", "signif", "%%", "%/%")))
   bends <- c(bends, uses(c(bends, "ifelse", "if")))
@@ -206,6 +259,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     e
   }
   jump_env <- jaba.ir::ir_fun_env()
+  for (f in own) assign(f, gen_user_fun(f), envir = jump_env)
   # 有門檻的函數接得起來時只是折角；有折角的函數也可能跳（abs(x) / x）
   jumps_in <- function(dk) {
     parts <- c(ir_dist_args(dk), as.list(dk$rhs)[c("lower_", "upper_")])
@@ -518,6 +572,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   determ_names <- unique(unlist(lapply(ir$decls, \(dd) if (identical(dd$type, "determ")) dd$target)))
   fun_env <- jaba.ir::ir_fun_env()
   assign("[", jaba.ir::ir_elementwise_bracket, envir = fun_env)
+  for (f in own_funs) assign(f, gen_user_fun(f), envir = fun_env)
   sv <- ir$inputs
   for (nm in setdiff(names(ir$vars)[is_data], names(sv))) sv[[nm]] <- ir$values[[nm]]
   static_env <- list2env(sv, parent = fun_env)
@@ -893,6 +948,12 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }
     if (fn == "ifelse") return(cmp_ifelse(a, ctx, depth))
     nd <- lapply(a, cmp, ctx = ctx, depth = depth)
+    # 使用者自己的函數，換不成式子的：逐元素套在張量上
+    user <- gen_user_fun(fn)
+    if (is.function(user)) {
+      own_fn <- gen_safe_fn(user)
+      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd))
+    }
     if (fn %in% c("max", "min", "pmax", "pmin") && length(nd) >= 1L) {
       two <- if (fn %in% c("max", "pmax")) torch::torch_maximum else torch::torch_minimum
       # max()、min() 和 R 一樣把每個引數的整串數收成一個；pmax()、pmin() 逐元素
@@ -945,12 +1006,6 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (length(nd) == 1L && fn %in% c("sum", "prod", "mean")) {
       return(reduce_last(nd[[1L]], switch(fn, sum = \(t, rowd) t$sum(-1L, keepdim = !rowd), prod = \(t, rowd) t$prod(-1L, keepdim = !rowd),
         mean = \(t, rowd) t$mean(-1L, keepdim = !rowd))))
-    }
-    # 使用者自己的函數，換不成式子的：逐元素套在張量上
-    user <- gen_user_fun(fn)
-    if (is.function(user)) {
-      own_fn <- gen_safe_fn(user)
-      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd))
     }
     gen_stop(sprintf("the function `%s()` is not available in this engine. If it is your own, register it: options(jaba.ir.custom_funs = list(%s = %s))", fn, fn, fn))
   }
@@ -1717,6 +1772,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   if (check) {
     if (!is.null(prior) && !is.finite(as.numeric(torch::with_no_grad(prior(par0))))) {
+      gen_fix_at_end(ir, prog$meta$tr$fix, names(outer$info$slope), always = TRUE)
       gen_stop("the outer part of the objective is not finite at the starting values")
     }
     if (d_u == 0L && length(lj_list) > 0L) {

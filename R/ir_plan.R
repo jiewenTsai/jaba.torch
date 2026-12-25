@@ -128,6 +128,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
     }
     dat_all <- c(data_used, const_used)
     ir <- jaba.ir::ir_compile(tr$code, dat_all, inits = inits)
+    gen_fix_at_end(ir, tr$fix)
   }
 
   # 逐變數推論規則表（jaba.ir 0.6.0）：

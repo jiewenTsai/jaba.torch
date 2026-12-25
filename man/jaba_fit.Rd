@@ -62,8 +62,11 @@ specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \c
 factors of a bifactor model, which are integrated at fixed points, get more than twice as many); it warns when
 the estimates would move by more than 0.5 SE, or, without standard errors, when the objective changes by more
 than 0.05 or the information matrix is not positive definite. The dense check computes the integral of each unit
-again at the estimates, on a fine grid that finds its own range (one latent variable per unit), or on a wide grid
-around the mode (two or three); it warns when the log-likelihood with your points is wrong by more than 0.1 and
+again at the estimates. A small grid around the mode is enough for a unit whose posterior has one peak and whose
+integral stays the same with half of the nodes. The other units, and all units when the log-likelihood on this grid
+differs from that of the fit by more than 0.1, get a fine grid that finds its own range (one latent variable per
+unit) or a wide grid around the mode (two or three). The check warns when the log-likelihood with your points is
+wrong by more than 0.1 and
 this matters for the estimates, and says how many units have a posterior with two peaks. With four or more latent
 variables per unit it looks for a second peak. Large data are checked on a part of the units. With \code{"mml"},
 \code{"map"} or \code{"laplace"}: the slope
