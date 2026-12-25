@@ -187,7 +187,7 @@ test_that("P0-6: markov() |> enumerate() and two enumerate() variables are refus
     z2 ~ bernoulli(p2, dim = N) |> enumerate()
     y ~ normal(z1 + z2, 1, observed = TRUE)
   })
-  expect_error(jaba_fit(m_two, list(y = rnorm(N), N = N)), "multiple enumerate")
+  expect_error(jaba_fit(m_two, list(y = rnorm(N), N = N)), "only one enumerate")
   m_pos <- jaba_model({
     mu ~ normal(0, 2)
     s ~ lognormal(0, 1) |> laplace()

@@ -13,6 +13,15 @@
 #' Computes Pareto \eqn{\hat{k}}, smoothed importance weights and effective sample sizes for one or
 #' more sets of log importance ratios, using [loo::psis()] when the `loo` package is installed.
 #'
+#' **When it applies.** No fit of this package calls it: `jaba_fit()` and `jaba_draws()` do not use importance weights
+#' that need smoothing. Use it when you have draws from one distribution and want expectations under another, and can
+#' compute both log densities for every draw: `log_ratios` is then the log density of the target minus that of the
+#' distribution the draws came from. Examples are draws from a normal approximation at the mode (`coef()`, `vcov()`) to
+#' be reweighted to the posterior, or posterior draws to be reweighted to a posterior without one person. A
+#' \eqn{\hat{k}} above `k_threshold` says that the reweighted results are not reliable; it does not say how accurate the
+#' approximation is for its own purpose. For high-dimensional latent vectors, give one column per independent block
+#' (for example per person), not one ratio for the whole vector.
+#'
 #' @param log_ratios Numeric vector of length `S`, or an `S x B` matrix with one column per block
 #'   (for example one column per person). Non-finite values count as zero weight.
 #' @param r_eff Relative efficiency of the draws (1 for independent draws), recycled over blocks.
