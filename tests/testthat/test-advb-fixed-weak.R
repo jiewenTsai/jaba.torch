@@ -121,7 +121,7 @@ test_that("fixed works on psi layer and rejects unsupported combinations", {
 
   expect_error(mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(fixed = list(b = rep(0, j))), "psi cannot be fixed")
   expect_error(mod_p |> lumos_setup(points = 15L, psi = "b") |> lumos_fit(fixed = list(a = 1)), "must have 6 values")
-  expect_error(mod_p |> lumos_setup(embedding = "learned", objective = "elbo", K = 4L) |> lumos_fit(fixed = list(mu = 0)), "solved embeddings only")
+  expect_error(mod_p |> lumos_setup(embedding = "learned", objective = "iwae", K = 4L) |> lumos_fit(fixed = list(mu = 0)), "available for objective = \"elbo\" only")
   expect_error(mod_p |> lumos_setup(objective = "laplace") |> lumos_fit(se = TRUE, fixed = list(mu = 0)), "sandwich")
 })
 
