@@ -2,6 +2,13 @@
 
 New:
 
+- New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
+  collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
+  It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
+  sets from a fit. Both need a lumos with `lumos_layer_score()`.
+- `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
+  the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
+  evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
 - `smooth_curve(fit, basis)` gives a smooth curve with its band from a `jaba_fit()` result. `smooth_basis()` and
   `smooth_curve()` are re-exported from jaba.ir; `?smooth_basis` shows how to write the model.
 - `partial_credit()` takes a discrimination for each step (`disc = a[item, ]`), as the other packages do.
