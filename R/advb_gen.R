@@ -676,7 +676,6 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   static_val <- function(e, ctx) {
     lv <- intersect(all.vars(e), names(ctx$sub))
-    one <- function(i) as.numeric(eval(e, lapply(ctx$sub, `[`, i), static_env))
     val <- tryCatch({
       if (length(lv) == 0L) {
         v <- eval(e, base_env)
@@ -686,21 +685,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         }))
         matrix(as.numeric(v), 1L)
       } else {
-        v <- eval(e, ctx$sub, static_env)
-        v1 <- one(1L)
-        vn <- one(ctx$n)
-        ok <- if (is.matrix(v) && nrow(v) == ctx$n) {
-          ncol(v) == length(v1) && isTRUE(all.equal(as.numeric(v[1L, ]), v1)) && isTRUE(all.equal(as.numeric(v[ctx$n, ]), vn))
-        } else {
-          length(v) == ctx$n && length(v1) == 1L && isTRUE(all.equal(as.numeric(v[1L]), v1)) && isTRUE(all.equal(as.numeric(v[ctx$n]), vn))
-        }
-        if (ok) {
-          if (is.matrix(v)) unclass(v) + 0 else matrix(as.numeric(v), ctx$n)
-        } else {
-          rows <- lapply(seq_len(ctx$n), one)
+        v <- row_values(e, ctx$sub, ctx$n, base_env)
+        if (is.null(v)) {
+          rows <- lapply(seq_len(ctx$n), \(i) as.numeric(eval(e, lapply(ctx$sub, `[`, i), base_env)))
           if (length(unique(lengths(rows))) != 1L) stop("rows of different lengths")
-          do.call(rbind, rows)
+          v <- do.call(rbind, rows)
         }
+        if (is.matrix(v)) v else matrix(v, ctx$n)
       }
     }, error = \(err) gen_stop("cannot evaluate `", paste(deparse(e), collapse = ""), "` from the data: ", conditionMessage(err)))
     val
@@ -789,35 +780,60 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # 外層的變數（固定參數、ψ、不含潛在變項的決定性變數）：從每次求值建好的環境裡取元素
   read_outer <- function(v, el, ctx) {
     vec <- el$ns >= 1L
+    # ψ 疊起來求值（lumos 的 CVI）：par 裡的 ψ 是 S 組抽樣點接在一起，E$draw [單位, 1] 是每個單位用第幾組（從 0 起算）。
+    # 讀的位置加上 組別 × 長度；沒有疊時 E$draw 是 NULL，走下面原本的寫法
+    is_psi <- v %in% psi
+    len <- prod(dims_of(v))
+    stacked <- function(E, ix, shp) {
+      E$hit <- TRUE
+      ix <- ix + E$draw * len
+      lumos::lumos_index_select(E$flat(v), 1L, ix$reshape(-1L))$reshape(c(-1L, 1L, shp))
+    }
+    with_stack <- function(plain, ix_of, shp) {
+      if (!is_psi) return(plain)
+      function(E) {
+        if (is.null(E$draw)) {
+          if (E$flat(v)$numel() != len) stop("jaba.torch: `", v, "` enters a derived quantity; its draws cannot be stacked", call. = FALSE)
+          return(plain(E))
+        }
+        if (is.null(shp)) stop("jaba.torch: `", v, "` is read as a matrix; its draws cannot be stacked", call. = FALSE)
+        stacked(E, ix_of(E), shp)
+      }
+    }
     if (nrow(unique(el$mat)) == 1L) {
       ic <- as.integer(el$mat[1L, ])
       whole <- identical(ic, seq_len(prod(dims_of(v))))
       it <- tl(ic)
+      itd <- tt(matrix(as.numeric(ic), 1L))
       if (el$ns == 2L) {
         k1 <- el$sd[1L]
         k2 <- el$sd[2L]
-        return(node(\(E) E$flat(v)$index_select(1L, it)$reshape(c(k2, k1))$t(), FALSE, FALSE, mat = TRUE))
+        return(node(with_stack(\(E) E$flat(v)$index_select(1L, it)$reshape(c(k2, k1))$t(), NULL, NULL), FALSE, FALSE, mat = TRUE))
       }
       if (el$ns > 2L) gen_stop("`", v, "` is read as an array with more than two dimensions")
-      return(node(\(E) if (whole) E$flat(v) else E$flat(v)$index_select(1L, it), FALSE, vec))
+      return(node(with_stack(\(E) if (whole) E$flat(v) else E$flat(v)$index_select(1L, it), \(E) itd,
+        if (vec) c(1L, length(ic)) else 1L), FALSE, vec))
     }
     if (el$ns > 1L) gen_stop("`", v, "` is read as a matrix that changes from row to row")
     arr <- pad(ctx, full_rows(el, ctx))
     if (same_units(ctx, arr)) {
-      it <- tl(aperm(arr[1L, , , drop = FALSE], c(3L, 2L, 1L)))
+      io <- aperm(arr[1L, , , drop = FALSE], c(3L, 2L, 1L))
+      it <- tl(io)
+      itd <- tt(matrix(as.numeric(io), 1L))
       shp <- if (vec) c(1L, 1L, ctx$R, dim(arr)[3L]) else c(1L, 1L, ctx$R)
-      return(node(\(E) E$flat(v)$index_select(1L, it)$reshape(shp), TRUE, vec))
+      return(node(with_stack(\(E) E$flat(v)$index_select(1L, it)$reshape(shp), \(E) itd, shp[-(1:2)]), TRUE, vec))
     }
     # 各單位不同：索引是資料，用 lumos_index_select() 直接取元素（索引從 1 起算，值不回到 R，所以錄得進 tape）。
     # R torch 的 index_select 會在 R 端讀索引的值，錄不起來，以前改用 n×R×J 的 one-hot 乘法（題庫大時慢 3 到 12 倍，TE E12）
     if (!vec) dim(arr) <- dim(arr)[1:2]
     key <- add_data(arr + 0)
-    node(function(E) {
+    rest <- dim(arr)[-1L]
+    node(with_stack(function(E) {
       ix <- E$dat[[key]]
       # 形狀跟著輸入走（view_as），不在 R 端讀：區塊大小不同時重播也對
       sel <- if (lumos::lumos_ad_available()) lumos::lumos_index_select(E$flat(v), 1L, ix$reshape(-1L)) else E$flat(v)$index_select(1L, ix$reshape(-1L)$to(dtype = torch::torch_long()))
       sel$view_as(ix)$unsqueeze(2L)
-    }, TRUE, vec)
+    }, \(E) E$dat[[key]]$reshape(c(-1L, prod(rest))), rest), TRUE, vec)
   }
   # 潛在變項：E$th 是 [n, S, d]，一列讀到的是自己單位的第 k 個元素
   read_latent <- function(v, el, ctx) {
@@ -952,7 +968,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     user <- gen_user_fun(fn)
     if (is.function(user)) {
       own_fn <- gen_safe_fn(user)
-      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd))
+      gen_check_tensor_fun(fn, user, own_fn, lapply(nd, `[[`, "cnum"), names(a))
+      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd, names = names(a)))
     }
     if (fn %in% c("max", "min", "pmax", "pmin") && length(nd) >= 1L) {
       two <- if (fn %in% c("max", "pmax")) torch::torch_maximum else torch::torch_minimum
@@ -1516,6 +1533,24 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       ll$neg()
     })
   }
+  # 疊 S 組 ψ 的先驗：讀到 ψ 的項已經對 S 組加總，沒讀到的（外層參數的先驗與 Jacobian）乘 S。整個目標因此是 S 組的和
+  prior_stacked <- if (!is.null(prior) && length(psi) > 0L) {
+    slim(function(S) {
+      draw <- tt(matrix(as.numeric(seq_len(S) - 1L), S, 1L))
+      function(par) {
+        E <- new_E(par)
+        E$draw <- draw
+        ll <- tt(0)
+        for (f in c(outer_f, extra_f)) {
+          E$hit <- FALSE
+          val <- f(E)
+          ll <- ll + if (E$hit) val else val * S
+        }
+        if (use_jac && !is.null(E$jac)) ll <- ll + E$jac * S
+        ll$neg()
+      }
+    })
+  }
 
   # ---- 單位的列：各宣告 ----
   if (!has_sr && is.null(mz)) {
@@ -1631,6 +1666,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     ninf_t <- tt(-Inf)
     lj_of <- function(decl_f, mask_key = NULL) slim(function(par, u, dat) {
       E <- new_E(par, dat)
+      E$draw <- dat[["draw__"]]
       E$th <- theta_f(E, u)
       out <- if (!is.null(std_term)) std_term(u) else u$narrow(3L, 1L, 1L)$squeeze(3L) * 0
       for (f in decl_f) out <- out + f(E)
@@ -1751,7 +1787,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     gen_psi_chol_pattern(psi_nz_pattern, q_psi)
   }
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
-    lj = lj, prior = prior,
+    lj = lj, prior = prior, prior_stacked = prior_stacked,
     # lumos 的尺度轉換介面：自然尺度、fixed 的未受限尺度、名稱與種類、形狀與攤平順序
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
