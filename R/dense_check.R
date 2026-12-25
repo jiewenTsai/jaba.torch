@@ -4,6 +4,8 @@
 #   1 維：從很寬的格點開始找出每個單位有質量的範圍，再用 sinh 間距的梯形法（不靠解眾數，兩個峰、折角都算得到）
 #   2、3 維：以眾數為中心、sinh 間距的乘積格點，蓋到約 25 個後驗 SD
 #   4 維以上：從每一維的兩側重新找眾數，看有沒有第二個峰
+# 這個細格點比擬合本身還貴，所以先用小格點（dense_quick()）看每個單位：只有一個峰、節點減半答案不變，就用小格點的值。
+# 其他的單位才用細格點；總和差到 0.1 時全部用細格點，警告一律來自細格點
 
 # 一塊單位在節點 u [n, S, d] 上的 log 聯合密度（有類別時加總），R 的矩陣
 dense_eval <- function(ljs, par, dat, u) {
@@ -103,6 +105,40 @@ dense_unit_nd <- function(ljs, par, dat, n, d, q, want_grad = TRUE) {
   list(value = both(rep(TRUE, length(lw)), 0), half = both(odd, d * log(2)), peaks = rep(NA_integer_, n), grad = grad)
 }
 
+# 小格點：以眾數為中心、曲率的 SD 為尺度，sinh 間距的梯形法。回傳 list(value, ok)，眾數找不到時是 NULL。
+# 只要格點上除了眾數還有任何一點比每一軸的鄰點高（不管多低），就當成可能有第二個峰
+dense_quick <- function(ljs, par, dat, n, d, bends = FALSE) {
+  reach <- c(7, 3.2, 3.2)[d]
+  q <- c(101L, 25L, 17L)[d]
+  # 節點減半的差：平滑的函數，全部節點的誤差大約是它的平方；折角只小 4 倍
+  tol <- if (bends) 1e-5 else c(1e-5, 1e-3, 0.03)[d]
+  solve_mode <- getFromNamespace("um_solve", "lumos")
+  tm <- seq(-reach, reach, length.out = q)
+  z <- tt(as.matrix(expand.grid(rep(list(sinh(tm)), d))))
+  lw <- rowSums(as.matrix(expand.grid(rep(list(log(cosh(tm)) + log(tm[2L] - tm[1L])), d))))
+  at <- as.matrix(expand.grid(rep(list(seq_len(q)), d)))
+  odd <- rowSums(at %% 2L) == d
+  mid <- (q^d + 1L) / 2L
+  ok <- rep(TRUE, n)
+  parts <- tryCatch(lapply(ljs, function(lj) {
+    e <- solve_mode(lj, par, torch::torch_zeros(c(n, d), dtype = dt64()), dat, k = 0L)
+    v <- dense_eval(list(lj), par, dat, e$u_hat$unsqueeze(2L) + torch::torch_einsum("sj,nkj->nsk", list(z, e$A)))
+    top <- v > -Inf
+    top[, mid] <- FALSE
+    for (j in seq_len(d)) for (by in c(-1L, 1L)) {
+      inside <- which(at[, j] + by >= 1L & at[, j] + by <= q)
+      top[, inside] <- top[, inside] & v[, inside] >= v[, inside + by * q^(j - 1L)]
+    }
+    ok <<- ok & rowSums(top) == 0L
+    v + rep(lw, each = n) + as.numeric(e$logdet$cpu())
+  }), error = \(e) NULL)
+  if (is.null(parts)) return(NULL)
+  both <- function(pick, add) dense_logsum(matrix(vapply(parts, \(v) dense_logsum(v[, pick, drop = FALSE]) + add, numeric(n)), n))
+  value <- both(rep(TRUE, length(lw)), 0)
+  gap <- abs(value - both(odd, d * log(2)))
+  list(value = value, ok = ok & is.finite(gap) & gap < tol)
+}
+
 # fit：lumos_fit。估計值、資料與模式都從 fit 拿。cells：最多算多少個（單位 x 節點 x 列），超過時等距抽單位
 jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, caller = "jaba_fit", cells = 2e8) {
   sp <- fit$spec
@@ -136,21 +172,40 @@ jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, cal
   fast <- again(dat)
   V <- if (!length(md$psi)) fit$vcov
   if (!is.null(V) && nrow(V) != length(fast$g)) V <- NULL
-  res <- if (!is.null(fast)) tryCatch({
-    block <- max(1L, floor(3e6 / (S / 3 * width)))
-    out <- lapply(split(seq_along(idx), ceiling(seq_along(idx) / block)), function(r) {
-      dr <- lapply(dat, \(t) t$narrow(1L, r[1L], length(r)))
-      if (d == 1L) dense_unit_1d(ljs, par, dr, length(r), want_grad = !is.null(V)) else
-        dense_unit_nd(ljs, par, dr, length(r), d, if (d == 2L) 61L else 27L, want_grad = !is.null(V))
+  n <- length(idx)
+  blocks <- function(rows, nodes) split(rows, ceiling(seq_along(rows) / max(1L, floor(9e6 / (nodes * width)))))
+  take <- function(r) if (length(r) == n) dat else lapply(dat, \(t) t$index_select(1L, tl(r)))
+  fine <- function(rows, want_grad) {
+    out <- lapply(blocks(rows, S), function(r) {
+      if (d == 1L) dense_unit_1d(ljs, par, take(r), length(r), want_grad = want_grad) else
+        dense_unit_nd(ljs, par, take(r), length(r), d, if (d == 2L) 61L else 27L, want_grad = want_grad)
     })
-    c(lapply(stats::setNames(nm = c("value", "half", "peaks")), \(k) unlist(lapply(out, `[[`, k))),
-      list(grad = if (!is.null(V)) Reduce(`+`, lapply(out, `[[`, "grad"))))
+    c(lapply(stats::setNames(nm = c("value", "half", "peaks")), \(k) unlist(lapply(out, `[[`, k), use.names = FALSE)),
+      list(grad = if (want_grad) Reduce(`+`, lapply(out, `[[`, "grad"))))
+  }
+  # 小格點看不準的單位才用細格點。太多單位看不準時是 NULL
+  quick <- function() {
+    out <- lapply(blocks(seq_len(n), c(101, 25^2, 17^3)[d]), \(r) dense_quick(ljs, par, take(r), length(r), d, bends = length(md$bends) > 0L))
+    if (any(vapply(out, is.null, logical(1)))) return(NULL)
+    v <- unlist(lapply(out, `[[`, "value"), use.names = FALSE)
+    bad <- which(!unlist(lapply(out, `[[`, "ok"), use.names = FALSE))
+    if (length(bad) > n / 2) return(NULL)
+    z <- list(value = v, half = v, peaks = rep(if (d == 1L) 1L else NA_integer_, n))
+    if (length(bad)) {
+      r <- fine(bad, FALSE)
+      for (k in names(z)) z[[k]][bad] <- r[[k]]
+    }
+    z
+  }
+  res <- if (!is.null(fast)) tryCatch({
+    z <- quick()
+    if (is.null(z) || !isTRUE(abs(-fast$f - sum(z$value)) * n_all / n <= 0.1)) fine(seq_len(n), !is.null(V)) else z
   }, error = \(e) NULL)
   if (is.null(res)) {
     fit$records$dense_check <- list(done = FALSE)
     return(fit)
   }
-  scale <- n_all / length(idx)
+  scale <- n_all / n
   fast_ll <- -fast$f
   diff <- (fast_ll - sum(res$value)) * scale
   own <- abs(sum(res$value) - sum(res$half)) * scale
