@@ -713,3 +713,156 @@ test_that("jaba_ranef() with fix() and tie() has one row for each element of the
   expect_identical(nobs(f), 22L)
   expect_error(jaba_casewise(f), "holds the latent variable of some units")
 })
+
+# method = "elbo"：常態模型配常態的變分分配沒有近似誤差，所以估計值、SE、下界都等於多變量常態的精確解
+test_that("ELBO equals the exact answer of a normal model, with parameters called m and s, with and without fix()", {
+  skip_if_no_torch()
+  set.seed(1)
+  N <- 40L
+  u <- rnorm(N, 0, 1.2)
+  p <- rep(seq_len(N), each = 5L)
+  d <- list(N = N, p = p, y = 1 + u[p] + rnorm(5L * N, 0, 0.7), v = ifelse(seq_len(N) <= 10L, u, NA))
+  ll <- function(q, fixed) {
+    if (any(q[2:3] <= 0)) return(-1e10)
+    sum(vapply(seq_len(N), \(i) {
+      hold <- fixed && i <= 10L
+      he_dmvn(d$y[p == i], rep(q[1L] + if (hold) u[i] else 0, 5L), diag(q[3L]^2, 5L) + if (hold) 0 else q[2L]^2)
+    }, 1))
+  }
+  for (fixed in c(FALSE, TRUE)) {
+    m <- he_model(bquote({
+      m ~ normal(0, 5)
+      s ~ half_normal(2)
+      e ~ half_normal(2)
+      u ~ .(if (fixed) quote(normal(0, s, dim = N) |> fix(v)) else quote(normal(0, s, dim = N)))
+      y ~ normal(m + u[p], e, observed = TRUE)
+    }))
+    f <- he_fit(m, d, method = "elbo")
+    o <- optim(c(1, 1, 0.7), \(q) -ll(q, fixed), method = "BFGS", control = list(reltol = 1e-14, maxit = 500))
+    expect_identical(f$convergence, 0L)
+    expect_equal(unname(coef(f)[c("m", "s", "e")]), o$par, tolerance = 1e-4, info = fixed)
+    expect_equal(as.numeric(suppressWarnings(logLik(f))), -o$value, tolerance = 1e-8, info = fixed)
+    # SE：精確的對數概似在外層尺度（log SD）的曲率
+    H <- optimHess(c(o$par[1L], log(o$par[2:3])), \(q) -ll(c(q[1L], exp(q[2:3])), fixed))
+    expect_equal(unname(f$se), sqrt(diag(solve(H))), tolerance = 1e-3, info = fixed)
+  }
+})
+
+test_that("ELBO of a 2PL with fixed persons is a lower bound close to the maximum likelihood fit", {
+  skip_if_no_torch()
+  set.seed(3)
+  N <- 300L
+  J <- 6L
+  a <- c(0.8, 1.4, 1.2, 0.9, 1.1, 1.3)
+  b <- seq(-1, 1, length.out = J)
+  th <- rnorm(N, 0.3, 1)
+  d <- list(N = N, J = J, p = rep(seq_len(N), J), i = rep(seq_len(J), each = N), v = ifelse(seq_len(N) <= 60L, th, NA))
+  d$y <- rbinom(N * J, 1, plogis(a[d$i] * (th[d$p] - b[d$i])))
+  m <- he_model(quote({
+    m ~ normal(0, 1)
+    s ~ half_normal(2)
+    a ~ lognormal(0, 0.5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    th ~ normal(m, s, dim = N) |> fix(v)
+    y ~ bernoulli(logit = a[i] * (th[p] - b[i]), observed = TRUE)
+  }))
+  f <- he_fit(m, d, method = "elbo")
+  g <- he_fit(m, d, method = "mml")
+  gap <- as.numeric(logLik(g)) - as.numeric(suppressWarnings(logLik(f)))
+  expect_gt(gap, 0)
+  expect_lt(gap, 2)
+  expect_lt(max(abs(lumos::lumos_pack(f$par) - lumos::lumos_pack(g$par)) / g$se), 0.25)
+})
+
+test_that("ELBO that finds no estimates says why and what to do", {
+  skip_if_no_torch()
+  local_mocked_bindings(lumos_fit = function(...) stop("lumos: the outer optimizer ended at a point where the objective cannot be evaluated: the objective is NaN. It could not be evaluated at the starting values either: give other starting values"))
+  expect_error(jaba_run_fit(list(spec = list(embedding = "learned", objective = "elbo")), list()),
+    "method = \"elbo\" found no estimates (the outer optimizer ended at a point where the objective cannot be evaluated: the objective is NaN). Give starting values (`inits`), for example the estimates of method = \"mml\", or use method = \"mml\"",
+    fixed = TRUE)
+})
+
+# 標記過的模式不能加 fix()，拿掉標記時 MAP 的預設（避免邊界的項、floating 先驗）不能跟著消失
+test_that("an integrated variable with fix() gets the MAP defaults of a marked one, and the fit says so", {
+  skip_if_no_torch()
+  said <- function(e) vapply(testthat::capture_messages(e), as.character, "", USE.NAMES = FALSE)
+  d <- he_means()
+  mk <- function(prior) he_model(bquote({
+    sg ~ half_normal(2)
+    lam ~ .(prior)
+    y ~ normal(lam[item], 1, observed = TRUE)
+  }))
+  m <- mk(quote(normal(0, sg, dim = J) |> fix(v)))
+  top <- function(as, k) optimize(\(s) he_means_ll(d, s, as) + dnorm(s, 0, 2, log = TRUE) + k * log(s), c(0.01, 8), maximum = TRUE, tol = 1e-10)$maximum
+  line <- "jaba_fit: `lam` with fix() gets the MAP defaults of a variable marked quadrature() or laplace(): the boundary term for `sg` (boundary = FALSE leaves it out)\n"
+  expect_true(line %in% said(f <- jaba_fit(m, d)))
+  expect_equal(coef(f)[["sg"]], top(0, 1), tolerance = 1e-4)
+  expect_identical(f$records$map$boundary_avoiding, "sg")
+  expect_match(gsub("\\s+", " ", paste(capture.output(print(f)), collapse = " ")), "gets the MAP defaults of a variable marked", fixed = TRUE)
+  expect_equal(coef(he_fit(mk(quote(normal(0, sg, dim = J) |> fix(v, as_data = TRUE))), d))[["sg"]], top(8, 1), tolerance = 1e-4)
+  # 關掉，或不是 MAP：沒有這一項，也沒有這一行
+  expect_false(any(grepl("MAP defaults", said(f0 <- jaba_fit(m, d, boundary = FALSE)))))
+  expect_equal(coef(f0)[["sg"]], top(0, 0), tolerance = 1e-4)
+  expect_false(any(grepl("MAP defaults", said(jaba_fit(m, d, method = "mml")))))
+  # 不固定任何元素時和標記過的模式相同
+  d$none <- rep(NA_real_, d$J)
+  expect_equal(coef(he_fit(mk(quote(normal(0, sg, dim = J) |> fix(none))), d)), coef(he_fit(mk(quote(normal(0, sg, dim = J) |> quadrature())), d)),
+    tolerance = 1e-4)
+})
+
+test_that("the floating slope prior is used when some persons are fixed, as with quadrature()", {
+  skip_if_no_torch()
+  set.seed(8)
+  N <- 200L
+  J <- 5L
+  a <- c(0.6, 1, 1.4, 1.8, 1.1)
+  th <- rnorm(N)
+  d <- list(N = N, J = J, p = rep(seq_len(N), J), i = rep(seq_len(J), each = N), v = c(th[1:40], rep(NA, N - 40L)), zero = c(rep(0, 40L), rep(NA, N - 40L)))
+  d$y <- rbinom(N * J, 1, plogis(a[d$i] * th[d$p]))
+  mk <- function(sd, wrap) he_model(as.call(c(as.name("{"), if (is.name(sd)) quote(s ~ half_normal(2)), as.list(bquote({
+    a ~ lognormal(0, 0.5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    th ~ .(as.call(append(as.list(wrap), bquote(normal(0, .(sd), dim = N)), 1L)))
+    y ~ bernoulli(logit = a[i] * th[p] - b[i], observed = TRUE)
+  }))[-1L])))
+  # 先驗有未知的 SD 時才積掉；fixed = list(s = 1) 就是標準常態
+  expect_match(testthat::capture_warnings(suppressMessages(jaba_fit(mk(1, quote(fix(v))), d, maxit = 3L))), "unknown SD, `s ~ half_normal(1)` and `th ~ normal(0, s, ",
+    fixed = TRUE, all = FALSE)
+  msg <- testthat::capture_messages(f <- jaba_fit(mk(quote(s), quote(fix(v))), d, fixed = list(s = 1)))
+  expect_match(msg, "`th` with fix() gets the MAP defaults of a variable marked quadrature() or laplace(): the boundary term for `s` (boundary = FALSE leaves it out), the floating prior for `a` (slope_prior = \"model\" uses the prior in the model)",
+    fixed = TRUE, all = FALSE)
+  # 眾數：手算的對數概似加上 log a 的 floating 先驗
+  hand <- function(la, b) {
+    eta <- function(x) outer(x, exp(la)) - rep(b, each = length(x))
+    Y <- matrix(d$y, N, J)
+    x <- seq(-8, 8, length.out = 401)
+    w <- dnorm(x) * (x[2L] - x[1L])
+    lp <- function(e, y) rowSums(y * e - log1p(exp(e)))
+    free <- vapply(41:N, \(k) log(sum(w * exp(lp(eta(x), matrix(Y[k, ], length(x), J, byrow = TRUE))))), 1)
+    sum(lp(eta(th[1:40]), Y[1:40, ])) + sum(free) - 2 * sum((la - mean(la))^2) + sum(dnorm(b, 0, 2, log = TRUE))
+  }
+  o <- optim(c(log(a), rep(0, J)), \(q) -hand(q[1:J], q[J + 1:J]), method = "BFGS", control = list(reltol = 1e-12, maxit = 300))
+  cf <- coef(f)
+  expect_equal(unname(cf[sprintf("a[%d]", 1:J)]), exp(o$par[1:J]), tolerance = 2e-3)
+  # 固定在 0 以外的人定下尺度，所以 SD 可以自由估計；全部固定在 0 時尺度沒有定下來
+  expect_true(all(is.finite(coef(he_fit(mk(quote(s), quote(fix(v))), d)))))
+  expect_error(he_fit(mk(quote(s), quote(fix(zero))), d), "the scale of `th` is not identified")
+  # 全部是 NA：和標記過的標準常態相同
+  d$none <- rep(NA_real_, N)
+  expect_equal(coef(he_fit(mk(quote(s), quote(fix(none))), d, fixed = list(s = 1)))[-1L], coef(he_fit(mk(1, quote(quadrature())), d)), tolerance = 1e-5)
+})
+
+test_that("two slopes, one written as a and one as exp(la), each get the floating prior on their own scale", {
+  skip_if_no_torch()
+  m <- he_model(quote({
+    a ~ lognormal(0, 0.5, dim = J)
+    la ~ normal(0, 0.5, dim = J)
+    th ~ normal(0, 1, dim = N) |> quadrature()
+    y ~ normal(a[i] * th[p], 1, observed = TRUE)
+    x ~ normal(exp(la[i]) * th[p], 1, observed = TRUE)
+  }))
+  o <- jaba_map_outer(m, FALSE, TRUE, "float")(c(a = "log", la = "identity"))
+  E <- list(val = list(a = torch::torch_tensor(c(1, 2, 4)), la = torch::torch_tensor(c(-1, 0, 2))))
+  got <- sort(vapply(o$extra, \(f) as.numeric(f(E)), 1))
+  expect_equal(got, sort(c(-2 * sum((log(c(1, 2, 4)) - log(2))^2), -2 * sum((c(-1, 0, 2) - 1 / 3)^2))), tolerance = 1e-6)
+})

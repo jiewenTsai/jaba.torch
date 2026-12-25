@@ -37,6 +37,24 @@ jaba_unpipe <- function(r) {
   }
   list(dist = r, how = how)
 }
+# 把推論方式（how：具名，quadrature 或 laplace）寫回沒有標記的變數的敘述，只給本檔的分析用，不拿去產生程式
+jaba_mark_held <- function(model, how) {
+  if (!length(how) || !inherits(model, "jaba_dsl")) return(model)
+  for (i in seq_along(model$expr)) {
+    s <- model$expr[[i]]
+    if (!is.call(s) || !identical(s[[1L]], as.name("~")) || !is.name(s[[2L]])) next
+    v <- as.character(s[[2L]])
+    if (v %in% names(how) && is.na(jaba_unpipe(s[[3L]])$how)) model$expr[[i]][[3L]] <- call(how[[v]], s[[3L]])
+  }
+  model
+}
+# 敘述裡有 fix() 的變數（全部是 NA 時 jaba.ir 不記在 held 裡，但一樣不能標記）
+jaba_fix_vars <- function(model) {
+  if (!inherits(model, "jaba_dsl")) return(character())
+  has <- function(r) is.call(r) && is.name(r[[1L]]) && as.character(r[[1L]]) %in% c("fix", "tie", "ordered") && length(r) > 1L &&
+    (identical(r[[1L]], as.name("fix")) || has(r[[2L]]))
+  as.character(unlist(lapply(jaba_statements(model), \(s) if (is.name(s[[2L]]) && has(s[[3L]])) as.character(s[[2L]]))))
+}
 jaba_dist_arg <- function(dist, arg) {
   if (!is.call(dist)) return(NULL)
   fam <- as.character(dist[[1L]])
@@ -359,7 +377,7 @@ jaba_scalar_param <- function(model, v) {
 # floating 先驗只看 log a 減自己的平均，a -> c a、theta -> theta / c 時概似和它都不變。潛在變項的 SD 也自由估計時，
 # 尺度只剩 SD 自己的先驗在決定：估計值就是先驗的尺度。以 theta 的敘述判斷（中心化、非中心化、變異數、共變數矩陣都算）：
 # 每一個用到 theta 的觀察敘述都有一個自由的 floating 斜率乘在 theta 上，而且 SD 能自由縮放，才算不能識別
-jaba_refuse_free_scale <- function(model, kinds, slopes, fixed = NULL) {
+jaba_refuse_free_scale <- function(model, kinds, slopes, fixed = NULL, at = list()) {
   st <- jaba_statements(model)
   # fix()、tie() 或 fixed = 給了任何一個元素的參數，尺度就定下來了
   held <- names(fixed)[vapply(fixed, \(x) any(!is.na(x)), logical(1))]
@@ -374,6 +392,8 @@ jaba_refuse_free_scale <- function(model, kinds, slopes, fixed = NULL) {
     }
   }
   latent <- names(how)[!vapply(how, \(u) is.na(u$how), logical(1))]
+  # at：fix() 的值。潛在變項有一個元素固定在 0 以外的數，尺度就定下來了
+  latent <- setdiff(latent, names(at)[vapply(at, \(h) any(as.numeric(h$values) != 0, na.rm = TRUE), logical(1))])
   free <- setdiff(names(kinds), held)
   slopes <- setdiff(slopes, held)
   # 運算式能否靠自由參數縮放任意倍
@@ -479,6 +499,7 @@ map_ba_logdet_term <- function(v) {
 map_float_term <- function(v, s2, pos = TRUE, free = NULL) {
   force(v)
   force(s2)
+  force(pos)
   free <- if (!is.null(free)) tl(free)
   function(E) {
     x <- E$val[[v]]
@@ -492,7 +513,10 @@ map_float_term <- function(v, s2, pos = TRUE, free = NULL) {
 # gen_model(outer = ) 的設定：回傳一個函數，產生器拿到各外層參數的變換種類（kinds）後呼叫它
 jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.5, data = NULL, fixed = NULL) {
   force(fixed); force(model); force(jacobian); force(boundary); force(slope_prior); force(slope_sd); force(data)
-  function(kinds, held = list()) {
+  # how：有 fix() 而且被積掉的變數，和自動選的方法。使用者不能標記它們，所以補上標記，預設才和沒有 fix() 的模式相同
+  function(kinds, held = list(), how = NULL) {
+  written <- model
+  model <- jaba_mark_held(model, how)
   outer <- names(kinds)
   # fix() 固定、不算先驗的資料的元素
   free_of <- function(v) if (!is.null(h <- held[[v]]) && !isTRUE(h$as_data)) which(is.na(as.numeric(h$values)))
@@ -523,7 +547,18 @@ jaba_map_outer <- function(model, jacobian, boundary, slope_prior, slope_sd = 0.
     }
     drop <- names(sp)
     info$slope <- sp
-    if (length(sp)) jaba_refuse_free_scale(model, kinds, names(sp), fixed)
+    if (length(sp)) jaba_refuse_free_scale(model, kinds, names(sp), fixed, held)
+  }
+  # 哪些是因為 fix() 才加的（沒有標記時不會有）：每次估計都說出來
+  if (length(how)) {
+    b <- if (length(info$boundary)) setdiff(info$boundary, c(vapply(jaba_boundary_terms(written, kinds, data)$add, \(t) t$var, ""), jaba_hier_corr(written, data)))
+    s <- if (length(drop)) setdiff(drop, names(jaba_slope_params(written, positive, outer)))
+    by <- names(how)[vapply(names(how), \(z) {
+      one <- jaba_mark_held(written, how[z])
+      any(b %in% c(vapply(jaba_boundary_terms(one, kinds, data)$add, \(t) t$var, ""), jaba_hier_corr(one, data))) ||
+        any(s %in% names(jaba_slope_params(one, positive, outer)))
+    }, logical(1))]
+    if (length(by)) info$by_fix <- list(vars = by, boundary = b, slope = s)
   }
   list(jacobian = jacobian, extra = extra, drop = drop, info = info)
   }

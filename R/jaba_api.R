@@ -232,11 +232,14 @@ print.jaba_check_result <- function(x, ...) {
 #' unknown parameters. jaba.rtmb counts in the same way. When no variable is integrated by quadrature (only the Laplace
 #' approximation of effects together), `nobs()` is the number of observations, with or without `fix()`.
 #'
-#' A variable with `fix()` cannot be marked with `quadrature()` or `laplace()`: the method is chosen for it. The
-#' boundary-avoiding term for its SD (`boundary = TRUE`) and the floating slope prior are only used with a marked variable, so
-#' a model that loses its mark because of `fix()` uses the priors that are written in the model. To compare it with the
-#' model without `fix()`, fit both without the mark, or both with `boundary = FALSE` and `slope_prior = "model"`. `fix()` works with
-#' `tie()`. In `multi_normal()` some elements of a row can be fixed; the free ones then have their marginal distribution, and
+#' A variable with `fix()` cannot be marked with `quadrature()` or `laplace()`: the method is chosen for it. With
+#' `method = "map"` it gets the defaults of a marked variable, the boundary-avoiding term for its SD (`boundary = TRUE`) and
+#' the floating slope prior, and the fit prints this. A variable without `fix()` and without a mark does not get them. To
+#' compare it with the same model with `fix()`, mark it, or fit both with `boundary = FALSE` and `slope_prior = "model"`.
+#' A variable with `fix()` is integrated out only when its prior has an unknown parameter. With `theta ~ normal(0, 1, dim = N)
+#' |> fix(v)` the free abilities are estimated as parameters, which is not what `quadrature()` does. Write
+#' `s ~ half_normal(1)`, `theta ~ normal(0, s, dim = N) |> fix(v)` and `jaba_fit(fixed = list(s = 1))`.
+#' `fix()` works with `tie()`. In `multi_normal()` some elements of a row can be fixed; the free ones then have their marginal distribution, and
 #' with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
 #' classes in `data` with `NA` for the others and write `z ~ categorical(w, observed = TRUE) |> enumerate()`. They count as data
 #' for `w`. `fix()` at the end of the range of a prior, such as a guessing parameter with a `beta()` prior at 0, stops.
@@ -460,8 +463,13 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     outer_nm <- setdiff(names(gm$par), gm$psi)
     big_outer <- outer_nm[vapply(outer_nm, \(v) as.integer(gm$par[[v]]$numel()) >= 30L, logical(1))]
     if (length(big_outer) > 0L) {
-      warning(sprintf("jaba_fit: %s has %d free outer elements and no integrated latent variables; if this is a person/group random effect, add `|> quadrature()` or `|> laplace()` in jaba_model()",
-        big_outer[1L], as.integer(gm$par[[big_outer[1L]]]$numel())), call. = FALSE)
+      v <- big_outer[1L]
+      # 有 fix() 的變數不能標記：先驗有未知數時才會被積掉，把那個未知數固定住就是原來的模式
+      warning(sprintf("jaba_fit: %s has %d free outer elements and no integrated latent variables; if this is a person/group random effect, %s",
+        v, as.integer(gm$par[[v]]$numel()), if (v %in% jaba_fix_vars(model)) {
+          sprintf(paste0("give its prior an unknown SD, `s ~ half_normal(1)` and `%s ~ normal(0, s, dim = ...) |> fix(...)`: it is then integrated out. ",
+            "jaba_fit(fixed = list(s = 1)) holds the SD at 1"), v)
+        } else "add `|> quadrature()` or `|> laplace()` in jaba_model()"), call. = FALSE)
     }
   }
 
@@ -533,7 +541,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   }
   if (!is.null(lap)) fit$records$laplace_counts <- lap
   if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
-    sc <- jaba_check_slopes(model, fit)
+    sc <- jaba_check_slopes(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
     if (!is.null(sc)) fit$records$latent_slope <- sc
   }
   if (is_bayes) {
@@ -541,7 +549,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     fit$records$map <- list(jacobian = isTRUE(gm$jacobian), boundary_avoiding = oi$boundary %||% character(),
       slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()),
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
-    if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(model, fit)
+    if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
     fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   }
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
@@ -563,6 +571,13 @@ jaba_run_fit <- function(fit_args, gm) {
   tryCatch(do.call(lumos_fit, fit_args), error = function(e) {
     b <- if (is.list(gm)) gm$bends
     if (!grepl("cannot be evaluated|mode search|not a maximum", conditionMessage(e))) stop(e)
+    # lumos 的原因，去掉它自己的建議（下面用 jaba_fit() 的詞講）
+    said <- sub("\\. (It could not be evaluated at the starting|Give starting) values.*$", "", sub("^lumos: ", "", conditionMessage(e)))
+    if (identical(fit_args$spec$embedding, "learned")) {
+      me <- if (identical(fit_args$spec$objective, "elbo")) "elbo" else "iwvi"
+      stop(sprintf("jaba_fit: method = \"%s\" found no estimates (%s). Give starting values (`inits`), for example the estimates of method = \"mml\", or use method = \"mml\"",
+        me, said), call. = FALSE)
+    }
     if (!length(b)) {
       lap <- if (is.list(gm)) c(gm$psi, if (identical(fit_args$spec$objective, "laplace")) gm$graph_plan$buckets$quadrature)
       v <- if (length(lap)) lap else if (is.list(gm)) gm$graph_plan$buckets$quadrature
@@ -571,7 +586,7 @@ jaba_run_fit <- function(fit_args, gm) {
       stop(sprintf(paste0("jaba_fit: the integral over %s cannot be computed (%s). %s puts its nodes at the peak of the density of %s and needs one ",
         "peak with a finite curvature there. A function like theta^2 or sqrt(theta^2) can give two peaks or a sharp corner. %s, or write the model with ",
         "a function that rises or falls over the whole range. Bad starting values are another possible cause: give `inits`"), v,
-        sub("^lumos: ", "", conditionMessage(e)), if (length(lap)) "The Laplace approximation" else "Adaptive quadrature", v,
+        said, if (length(lap)) "The Laplace approximation" else "Adaptive quadrature", v,
         if (length(lap)) "Use `|> quadrature(points = 61)` with method = \"map\" or \"mml\", or jaba::cond_gibbs()" else
           "Use jaba::cond_ecm(adaptive = FALSE) or jaba::cond_gibbs()"), call. = FALSE)
     }

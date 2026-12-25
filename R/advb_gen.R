@@ -201,7 +201,8 @@ gen_fix_classes <- function(held, dists) {
 # 固定元素的一行說明（jaba.ir 寫好的 held$note），三個引擎的字相同
 # float：用預設鑑別度先驗的斜率。模式裡的先驗沒有用到，固定值算不算資料改變的是 log 斜率的平均
 # idle：只有固定的元素讀到的未知數，還在參數裡，但是沒有資料
-gen_held_notes <- function(held, lost = character(), float = character(), idle = character(), bayes = FALSE) {
+# by_fix：沒有標記、因為 fix() 而得到的 MAP 預設（jaba_map_outer()）
+gen_held_notes <- function(held, lost = character(), float = character(), idle = character(), bayes = FALSE, by_fix = NULL) {
   mean_of <- "the mean of the log slopes (slope_prior = \"float\")"
   for (v in intersect(float, names(held))) {
     h <- held[[v]]
@@ -209,7 +210,13 @@ gen_held_notes <- function(held, lost = character(), float = character(), idle =
     held[[v]]$note <- if (isTRUE(h$as_data)) sprintf("fix(as_data = TRUE) %s, and the fixed values count as data for %s", what, mean_of) else
       sprintf("fix() %s, and the fixed values do not count as data for %s. fix(as_data = TRUE) counts them", what, mean_of)
   }
+  nm <- function(v) paste(sprintf("`%s`", v), collapse = ", ")
   c(unlist(lapply(held, `[[`, "note"), use.names = FALSE),
+    if (length(by_fix)) sprintf("%s with fix() %s the MAP defaults of a variable marked quadrature() or laplace(): %s", nm(by_fix$vars),
+      if (length(by_fix$vars) > 1L) "get" else "gets", paste(c(
+        if (length(by_fix$boundary)) sprintf("the boundary term for %s (boundary = FALSE leaves it out)", nm(by_fix$boundary)),
+        if (length(by_fix$slope)) sprintf("the floating prior for %s (slope_prior = \"model\" uses the prior in the model)", nm(by_fix$slope))),
+        collapse = ", ")),
     if (length(idle)) sprintf("only fixed elements depend on %s, so there are no data for %s: %s", paste(sprintf("`%s`", idle), collapse = ", "),
       if (length(idle) > 1L) "them" else "it", if (bayes) "the result is the mode of the prior" else "the result stays near the starting value and means nothing"),
     if (length(lost)) sprintf("%s %s no data and %s not estimated", paste(sprintf("`%s`", lost), collapse = ", "),
@@ -282,6 +289,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   held_at <- ir$held %||% list()
   held_all <- setdiff(names(held_at)[vapply(names(held_at), \(v) length(held_at[[v]]) == length(ir$values[[v]]), logical(1))], unlist(lay))
   held_data <- unlist(lapply(held, `[[`, "data_var"), use.names = FALSE)
+  # fix() 不能和 quadrature()、laplace() 寫在一起：有固定元素、又被積掉的變數記下自動選的方法，之後和標記過的變數一樣處理
+  held_how <- unlist(lapply(stats::setNames(nm = union(names(held), jaba_fix_vars(model))), \(v) {
+    f <- held[[v]]$free_var %||% v
+    if (f %in% lay$sr) "quadrature" else if (f %in% lay$random) "laplace"
+  }))
   if (length(lay$marginalize) > 0L && is.null(mz)) gen_stop("the enumerated variable has no layout in the IR")
   # 還沒實作的組合要明確擋下（2026-12-20 審查 P0-6）：markov() 需要前向遞迴（不是逐類別的常數陣列），
   # IR 只帶第一組 enumerate() 的版面（其他組會被默默忽略）
@@ -1633,7 +1645,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   # outer 可以是函數：拿到各外層參數的變換種類（log、identity……）後才決定調整（jaba_map_outer()）
   if (is.function(outer)) {
     kinds_now <- vapply(stats::setNames(fx, fx), \(v) prog$entries[[v]]$kind %||% ir$layer$transform[[v]]$kind %||% "identity", character(1))
-    outer <- outer(kinds_now, held)
+    outer <- outer(kinds_now, held, held_how)
     if (isTRUE(prog$bayes)) gen_fix_at_end(held, prog$meta$held_dist, names(outer$info$slope), gen_zero_end(held, prog$meta$held_dist, prog$meta$data_used))
   }
   use_jac <- isTRUE(outer$jacobian %||% TRUE)
@@ -1938,7 +1950,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),
     n_unit = n_unit, lower = lo_out, upper = hi_out, latent = latent,
-    fixed_meta = fixed_meta, held_notes = gen_held_notes(held, prog$meta$held_lost, names(outer$info$slope), idle, bayes_out), n_held = n_held, psi_held = lapply(psi_held, `[[`, "at"), unit_held = unit_held, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
+    fixed_meta = fixed_meta, held_notes = gen_held_notes(held, prog$meta$held_lost, names(outer$info$slope), idle, bayes_out, outer$info$by_fix), held_how = held_how, n_held = n_held, psi_held = lapply(psi_held, `[[`, "at"), unit_held = unit_held, info = info_out, n_obs = n_obs, bayes = bayes_out, jacobian = bayes_out && use_jac,
     outer_info = outer$info, graph_plan = gp_slim, graph_data = graph_data, nz_pattern = gp$nz_pattern,
     obs_summary = obs_summary, bends = bent, bends_outer = bent_outer,
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
