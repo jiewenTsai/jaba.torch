@@ -45,7 +45,8 @@ Models that were computed wrong now stop, or are computed right:
   such as `(theta > 0) * theta`, is a bend and not a jump, also inside `exp()`: `poisson(log = b + w * max(x - k, 0))`.
 - Functions with a bend (`max(theta, 0)`, `abs(theta)`) are checked: the fit is right, warns, or stops with the name of
   the function. The error was "the outer optimizer ended at a point where the objective cannot be evaluated". A warning
-  tells when the optimizer stopped at a bend of a function of the parameters.
+  tells when the optimizer stopped at a bend of a function of the parameters. When the objective still gets
+  better in one direction there, the fit has `convergence = 1`.
 - `jaba_fit()` stops when the SD of a latent variable and its slopes are both free under the floating slope prior
   (`slope_prior = "float"`, the default of MAP): that prior fixes only the ratios of the slopes, so the scale was
   not identified. The same holds for `s * theta` with a fixed SD of `theta`. Fix the SD at 1 or use

@@ -252,16 +252,17 @@ bend_at_estimate <- function(fit, V, k) {
   h <- if (!is.null(V) && nrow(V) == k) 0.01 * sqrt(pmax(diag(V), 0)) else rep(0.01, k)
   f <- function(y) tryCatch(fit$engine$eval(lumos_unpack(y, fit$par), grad = FALSE)$f, error = \(e) NA_real_)
   f0 <- f(x)
+  on_bend <- FALSE
   for (j in which(!skip & h > 0)) {
     if (length(md$lower) == k && (x[j] - h[j] <= md$lower[j] || x[j] + h[j] >= md$upper[j])) next
     d <- vapply(c(-1, 1, -0.5, 0.5), \(s) f(replace(x, j, x[j] + s * h[j])) - f0, numeric(1))
     if (anyNA(d)) next
     eps <- 1e-7 * max(1, abs(f0))
-    if (min(d) < -eps) return(TRUE)
+    if (min(d) < -eps) return("better")
     # 平滑的函數步長減半時差剩 1/4，折角剩 1/2
-    if (d[1L] + d[2L] > 10 * eps && (d[1L] + d[2L]) / (d[3L] + d[4L]) < 3) return(TRUE)
+    if (d[1L] + d[2L] > 10 * eps && (d[1L] + d[2L]) / (d[3L] + d[4L]) < 3) on_bend <- TRUE
   }
-  FALSE
+  on_bend
 }
 jaba_bend_check <- function(fit, warn = TRUE, caller = "jaba_fit") {
   b <- fit$spec$module$bends_outer
@@ -274,12 +275,17 @@ jaba_bend_check <- function(fit, warn = TRUE, caller = "jaba_fit") {
     if (any(v > 0)) max(abs(g[v > 0]) * sqrt(v[v > 0])) else 0
   } else max(abs(g))
   hit <- !is.finite(move) || move > 0.01
-  if (!hit && length(g) <= 100L) hit <- bend_at_estimate(fit, V, length(g))
+  side <- if (length(g) <= 100L) bend_at_estimate(fit, V, length(g)) else FALSE
+  # 還有更好的方向：沒有收斂
+  better <- identical(side, "better")
+  hit <- hit || !identical(side, FALSE)
+  if (better) fit$convergence <- 1L
   fit$records$bend_check <- list(gradient_se = move, warned = hit)
   if (hit && warn) {
-    warning(sprintf(paste0("%s: the optimizer stopped at a bend of `%s`. The estimates may not be the best ",
-      "ones, and the standard errors are not valid there. Write a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0), or use jaba::cond_gibbs()"),
-      caller, b[1L]), call. = FALSE)
+    warning(sprintf(paste0("%s: the optimizer stopped at a bend of `%s`. %s, and ",
+      "the standard errors are not valid there. Write a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0), or use jaba::cond_gibbs()"),
+      caller, b[1L], if (better) "The estimates are not at the maximum: the objective still gets better in one direction (try other `inits`)" else
+        "The estimates may not be the best ones"), call. = FALSE)
   }
   fit
 }

@@ -202,3 +202,22 @@ test_that("an integral that cannot be computed names the variable, the cause and
   m <- jaba_model({ b ~ normal(0, 1, dim = J); theta ~ normal(0, 1, dim = N) |> laplace(); y ~ bernoulli(logit = theta[person]^2 - b[item], observed = TRUE) })
   expect_error(suppressWarnings(jaba_fit(m, d, threads = 1L)), "the integral over `theta` cannot be computed.*Laplace approximation.*two peaks.*quadrature\\(points = 61\\)")
 })
+
+test_that("a fit that stops at a bend before the maximum reports that it did not converge", {
+  set.seed(604)
+  N <- 40; J <- 6
+  p <- rep(1:N, J); i <- rep(1:J, each = N)
+  b0 <- seq(-1, 1, length.out = J)
+  d <- list(y = pmax(rnorm(N)[p], b0[i]) + rnorm(N * J, 0, .5), person = p, item = i, N = N, J = J)
+  m <- jaba_model({
+    b ~ normal(0, 1, dim = J)
+    s ~ lognormal(-1, 0.5)
+    theta ~ normal(0, 1, dim = N) |> quadrature()
+    y ~ normal(max(theta[person], b[item]), s, observed = TRUE)
+  })
+  w <- character()
+  r <- tryCatch(withCallingHandlers(jaba_fit(m, d, threads = 1L), warning = \(e) { w <<- c(w, conditionMessage(e)); invokeRestart("muffleWarning") }),
+    error = conditionMessage)
+  if (is.character(r)) expect_match(r, "bend") else if (r$convergence == 0L) expect_lt(max(abs(coef(r)[1:J] - b0)), 0.6) else
+    expect_match(w, "not at the maximum: the objective still gets better", all = FALSE)
+})
