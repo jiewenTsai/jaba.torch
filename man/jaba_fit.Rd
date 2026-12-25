@@ -163,11 +163,14 @@ with 6 responses each give 60 + 360 = 420. With \code{as_data = TRUE} each fixed
 unknown parameters. jaba.rtmb counts in the same way. When no variable is integrated by quadrature (only the Laplace
 approximation of effects together), \code{nobs()} is the number of observations, with or without \code{fix()}.
 
-A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. The
-boundary-avoiding term for its SD (\code{boundary = TRUE}) and the floating slope prior are only used with a marked variable, so
-a model that loses its mark because of \code{fix()} uses the priors that are written in the model. To compare it with the
-model without \code{fix()}, fit both without the mark, or both with \code{boundary = FALSE} and \code{slope_prior = "model"}. \code{fix()} works with
-\code{tie()}. In \code{multi_normal()} some elements of a row can be fixed; the free ones then have their marginal distribution, and
+A variable with \code{fix()} cannot be marked with \code{quadrature()} or \code{laplace()}: the method is chosen for it. With
+\code{method = "map"} it gets the defaults of a marked variable, the boundary-avoiding term for its SD (\code{boundary = TRUE}) and
+the floating slope prior, and the fit prints this. A variable without \code{fix()} and without a mark does not get them. To
+compare it with the same model with \code{fix()}, mark it, or fit both with \code{boundary = FALSE} and \code{slope_prior = "model"}.
+A variable with \code{fix()} is integrated out only when its prior has an unknown parameter. With \code{theta ~ normal(0, 1, dim = N)
+|> fix(v)} the free abilities are estimated as parameters, which is not what \code{quadrature()} does. Write
+\code{s ~ half_normal(1)}, \code{theta ~ normal(0, s, dim = N) |> fix(v)} and \code{jaba_fit(fixed = list(s = 1))}.
+\code{fix()} works with \code{tie()}. In \code{multi_normal()} some elements of a row can be fixed; the free ones then have their marginal distribution, and
 with 3 or more dimensions they are integrated by the Laplace approximation. Classes cannot be fixed here: give the known
 classes in \code{data} with \code{NA} for the others and write \code{z ~ categorical(w, observed = TRUE) |> enumerate()}. They count as data
 for \code{w}. \code{fix()} at the end of the range of a prior, such as a guessing parameter with a \code{beta()} prior at 0, stops.

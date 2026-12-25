@@ -12,6 +12,16 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
   the free slopes only. With `as_data = TRUE` it takes all slopes, as before. The printed line says so.
 - `nobs()`, and so `BIC()`, counts one for each unit with a free latent variable and one for each observation of a unit
   whose latent variable is fixed, as jaba.rtmb does.
+- With MAP a variable that is integrated out and has `fix()` gets the defaults of a variable marked `quadrature()` or
+  `laplace()`: the boundary term for its SD and the floating slope prior. It cannot be marked, so adding `fix()` used to drop
+  them without a message. The fit prints which defaults it used. `boundary = FALSE` and `slope_prior = "model"` turn them off.
+- The warning about many free outer elements says how to integrate a variable with `fix()` whose prior has no unknown
+  parameter, such as `theta ~ normal(0, 1, dim = N) |> fix(v)`.
+- With two kinds of slopes in one model, `a[item]` and `exp(la[item])`, the floating slope prior used the scale of the last one
+  for both. Each now has its own scale. MAP estimates of such models change.
+- `method = "elbo"` works when a parameter is called `m` or `s`. It stopped with "the outer optimizer ended at a point where
+  the objective cannot be evaluated", with and without `fix()`. The fault was in lumos: install lumos and jaba.torch together.
+  When ELBO or IWVI finds no estimates, the message says why and what to do.
 - The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
 - Other models with `fix()` keep their estimates.
 - `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
