@@ -1,5 +1,7 @@
 # jaba.torch (development version)
 
+- `smooth_curve(fit, basis)` gives a smooth curve with its band from a `jaba_fit()` result. `smooth_basis()` and
+  `smooth_curve()` are re-exported from jaba.ir; `?smooth_basis` shows how to write the model.
 - `partial_credit()` takes a discrimination for each step (`disc = a[item, ]`), as the other packages do.
 - `ifelse()` works when its condition comes from the data or from a class that is summed over (`enumerate()`). A row
   computes only the branch it takes, so `0 / 0` or `log(0)` in the other branch does no harm.
