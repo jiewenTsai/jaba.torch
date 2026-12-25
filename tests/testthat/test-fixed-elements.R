@@ -866,3 +866,137 @@ test_that("two slopes, one written as a and one as exp(la), each get the floatin
   got <- sort(vapply(o$extra, \(f) as.numeric(f(E)), 1))
   expect_equal(got, sort(c(-2 * sum((log(c(1, 2, 4)) - log(2))^2), -2 * sum((c(-1, 0, 2) - 1 / 3)^2))), tolerance = 1e-6)
 })
+
+# log 的積分：平均 0、SD s 的常態先驗，每個單位以 0 為中心的密格點
+he_marg <- function(lj, s, g = seq(-9, 9, length.out = 2001L)) {
+  v <- lj(g * s) + rep(dnorm(g, log = TRUE), each = nrow(lj(0)))
+  k <- apply(v, 1L, max)
+  k + log(rowSums(exp(v - k)) * (g[2L] - g[1L]))
+}
+
+test_that("poor starting values lead to the maximum, by quadrature and by the ELBO", {
+  skip_if_no_torch()
+  set.seed(202)
+  N <- 80L
+  p <- rep(1:N, each = 4L)
+  x <- rnorm(length(p))
+  u <- rnorm(N, 0, 0.8)
+  y <- rpois(length(p), exp(0.3 + 0.5 * x + u[p]))
+  d <- list(N = N, p = p, x = x, y = y, v = ifelse(1:N <= 20, u, NA))
+  m <- he_model(quote({ m ~ normal(0, 5); b ~ normal(0, 5); s ~ half_normal(3); u ~ normal(0, s, dim = N) |> fix(v)
+    y ~ poisson(exp(m + b * x + u[p]), observed = TRUE) }))
+  hand <- function(q) {
+    eta <- q[1L] + q[2L] * x
+    hold <- p <= 20
+    lj <- function(t) rowsum(outer(y[!hold], t) + y[!hold] * eta[!hold] - outer(exp(eta[!hold]), exp(t)) - lgamma(y[!hold] + 1), p[!hold])
+    sum(dpois(y[hold], exp(eta + u[p])[hold], log = TRUE)) + sum(he_marg(lj, exp(q[3L])))
+  }
+  o <- he_hess_max(c(0.3, 0.5, -0.3), hand)
+  for (st in list(list(m = -8), list(m = -20, b = 5, s = 20))) {
+    f <- he_fit(m, d, method = "mml", inits = st)
+    expect_identical(as.integer(f$convergence), 0L)
+    expect_equal(as.numeric(logLik(f)), -o$value, tolerance = 1e-6)
+    expect_equal(unname(coef(f)[c("m", "b", "s")]), c(o$par[1:2], exp(o$par[3L])), tolerance = 1e-3)
+    g <- he_fit(m, d, method = "elbo", inits = st)
+    gap <- -o$value - as.numeric(suppressWarnings(logLik(g)))
+    expect_gt(gap, 0)
+    expect_lt(gap, 1)
+  }
+  # 有次序的類別
+  set.seed(11)
+  N <- 120L
+  p <- rep(1:N, each = 6L)
+  x <- rnorm(length(p))
+  u <- rnorm(N, 0, 1.2)
+  y <- 1L + findInterval(0.5 * x + u[p] + rlogis(length(p)), c(-1, 0.2, 1.5))
+  m <- he_model(quote({ k ~ ordered(normal(0, 5, dim = 3)); b ~ normal(0, 5); s ~ half_normal(3); u ~ normal(0, s, dim = N)
+    y ~ ordered_logistic(b * x + u[p], k, observed = TRUE) }))
+  hand <- function(q) {
+    k <- c(-Inf, cumsum(c(q[1L], exp(q[2:3]))), Inf)
+    sum(he_marg(\(t) rowsum(log(plogis(outer(k[y + 1L] - q[4L] * x, t, "-")) - plogis(outer(k[y] - q[4L] * x, t, "-"))), p), exp(q[5L])))
+  }
+  o <- he_hess_max(c(-1, 0.2, 0.2, 0.5, 0), hand)
+  f <- he_fit(m, list(N = N, p = p, x = x, y = y), method = "mml", inits = list(k = c(-3.8, -0.9, -0.8), b = -0.68, s = 0.04))
+  expect_identical(as.integer(f$convergence), 0L)
+  expect_equal(as.numeric(logLik(f)), -o$value, tolerance = 1e-6)
+  expect_equal(unname(coef(f)[c("b", "s")]), c(o$par[4L], exp(o$par[5L])), tolerance = 1e-3)
+})
+
+test_that("the integral check prints the log-likelihood of the whole fit and advice that works with fix()", {
+  skip_if_no_torch()
+  N <- 120L
+  J <- 20L
+  # slope：斜率越大，需要的點數越多
+  make <- function(slope) {
+    set.seed(909)
+    th <- rnorm(N, 0, 3)
+    b <- rnorm(J, 0, 2)
+    p <- rep(1:N, J)
+    i <- rep(1:J, each = N)
+    list(N = N, J = J, p = p, i = i, v = ifelse(1:N <= 40, th, NA), y = rbinom(N * J, 1, plogis(slope * (th[p] - b[i]))))
+  }
+  m <- he_model(quote({ s ~ half_normal(3); a ~ lognormal(1, 0.5, dim = J); b ~ normal(0, 2, dim = J); t ~ normal(0, s, dim = N) |> fix(v)
+    y ~ bernoulli(logit = a[i] * (t[p] - b[i]), observed = TRUE) }))
+  hand <- function(d, cf) {
+    sgn <- 2 * t(matrix(d$y, N, J)) - 1
+    a <- cf[sprintf("a[%d]", 1:J)]
+    b <- cf[sprintf("b[%d]", 1:J)]
+    lj <- function(at) vapply(at, \(z) colSums(plogis(sgn[, 41:N] * (a * (z - b)), log.p = TRUE)), numeric(N - 40L))
+    sum(plogis(sgn[, 1:40] * (a * (rep(d$v[1:40], each = J) - b)), log.p = TRUE)) + sum(he_marg(lj, cf[["s"]], seq(-9, 9, length.out = 6001L)))
+  }
+  number <- function(txt, before) as.numeric(sub(paste0(".*", before, " (-[0-9.]+).*"), "\\1", txt))
+  # 印兩位小數
+  same <- function(a, b) expect_lt(abs(a - b), 0.0051)
+  d <- make(3)
+  for (me in c("mml", "map")) {
+    w <- grep("is wrong at the estimates", testthat::capture_warnings(f <- suppressMessages(jaba_fit(m, d, method = me, slope_prior = "model", points = 5L))),
+      value = TRUE)
+    expect_length(w, 1L)
+    same(number(w, "The log-likelihood is"), as.numeric(logLik(f)))
+    same(number(w, "adaptive points and"), hand(d, coef(f)))
+    expect_equal(f$records$dense_check$dense, hand(d, coef(f)), tolerance = 1e-6, info = me)
+    expect_match(w, "Refit with more points (`points = 11` in jaba_fit()) until this warning is gone", fixed = TRUE)
+  }
+  # 預設的 10 點不夠：訊息裡是第一次擬合的兩個數字
+  d <- make(6)
+  msg <- grep("is not enough here", testthat::capture_messages(suppressWarnings(jaba_fit(m, d, slope_prior = "model"))), value = TRUE)
+  expect_length(msg, 1L)
+  f <- he_fit(m, d, slope_prior = "model", points = 10L)
+  same(number(msg, "log-likelihood"), as.numeric(logLik(f)))
+  same(number(msg, "fine grid"), hand(d, coef(f)))
+})
+
+test_that("ELBO with `fixed` equals the exact answer of a normal model", {
+  skip_if_no_torch()
+  set.seed(6)
+  N <- 50L
+  u <- rnorm(N)
+  p <- rep(1:N, each = 4L)
+  d <- list(N = N, p = p, y = 0.5 + u[p] + rnorm(4L * N, 0, 0.7), v = ifelse(1:N <= 15, u, NA))
+  m <- he_model(quote({ m ~ normal(0, 5); s ~ half_normal(1); e ~ half_normal(2); u ~ normal(0, s, dim = N) |> fix(v)
+    y ~ normal(m + u[p], e, observed = TRUE) }))
+  o <- he_hess_max(c(0.5, -0.3), \(q) if (abs(q[2L]) > 4) -1e10 else sum(vapply(1:N, \(i) he_dmvn(d$y[p == i], rep(q[1L] + if (i <= 15) u[i] else 0, 4L),
+    diag(exp(2 * q[2L]), 4L) + if (i <= 15) 0 else 1), 1)))
+  f <- he_fit(m, d, method = "elbo", fixed = list(s = 1))
+  expect_equal(unname(coef(f)[c("m", "s", "e")]), c(o$par[1L], 1, exp(o$par[2L])), tolerance = 1e-4)
+  expect_equal(as.numeric(suppressWarnings(logLik(f))), -o$value, tolerance = 1e-8)
+  expect_identical(attr(suppressWarnings(logLik(f)), "df"), 2L)
+  expect_error(jaba_fit(m, d, method = "iwvi", fixed = list(s = 1)), "`fixed` cannot be used with method = \"iwvi\". Use method = \"mml\"", fixed = TRUE)
+})
+
+test_that("ELBO and IWVI say what to do for models they do not take", {
+  skip_if_no_torch()
+  set.seed(7)
+  N <- 40L
+  d <- list(N = N, R = 6L, p = rep(1:N, 6), r = rep(1:6, each = N), v = c(rnorm(10), rep(NA, 30)), all = rnorm(N), y = rnorm(6 * N))
+  mk <- function(u, w) he_model(bquote({ s ~ half_normal(2); q ~ half_normal(2); m ~ normal(0, 2); u ~ .(u); w ~ .(w); y ~ normal(m + u[p] + w[r], 1, observed = TRUE) }))
+  for (me in c("elbo", "iwvi")) {
+    fail <- function(m) expect_error(suppressWarnings(jaba_fit(m, d, method = me)))
+    expect_match(conditionMessage(fail(mk(quote(normal(0, s, dim = N) |> fix(v)), quote(normal(0, q, dim = R))))),
+      paste0("method = \"", me, "\" needs latent variables that belong to one unit each.*The units share `w`. Use method = \"map\" or \"mml\"$"))
+    one <- function(u) he_model(bquote({ s ~ half_normal(2); m ~ normal(0, 2); u ~ .(u); y ~ normal(m + u[p], s, observed = TRUE) }))
+    expect_match(conditionMessage(fail(one(quote(normal(0, 1, dim = N) |> fix(all))))), "integrated out, and this model has none. Use method = \"map\" or \"mml\"$")
+    expect_match(conditionMessage(fail(one(quote(normal(0, 1, dim = N) |> fix(v))))),
+      "If `u` is a latent variable, give its prior an unknown SD, `s ~ half_normal(1)` and `u ~ normal(0, s, dim = ...) |> fix(...)`", fixed = TRUE)
+  }
+})

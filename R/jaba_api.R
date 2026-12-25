@@ -118,7 +118,7 @@ print.jaba_check_result <- function(x, ...) {
 #'   specific factors `"auto"` is `"exact"`: the row-by-row algorithm of `"fixed"` needs many GB there.
 #' @param fixed Optional named list of outer parameter elements fixed on the **natural** scale (`NA` for free elements).
 #'   This argument does not take variables that are integrated out. `|> fix()` in the model does, see the section on
-#'   fixed values.
+#'   fixed values. Not available with `method = "iwvi"`.
 #' @param threads Number of C++ worker threads (`NULL` = automatic physical cores).
 #' @param maxit Maximum outer optimizer iterations. With collapsed variational inference it caps the outer
 #'   rounds: the smaller of `maxit` and the default 20 rounds is used, unless `cvi = list(max_rounds = )` is given.
@@ -458,6 +458,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       stop("jaba_fit: psi = \"cvi\" requires one side to be integrated by quadrature (d >= 1); mark the person/unit latent variable with `|> quadrature()` and the shared latent with `|> variational()` or `|> laplace()`", call. = FALSE)
     }
   }
+  if (method %in% c("elbo", "iwvi") && is.list(gm)) jaba_check_vi(gm, model, method, fixed)
   # 偵測疑似忘記加 |> quadrature() / |> laplace() 的高維外層參數（例如 300 人的 theta 未標註積分）
   if (isTRUE(checks) && as.integer(gm$d %||% 0L) == 0L && length(gm$psi %||% character()) == 0L) {
     outer_nm <- setdiff(names(gm$par), gm$psi)
@@ -467,8 +468,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       # 有 fix() 的變數不能標記：先驗有未知數時才會被積掉，把那個未知數固定住就是原來的模式
       warning(sprintf("jaba_fit: %s has %d free outer elements and no integrated latent variables; if this is a person/group random effect, %s",
         v, as.integer(gm$par[[v]]$numel()), if (v %in% jaba_fix_vars(model)) {
-          sprintf(paste0("give its prior an unknown SD, `s ~ half_normal(1)` and `%s ~ normal(0, s, dim = ...) |> fix(...)`: it is then integrated out. ",
-            "jaba_fit(fixed = list(s = 1)) holds the SD at 1"), v)
+          jaba_fix_advice(v)
         } else "add `|> quadrature()` or `|> laplace()` in jaba_model()"), call. = FALSE)
     }
   }
@@ -536,6 +536,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   gm <- again$gm
   fit <- jaba_held_fit(fit, gm)
   if (is.list(gm) && isTRUE(se)) fit <- jaba_bound_se(fit, warn = isTRUE(checks))
+  if (is_bayes) fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   if (is.list(gm) && isTRUE(checks) && method %in% c("mml", "map", "laplace", "iwvi")) {
     fit <- jaba_bend_check(jaba_dense_check(fit, method = method))
   }
@@ -550,7 +551,6 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       slope_prior = if (length(oi$slope)) slope_prior else "none", slope_params = names(oi$slope %||% list()),
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
-    fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   }
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
@@ -564,6 +564,29 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
     map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
   fit
+}
+
+jaba_fix_advice <- function(v) {
+  sprintf(paste0("give its prior an unknown SD, `s ~ half_normal(1)` and `%s ~ normal(0, s, dim = ...) |> fix(...)`: it is then integrated out. ",
+    "jaba_fit(fixed = list(s = 1)) holds the SD at 1"), v)
+}
+# method = "elbo"、"iwvi"：每個單位要有自己的、被積掉的潛在變項。lumos 也會擋下，但是它的話沒有說怎麼辦
+jaba_check_vi <- function(gm, model, method, fixed = NULL) {
+  use <- "Use method = \"map\" or \"mml\""
+  if (length(gm$psi)) {
+    v <- sprintf("`%s`", gm$psi)
+    stop(sprintf(paste0("jaba_fit: method = \"%s\" needs latent variables that belong to one unit each, such as the ability of a person. ",
+      "The units share %s. %s"), method, paste(v, collapse = ", "), use), call. = FALSE)
+  }
+  if (as.integer(gm$d %||% 0L) == 0L) {
+    v <- intersect(jaba_fix_vars(model), names(gm$par))
+    v <- v[vapply(v, \(k) as.integer(gm$par[[k]]$numel()) > 1L, logical(1))]
+    stop(sprintf("jaba_fit: method = \"%s\" needs a latent variable that is integrated out, and this model has none. %s", method,
+      if (length(v)) sprintf("If `%s` is a latent variable, %s. If not, use method = \"map\" or \"mml\"", v[1L], jaba_fix_advice(v[1L])) else use), call. = FALSE)
+  }
+  if (method == "iwvi" && length(fixed)) {
+    stop("jaba_fit: `fixed` cannot be used with method = \"iwvi\". Use method = \"mml\", \"map\" or \"elbo\"", call. = FALSE)
+  }
 }
 
 # 有折角的函數（max()、abs()）：某些單位的眾數正好在折角上時，lumos 找不到眾數。用使用者的名字說原因
@@ -587,7 +610,9 @@ jaba_run_fit <- function(fit_args, gm) {
         "peak with a finite curvature there. A function like theta^2 or sqrt(theta^2) can give two peaks or a sharp corner. %s, or write the model with ",
         "a function that rises or falls over the whole range. Bad starting values are another possible cause: give `inits`"), v,
         said, if (length(lap)) "The Laplace approximation" else "Adaptive quadrature", v,
-        if (length(lap)) "Use `|> quadrature(points = 61)` with method = \"map\" or \"mml\", or jaba::cond_gibbs()" else
+        if (any(lap %in% gm$psi & lap %in% names(gm$held_how))) "Use jaba::cond_gibbs()" else
+          if (any(lap %in% names(gm$held_how))) "Use `points = 61` in jaba_fit() with method = \"map\" or \"mml\", or jaba::cond_gibbs()" else
+          if (length(lap)) "Use `|> quadrature(points = 61)` with method = \"map\" or \"mml\", or jaba::cond_gibbs()" else
           "Use jaba::cond_ecm(adaptive = FALSE) or jaba::cond_gibbs()"), call. = FALSE)
     }
     stop(sprintf(paste0("jaba_fit: the integral over `%s` cannot be computed. `%s` depends on it through `%s`, which has a bend, and for some units the ",

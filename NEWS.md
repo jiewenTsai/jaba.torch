@@ -22,6 +22,13 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
 - `method = "elbo"` works when a parameter is called `m` or `s`. It stopped with "the outer optimizer ended at a point where
   the objective cannot be evaluated", with and without `fix()`. The fault was in lumos: install lumos and jaba.torch together.
   When ELBO or IWVI finds no estimates, the message says why and what to do.
+- Poor starting values (`inits`) could give wrong estimates with `convergence` 0 and no warning. This is repaired in lumos.
+- The message about too few points and the warning about a wrong integral print the log-likelihood of the whole fit, the same as
+  `logLik()`. With fixed persons, or with effects shared by the units, they printed the part that the check computes. For a
+  variable with `fix()` they advise `points =` in `jaba_fit()`, because it cannot be marked with `quadrature()`.
+- `jaba_fit(method = "elbo", fixed = )` works. Before, it stopped.
+- `method = "elbo"` and `"iwvi"` say what to do when the units share a latent variable (crossed effects) or when no variable is
+  integrated out.
 - The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
 - Other models with `fix()` keep their estimates.
 - `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,

@@ -139,8 +139,14 @@ dense_quick <- function(ljs, par, dat, n, d, bends = FALSE) {
   list(value = value, ok = ok & is.finite(gap) & gap < tol)
 }
 
+# 擬合的對數概似，不含先驗（同 logLik()）。沒有時是 NULL
+dense_loglik <- function(fit) {
+  ll <- fit$loglik %||% if (!isTRUE(fit$spec$module$bayes) && !is.null(fit$value)) -as.numeric(fit$value)
+  if (length(ll) == 1L && is.finite(ll)) as.numeric(ll)
+}
+
 # fit：lumos_fit。估計值、資料與模式都從 fit 拿。cells：最多算多少個（單位 x 節點 x 列），超過時等距抽單位
-jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, caller = "jaba_fit", cells = 2e8) {
+jaba_dense_check <- function(fit, method = "map", warn = TRUE, caller = "jaba_fit", cells = 2e8) {
   sp <- fit$spec
   md <- sp$module
   d <- as.integer(sp$d)
@@ -217,7 +223,9 @@ jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, cal
     step <- as.numeric(V %*% (res$grad + fast$g)) * scale
     move <- if (any(se > 0)) max(abs(step[se > 0]) / se[se > 0]) else 0
   }
-  rec <- list(done = TRUE, units = length(idx), value = fast_ll * scale, dense = sum(res$value) * scale, difference = diff, shift_se = move,
+  # 印出來的是整個擬合的對數概似（同 logLik()）：這裡的積分不含能力固定的人的作答，也不含 psi 層的那一項
+  ll <- dense_loglik(fit) %||% (fast_ll * scale)
+  rec <- list(done = TRUE, units = length(idx), value = ll, dense = ll - diff, difference = diff, shift_se = move,
     grid_error = own, two_peaks = two, warned = FALSE)
   # 樣本大時，總和差 0.3 可能只是每人 0.0003，估計值不受影響：要看移動幾個 SE 和每個單位差多少
   wrong <- abs(diff) > max(0.1, 2 * own) && (isTRUE(move > 0.1) || abs(diff) > min(1, 0.001 * n_all))
@@ -228,8 +236,10 @@ jaba_dense_check <- function(fit, model = NULL, method = "map", warn = TRUE, cal
     why <- if (isTRUE(two > 0)) sprintf("The posterior of %s has two peaks for %d of %d units. ", latent, two, length(idx)) else ""
     bend <- if (length(md$bends)) md$bends[[1L]]
     if (!is.null(bend)) why <- paste0(why, sprintf("The function `%s` has a bend. ", bend$call))
-    what <- if (method == "laplace") "Use method = \"map\" or \"mml\" with `|> quadrature(points = 61)`" else {
-      sprintf("Refit with more points (`|> quadrature(points = %d)`) until this warning is gone, or use jaba::cond_ecm()", if (d == 1L) 2L * sp$points + 1L else sp$points + 6L)
+    # 有 fix() 的變數不能標記，點數寫在 jaba_fit() 的引數裡
+    how <- function(k) if ("quadrature" %in% md$held_how) sprintf("`points = %d` in %s()", k, caller) else sprintf("`|> quadrature(points = %d)`", k)
+    what <- if (method == "laplace") sprintf("Use method = \"map\" or \"mml\" with %s", how(61L)) else {
+      sprintf("Refit with more points (%s) until this warning is gone, or use jaba::cond_ecm()", how(as.integer(if (d == 1L) 2L * sp$points + 1L else sp$points + 6L)))
     }
     if (warn) {
       warning(sprintf(paste0("%s: the integral over %s is wrong at the estimates. The log-likelihood is %.2f with %s and %.2f on a fine grid%s. ",
