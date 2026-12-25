@@ -44,6 +44,16 @@ test_that("centred, non-centred, variance, precision and log forms give the MAP 
   f6 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); ls ~ flat(); theta ~ normal(0, exp(1 + ls), dim = N) |> quadrature()
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE) }))
   expect_equal(exp(1 + one(f6)), one(f1), tolerance = 1e-4)
+  # 同一個參數出現兩次
+  f7 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); r ~ half_flat(); theta ~ normal(0, r * r, dim = N) |> quadrature()
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE) }))
+  f8 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); ls ~ flat(); theta ~ normal(0, exp(ls / 2 + ls), dim = N) |> quadrature()
+    y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE) }))
+  f9 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); r ~ half_flat(); theta ~ normal(0, r, dim = N) |> quadrature()
+    y ~ bernoulli(logit = r * theta[person] - b[item], observed = TRUE) }))
+  expect_equal(one(f7)^2, one(f1), tolerance = 1e-4)
+  expect_equal(exp(1.5 * one(f8)), one(f1), tolerance = 1e-4)
+  expect_equal(one(f9)^2, one(f1), tolerance = 1e-4)
   expect_identical(lapply(list(f1, f2, f3, f4, f5, f6), \(f) f$records$map$boundary_avoiding), list("s", "s", "v", "tau", "ls", "ls"))
   # half_normal(1) 的 sigma 和 exponential(0.5) 的變異數是同一個函數
   h1 <- fit(jaba_model({ b ~ normal(0, 2, dim = J); s ~ half_normal(1); theta ~ normal(0, s, dim = N) |> quadrature()
@@ -57,6 +67,9 @@ test_that("the boundary term is found on the graph: groups, columns, shapes give
   terms <- function(m, kinds, data = NULL) jaba.torch:::jaba_boundary_terms(m, kinds, data)
   k <- c(s = "log", v = "log", v2 = "log", a = "log", b = "identity")
   vars <- function(x) vapply(x$add, \(t) t$var, "")
+  power <- function(sd) terms(eval(bquote(jaba_model({ s ~ half_flat(); z ~ normal(0, .(sd), dim = N) |> quadrature(); y ~ normal(z, 1, observed = TRUE) }))), k)$add
+  expect_equal(vapply(list(quote(s * s), quote(s * sqrt(s)), quote(s * s / s), quote(1 / (s * s))), \(e) power(e)[[1]]$power, 0), c(2, 1.5, 1, -2))
+  expect_length(power(quote(s / s)), 0L)
   # 組別 SD 沿著 z 的下標；a[item] 是斜率，不是 SD
   x <- terms(jaba_model({ s ~ half_normal(1, dim = G); z ~ normal(0, 1, dim = N) |> quadrature()
     y ~ normal(s[g[person]] * z[person], 1, observed = TRUE) }), k)

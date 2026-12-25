@@ -44,7 +44,10 @@ left after the last step, the \code{"mml"} optimizer finishes the fit. The stand
 estimates before the Newton steps. \code{fit$records$iwvi} has the steps and what was left. \code{"mala"} and \code{"chees_hmc"} are deprecated: they warn and call \code{\link[=jaba_draws]{jaba_draws()}}.}
 \item{se}{Logical: compute standard errors (default \code{TRUE}).}
 \item{units}{Logical: compute unit-level posterior summaries (default \code{FALSE}).}
-\item{points}{Optional integer quadrature points per dimension.}
+\item{points}{Optional integer quadrature points per dimension. When neither this argument nor the model gives the number of
+points, the fit starts with 10 (7 for three latent variables per unit). If the dense check (see \code{checks}) then finds
+that the integral is wrong, a model with one or two latent variables per unit is refitted once with 61 or 21 points, with a
+message, unless the data are very large. \code{fit$records$refit} says so.}
 \item{K}{Optional integer node count (Halton for d >= 4 or IWVI).}
 \item{hessian}{Outer Hessian algorithm: \code{"auto"} (default), \code{"fixed"}, or \code{"exact"}. For a bifactor model with folded
 specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \code{"fixed"} needs many GB there.}

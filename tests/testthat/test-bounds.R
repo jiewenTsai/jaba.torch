@@ -105,3 +105,17 @@ test_that("bounds that cannot be honoured stop", {
   m <- jaba_model({ k ~ normal(0, 1, lower = 0.4, dim = 2) |> ordered(); theta ~ normal(0, 1, dim = N) |> quadrature(); y3 ~ ordered_logistic(theta[person], k, observed = TRUE) })
   expect_error(jaba_fit(m, d, threads = 1L), "`k` is ordered\\(\\) and its prior has a bound")
 })
+
+test_that("a range far in the tail of a prior keeps its probability", {
+  set.seed(5)
+  d <- list(y = rnorm(5, 0.5))
+  z <- list(list(quote(beta(2, 30, lower = .8)), \(x) dbeta(x, 2, 30, log = TRUE), c(.8, 1), integrate(\(x) dbeta(x, 2, 30), .8, 1, rel.tol = 1e-10)$value),
+    list(quote(gamma(2, 2, lower = 30)), \(x) dgamma(x, 2, 2, log = TRUE), c(30, 60), pgamma(30, 2, 2, lower.tail = FALSE)))
+  for (k in z) {
+    f <- suppressWarnings(jaba_fit(eval(bquote(jaba_model({ b ~ .(k[[1]]); y ~ normal(b, 3, observed = TRUE) }))), d, threads = 1L))
+    ll <- \(b) sum(dnorm(d$y, b, 3, log = TRUE))
+    o <- optimize(\(b) ll(b) + k[[2]](b), k[[3]], maximum = TRUE, tol = 1e-10)
+    expect_equal(unname(coef(f)), o$maximum, tolerance = 1e-5, info = deparse1(k[[1]]))
+    expect_equal(-f$value, ll(coef(f)) + k[[2]](unname(coef(f))) - log(k[[4]]), tolerance = 1e-6, info = deparse1(k[[1]]))
+  }
+})

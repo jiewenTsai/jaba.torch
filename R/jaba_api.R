@@ -105,7 +105,10 @@ print.jaba_check_result <- function(x, ...) {
 #' @param coords Optional named list of coordinate labels (DSL v2).
 #' @param se Logical: compute observed-information / sandwich standard errors (default `TRUE`).
 #' @param units Logical: compute unit-level posterior summaries (default `FALSE`).
-#' @param points Optional integer quadrature points per dimension (grid for d <= 3).
+#' @param points Optional integer quadrature points per dimension (grid for d <= 3). When neither this argument nor
+#'   the model gives the number of points, the fit starts with 10 (7 for three latent variables per unit). If the dense
+#'   check (see `checks`) then finds that the integral is wrong, a model with one or two latent variables per unit is
+#'   refitted once with 61 or 21 points, with a message, unless the data are very large. `fit$records$refit` says so.
 #' @param K Optional integer node count (Halton for d >= 4, or IWVI importance draws).
 #' @param hessian Outer Hessian algorithm: `"auto"` (default), `"fixed"`, or `"exact"`. For a bifactor model with folded
 #'   specific factors `"auto"` is `"exact"`: the row-by-row algorithm of `"fixed"` needs many GB there.
@@ -207,7 +210,51 @@ jaba_fit <- function(model, data = NULL,
   method_missing <- missing(method)
   method <- match.arg(method)
   slope_prior <- match.arg(slope_prior)
-  psi_opt <- match.arg(psi)
+  psi <- match.arg(psi)
+  hessian <- match.arg(hessian)
+  run <- function(points) {
+    jaba_fit_once(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks, jacobian, boundary,
+      slope_prior, psi, method_missing, ...)
+  }
+  if (!isTRUE(checks) || !is.null(points) || !method %in% c("map", "mml", "ml")) return(run(points))
+  # 沒指定點數：預設的點數不夠時（細格點檢查有警告），用比較多的點數重配一次。第一次的警告留著，不重配才發出
+  held <- list()
+  emit <- TRUE
+  on.exit(if (emit) for (w in held) warning(w))
+  fit <- withCallingHandlers(run(NULL), warning = function(w) {
+    held[[length(held) + 1L]] <<- w
+    invokeRestart("muffleWarning")
+  })
+  more <- jaba_more_points(fit)
+  if (is.null(more)) return(fit)
+  r <- fit$records$dense_check
+  message(sprintf("jaba_fit: the default of %d points is not enough here (log-likelihood %.2f, on a fine grid %.2f). Refitting with %d points",
+    as.integer(fit$spec$points), r$value, r$dense, more))
+  out <- tryCatch(run(more), error = \(e) e)
+  if (inherits(out, "error")) {
+    message("jaba_fit: the second fit did not finish (", conditionMessage(out), "). This is the first one")
+    return(fit)
+  }
+  emit <- FALSE
+  out$records$refit <- list(from = as.integer(fit$spec$points), to = more, difference = r$difference)
+  out
+}
+
+# 預設的點數不夠時要用的點數，不必或太貴時是 NULL。只看計算量，不看花了多少時間：同一份資料每次的結果要相同
+jaba_more_points <- function(fit, cells = 2e7) {
+  r <- fit$records$dense_check
+  md <- fit$spec$module
+  d <- as.integer(fit$spec$d %||% 0L)
+  if (!isTRUE(r$warned) || is.null(r$value) || !d %in% 1:2 || length(md$graph_plan$elim_tree$folded_spec)) return(NULL)
+  if (any(!vapply(md$rules, \(x) is.null(x$points), logical(1)))) return(NULL)
+  to <- if (d == 1L) 61L else 21L
+  n <- fit$data[[1L]]$shape[1L]
+  width <- max(vapply(fit$data, \(t) t$numel() / n, numeric(1)))
+  if (to <= fit$spec$points || n * width * to^d > cells) NULL else to
+}
+
+jaba_fit_once <- function(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks,
+                          jacobian, boundary, slope_prior, psi_opt, method_missing, ...) {
   if (method == "ml") method <- "mml"
   if (method %in% c("mala", "chees_hmc")) {
     warning(sprintf("jaba_fit: method = \"%s\" is deprecated; use jaba_draws(model, data, sampler = \"%s\")", method, method),
@@ -215,7 +262,6 @@ jaba_fit <- function(model, data = NULL,
     return(jaba_draws(model, data, sampler = method, inits = inits, coords = coords, units = units, points = points, K = K,
       hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, ...))
   }
-  hessian <- match.arg(hessian)
   if (is.data.frame(data)) data <- as.list(data)
   # 檢查 ... 裡的不認識參數名，立刻報錯並提示拼寫相近項（避免 mehtod = "mml" / 裸 S = 64 被默默吞掉）
   dots <- list(...)
@@ -391,7 +437,19 @@ jaba_fit <- function(model, data = NULL,
 jaba_run_fit <- function(fit_args, gm) {
   tryCatch(do.call(lumos_fit, fit_args), error = function(e) {
     b <- if (is.list(gm)) gm$bends
-    if (!length(b) || !grepl("cannot be evaluated|mode search|not a maximum", conditionMessage(e))) stop(e)
+    if (!grepl("cannot be evaluated|mode search|not a maximum", conditionMessage(e))) stop(e)
+    if (!length(b)) {
+      lap <- if (is.list(gm)) c(gm$psi, if (identical(fit_args$spec$objective, "laplace")) gm$graph_plan$buckets$quadrature)
+      v <- if (length(lap)) lap else if (is.list(gm)) gm$graph_plan$buckets$quadrature
+      if (!length(v)) stop(e)
+      v <- paste(sprintf("`%s`", unique(v)), collapse = ", ")
+      stop(sprintf(paste0("jaba_fit: the integral over %s cannot be computed (%s). %s puts its nodes at the peak of the density of %s and needs one ",
+        "peak with a finite curvature there. A function like theta^2 or sqrt(theta^2) can give two peaks or a sharp corner. %s, or write the model with ",
+        "a function that rises or falls over the whole range. Bad starting values are another possible cause: give `inits`"), v,
+        sub("^lumos: ", "", conditionMessage(e)), if (length(lap)) "The Laplace approximation" else "Adaptive quadrature", v,
+        if (length(lap)) "Use `|> quadrature(points = 61)` with method = \"map\" or \"mml\", or jaba::cond_gibbs()" else
+          "Use jaba::cond_ecm(adaptive = FALSE) or jaba::cond_gibbs()"), call. = FALSE)
+    }
     stop(sprintf(paste0("jaba_fit: the integral over `%s` cannot be computed. `%s` depends on it through `%s`, which has a bend, and for some units the ",
       "peak of the posterior lies on the bend, where adaptive quadrature finds no curvature. Use jaba::cond_ecm(adaptive = FALSE) or ",
       "jaba::cond_gibbs(), or write a smooth function, for example log(1 + exp(5 * x)) / 5 for max(x, 0)"),

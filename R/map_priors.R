@@ -151,6 +151,24 @@ jaba_occurrences <- function(e, v) {
   out
 }
 
+# 同一個參數出現幾次（s * s、exp(l1 + l1)）：冪次相加，和 s^2、exp(2 * l1) 一樣
+jaba_add_powers <- function(terms) {
+  out <- list()
+  for (t in terms) {
+    k <- paste(t$var, t$log, deparse1(t$idx))
+    if (is.null(out[[k]])) out[[k]] <- t else out[[k]]$power <- out[[k]]$power + t$power
+  }
+  Filter(\(t) abs(t$power) > 1e-12, out)
+}
+# 兩次出現共同的因子：同一個參數、同一個方向，取比較小的冪次
+jaba_common_powers <- function(x, y) {
+  for (k in names(x)) {
+    p <- c(x[[k]]$power, if (!is.null(y[[k]])) y[[k]]$power else 0)
+    x[[k]]$power <- if (prod(p) > 0) sign(p[1L]) * min(abs(p)) else 0
+  }
+  Filter(\(t) t$power != 0, x)
+}
+
 # 每個被積掉的潛在變項的 SD：中心化寫法是分配的 sigma（或 sd）；非中心化寫法（s * z，z 的 sigma 是常數）是每次出現都
 # 乘在它上面的純量參數。s[1] * z[i, 1] 這樣的常數下標、s[g[person]] * z[person] 這樣沿著 z 的下標走的組別 SD 也算；
 # a[item] * theta[person] 是斜率，不算。寫法不同的同一個模式得到同一組 terms
@@ -179,10 +197,11 @@ jaba_latent_sds <- function(model, kinds) {
       # 常數下標跟著 z 的欄：s[1] * z[i, 1] 和 s[2] * z[i, 2] 各有自己的 SD，合起來是 s 的這兩個元素
       col <- Filter(\(i) !is.null(jaba_number(i)), o$idx %||% list())
       key <- if (length(col)) paste(vapply(col, \(i) as.character(jaba_number(i)), ""), collapse = ",") else "all"
-      names(tm) <- vapply(tm, \(t) paste(t$var, t$power, t$log, deparse1(t$idx)), "")
-      common[[key]] <- if (is.null(common[[key]])) tm else common[[key]][intersect(names(common[[key]]), names(tm))]
+      tm <- jaba_add_powers(tm)
+      common[[key]] <- if (is.null(common[[key]])) tm else jaba_common_powers(common[[key]], tm)
     }
-    tm <- c(m$terms, unlist(unname(common), recursive = FALSE))
+    # 每一欄的 SD 是分配的 sigma 乘上那一欄共同的因子
+    tm <- if (length(common)) unlist(lapply(unname(common), \(x) jaba_add_powers(c(m$terms, x))), recursive = FALSE) else jaba_add_powers(m$terms)
     if (length(tm)) tm <- unname(tm[!duplicated(vapply(tm, \(t) paste(t$var, t$power, t$log, deparse1(t$idx)), ""))])
     out[[v]] <- list(sd = sg, terms = tm, ok = m$ok)
   }
