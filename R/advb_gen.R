@@ -676,7 +676,6 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   }
   static_val <- function(e, ctx) {
     lv <- intersect(all.vars(e), names(ctx$sub))
-    one <- function(i) as.numeric(eval(e, lapply(ctx$sub, `[`, i), static_env))
     val <- tryCatch({
       if (length(lv) == 0L) {
         v <- eval(e, base_env)
@@ -686,21 +685,13 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
         }))
         matrix(as.numeric(v), 1L)
       } else {
-        v <- eval(e, ctx$sub, static_env)
-        v1 <- one(1L)
-        vn <- one(ctx$n)
-        ok <- if (is.matrix(v) && nrow(v) == ctx$n) {
-          ncol(v) == length(v1) && isTRUE(all.equal(as.numeric(v[1L, ]), v1)) && isTRUE(all.equal(as.numeric(v[ctx$n, ]), vn))
-        } else {
-          length(v) == ctx$n && length(v1) == 1L && isTRUE(all.equal(as.numeric(v[1L]), v1)) && isTRUE(all.equal(as.numeric(v[ctx$n]), vn))
-        }
-        if (ok) {
-          if (is.matrix(v)) unclass(v) + 0 else matrix(as.numeric(v), ctx$n)
-        } else {
-          rows <- lapply(seq_len(ctx$n), one)
+        v <- row_values(e, ctx$sub, ctx$n, base_env)
+        if (is.null(v)) {
+          rows <- lapply(seq_len(ctx$n), \(i) as.numeric(eval(e, lapply(ctx$sub, `[`, i), base_env)))
           if (length(unique(lengths(rows))) != 1L) stop("rows of different lengths")
-          do.call(rbind, rows)
+          v <- do.call(rbind, rows)
         }
+        if (is.matrix(v)) v else matrix(v, ctx$n)
       }
     }, error = \(err) gen_stop("cannot evaluate `", paste(deparse(e), collapse = ""), "` from the data: ", conditionMessage(err)))
     val
@@ -977,7 +968,8 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     user <- gen_user_fun(fn)
     if (is.function(user)) {
       own_fn <- gen_safe_fn(user)
-      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd))
+      gen_check_tensor_fun(fn, user, own_fn, lapply(nd, `[[`, "cnum"), names(a))
+      return(nary(\(...) tryCatch(own_fn(...), error = \(e) gen_fun_refusal(fn, ". R says: ", conditionMessage(e))), nd, names = names(a)))
     }
     if (fn %in% c("max", "min", "pmax", "pmin") && length(nd) >= 1L) {
       two <- if (fn %in% c("max", "pmax")) torch::torch_maximum else torch::torch_minimum

@@ -70,35 +70,31 @@ sim_plan <- function(fit) {
   }
   obs <- intersect(drawn, names(dat_all))
   for (v in obs) if (anyNA(dat_all[[v]])) fail("`", v, "` has missing values; this is not supported yet")
-  list(ir = ir0, groups = grp, observed = obs, latent = setdiff(drawn, obs), data = data)
+  # 使用者寫在工作環境裡、沒有登記的函數，擬合時也找得到
+  own <- Filter(is.function, sapply(setdiff(used, names(dat_all)), gen_user_fun, simplify = FALSE))
+  list(ir = ir0, groups = grp, observed = obs, latent = setdiff(drawn, obs), data = data, funs = own)
 }
 
-# 一批列的引數。先整批向量化算（`[` 逐元素取值），長度不對才一列一列算。max(x, 0)、sum()、B %*% w 在整批上會把全部的列
-# 併成一個數：讀到迴圈索引卻只有一個值就是併過了；其他的再抽幾列對答案
+# 一批列的引數：每個引數一個向量（每列一個數）。式子能一次算完的（row_values()）一次算完，其他的一列一列算。
+# by_row，或某個引數在一列裡不是一個數：改回傳每列一個 list
 sim_args <- function(ir, rows, values, by_row) {
   d <- ir$decls[[ir$row_decl[rows[1L]]]]
   ex <- jaba.ir::ir_dist_args(d)
+  nms <- stats::setNames(names(ex), names(ex))
   if (!by_row) {
     grid <- as.list(as.data.frame(d$grid[rows - ir$gid0[d$id], , drop = FALSE]))
-    env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = jaba.ir::ir_fun_env())
-    a <- tryCatch(lapply(ex, \(e) as.numeric(eval(e, c(grid, list(`[` = jaba.ir::ir_elementwise_bracket)), env))), error = \(e) NULL)
-    n <- length(rows)
-    pooled <- !is.null(a) && n > 1L && any(lengths(a) == 1L & vapply(ex, \(e) any(all.vars(e) %in% names(grid)), logical(1)))
-    if (!is.null(a) && !pooled && all(lengths(a) %in% c(1L, n)) && !anyNA(unlist(a))) {
-      at <- unique(round(seq(1, n, length.out = min(n, 8L))))
-      b <- sim_args(ir, rows[at], values, TRUE)
-      same <- vapply(names(ex), \(nm) {
-        v <- lapply(b, `[[`, nm)
-        all(lengths(v) == 1L) && isTRUE(all.equal(as.numeric(unlist(v)), rep_len(a[[nm]], n)[at]))
-      }, logical(1))
-      if (all(same)) return(a)
-    }
+    env <- list2env(c(ir$inputs, values), parent = jaba.ir::ir_fun_env())
+    a <- lapply(nms, \(nm) row_values(ex[[nm]], grid, length(rows), env) %||%
+      unlist(lapply(rows, \(g) jaba.ir::ir_row_param(ir, g, nm, values))))
+    if (all(lengths(a) == length(rows)) && !any(vapply(a, is.matrix, logical(1)))) return(a)
   }
-  lapply(rows, \(g) lapply(stats::setNames(names(ex), names(ex)), \(nm) jaba.ir::ir_row_param(ir, g, nm, values)))
+  lapply(rows, \(g) lapply(nms, \(nm) jaba.ir::ir_row_param(ir, g, nm, values)))
 }
 
 # 一份資料：values 是全部變數的值
 sim_once <- function(pl) {
+  old <- options(jaba.ir.custom_funs = utils::modifyList(getOption("jaba.ir.custom_funs", list()), pl$funs))
+  on.exit(options(old))
   ir <- pl$ir
   values <- ir$values
   for (rows in pl$groups) {
