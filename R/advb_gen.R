@@ -2040,6 +2040,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     psi_nz_pattern = psi_nz_pattern, psi_chol_pattern = psi_chol_pattern,
     psi_method = prog$meta$psi_method %||% "laplace",
     cvi_psi_vars = prog$meta$cvi_psi_vars %||% character(),
+    marks = prog$meta$marks %||% character(),
     rules = gp$rules, vi_vars = prog$meta$vi_vars %||% character(),
     # cut()：聯合擬合要停下（jaba_fit_once()）；classes：各類起始值相同時重新出發（class_starts.R）
     cut = prog$meta$cut, classes = if (!is.null(mz)) gen_class_info(ir, mz, prog, fx, new_E))

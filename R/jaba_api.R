@@ -80,6 +80,10 @@ print.jaba_check_result <- function(x, ...) {
   } else {
     cat("  Integrated latents: none (all unknown variables are outer parameters)\n")
   }
+  # 預設的方法：單位層有 variational() 時是 "elbo"
+  for (h in jaba_mark_notes(list(gm), list(psi_method = gm$psi_method, points = gm$points), if (length(gm$vi_vars)) "elbo" else "map")) {
+    cat("  Marks: ", h, "\n", sep = "")
+  }
   for (h in gm$held_notes) cat("  Fixed values: ", h, "\n", sep = "")
   if (length(gm$obs_summary %||% list()) > 0L) {
     obs_txt <- vapply(names(gm$obs_summary), \(v) {
@@ -128,7 +132,7 @@ print.jaba_check_result <- function(x, ...) {
 #'   `|> quadrature()` on the variable of each unit gives collapsed variational inference, otherwise Laplace.
 #'   `"cvi"` asks for collapsed variational inference on a model written with `|> laplace()`; it needs a variable
 #'   integrated by quadrature for each unit. `"laplace"` uses the Laplace approximation and warns when it
-#'   overrides a `|> variational()` in the model.
+#'   overrides a `|> variational()` in the model. All shared variables get one method, see the section on marks.
 #' @param seed Integer random seed. It also sets the random starting values of latent classes, see that section.
 #' @param checks Run the default checks (`TRUE`). With `method = "mml"` or `"map"`: the quadrature check
 #'   ([lumos::lumos_callback_quad_check()], two more points, one more evaluation at the estimates; the specific
@@ -202,6 +206,20 @@ print.jaba_check_result <- function(x, ...) {
 #' `confint()` report the outer parameters with profiled linear-response standard errors and the shared layer
 #' with its posterior means and standard deviations. `fit$records$cvi` holds the number of draws, the rounds and
 #' the bound; `fit$records$psi_check` the check that doubles `S`.
+#' @section Marks that are not followed:
+#' The marks in the model (`quadrature()`, `laplace()`, `variational()`) say how each latent variable is integrated out. In
+#' some models the fit uses another method. It then gives one message with the names of the variables, what the model says and
+#' what is used. `print()` repeats it, and `fit$records$marks` holds the text.
+#'
+#' * All shared variables get one method. When one is marked `laplace()` and another `variational()`, collapsed variational
+#'   inference is used for all of them. `psi = "laplace"` uses the Laplace approximation for all of them, with a warning.
+#' * `method = "map"`, `"mml"` and `"laplace"` integrate a variable of the units that is marked `variational()` by quadrature or by
+#'   the Laplace approximation. `method = "elbo"`, the default for such a model, uses the variational approximation.
+#' * With four or more latent variables per unit the integral uses quasi-Monte Carlo (Halton) points, also when the model has
+#'   `quadrature(points = )`. The argument `points` of `jaba_fit()` gives a grid.
+#'
+#' There is no message when an argument names the method itself, such as `method = "elbo"` with `quadrature()` in the model or
+#' `psi = "cvi"` when all shared variables are marked `laplace()`.
 #' @section Fixed values:
 #' `|> fix(values)` holds elements of a variable at known values (`NA` = free): `b ~ normal(0, 2, dim = J) |> fix(v)`. This
 #' works for parameters and for variables that are integrated out, such as the abilities of some persons in
@@ -308,7 +326,7 @@ jaba_fit <- function(model, data = NULL,
   said <- FALSE
   run <- function(points) {
     fit <- jaba_fit_once(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks, jacobian, boundary,
-      slope_prior, psi, method_missing, ...)
+      slope_prior, psi, method_missing, ..., quiet = said)
     # fix() 的固定值算不算先驗參數的資料：每次估計都說用了哪一種
     if (!said && inherits(fit, "lumos_fit")) for (h in fit$spec$module$held_notes) message("jaba_fit: ", h)
     said <<- TRUE
@@ -373,7 +391,7 @@ jaba_more_points <- function(fit, cells = 2e7) {
 }
 
 jaba_fit_once <- function(model, data, method, inits, coords, se, units, points, K, hessian, fixed, threads, maxit, seed, checks,
-                          jacobian, boundary, slope_prior, psi_opt, method_missing, ...) {
+                          jacobian, boundary, slope_prior, psi_opt, method_missing, ..., quiet = FALSE) {
   if (method == "ml") method <- "mml"
   if (method %in% c("mala", "chees_hmc")) {
     warning(sprintf("jaba_fit: method = \"%s\" is deprecated; use jaba_draws(model, data, sampler = \"%s\")", method, method),
@@ -446,9 +464,6 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     dots_pm <- dots$psi_method
     if (!is.null(dots_pm)) dots_pm else (gm$psi_method %||% "laplace")
   } else {
-    if (identical(psi_opt, "laplace") && identical(gm$psi_method, "cvi")) {
-      warning("jaba_fit: `psi = \"laplace\"` overrides `|> variational()`/`|> vi()` on the shared layer", call. = FALSE)
-    }
     psi_opt
   }
   if (identical(psi_method_eff, "cvi")) {
@@ -498,6 +513,11 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     dots[intersect(names(dots), setdiff(setup_formals, c("module", "embedding", "objective", "points", "K", "seed", "hessian", "psi_method", "cvi")))]
   )
   spec <- do.call(lumos_setup, setup_args)
+  # 模式裡寫的方法沒有照用：說一次，擬合之前說（擬合停下時也看得到）。psi = "laplace" 蓋過 variational() 的是警告
+  marks <- if (is.list(gm)) jaba_mark_notes(list(gm), spec, method)
+  over <- !identical(psi_method_eff, "cvi") & names(marks) == "shared"
+  if (any(over)) warning("jaba_fit: ", marks[over], call. = FALSE)
+  if (!quiet && any(!over)) message("jaba_fit: ", paste(marks[!over], collapse = ". "))
 
   fixed_unc <- if (!is.null(fixed)) {
     if (is.list(gm) && is.function(gm$transform$to_unconstrained)) {
@@ -554,6 +574,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
   }
+  if (length(marks)) fit$records$marks <- marks
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
   if (isTRUE(fit$records$class_starts$replaced) && inherits(model, "jaba_dsl")) {
@@ -563,7 +584,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   }
   # jaba_draws(fit) 需要時用同一份模式與資料重建含 Jacobian 的目標
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
-    hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, dots = list(...),
+    hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, psi = psi_opt, dots = list(...),
     map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
   fit
 }
@@ -684,6 +705,9 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' estimates `sb` and integrates `b` out with the Laplace approximation; the values that stage 2 gets are the modes of
 #' `b`. When another variable is marked, for example with `quadrature()`, write `|> laplace() |> cut()`.
 #'
+#' Both stages integrate shared variables, such as school or rater effects, by the Laplace approximation, and variables of the
+#' units by quadrature. This also holds when the model marks them with `variational()`. One message then names the variables.
+#'
 #' `fix()` follows the rule in [jaba_fit()] (section Fixed values), and each stage prints it. Fixed elements of a cut
 #' parameter keep their values and places in `cut_values`, with a variance of 0. When elements of the latent variable are
 #' fixed (`theta ~ normal(g * x, 1, dim = N) |> fix(v)`), they set its scale: stage 1 estimates its mean and SD, and stage 2
@@ -743,6 +767,8 @@ jaba_cut <- function(model, data, inits = list(), se = c("corrected", "sandwich"
 #' @param sampler `"chees_hmc"` (default) or `"mala"`.
 #' @param ... Arguments of `lumos::lumos_draws()` (`n_chains`, `n_warmup`, `n_samples`, `units`, ...); with a model
 #'   also arguments of [jaba_fit()] for the MAP fit. `seed` and `threads` go to both.
+#' @details The sampler integrates shared variables, such as rater effects, by the Laplace approximation, also when the model
+#'   marks them with `variational()`. A message says so.
 #' @return A `lumos_draws` object; with a model, `$map_fit` holds the MAP fit.
 #' @export
 jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) {
@@ -763,13 +789,14 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
       }
       message("jaba_draws: the MAP fit has no Jacobian (mode on the natural scale); refitting with jacobian = TRUE for the sampler")
       dots <- list(...)
-      return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[setdiff(c("inits", "coords", "points", "K", "hessian", "fixed", "maxit"), names(dots))],
+      return(do.call(jaba_draws, c(list(jc$model, jc$data, sampler = sampler), jc[setdiff(intersect(c("inits", "coords", "points", "K", "hessian", "fixed", "maxit", "psi"), names(jc)), names(dots))],
         dots, jc$dots[setdiff(names(jc$dots), names(dots))])))
     }
     if (any(is.finite(c(fit$spec$module$lower, fit$spec$module$upper)))) {
       stop("jaba_draws: some parameters of this fit have bounds (lower, upper or uniform()), and the sampler needs the unbounded scale. ",
         "Call jaba_draws(model, data)", call. = FALSE)
     }
+    jaba_say_sampler(fit)
     return(jaba_held_draws(lumos_draws(fit, sampler = sampler, ...), fit))
   }
   # 模式：先算 MAP（含先驗與 Jacobian）與 SE。units 只給抽樣（單位層 SIR），seed、threads 兩邊都給
@@ -790,10 +817,18 @@ jaba_draws <- function(fit, data = NULL, sampler = c("chees_hmc", "mala"), ...) 
   map_args <- dots[intersect(names(dots), c(fit_keys, both))]
   map_args[c("jacobian", "boundary", "slope_prior")] <- list(TRUE, FALSE, "model")
   map_fit <- do.call(jaba_fit, c(list(fit, data, method = "map", se = TRUE), map_args))
+  jaba_say_sampler(map_fit)
   out <- do.call(lumos_draws, c(list(map_fit, sampler = sampler), dots[intersect(names(dots), draw_keys)]))
   out <- jaba_held_draws(out, map_fit)
   out$map_fit <- map_fit
   out
+}
+
+# lumos_draws() 對共用層只有 Laplace 近似，MAP 用 CVI 時也一樣
+jaba_say_sampler <- function(fit) {
+  if (!length(fit$spec$psi) || !identical(fit$spec$psi_method, "cvi")) return(invisible())
+  message(sprintf("jaba_draws: the sampler integrates %s by the Laplace approximation. Collapsed variational inference is only used for the fit that it starts from",
+    paste(sprintf("`%s`", fit$spec$psi), collapse = ", ")))
 }
 
 #' Natural-scale parameter summary table

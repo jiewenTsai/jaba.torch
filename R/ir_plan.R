@@ -267,6 +267,7 @@ gen_plan <- function(dsl, data, inits = list(), bayes = FALSE, compiled = NULL,
   prog$meta$vi_vars <- vi_vars
   prog$meta$cvi_psi_vars <- cvi_psi_vars
   prog$meta$psi_method <- if (length(cvi_psi_vars) > 0L) "cvi" else "laplace"
+  prog$meta$marks <- jaba_marks(dsl, rules)
   prog$meta$rules <- eff_rules
   prog$meta$graph_plan <- gp
   prog$meta$nz_pattern <- gp$nz_pattern

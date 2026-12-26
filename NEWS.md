@@ -37,6 +37,24 @@
   row at a time, which was slow. They are evaluated for all rows at once again. The numbers do not change.
 - `print()` names the added parameters and says in which units the structural parameters are and where the origin is.
 
+The fit says when it does not use the method that the model marks. The estimates do not change.
+
+- All shared variables get one method. When one is marked `laplace()` and another `variational()`, collapsed variational inference
+  is used for all of them, and the fit did not say so. `jaba_fit()` now gives one message with the names of the variables, what is
+  marked and what is used. `psi = "laplace"` uses the Laplace approximation for all of them, with one warning, also when it is given
+  as `psi_method = "laplace"`.
+- The same message comes when a variable of the units is marked `variational()` and `method = "map"`, `"mml"` or `"laplace"`
+  integrates it by quadrature or the Laplace approximation, and when a model with four or more latent variables per unit has
+  `quadrature(points = )`, because quasi-Monte Carlo points are used there. `points =` in `jaba_fit()` gives a grid.
+- `jaba_cut()` uses the Laplace approximation for shared variables and quadrature for variables of the units, also when they are
+  marked `variational()`. It now says so, in one message for both stages.
+- `print()`, `summary()` and `jaba_check()` show these lines, and `jaba_score_check()` repeats the message.
+- `print()` said quasi-Monte Carlo for fits with four or more latent variables per unit and `points =`. These use a grid, and
+  `print()` now says so.
+- `jaba_draws()` integrates shared variables by the Laplace approximation, also after a fit with collapsed variational inference. It
+  now says so. On a MAP fit made with `psi =` it did not keep `psi` when it fitted the model again to start the sampler. It does
+  now. This does not change the posterior that is sampled.
+
 Standard errors that left out some of the data. The estimates do not change. Please compute these again.
 
 - `jaba_fit(method = "laplace")` left out data that read no free latent variable: the responses of persons held by `fix()`, and

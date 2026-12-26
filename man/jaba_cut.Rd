@@ -56,6 +56,9 @@ The prior of a cut parameter may have an unknown parameter, \code{b ~ normal(0, 
 estimates \code{sb} and integrates \code{b} out with the Laplace approximation; the values that stage 2 gets are the modes of
 \code{b}. When another variable is marked, for example with \code{quadrature()}, write \verb{|> laplace() |> cut()}.
 
+Both stages integrate shared variables, such as school or rater effects, by the Laplace approximation, and variables of the
+units by quadrature. This also holds when the model marks them with \code{variational()}. One message then names the variables.
+
 \code{fix()} follows the rule in \code{\link[=jaba_fit]{jaba_fit()}} (section Fixed values), and each stage prints it. Fixed elements of a cut
 parameter keep their values and places in \code{cut_values}, with a variance of 0. When elements of the latent variable are
 fixed (\code{theta ~ normal(g * x, 1, dim = N) |> fix(v)}), they set its scale: stage 1 estimates its mean and SD, and stage 2
