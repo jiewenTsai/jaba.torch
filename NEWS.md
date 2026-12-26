@@ -150,7 +150,9 @@ Warnings and standard errors:
   calendar year: subtract the mean and divide by the SD, or use `method = "mml"`. In a Rasch model with
   `b ~ normal(0, 3)` the slope of a year was 0.0001, and 0.07 with the centred year. In a model for test scores with usual priors it was
   0.03 (standard error 0.10), and 3.6 (0.93) with the centred year. There is no warning when the priors are so wide that they do not matter.
-  The mean of random slopes (`b ~ normal(g, sb, dim = G) |> laplace()`) and intercepts with a positive or bounded prior are covered.
+  The mean of random slopes (`b ~ normal(g, sb, dim = G) |> laplace()`), intercepts with a positive or bounded prior, rates with an
+  exposure, and a predictor that the model multiplies by weights, known loadings or a 0/1 variable are covered. When a positive intercept
+  is estimated at 0, the effect is not computed either.
   When all difficulties are integrated out and their prior has no free mean, the effect is not computed: the warning then comes only for
   predictors with large numbers, such as a year, and not for an age with a mean of 15.8 and an SD of 0.3. See `?jaba_fit`.
 - `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one
