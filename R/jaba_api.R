@@ -271,14 +271,18 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' * With `method = "elbo"` the fit can stop a little short of the best estimates or have no standard errors. Centre and scale the
 #'   predictor there.
-#' * A year next to its square can have no standard errors when it spans only a few years, such as 2018 to 2022, and the sample is small. A
-#'   warning says so. Subtract the mean of the year before you square it.
+#' * A year next to its square can have no standard errors when it spans only a few years, such as 2018 to 2022, also in a large sample. A
+#'   warning says so. The estimates can then be wrong as well. Subtract the mean of the year before you square it.
 #' * The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 #'   standard errors.
 #' * With `method = "map"` the priors of the intercepts act on these values and can change the slope and its standard error a lot. When
-#'   the mean of a predictor is more than 5 SDs, as for a year, `jaba_fit()` computes how far the slope would move without the
-#'   priors of the intercepts. A warning comes when this is more than 0.3 standard errors, or when the standard error would be more
-#'   than 1.3 times as large. With `se = FALSE` this cannot be computed, and the warning comes only for some predictors with large numbers.
+#'   the mean of a predictor is more than 5 SDs, as for a year, `jaba_fit()` estimates from the information matrix how far the slope, or
+#'   the mean of random slopes, would move without the priors of the intercepts. A warning comes when this is more than 0.3 standard
+#'   errors, or when the standard error would be more than 1.3 times as large.
+#' * This cannot be computed with `se = FALSE`, when all intercepts or difficulties are integrated out and their prior has no free mean, such as
+#'   `b ~ normal(0, 3, dim = J) |> laplace()`, or when a positive intercept is estimated at 0. The warning then comes only for predictors
+#'   with large numbers, such as a year, and it can come when the priors do not matter. An age with a mean of 15.8 and an SD of 0.3
+#'   gives no warning there, although its slope can be far too small. Slopes written as `exp(lg) * year` are not checked either.
 #' * The sampler of [jaba_draws()] is not tested with such predictors.
 #'
 #' @section Latent classes:
@@ -628,11 +632,10 @@ jaba_flat_note <- function(fit) {
 # ML 沒有這個問題。截距的先驗拿掉之後，斜率會移動 0.3 個標準誤以上，或標準誤會大 1.3 倍以上時才警告
 jaba_check_raw_prior <- function(model, fit, data, inits = NULL, coords = NULL) {
   if (!inherits(model, "jaba_dsl")) return(invisible())
-  nm <- cut_free_names(fit)$nm
-  x <- tryCatch(jaba_data_slopes(model, data, nm), error = \(e) NULL)
+  x <- tryCatch(jaba_data_slopes(model, data, cut_free_names(fit)$nm), error = \(e) NULL)
   if (!length(x$far)) return(invisible())
   v <- tryCatch(jaba_prior_pull(model, fit, data, inits, coords, x), error = \(e) NULL)
-  # 沒有 Hessian（se = FALSE）或沒有自由的截距：lumos 記下的數字很大的共變量的斜率（records$raw_units）
+  # 沒有 Hessian（se = FALSE）：lumos 記下的數字很大的共變量的斜率（records$raw_units）
   if (is.null(v)) v <- intersect(x$far, fit$records$raw_units)
   if (!length(v)) return(invisible())
   warning(sprintf(paste0("jaba_fit: %s looks like the slope of a predictor whose mean is large for its SD, such as a calendar year. The intercepts are ",
@@ -640,27 +643,79 @@ jaba_check_raw_prior <- function(model, fit, data, inits = NULL, coords = NULL) 
     "and divide it by its SD, or use method = \"mml\""), paste(sprintf("`%s`", utils::head(v, 5L)), collapse = ", ")), call. = FALSE)
 }
 
-# 乘在資料上的參數元素。nm：全部元素的名稱。far：那份資料的平均數大於 5 個 SD；slope：那份資料有三個以上不同的值
+# 每個外層參數元素（nm）乘在什麼資料上。隨機斜率的平均數（b ~ normal(g, sb)，b[sc] * x）算是乘在 x 上。
+# far：資料的平均數大於 5 個 SD（mean：平均數）；slope：其他有三個以上不同值的資料；free：有不乘資料的地方，不是 SD，也不是潛在變項的斜率（截距這一類）。
+# hidden：有積掉的變數是這一類
 jaba_data_slopes <- function(model, data, nm) {
   if (length(model$data)) data <- utils::modifyList(as.list(model$data), as.list(data %||% list()))
   base <- sub("\\[.*$", "", nm)
-  far <- slope <- character()
-  for (s in jaba_statements(model)) for (v in intersect(all.vars(s[[3L]]), base)) for (o in jaba_occurrences(s[[3L]], v)) {
-    own <- nm[base == v]
-    f <- Filter(\(e) length(all.vars(e)) && all(all.vars(e) %in% names(data)), o$fac)
-    x <- tryCatch(as.matrix(Reduce(`*`, lapply(f, eval, data, model$env))), error = \(e) NULL, warning = \(w) NULL)
-    if (!is.numeric(x) || nrow(x) < 2L) next
-    k <- if (length(o$idx) == 1L) jaba_number(o$idx[[1L]])
-    of <- function(hit) if (!any(hit)) character() else if (!is.null(k)) own[k] else if (length(own) == ncol(x)) own[hit] else own
-    sd <- apply(x, 2L, stats::sd, na.rm = TRUE)
-    far <- c(far, of(sd > 0 & abs(colMeans(x, na.rm = TRUE)) > 5 * sd))
-    slope <- c(slope, of(apply(x, 2L, \(z) length(unique(z[!is.na(z)])) > 2L)))
+  st <- lapply(jaba_statements(model), \(s) list(v = all.vars(s[[2L]])[1L], e = s[[3L]], dist = jaba_unpipe(s[[3L]])$dist))
+  left <- vapply(st, `[[`, "", "v")
+  latent <- setdiff(left, c(base, names(data)))
+  # 整個 SD（或形狀參數）乘上的參數：e、e * w、e / sqrt(n)。exp(k * x) 裡的不算
+  whole <- function(e) {
+    if (is.name(e)) return(as.character(e))
+    if (!is.call(e) || !is.name(e[[1L]])) return(NULL)
+    f <- as.character(e[[1L]])
+    if (f == "[") whole(e[[2L]]) else if (f %in% c("(", "*", "/", "^", "sqrt")) unlist(lapply(as.list(e)[-1L], whole))
   }
-  list(far = intersect(nm, far), slope = slope)
+  scale <- unlist(lapply(st, \(s) lapply(c("sigma", "s", "sd", "phi", "alpha", "shape", "nu"), \(a) whole(jaba_dist_arg(s$dist, a)))))
+  # 算不出來的那一次出現不看：x 不是數字
+  safe <- function(x) tryCatch(x, error = \(e) matrix(""), warning = \(w) matrix(""))
+  times <- function(fac) {
+    f <- Filter(\(e) length(all.vars(e)) && all(all.vars(e) %in% names(data)), fac)
+    if (length(f)) safe(as.matrix(Reduce(`*`, lapply(f, eval, data, model$env)))) else matrix(1)
+  }
+  # v 的每一次出現：下標、乘在它上面的資料、乘在它上面的有沒有潛在變項
+  occ <- function(v, seen = v) {
+    out <- list()
+    for (s in st) {
+      mu <- if (!s$v %in% c(names(data), seen)) jaba_dist_arg(s$dist, "mu")
+      up <- if (v %in% all.vars(mu)) occ(s$v, c(seen, s$v))
+      for (p in up) for (o in jaba_occurrences(mu, v)) {
+        z <- times(o$fac)
+        # b[sc, 2] * x，b ~ multi_normal(mb, ...)：mb 的第 2 個；其他的下標是組別
+        k <- if (length(p$idx) == 2L) jaba_number(p$idx[[2L]])
+        i <- k %||% if (length(p$idx)) tryCatch(eval(p$idx[[1L]], data, model$env), error = \(e) NULL)
+        if (nrow(z) > 1L && !is.null(i)) z <- z[i, , drop = FALSE]
+        x <- safe(if (length(p$x) == 1L) p$x[1L] * z else as.matrix(drop(p$x) * drop(z)))
+        out <- c(out, list(list(idx = if (length(o$idx) || is.null(k)) o$idx else list(k), x = x, lat = p$lat)))
+      }
+      if (!length(up)) for (o in jaba_occurrences(s$e, v)) {
+        out <- c(out, list(list(idx = o$idx, x = times(o$fac), lat = any(unlist(lapply(o$fac, all.vars)) %in% latent))))
+      }
+    }
+    out
+  }
+  far <- slope <- free <- character()
+  mean <- c()
+  for (v in unique(base)) for (o in tryCatch(occ(v), error = \(e) NULL)) {
+    own <- nm[base == v]
+    # 常數的下標：b[2]、b[sc, 2]
+    if (length(own) > 1L) for (j in seq_along(o$idx)) if (!is.null(k <- jaba_number(o$idx[[j]]))) {
+      own <- own[vapply(strsplit(gsub("^.*\\[|\\]$", "", own), ", *"), \(i) identical(suppressWarnings(as.numeric(i[j])), as.numeric(k)), NA)]
+    }
+    x <- o$x
+    if (!is.numeric(x)) next
+    of <- function(hit) if (!any(hit)) character() else if (length(own) == ncol(x)) own[hit] else own
+    sd <- if (nrow(x) > 1L) apply(x, 2L, stats::sd, na.rm = TRUE) else rep(0, ncol(x))
+    if (v %in% scale) next
+    m <- abs(colMeans(x, na.rm = TRUE))
+    big <- sd > 0 & m > 5 * sd
+    far <- c(far, of(big))
+    mean[of(big)] <- if (length(own) == ncol(x)) m[big] else max(m[big], 0)
+    slope <- c(slope, of(apply(x, 2L, \(z) length(unique(z[!is.na(z)])) > 2L)))
+    if (!o$lat) free <- c(free, of(sd == 0))
+  }
+  hidden <- any(vapply(latent, \(v) any(vapply(tryCatch(occ(v), error = \(e) NULL), \(o) nrow(o$x) == 1L, NA)), NA))
+  list(far = intersect(nm, far), mean = mean, slope = setdiff(slope, far), free = setdiff(free, c(far, slope)), hidden = hidden)
 }
 
 # x$far 裡被截距的先驗拉走的：從估計值走一步 Newton，目標裡截距的先驗只留 1%（全部拿掉時，只有先驗分得開的截距沒有解）。
-# 模組的 prior() 是負的 log 先驗，兩份模組（貝氏與 ML）的差只有外層參數的先驗與 Jacobian。算不出來時 NULL
+# 模組的 prior() 是負的 log 先驗，兩份模組（貝氏與 ML）的差只有外層參數的先驗與 Jacobian。
+# 先拿掉 x$free 的先驗。截距在裡面時：斜率加 1，它就減少那份資料的平均數（這裡只要十分之一以上）。不在時加上其他的（0/1 變數的係數、SD、
+# 乘在權重上的截距），只留下別的共變量的斜率；它們要讓斜率的變異數膨脹 10 倍（平均數比 SD 大很多的資料幾乎是常數）才算包含截距。
+# 還是不在：截距都積掉了，或停在先驗的盡頭，這裡算不出來，改用 records$raw_units；沒有截距時不警告。沒有 Hessian 時 NULL
 jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
   mod <- fit$spec$module
   th <- setdiff(names(fit$par), fit$spec$psi)
@@ -668,14 +723,14 @@ jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(at)))
   lab <- cut_free_names(fit)
   nm <- lab$nm
-  # 截距：在自己的尺度上（有序的切點是每一塊的第一個），不是共變量的斜率。一個也沒有時（難度都積掉了）NULL
-  kind <- vapply(mod$fixed_meta[th], \(m) as.character(m$kind)[1L], "")
-  on <- rep(kind %in% c("identity", "ordered"), vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)) & is.na(lab$before) & !nm %in% c(x$far, x$slope)
-  if (!any(on)) return(NULL)
-  # 有界限的換過尺度，它的先驗是平的
+  H <- fit$hessian
+  if (is.null(H) || nrow(H) != sum(free)) return(NULL)
+  kind <- rep(vapply(mod$fixed_meta[th], \(m) as.character(m$kind)[1L], ""), vapply(fit$par[th], \(t) as.integer(t$numel()), 1L))
+  # 有序的切點是每一塊的第一個。有界限的換過尺度，它的先驗是平的
+  on <- (kind %in% c("identity", "log", "logit") | (kind == "ordered" & is.na(lab$before))) & free
   if (is.function(mod$bounded)) on <- on & lumos_pack(mod$bounded(fit$par)[th]) == at
-  V <- pd_inverse(fit$hessian)
-  if (is.null(V) || nrow(V) != sum(free)) return(NULL)
+  # 自然尺度對這個尺度的微分：正的截距，它的先驗在自然尺度上拉
+  J <- ifelse(kind == "log", exp(at), ifelse(kind == "logit", stats::dlogis(at), 1))
   g0 <- gen_model(model, data, inits = inits, bayes = FALSE, coords = coords, check = FALSE)
   grad <- function(z) {
     par <- fit$par
@@ -687,13 +742,68 @@ jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
     unlist(Map(\(g, p) if (inherits(g, "torch_tensor") && length(g)) as.numeric(g$reshape(-1L)) else numeric(p$numel()),
       torch::autograd_grad(d, par[th], allow_unused = TRUE), par[th]))
   }
-  h <- 1e-4 * (1 + abs(at)) * on
-  curv <- ifelse(on, (grad(at + h) - grad(at - h)) / (2 * h), 0)
-  V1 <- pd_inverse(fit$hessian - diag(0.99 * curv[free], sum(free)))
-  far <- match(x$far, nm[free], nomatch = 0L)
-  if (is.null(V1)) return(nm[free][far])
-  step <- as.numeric(V1 %*% (0.99 * grad(at) * on)[free])
-  nm[free][far][(abs(step) > 0.3 * sqrt(diag(V1)) | diag(V1) > 1.3^2 * diag(V))[far]]
+  # 停在界限上的：先驗把它固定在那裡。估計成 0（log 尺度上沒有曲率）的：不知道資料會把它拉多遠，當成已知
+  held <- nm %in% fit$records$at_bound
+  lost <- kind %in% c("log", "logit") & (held | replace(numeric(length(at)), free, diag(H)) < 1 / 400)
+  on <- on & !lost
+  V <- pd_inverse(H[!(lost | held)[free], !(lost | held)[free], drop = FALSE])
+  if (is.null(V)) return(NULL)
+  se <- replace(rep(NA_real_, length(at)), free & !lost & !held, sqrt(diag(V)))
+  use <- which(free & !lost)
+  H <- H[!lost[free], !lost[free], drop = FALSE]
+  nat <- function(z) ifelse(kind == "log", exp(z), ifelse(kind == "logit", stats::plogis(z), z))
+  slope <- function(z) grad(z) / ifelse(kind == "log", exp(z), ifelse(kind == "logit", stats::dlogis(z), 1))
+  # on 的先驗在自然尺度上的曲率，換回這個尺度
+  curve <- function(on) {
+    h <- 1e-4 * (1 + abs(at)) * on
+    ifelse(on, J^2 * (slope(at + h) - slope(at - h)) / (nat(at + h) - nat(at - h)), 0)
+  }
+  g <- grad(at)
+  pull <- function(on, curv) {
+    curv <- curv * on
+    H1 <- H - diag(0.99 * curv[use], length(use))
+    V1 <- pd_inverse(H1)
+    if (is.null(V1)) return(NULL)
+    full <- \(z) replace(rep(NA_real_, length(at)), use, z)
+    s1 <- full(sqrt(diag(V1)))
+    list(H = H1, on = which(on[use]), moves = full(abs(as.numeric(V1 %*% (0.99 * g * on)[use]))) > 0.3 * s1 | s1 > 1.3 * se)
+  }
+  # 斜率 k 的變異數因為 on 膨脹幾倍
+  vif <- function(p, k) {
+    k <- match(k, use)
+    if (is.na(k)) return(0)
+    i <- c(k, setdiff(p$on, k))
+    B <- pd_inverse(p$H[i, i, drop = FALSE])
+    if (is.null(B)) Inf else B[1L, 1L] * p$H[k, k]
+  }
+  # 斜率 k 加 1 時，on 裡面的參數最多移動多少
+  shift <- function(p, k) {
+    B <- if (length(p$on) && k %in% use) pd_inverse(p$H[p$on, p$on, drop = FALSE])
+    if (is.null(B)) return(0)
+    i <- use[p$on]
+    max(abs(B %*% p$H[p$on, match(k, use)]) * ifelse(kind[i] == "log", pmax(1, J[i]), J[i]))
+  }
+  first <- pull(on & nm %in% x$free, curve(on & nm %in% x$free))
+  on <- on & !nm %in% x$slope
+  all <- curve(on)
+  blind <- x$hidden || any((lost | held) & nm %in% x$free)
+  hit <- function(k) {
+    if (is.null(first)) return(TRUE)
+    own <- seq_along(nm) == k
+    if (shift(first, k) >= 0.1 * x$mean[[nm[k]]]) {
+      if (first$moves[k]) return(TRUE)
+      # 年份和它的平方：平方的係數也被年份的係數的先驗拉走
+      far <- on & nm %in% x$far & !own
+      if (vif(replace(first, "on", list(union(first$on, which(far[use])))), k) < 100 * vif(first, k)) return(FALSE)
+      p <- pull(on & nm %in% x$free | far, all)
+      return(is.null(p) || p$moves[k])
+    }
+    p <- pull(on & !own, all)
+    if (is.null(p) || vif(p, k) >= 10) return(is.null(p) || p$moves[k])
+    blind && nm[k] %in% fit$records$raw_units
+  }
+  k <- which(nm %in% x$far & free)
+  nm[k][vapply(k, \(k) isTRUE(hit(k)), NA)]
 }
 
 jaba_fix_advice <- function(v) {
