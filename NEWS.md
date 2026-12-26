@@ -125,6 +125,15 @@ Warnings and standard errors:
 - Predictors with large numbers, such as a calendar year or an income, give the right estimates and standard errors in `jaba_fit()`
   and `jaba_cut()`. Before, the fit could stop far from the best estimates, and it had no standard errors. In a Rasch model with a year
   as predictor the log-likelihood was -2007.53 and is now -2002.29, as with the centred and scaled year. The repair is in lumos 0.9.1.
+  This holds for `method = "mml"` and `"laplace"`. With `method = "elbo"` centre and scale the predictor.
+- Models with `laplace()` effects keep their estimates when the standard errors cannot be computed. `jaba_fit()` and `jaba_cut()` could
+  stop with an error when an SD was estimated at 0 or when one predictor was a multiple of another. The repair is in lumos 0.9.1.
+- Models with `laplace()` effects whose parameters the data do not determine have no standard errors, with a warning. Some fits gave
+  standard errors around 1e11 without a warning, and wrong ones for other parameters.
+- `jaba_fit()` warns when the likelihood is flat at an estimate, as for an SD estimated at 0 or a guessing parameter at 0. The standard
+  error there can be a very large number and has no meaning.
+- `jaba_cut()` no longer says that there are no standard errors when only an estimate on a bound of its prior has none.
+- A slope with a narrow prior, such as `uniform(-1e-7, 1e-7)` for a time in seconds, was treated as on a bound when it was not.
 - `method = "map"` warns when the mean of a predictor is large for its SD. The priors of the intercepts then change the slope:
   subtract the mean and divide by the SD, or use `method = "mml"`.
 - `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one

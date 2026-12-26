@@ -124,10 +124,11 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
         flat <- NULL
       }
     }
-    if (!is.null(not_pd)) warning(not_pd)
     f <- jaba_held_fit(f, g)
     if (length(flat)) f <- cut_flat_se(f, flat)
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
+    # 只因為界限上的參數而不正定時，jaba_bound_se() 已經拿掉它再算
+    if (!is.null(not_pd) && is.null(f$vcov)) warning(not_pd)
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
     jaba_check_df(m, f, caller = "jaba_cut")
     if (length(h <- jaba_mark_notes(list(g), sp, cut = TRUE))) f$records$marks <- h
@@ -295,6 +296,22 @@ cut_hold <- function(fit, at, fixed = NULL) {
   }
   fixed
 }
+# 外層元素照自由向量的順序的名稱 nm，與有序切點的前一個切點 before（其他的是 NA）
+cut_free_names <- function(fit) {
+  th <- setdiff(names(fit$par), fit$spec$psi)
+  n <- vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)
+  nm <- casewise_labels(fit$spec$module, th, n)
+  # 有序的切點：自由向量一塊接一塊（k[1, 1]、k[1, 2]……），元素的名稱是一欄接一欄
+  before <- rep(NA_character_, length(nm))
+  for (v in th) {
+    b <- if (identical(as.character(fit$spec$module$fixed_meta[[v]]$kind)[1L], "ordered")) fit$spec$module$fixed_meta[[v]]$tr_info$blocks
+    if (sum(lengths(b)) != n[[v]]) next
+    i <- which(rep(th, n) == v)
+    nm[i] <- nm[i][unlist(b)]
+    before[i] <- unlist(lapply(split(nm[i], rep(seq_along(b), lengths(b))), \(x) c(NA, x[-length(x)])))
+  }
+  list(nm = nm, before = before)
+}
 # 其他參數的共變異數以元素 at 為條件（當成已知），at 的列與欄是 0
 cut_flat_se <- function(fit, at) {
   V <- fit$vcov
@@ -308,18 +325,9 @@ cut_flat_se <- function(fit, at) {
     fit$vcov <- V2
     fit$se <- stats::setNames(sqrt(pmax(diag(V2), 0)), names(fit$se))
   }
-  th <- setdiff(names(fit$par), fit$spec$psi)
-  n <- vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)
-  nm <- casewise_labels(fit$spec$module, th, n)
-  # 有序的切點：自由向量一塊接一塊（k[1, 1]、k[1, 2]……），元素的名稱是一欄接一欄
-  before <- rep(NA_character_, length(nm))
-  for (v in th) {
-    b <- if (identical(as.character(fit$spec$module$fixed_meta[[v]]$kind)[1L], "ordered")) fit$spec$module$fixed_meta[[v]]$tr_info$blocks
-    if (sum(lengths(b)) != n[[v]]) next
-    i <- which(rep(th, n) == v)
-    nm[i] <- nm[i][unlist(b)]
-    before[i] <- unlist(lapply(split(nm[i], rep(seq_along(b), lengths(b))), \(x) c(NA, x[-length(x)])))
-  }
+  lab <- cut_free_names(fit)
+  nm <- lab$nm
+  before <- lab$before
   fit$records$flat_scales <- nm[at]
   some <- \(x) paste(utils::head(x, 6L), collapse = ", ")
   for (o in at[!is.na(before[at])]) {

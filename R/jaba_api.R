@@ -265,10 +265,13 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' A model with `cut()` stops: its estimates come from two stages, see [jaba_cut()].
 #' @section Predictors with large numbers:
-#' The slope of a calendar year or of an income gets the same estimate, log-likelihood and standard error as with the scaled
-#' predictor: the optimizer centres and scales by itself. It is still better to subtract the mean of the predictor and to
-#' divide it by its SD:
+#' With `method = "mml"` and `"laplace"` the slope of a calendar year or of an income gets the same estimate, log-likelihood and
+#' standard error as with the scaled predictor: the optimizer centres and scales by itself. It is still better to subtract the
+#' mean of the predictor and to divide it by its SD:
 #'
+#' * With `method = "elbo"` the fit can stop a little short of the best estimates or have no standard errors. Centre and scale the
+#'   predictor there.
+#' * A year next to its square usually has no standard errors, and a warning says so. Subtract the mean of the year before you square it.
 #' * The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 #'   standard errors.
 #' * With `method = "map"` the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
@@ -568,6 +571,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   gm <- again$gm
   fit <- jaba_held_fit(fit, gm)
   if (is.list(gm) && isTRUE(se)) fit <- jaba_bound_se(fit, warn = isTRUE(checks))
+  if (is.list(gm) && isTRUE(se) && isTRUE(checks)) fit <- jaba_flat_note(fit)
   if (is_bayes) fit$loglik <- jaba_map_loglik(fit, model, data, inits, coords)
   if (is.list(gm) && isTRUE(checks) && method %in% c("mml", "map", "laplace", "iwvi")) {
     fit <- jaba_bend_check(jaba_dense_check(fit, method = method))
@@ -598,6 +602,19 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   fit$jaba_call <- list(model = model, data = data, inits = inits, coords = coords, points = points, K = K,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, psi = psi_opt, dots = list(...),
     map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
+  fit
+}
+
+# 估計值跑到範圍的盡頭（SD 估計成 0、猜測參數估計成 0、沒有人選的類別）：log、logit 尺度上的目標是平的，那裡的標準誤可以是幾萬，沒有意義。
+# 沒有標準誤時 lumos 已經說了
+jaba_flat_note <- function(fit) {
+  if (is.null(fit$vcov)) return(fit)
+  nm <- setdiff(cut_free_names(fit)$nm[cut_flat_scales(fit)], fit$records$at_bound)
+  if (!length(nm)) return(fit)
+  fit$records$flat_scales <- nm
+  warning(sprintf(paste0("jaba_fit: the likelihood is flat at the estimate of %s%s, as it is for an SD estimated at 0, a probability at 0 or 1, ",
+    "or a threshold equal to the one before it. The standard error there has no meaning"), paste(sprintf("`%s`", utils::head(nm, 6L)), collapse = ", "),
+    if (length(nm) > 6L) sprintf(" and %d more", length(nm) - 6L) else ""), call. = FALSE)
   fit
 }
 
