@@ -28,8 +28,8 @@ Suggests:
     strucchange,
     testthat (>= 3.0.0)
 Remotes:
-    jiewenTsai/jaba.ir,
-    jiewenTsai/lumos
+    jiewenTsai/jaba.ir@release/0.7.0,
+    jiewenTsai/lumos@release/0.9.1
 Config/testthat/edition: 3
 Config/testthat/parallel: false
 Roxygen: list(markdown = TRUE)
