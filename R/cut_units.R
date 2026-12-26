@@ -1,6 +1,6 @@
 # cut() 兩步之間的原點與單位（dsl_cut.R 的 cut_modules() 用）
 #
-# 來源：jaba.rtmb 的 R/cut_units.R（cc72588），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
+# 來源：jaba.rtmb 的 R/cut_units.R（3e329da），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
 # 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改（test-cut-shared.R 會提醒）；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
 # （cut_logdens()，不經過引擎），導數用七點的差分。適合搬到 jaba.ir，讓兩個引擎用同一份。
 #
@@ -950,8 +950,6 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
     if (length(ir2$held[[v]]) > 0) x[elem %in% ir2$held[[v]], ] <- NA
     x
   }
-  # 步長小：引數裡有很大的共變量時（年份、收入），步長大的差分彎曲的誤差會蓋掉共變量自己的差異
-  h <- 1e-5
   at <- function(shift = NULL, by = 1e-4) {
     values <- null1$point
     for (v in all1) values[[v]][] <- 0.3
@@ -968,10 +966,12 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
   # 測量參數 u 動一點時各列的變動：row、elem（u 的第幾個元素；0 是隨機的方向）、change
   slow <- any(vapply(pr1$eval$groups, \(b) length(ls(b$slow)) > 0, NA))
   args_moved <- function(u, move) {
-    values <- at()
-    values[[u]][] <- values[[u]] + h * move
-    x <- tryCatch(suppressWarnings(row_args(values)), error = \(e) NULL)
-    if (is.null(x) || !all(is.finite(x))) NULL else (x - args) / h
+    x <- cut_slope(\(h) {
+      values <- at()
+      values[[u]][] <- values[[u]] + h * move
+      row_args(values)
+    }, args)
+    if (all(is.finite(x))) x
   }
   changes <- lapply(names(pr1$reads), \(u) {
     x <- cut_row_reads(ir1, u, rows)
@@ -1039,7 +1039,7 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
     y <- y[has, , drop = FALSE]
     x <- x[x$elem %in% elem, ]
     # 每個元素讀到幾列、引數的和，與每個測量參數動一點時的變動（一個參數一欄，同樣的題本有同樣的值）
-    eff <- (row_args(at(list(var = v, col = j), h)) - args) / h
+    eff <- cut_slope(\(h) row_args(at(list(var = v, col = j), h)), args)
     sums <- cbind(tabulate(match(x$elem, elem)), as.vector(rowsum(args[match(x$row, rows)], x$elem)), read_changes(x, elem, eff))
     sums <- sums[, colSums(!is.finite(sums)) == 0, drop = FALSE]
     rel <- cut_related(y, sums, cut_n_units(sums, label_of(v, x, elem)))
@@ -1369,6 +1369,18 @@ cut_row_reads <- function(ir, v, rows) {
   unique(out)
 }
 
+# f(h) 在 h = 0 的導數，每列一個。base 是 f(0)。直線的列（連結函數裡面的線性預測式都是）用 1 步的差分，只有捨入的
+# 誤差；其餘的列用五點的差分。單邊的差分誤差是 1e-5，和日期（儒略日、1970 年起的秒數）的差異一樣大，分不出來
+cut_slope <- function(f, base, h = 1e-3) {
+  at <- \(h) tryCatch(suppressWarnings(f(h)), error = \(e) rep(NA_real_, length(base)))
+  up <- at(1)
+  down <- at(-1)
+  out <- (up - down) / 2
+  curved <- !((abs((up - base) + (down - base)) <= 1e-11 * (abs(up) + abs(down))) %in% TRUE)
+  if (any(curved)) out[curved] <- ((8 * (at(h) - at(-h)) - (at(2 * h) - at(-2 * h))) / (12 * h))[curved]
+  out
+}
+
 # y 的各欄（每個預測變項一欄）和 x 的各欄（讀到的東西）的關聯，各列一個元素。r2：y 的各欄的線性組合能被 x 解釋的
 # 最大的 R^2（第一個典型相關的平方；y 只有一欄時就是迴歸的 R^2），不是巧合才算，沒有時是 0。x 的不同的列很少時當作
 # 類別。n：獨立的單位數（x 是學校的變數時是學校數）。strong：R^2 到 0.1 而且 p < 1e-6 時停下來，其餘的印出來。
@@ -1382,9 +1394,8 @@ cut_related <- function(y, x, n = nrow(as.matrix(y))) {
     z
   }
   y <- tidy(y)
-  # x 是差分（步長 1e-5）得到的：只差在第 5、6 位的欄是差分的誤差，不是讀到的東西（是共變量的曲線函數，算進去會多一個
-  # 自由度，R^2 偏大、p 也偏大）。先捨入再挑欄：只差在第 9 位的欄捨入後是常數，SD 是 0
-  x <- signif(tidy(signif(as.matrix(x), 8), 3e-5), 8)
+  # x 是差分（cut_slope()）得到的：差異不到數值的 1e-7 的欄是差分的誤差，不是讀到的東西
+  x <- tidy(x, 1e-7)
   none <- list(r2 = 0, strong = FALSE)
   if (ncol(y) == 0 || ncol(x) == 0 || nrow(y) < 4) return(none)
   basis <- function(z) {
@@ -1392,12 +1403,15 @@ cut_related <- function(y, x, n = nrow(as.matrix(y))) {
     qr.Q(q)[, seq_len(q$rank), drop = FALSE]
   }
   y <- basis(y)
-  kind <- cut_kinds(x)
+  # 捨入到每欄全距的 8 位；捨入到數值的 8 位時，日期會併成幾十類
+  kind <- cut_kinds(apply(x, 2, \(v) round((v - min(v)) / diff(range(v)), 8)))
   if (max(kind) <= n / 5) {
     df <- max(kind) - 1
     fit <- (rowsum(y, kind) / tabulate(kind))[kind, , drop = FALSE]
   } else {
-    x <- basis(x)
+    # 連同常數一起分解：扣掉前面的欄以後剩下不到數值的 1e-7 的欄也是誤差。用沒有捨入的值，捨入會多出一欄
+    q <- qr(cbind(1, x), tol = 1e-7)
+    x <- qr.Q(q)[, seq_len(q$rank)[-1], drop = FALSE]
     df <- ncol(x)
     fit <- x %*% crossprod(x, y)
   }

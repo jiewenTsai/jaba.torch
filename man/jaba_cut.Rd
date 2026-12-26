@@ -92,8 +92,8 @@ person has, or when an observation reads two related latent variables, the cut p
 samples. With R^2 of 0.1 or more, \code{jaba_cut()} stops. A smaller R^2 that is not chance (p < 0.0001) gives a note with its
 size: compare the result with a fit without \code{cut()}. The R^2 is the largest one over all combinations of the predictors. The
 check runs before the fit, so it does not know which predictor matters. School effects (random, or one intercept for each of
-20 or more schools) are not checked. A covariate that varies by less than 0.003 percent of its value, such as a time in
-seconds since 1970 within a few hours, is not checked either: subtract its mean.
+20 or more schools) are not checked. A covariate with an SD below 0.00001 percent of its value, such as a time in
+seconds since 1970 within a few minutes, is not checked either: subtract its mean.
 
 \code{jaba_cut()} also stops when the data of stage 1 do not determine a cut parameter, for example a DIF parameter that is cut
 without the difficulties. When only a prior with unknown parameters (\code{b ~ normal(mb, sb, dim = J)}) tells the two apart, it

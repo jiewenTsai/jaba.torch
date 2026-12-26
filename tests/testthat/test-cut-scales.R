@@ -89,6 +89,48 @@ test_that("the R^2 does not count errors of differences as covariates, also with
   expect_lt(abs(r2 - 0.04), 0.003)
 })
 
+test_that("dates that are not centred are checked, and the R^2 is the one of lm()", {
+  skip_if_no_torch()
+  set.seed(12)
+  N <- 800
+  J <- 5
+  d <- cs_rows(N, J)
+  d$x <- rnorm(N)
+  d$yb <- rep(0:1, length.out = N * J)
+  d$yg <- rep(c(0.5, 1, 2), length.out = N * J)
+  noise <- as.vector(scale(residuals(lm(rnorm(N) ~ d$x))))
+  cov_of <- \(r) r * as.vector(scale(d$x)) + sqrt(1 - r^2) * noise
+  # 引數是直線的（logit）和彎的（gamma() 的 rate）
+  forms <- list(quote(yb ~ bernoulli(logit = theta[p] - b[i] + cz * z, observed = TRUE)),
+    quote(yg ~ gamma(2, 2 / exp(theta[p] - b[i] + cz * z), observed = TRUE)))
+  # 儒略日，SD 7 天與 1 天；1970 年起的秒數，SD 1 小時
+  for (unit in list(c(2460000, 7), c(2460000, 1), c(1.79e9, 3600))) for (form in forms) {
+    m <- eval(bquote(jaba.ir::jaba_model({
+      b ~ normal(0, 9, dim = J) |> cut()
+      cz ~ normal(0, 1000) |> cut()
+      g ~ normal(0, 9)
+      s ~ half_normal(5)
+      theta ~ normal(g * x, s, dim = N) |> quadrature()
+      .(form)
+    })))
+    notes <- \(r) cut_modules(m, c(d[names(d) %in% all.vars(m$expr)], list(z = (unit[1] + unit[2] * cov_of(r))[d$p])))$notes
+    expect_error(notes(0.5), "goes together with the predictors of `theta`")
+    expect_match(notes(0.2), "R^2 = 0.04.", fixed = TRUE)
+    expect_length(notes(0), 0)
+  }
+})
+
+test_that("rounding does not add covariates to the R^2 of a relation", {
+  set.seed(13)
+  z <- rnorm(400)
+  x <- 0.25 * z + rnorm(400)
+  r2 <- summary(lm(x ~ z))$r.squared
+  # 同一個共變量的 15 欄：捨入到 8 位後，每一欄都不一樣
+  expect_equal(cut_related(x, 1000 + outer(z, 1:15) / 100)$r2, r2, tolerance = 1e-6)
+  # 沒有捨入時，差異在第 10 位的誤差也不是共變量
+  expect_equal(cut_related(x, outer(z, rep(1, 15)) + 2010 + rnorm(6000, 0, 1e-7))$r2, r2, tolerance = 1e-6)
+})
+
 test_that("a threshold that the data do not determine is named, with the category that nobody chose", {
   skip_if_no_torch()
   set.seed(8)
