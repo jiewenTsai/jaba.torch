@@ -42,11 +42,27 @@ test_that("default checks: steep and near-zero slopes and a failed information m
     warning = function(x) { w <<- c(w, conditionMessage(x)); invokeRestart("muffleWarning") })
   expect_true(any(grepl("steep effect of the latent variable (a[9] =", w, fixed = TRUE)))
   expect_true(any(grepl("near zero (a[4] =", w, fixed = TRUE)))
-  # 停在平坦方向的哪一點由引擎決定，R 引擎停的地方資訊矩陣是正定的
+  # a[4] 到 0：log a[4] 沒有資訊，它的標準誤很大，但是其他參數的標準誤是對的（和把 a[4] 固定在 0 附近的擬合相同）。
+  # a[9] 太陡，21 個點不夠：另有積分不準的警告
   if (lumos::lumos_ad_available()) {
-    expect_true(any(grepl("quadrature check: the information matrix is not positive definite", w, fixed = TRUE)))
-    expect_identical(f$records$quad_check$se, "not positive definite")
+    expect_true(any(grepl("the integral over `theta` is wrong at the estimates", w, fixed = TRUE)))
+    expect_identical(f$records$quad_check$se, "ok")
+    expect_gt(f$se[[4]], 100)
+    m4 <- jaba.ir::jaba_model({ a ~ lognormal(0, 0.5, dim = J) |> fix(v); b ~ normal(0, 2, dim = J)
+      theta ~ normal(0, 1, dim = N) |> quadrature(points = 21)
+      y ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE) })
+    f4 <- suppressMessages(suppressWarnings(jaba_fit(m4, c(d, list(v = replace(rep(NA_real_, J), 4, 1e-6))), method = "mml", threads = 1L)))
+    expect_equal(unname(f$se[-4]), unname(f4$se[f4$se > 0]), tolerance = 5e-3)
   }
+  # 真的不能識別的模式：截距和難度分不開
+  m0 <- jaba.ir::jaba_model({ m0 ~ normal(0, 5); b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> quadrature()
+    y ~ bernoulli(logit = m0 + theta[person] - b[item], observed = TRUE) })
+  w0 <- capture_warnings(f0 <- jaba_fit(m0, d, method = "mml", threads = 1L))
+  expect_true(any(grepl("the information matrix is not positive definite (1 eigenvalue", w0, fixed = TRUE)))
+  expect_true(any(grepl("quadrature check: the information matrix is not positive definite", w0, fixed = TRUE)))
+  expect_identical(f0$records$quad_check$se, "not positive definite")
+  expect_null(f0$se)
   # 有先驗（MAP）時沒有提醒；checks = FALSE 時不做
   expect_no_warning(g <- jaba_fit(m, d, method = "map", threads = 1L))
   expect_false(g$records$quad_check$warned)

@@ -33,6 +33,39 @@ test_that("a normal outcome on a large scale gives no warning about a steep effe
   expect_null(jaba_latent_slopes(linear, list(m = 0, s = 1000, e = 300)))
 })
 
+test_that("a parameter that multiplies a function of the latent variable is not a slope", {
+  skip_if_not_installed("lumos")
+  set.seed(6)
+  N <- 200
+  J <- 5
+  p <- rep(1:N, J)
+  i <- rep(1:J, each = N)
+  mu <- plogis(0.6 * rnorm(N)[p] + c(-0.4, -0.2, 0, 0.2, 0.4)[i])
+  d <- list(N = N, J = J, p = p, i = i, y = pmin(pmax(rbeta(N * J, mu * 8, (1 - mu) * 8), 1e-4), 1 - 1e-4))
+  # beta regression: ph = 8 is the precision
+  m <- jaba_model({
+    b ~ normal(0, 5, dim = J); s ~ half_normal(2); ph ~ gamma(2, 0.1)
+    theta ~ normal(0, s, dim = N) |> quadrature()
+    mu <- plogis(b[i] + theta[p])
+    y ~ beta(mu * ph, (1 - mu) * ph, observed = TRUE)
+  })
+  r <- warned(m, d)
+  expect_length(r$w, 0L)
+  expect_gt(coef(r$fit)[["ph"]], 5)
+  nat <- list(b = 1:5, s = 0.6, ph = 8, k = 7)
+  expect_null(jaba_latent_slopes(m, nat))
+  slope <- function(y) {
+    m <- eval(bquote(jaba_model({ b ~ normal(0, 5, dim = 5); s ~ half_normal(2); ph ~ gamma(2, 0.1); k ~ half_normal(2)
+      theta ~ normal(0, 1, dim = N) |> quadrature(); .(y) })))
+    jaba_latent_slopes(m, nat)$slope
+  }
+  # a mean on its own scale, and a rate: no slope. The slope inside plogis() is one, also next to a multiplier outside
+  expect_null(slope(quote(y ~ beta(ph * pnorm(b[i] + theta[p]), ph * (1 - pnorm(b[i] + theta[p])), observed = TRUE))))
+  expect_identical(slope(quote(y ~ beta(ph * plogis(k * theta[p]), ph * (1 - plogis(k * theta[p])), observed = TRUE))), 7)
+  expect_identical(slope(quote(y ~ bernoulli(plogis(k * (theta[p] - b[i])), observed = TRUE))), 7)
+  expect_identical(slope(quote(y ~ bernoulli(logit = theta[p] * k, observed = TRUE))), 7)
+})
+
 test_that("degrees of freedom of student_t() that go to infinity give a warning", {
   skip_if_not_installed("lumos")
   set.seed(3)
@@ -46,9 +79,24 @@ test_that("degrees of freedom of student_t() that go to infinity give a warning"
   })
   good <- warned(m, d)
   expect_false(any(grepl("degrees of freedom", good$w)))
-  bad <- warned(m, d, inits = list(nu = 1e7))
+  # a poor starting value: the fit comes back to the same answer
+  back <- warned(m, d, inits = list(nu = 1e7))
+  expect_equal(back$fit$value, good$fit$value, tolerance = 1e-8)
+  bad <- warned(m, d, inits = list(nu = 1e9))
   expect_gt(bad$fit$value, good$fit$value + 5)
   expect_true(any(grepl("the degrees of freedom `nu` of student_t() went to", bad$w, fixed = TRUE)))
+  expect_false(any(grepl("slope of a predictor", bad$w)))
+  # the same in the second stage of jaba_cut()
+  cut2 <- jaba_model({
+    b ~ normal(0, 5, dim = 4) |> cut(); m ~ normal(0, 50); g ~ normal(0, 5); e ~ half_normal(5); nu ~ gamma(2, 0.1)
+    theta ~ normal(0, 1, dim = N) |> quadrature(points = 9)
+    x ~ normal(theta[p] - b[i], 1, observed = TRUE)
+    y ~ student_t(nu, m + g * theta[p], e, observed = TRUE)
+  })
+  d$i <- rep(1:4, each = N)
+  d$x <- d$y + rnorm(4 * N)
+  w <- capture_warnings(suppressMessages(jaba_cut(cut2, d, inits = list(nu = 1e9), se = "naive", threads = 1L)))
+  expect_true(any(grepl("jaba_cut: the degrees of freedom `nu` of student_t() went to", w, fixed = TRUE)))
 })
 
 test_that("zero-inflated Poisson models get standard errors", {

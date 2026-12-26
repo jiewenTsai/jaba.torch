@@ -68,6 +68,31 @@ test_that("an estimate on its bound has no standard error, and the others are co
   expect_output(print(summary(f)), "at a bound of the prior")
 })
 
+test_that("method = \"laplace\": standard errors with an estimate on its bound are the sandwich of the model without this parameter", {
+  # effects that are not normal, so that the sandwich is not the inverse Hessian
+  set.seed(3)
+  N <- 150L
+  J <- 4L
+  Y <- 0.5 + rexp(N) - 1 + matrix(rnorm(N * J, 0, 0.8) * c(0.5, 1.5)[1 + seq_len(N) %% 2], N)
+  m <- jaba_model({
+    mu ~ normal(0, 50); s ~ uniform(0, 0.5); e ~ half_normal(50)
+    theta ~ normal(0, s, dim = N) |> quadrature()
+    y ~ normal(mu + theta[id], e, observed = TRUE)
+  })
+  expect_warning(f <- jaba_fit(m, list(N = N, id = rep(1:N, J), y = as.vector(Y)), method = "laplace", threads = 1L), "`s` lies on a bound of its prior")
+  per <- function(q) {
+    R <- chol(0.25 + diag(exp(2 * q[2]), J))
+    -sum(log(diag(R))) - 0.5 * colSums(backsolve(R, t(Y - q[1]), transpose = TRUE)^2)
+  }
+  q <- c(coef(f)[["mu"]], log(coef(f)[["e"]]))
+  H <- solve(optimHess(q, \(q) -sum(per(q)), control = list(ndeps = c(1e-4, 1e-4))))
+  G <- vapply(1:2, \(k) { e <- replace(c(0, 0), k, 1e-5); (per(q + e) - per(q - e)) / 2e-5 }, numeric(N))
+  hand <- sqrt(diag(H %*% crossprod(G) %*% H))
+  expect_equal(unname(f$se), c(hand[1], 0, hand[2]), tolerance = 1e-3)
+  # with the bound the estimate of mu is the mean of the person means
+  expect_equal(f$se[["mu"]], sd(rowMeans(Y)) / sqrt(N), tolerance = 5e-3)
+})
+
 test_that("the sampler works on an unbounded scale, and its density is the truncated one with the Jacobian", {
   set.seed(5)
   x <- rnorm(20, -0.3)

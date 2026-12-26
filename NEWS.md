@@ -28,8 +28,6 @@
   `b ~ normal(mb, sb, dim = J)`: only that prior would then tell the two apart.
 - `jaba_cut()` looks at the model near the starting values in steps that fit the size of the predictors. With `exp()` links and
   a predictor such as an income, a step could make the likelihood infinite, and the model was refused.
-  Still divide such a predictor by a number near its SD. In a model with an income of mean 40,000 the optimizer stopped 2.9
-  below the best log-likelihood, with a warning; with the income divided by 10,000 it did not.
 - A latent variable without a mark and with SD 1 is integrated out in the first stage. The first stage estimated it person
   by person, and `jaba_cut()` stopped because there was no covariance.
 - `jaba_cut()` warns when a latent variable is partly in `data`: its distribution then helps to estimate the cut parameters.
@@ -108,6 +106,19 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
 
 Warnings and standard errors:
 
+- Predictors with large numbers, such as a calendar year or an income, give the right estimates and standard errors in `jaba_fit()`
+  and `jaba_cut()`. Before, the fit could stop far from the best estimates, and it had no standard errors. In a Rasch model with a year
+  as predictor the log-likelihood was -2007.53 and is now -2002.29, as with the centred and scaled year. The repair is in lumos 0.9.1.
+- `method = "map"` warns when the mean of a predictor is large for its SD. The priors of the intercepts then change the slope:
+  subtract the mean and divide by the SD, or use `method = "mml"`.
+- `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one
+  model the standard error of the mean was 0.0733 and is now 0.0822 (by hand 0.0825, bootstrap 0.0820). Please compute these again.
+- The warning about a steep latent effect no longer appears for a parameter that multiplies a function of the latent variable,
+  such as the precision `ph` in `beta(mu * ph, (1 - mu) * ph)` with `mu <- plogis(b[item] + theta[person])`.
+- `jaba_cut()` also warns when the degrees of freedom of `student_t()` go to a very large value.
+- `jaba_cut(se = "sandwich")` says what to use when the two stages have different units: `se = "corrected"`.
+- `print()` and `summary()` of `jaba_cut(psi_method = "cvi")` listed the estimates of other parameters in the rows of the shared
+  effects. They now show the effects.
 - `zero_inflated_poisson()` models with `quadrature()` get standard errors. The repair is in lumos 0.9.1.
 - A new warning when the degrees of freedom of `student_t()` go to a very large value. A fit from poor starting values can
   stop there with `convergence` 0, far from the best estimates.

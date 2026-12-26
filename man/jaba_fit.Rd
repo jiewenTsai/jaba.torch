@@ -198,6 +198,20 @@ for \code{w}. \code{fix()} at the end of the range of a prior, such as a guessin
 A model with \code{cut()} stops: its estimates come from two stages, see \code{\link[=jaba_cut]{jaba_cut()}}.
 }
 
+\section{Predictors with large numbers}{
+
+The slope of a calendar year or of an income gets the same estimate, log-likelihood and standard error as with the scaled
+predictor: the optimizer centres and scales by itself. It is still better to subtract the mean of the predictor and to
+divide it by its SD:
+\itemize{
+\item The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
+standard errors.
+\item With \code{method = "map"} the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
+when the mean of the predictor is large for its SD.
+\item The sampler of \code{\link[=jaba_draws]{jaba_draws()}} is not tested with such predictors.
+}
+}
+
 \section{Latent classes}{
 
 Without \code{inits} the parameters of all classes (\code{b[item, z[person]]}) usually have the same starting values. The
