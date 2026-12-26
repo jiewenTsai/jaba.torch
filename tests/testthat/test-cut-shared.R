@@ -8,6 +8,6 @@ test_that("the second part of R/cut_units.R is the text that jaba.rtmb has", {
   copy <- tempfile()
   on.exit(unlink(copy))
   writeBin(charToRaw(paste0(enc2utf8(text[-seq_len(at)]), "\n", collapse = "")), copy)
-  expect_identical(unname(tools::md5sum(copy)), "428ce08748fb42c6b431140403f76bed",
+  expect_identical(unname(tools::md5sum(copy)), "0f1f976a74bbb78be194e97e8de8662e",
     info = "Change the same functions in R/cut_units.R of jaba.rtmb, compare the two packages, then write the new md5 here")
 })

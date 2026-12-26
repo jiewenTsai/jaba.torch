@@ -48,6 +48,47 @@ test_that("the relation with the predictors is found in any unit of the covariat
   }
 })
 
+test_that("the R^2 of a weak relation is the one of lm() for every way of writing the link", {
+  skip_if_no_torch()
+  set.seed(6)
+  N <- 500
+  J <- 5
+  d <- cs_rows(N, J)
+  d$x <- rnorm(N)
+  z <- 0.25 * d$x + rnorm(N)
+  d$z <- z[d$p] * (d$i == 2)
+  y <- list(b = rep(0:1, length.out = N * J), p = rep(0:4, length.out = N * J), w = rep(c(0.5, 1, 2), length.out = N * J))
+  forms <- expression(b = bernoulli(logit = E), b = bernoulli(plogis(E)), b = bernoulli(1 / (1 + exp(-(E)))), b = bernoulli(exp(E) / (1 + exp(E))),
+    b = bernoulli(probit = E), b = binomial(1, logit = E), p = poisson(log = E), p = poisson(exp(E)), w = weibull(1.5, exp(E)))
+  r2 <- summary(lm(d$x ~ z))$r.squared
+  for (k in seq_along(forms)) {
+    d$y <- y[[names(forms)[k]]]
+    right <- do.call(substitute, list(forms[[k]], list(E = quote(theta[p] - b[i] + cz * z))))
+    right$observed <- TRUE
+    m <- eval(bquote(cs_model(b ~ normal(0, 9, dim = J) |> cut(), cz ~ normal(0, 9) |> cut(), g ~ normal(0, 9), s ~ half_normal(5),
+      theta ~ normal(g * x, s, dim = N) |> quadrature(), y ~ .(right))))
+    expect_match(cut_modules(m, d)$notes, paste0("R^2 = ", format(signif(r2, 2)), "."), fixed = TRUE, info = deparse(forms[[k]]))
+  }
+})
+
+test_that("the R^2 does not count errors of differences as covariates, also with many items", {
+  skip_if_no_torch()
+  set.seed(3)
+  N <- 800
+  J <- 40
+  d <- cs_rows(N, J)
+  d$x <- rnorm(N)
+  z <- 0.2 * as.vector(scale(d$x)) + sqrt(0.96) * as.vector(scale(residuals(lm(rnorm(N) ~ d$x))))
+  d$z <- (45000 + 15000 * z)[d$p] * (d$i == 2)
+  d$y <- rnorm(N * J)
+  # 平均數是 5 * plogis()：每一題的難度動一點時的變動，在人之間差在第 6 位。以前 R^2 是 0.1 左右
+  m <- cs_model(b ~ normal(0, 5, dim = J) |> cut(), cz ~ normal(0, 1000) |> cut(), g ~ normal(0, 5), s ~ half_normal(3),
+    theta ~ normal(g * x, s, dim = N) |> quadrature(), y ~ normal(5 * plogis(theta[p] - b[i] + cz * z), 1, observed = TRUE))
+  note <- cut_modules(m, d)$notes
+  r2 <- as.numeric(sub(".*R\\^2 = ([0-9.]+[0-9]).*", "\\1", note))
+  expect_lt(abs(r2 - 0.04), 0.003)
+})
+
 test_that("a threshold that the data do not determine is named, with the category that nobody chose", {
   skip_if_no_torch()
   set.seed(8)

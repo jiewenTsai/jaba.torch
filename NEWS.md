@@ -28,6 +28,11 @@
   `b ~ normal(mb, sb, dim = J)`: only that prior would then tell the two apart.
 - These checks do not depend on the unit of a covariate. With an income in a `gamma()` or `beta()` model, `jaba_cut()` could miss
   that the covariate goes together with the predictors, and with very large numbers it could stop for no reason.
+  A covariate that varies by less than 0.003 percent of its value, such as a time in seconds since 1970 within a few hours, is not
+  checked. Subtract its mean.
+- The R^2 of these checks no longer counts rounding errors as covariates. With 40 items and a mean such as `5 * plogis(...)`, or with
+  a `beta()` model, the R^2 could be 0.12 where `lm()` gives 0.04, and `jaba_cut()` stopped for no reason, or the note was missing.
+  For a logistic function written by hand and for `exp()` in any distribution, the R^2 is measured on the linear predictor.
 - When the data do not determine a threshold because nobody chose some categories of an item, the message names the threshold,
   the item and the categories.
 - `jaba_cut()` looks at the model near the starting values in steps that fit the size of the predictors. With `exp()` links and
