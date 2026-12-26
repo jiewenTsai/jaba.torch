@@ -200,10 +200,13 @@ A model with \code{cut()} stops: its estimates come from two stages, see \code{\
 
 \section{Predictors with large numbers}{
 
-The slope of a calendar year or of an income gets the same estimate, log-likelihood and standard error as with the scaled
-predictor: the optimizer centres and scales by itself. It is still better to subtract the mean of the predictor and to
-divide it by its SD:
+With \code{method = "mml"} and \code{"laplace"} the slope of a calendar year or of an income gets the same estimate, log-likelihood and
+standard error as with the scaled predictor: the optimizer centres and scales by itself. It is still better to subtract the
+mean of the predictor and to divide it by its SD:
 \itemize{
+\item With \code{method = "elbo"} the fit can stop a little short of the best estimates or have no standard errors. Centre and scale the
+predictor there.
+\item A year next to its square usually has no standard errors, and a warning says so. Subtract the mean of the year before you square it.
 \item The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 standard errors.
 \item With \code{method = "map"} the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so

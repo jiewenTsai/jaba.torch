@@ -127,7 +127,8 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   if (length(lo) != length(x) || length(hi) != length(x)) return(fit)
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(x)))
   # CVI 的外層解法在步長小於 tol_p 時停：離界限不到這個距離，就分不出是不是在界限上
-  tol <- (if (identical(fit$spec$psi_method, "cvi")) fit$spec$cvi$tol_p %||% 5e-4 else 1e-7) * pmax(1, abs(x))
+  # 界限很窄時（每秒的斜率，uniform(-1e-7, 1e-7)）看它的寬度
+  tol <- if (identical(fit$spec$psi_method, "cvi")) (fit$spec$cvi$tol_p %||% 5e-4) * pmax(1, abs(x)) else 1e-7 * pmin(pmax(1, abs(x)), hi - lo)
   act <- which(free & ((is.finite(lo) & x <= lo + tol) | (is.finite(hi) & x >= hi - tol)))
   nm <- casewise_labels(md, th, vapply(fit$par, \(t) as.integer(t$numel()), integer(1)))
   k <- length(x)
@@ -138,8 +139,13 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
       V2 <- V
     } else if (!is.null(V)) {
       keep <- setdiff(seq_len(nrow(V)), act)
+      # 已經當成已知的（jaba_cut() 裡估計成 0 的 SD，變異數是 0）不用再以它為條件
+      on <- act[diag(V)[act] > 0]
       V2 <- matrix(0, nrow(V), ncol(V), dimnames = dimnames(V))
-      if (length(keep)) V2[keep, keep] <- V[keep, keep] - V[keep, act, drop = FALSE] %*% pd_inverse(V[act, act, drop = FALSE]) %*% V[act, keep, drop = FALSE]
+      if (length(keep)) {
+        V2[keep, keep] <- V[keep, keep]
+        if (length(on)) V2[keep, keep] <- V[keep, keep] - V[keep, on, drop = FALSE] %*% pd_inverse(V[on, on, drop = FALSE]) %*% V[on, keep, drop = FALSE]
+      }
       fit$records$vcov_free <- V
     } else {
       # 只因為界限上的參數而不正定：拿掉它們再試
@@ -163,8 +169,9 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
     fit$records$at_bound <- nm[act]
     if (warn) {
       shown <- paste0(paste(sprintf("`%s`", utils::head(nm[act], 6L)), collapse = ", "), if (length(act) > 6L) sprintf(" and %d more", length(act) - 6L))
-      warning(sprintf(paste0("%s: the estimate of %s lies on a bound of its prior. It has no standard error (shown as 0), and the other standard errors ",
-        "take it as fixed there. For intervals sample the posterior with jaba_draws()"), caller, shown), call. = FALSE)
+      # 完全沒有標準誤時（lumos 另外說了原因）不提其他參數的標準誤
+      warning(sprintf("%s: the estimate of %s lies on a bound of its prior. %sFor intervals sample the posterior with jaba_draws()", caller, shown,
+        if (is.null(fit$vcov)) "" else "It has no standard error (shown as 0), and the other standard errors take it as fixed there. "), call. = FALSE)
     }
   }
   if (!is.null(fit$vcov)) {
