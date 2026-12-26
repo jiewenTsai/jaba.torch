@@ -31,6 +31,25 @@ gen_fun_refusal <- function(fn, ...) {
     "the functions of the model language (exp(), plogis(), pmax(), ifelse(), ...), without if () and loops, or use jaba::cond_ecm()"), fn), ...)
 }
 
+# 直接套在張量上的函數，每個元素要和在 R 裡一個數一個數算的相同。f 裡的 min(x, 0)、sum(x) 在張量上是全部的列一起算，
+# 在模式的意思（和 jaba_simulate()）裡是一列一個數。const：引數是一個固定的數時的值，其他是 NULL
+gen_check_tensor_fun <- function(fn, f, own_fn, const, names) {
+  for (v in list(c(-2.3, -0.4, 0.3, 1.7, 4.1), c(0.1, 0.5, 0.9, 1.6, 3.2))) {
+    n <- length(v)
+    a <- lapply(seq_along(const), \(i) if (length(const[[i]]) == 1L) const[[i]] else v[(seq_len(n) + 2L * i) %% n + 1L])
+    names(a) <- names
+    r <- tryCatch(suppressWarnings(vapply(seq_len(n), \(k) as.numeric(do.call(f, lapply(a, \(z) z[min(k, length(z))]))), 0)), error = \(e) NULL)
+    t <- tryCatch(suppressWarnings(as.numeric(do.call(own_fn, lapply(a, tt)))), error = \(e) NULL)
+    if (is.null(r) || is.null(t)) next
+    off <- if (length(t) %in% c(1L, n)) abs(t - r) > 1e-6 * (1 + abs(r)) else TRUE
+    if (any(off, na.rm = TRUE)) {
+      gen_stop(sprintf(paste0("your function `%s()` gives other numbers for all rows at once than for one row at a time. A function such as sum(), ",
+        "min() or mean() inside it puts the rows together. Write it as one expression with pmin(), pmax() or ifelse()"), fn))
+    }
+  }
+  invisible()
+}
+
 # 編譯器認得、使用者沒有自己寫的函數
 gen_known_funs <- function() {
   links <- names(lumos::lumos_links())

@@ -171,7 +171,7 @@ print.jaba_check_result <- function(x, ...) {
 #'   expectation over the shared layer, default 16; also `|> variational(S = )`), `max_rounds` (outer rounds, 20),
 #'   `inner_maxit` (steps of the inner solve for the variational mean, 25), `damp` (damping of the precision
 #'   update in (0, 1], 1 is none), `tol_p` and `tol_L` (convergence of the outer parameters and of the precision,
-#'   5e-4 and 1e-4), `warm_start` (`"auto"`, `"laplace"`, `"cold"`), `se_eps` and `se_side`.
+#'   5e-4 and 1e-4), `warm_start` (`"auto"`, `"laplace"`, `"coarse"`, `"cold"`), `se_eps` and `se_side`.
 #' @section Collapsed variational inference:
 #' For crossed designs (persons by raters, persons by random items) the latent variables do not split into
 #' independent units. Mark the variable of each unit with `|> quadrature()` and the shared one with
@@ -440,9 +440,10 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
 jaba_run_fit <- function(fit_args, gm) {
   tryCatch(do.call(lumos_fit, fit_args), error = function(e) {
     b <- if (is.list(gm)) gm$bends
-    if (!grepl("cannot be evaluated|mode search|not a maximum", conditionMessage(e))) stop(e)
+    if (!grepl("cannot be evaluated|mode search|not a maximum|no mode found", conditionMessage(e))) stop(e)
     if (!length(b)) {
-      lap <- if (is.list(gm)) c(gm$psi, if (identical(fit_args$spec$objective, "laplace")) gm$graph_plan$buckets$quadrature)
+      cvi <- identical(fit_args$spec$psi_method, "cvi")
+      lap <- if (is.list(gm)) c(if (!cvi) gm$psi, if (identical(fit_args$spec$objective, "laplace")) gm$graph_plan$buckets$quadrature)
       v <- if (length(lap)) lap else if (is.list(gm)) gm$graph_plan$buckets$quadrature
       if (!length(v)) stop(e)
       v <- paste(sprintf("`%s`", unique(v)), collapse = ", ")
