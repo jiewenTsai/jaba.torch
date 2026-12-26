@@ -243,3 +243,56 @@ test_that("method = \"map\": the warning about raw predictors goes by the effect
     y ~ normal(m0 + g * yr + h * yr^2, e, observed = TRUE)
   })), "`h`")
 })
+
+test_that("method = \"map\": the warning about raw predictors comes when the year is multiplied by other data, for rates with an exposure, and with a positive intercept at 0", {
+  skip_if_not_installed("lumos")
+  set.seed(1)
+  N <- 300
+  J <- 5
+  yr <- sample(2000:2020, N, TRUE)
+  cy <- yr - 2010
+  d <- list(P = N, J = J, id = rep(1:N, J), it = rep(1:J, each = N), g3 = rep(1:3, length.out = N), ex = runif(N, .5, 3), w = runif(N, .6, 1.8),
+    dd = rep(0:1, length.out = N), lam = c(.5, .8, 1.2, 1.6, 2))
+  e <- rnorm(N)
+  d$yn <- rpois(N, 2 * d$ex * exp(-.04 * cy))
+  d$yb <- rbinom(N * J, 1, plogis(d$lam[d$it] * (.07 * cy + rnorm(N))[d$id] - seq(-1, 1, length.out = J)[d$it]))
+  d$yg <- 60 + c(0, 3, -2)[d$g3] + .4 * cy + 4 * e
+  d$yw <- d$w * (3 + .08 * cy) + e
+  d$yd <- d$dd * (1 + .08 * cy) + e
+  # the year and the centred year: names of the parameters in the warning
+  warned <- function(m) {
+    vapply(list(yr, cy), \(x) {
+      w <- capture_warnings(f <- jaba_fit(m, c(d, list(x = x))[intersect(c(names(d), "x"), all.vars(m$expr))], method = "map", threads = 1L))
+      w <- grep("mean is large for its SD", w, value = TRUE)
+      if (length(w)) sub("^jaba_fit: (.*) looks like.*$", "\\1", w) else ""
+    }, "")
+  }
+  # rates with an exposure
+  expect_identical(warned(jaba_model({ r ~ gamma(2, 1); g ~ normal(0, 1); yn ~ poisson(ex * r * exp(g * x), observed = TRUE) })), c("`g`", ""))
+  expect_identical(warned(jaba_model({
+    r ~ gamma(2, 1, dim = 3); g ~ normal(0, 1); yn ~ poisson(ex * r[g3] * exp(g * x), observed = TRUE)
+  })), c("`g`", ""))
+  # known discriminations
+  irt <- function(sd) eval(bquote(jaba_model({
+    b ~ normal(0, .(sd), dim = J); g ~ normal(0, 5); s ~ half_normal(3); th ~ normal(g * x, s, dim = P) |> quadrature()
+    yb ~ bernoulli(logit = lam[it] * th[id] - b[it], observed = TRUE)
+  })))
+  expect_identical(warned(irt(3)), c("`g`", ""))
+  expect_identical(warned(irt(5000)), c("", ""))
+  # positive intercepts, one of them estimated at 0
+  expect_identical(warned(jaba_model({
+    a ~ half_normal(50, dim = 3); g ~ normal(0, 5); e ~ half_normal(5); yg ~ normal(a[g3] + g * x, e, observed = TRUE)
+  })), c("`g`", ""))
+  # weights
+  wls <- function(sd) eval(bquote(jaba_model({
+    m0 ~ normal(0, .(sd)); g ~ normal(0, 5); e ~ half_normal(5); yw ~ normal((m0 + g * x) * w, e, observed = TRUE)
+  })))
+  expect_identical(warned(wls(5)), c("`g`", ""))
+  expect_identical(warned(wls(5000)), c("", ""))
+  # a slope of the year in one group only
+  one <- function(sd) eval(bquote(jaba_model({
+    m0 ~ normal(0, 5); k ~ normal(0, .(sd)); g ~ normal(0, 5); e ~ half_normal(5); yd ~ normal(m0 + k * dd + g * x * dd, e, observed = TRUE)
+  })))
+  expect_identical(warned(one(5)), c("`g`", ""))
+  expect_identical(warned(one(5000)), c("", ""))
+})

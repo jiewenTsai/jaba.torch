@@ -214,10 +214,13 @@ standard errors.
 the mean of a predictor is more than 5 SDs, as for a year, \code{jaba_fit()} estimates from the information matrix how far the slope, or
 the mean of random slopes, would move without the priors of the intercepts. A warning comes when this is more than 0.3 standard
 errors, or when the standard error would be more than 1.3 times as large.
+The predictor can be multiplied by weights, known loadings or a 0/1 variable, and rates by an exposure, when the model has this
+product. When you compute the product first and give it in \code{data}, its mean can be less than 5 SDs, and there is no warning.
 \item This cannot be computed with \code{se = FALSE}, when all intercepts or difficulties are integrated out and their prior has no free mean, such as
 \code{b ~ normal(0, 3, dim = J) |> laplace()}, or when a positive intercept is estimated at 0. The warning then comes only for predictors
 with large numbers, such as a year, and it can come when the priors do not matter. An age with a mean of 15.8 and an SD of 0.3
 gives no warning there, although its slope can be far too small. Slopes written as \code{exp(lg) * year} are not checked either.
+No warning does not prove that the priors do not matter: the safe way is to subtract the mean.
 \item The sampler of \code{\link[=jaba_draws]{jaba_draws()}} is not tested with such predictors.
 }
 }

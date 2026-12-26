@@ -279,10 +279,13 @@ print.jaba_check_result <- function(x, ...) {
 #'   the mean of a predictor is more than 5 SDs, as for a year, `jaba_fit()` estimates from the information matrix how far the slope, or
 #'   the mean of random slopes, would move without the priors of the intercepts. A warning comes when this is more than 0.3 standard
 #'   errors, or when the standard error would be more than 1.3 times as large.
+#'   The predictor can be multiplied by weights, known loadings or a 0/1 variable, and rates by an exposure, when the model has this
+#'   product. When you compute the product first and give it in `data`, its mean can be less than 5 SDs, and there is no warning.
 #' * This cannot be computed with `se = FALSE`, when all intercepts or difficulties are integrated out and their prior has no free mean, such as
 #'   `b ~ normal(0, 3, dim = J) |> laplace()`, or when a positive intercept is estimated at 0. The warning then comes only for predictors
 #'   with large numbers, such as a year, and it can come when the priors do not matter. An age with a mean of 15.8 and an SD of 0.3
 #'   gives no warning there, although its slope can be far too small. Slopes written as `exp(lg) * year` are not checked either.
+#'   No warning does not prove that the priors do not matter: the safe way is to subtract the mean.
 #' * The sampler of [jaba_draws()] is not tested with such predictors.
 #'
 #' @section Latent classes:
@@ -644,8 +647,10 @@ jaba_check_raw_prior <- function(model, fit, data, inits = NULL, coords = NULL) 
 }
 
 # 每個外層參數元素（nm）乘在什麼資料上。隨機斜率的平均數（b ~ normal(g, sb)，b[sc] * x）算是乘在 x 上。
-# far：資料的平均數大於 5 個 SD（mean：平均數）；slope：其他有三個以上不同值的資料；free：有不乘資料的地方，不是 SD，也不是潛在變項的斜率（截距這一類）。
-# hidden：有積掉的變數是這一類
+# far：資料的平均數大於 5 個 SD（mean：平均數）。資料是幾個因子的乘積時（年份乘上權重、已知的鑑別度或 0/1 變數），有一個因子是這樣就算。
+# slope：其他有三個以上不同值的資料；free：有不乘資料的地方，不是 SD，也不是潛在變項的斜率（截距這一類）。
+# hidden：有積掉的變數是這一類；spread：在 SD 或形狀參數裡的參數。
+# dummy：其他只有兩個值的資料。mixed：far 裡，乘積有正有負、平均數接近 0 的（標準化的變數乘上年份）
 jaba_data_slopes <- function(model, data, nm) {
   if (length(model$data)) data <- utils::modifyList(as.list(model$data), as.list(data %||% list()))
   base <- sub("\\[.*$", "", nm)
@@ -659,12 +664,35 @@ jaba_data_slopes <- function(model, data, nm) {
     f <- as.character(e[[1L]])
     if (f == "[") whole(e[[2L]]) else if (f %in% c("(", "*", "/", "^", "sqrt")) unlist(lapply(as.list(e)[-1L], whole))
   }
-  scale <- unlist(lapply(st, \(s) lapply(c("sigma", "s", "sd", "phi", "alpha", "shape", "nu"), \(a) whole(jaba_dist_arg(s$dist, a)))))
+  sds <- unlist(lapply(st, \(s) lapply(c("sigma", "s", "sd", "phi", "alpha", "shape", "nu"), \(a) jaba_dist_arg(s$dist, a))))
+  scale <- unlist(lapply(sds, whole))
   # 算不出來的那一次出現不看：x 不是數字
   safe <- function(x) tryCatch(x, error = \(e) matrix(""), warning = \(w) matrix(""))
   times <- function(fac) {
     f <- Filter(\(e) length(all.vars(e)) && all(all.vars(e) %in% names(data)), fac)
     if (length(f)) safe(as.matrix(Reduce(`*`, lapply(f, eval, data, model$env)))) else matrix(1)
+  }
+  # 乘積裡平均數大於 5 個 SD 的因子，每一欄一個平均數（沒有時 NA）
+  parts <- function(e) {
+    f <- if (is.call(e) && is.name(e[[1L]])) as.character(e[[1L]]) else ""
+    if (f == "(") parts(e[[2L]]) else if (f == "*") c(parts(e[[2L]]), parts(e[[3L]])) else
+      if (f == "/" && length(e) == 3L) c(parts(e[[2L]]), list(call("/", 1, e[[3L]]))) else list(e)
+  }
+  large <- function(fac) {
+    out <- NA_real_
+    for (e in unlist(lapply(fac, parts))) if (length(all.vars(e)) && all(all.vars(e) %in% names(data))) {
+      z <- safe(as.matrix(eval(e, data, model$env)))
+      if (!is.numeric(z) || nrow(z) < 2L) next
+      m <- abs(colMeans(z, na.rm = TRUE))
+      sd <- apply(z, 2L, stats::sd, na.rm = TRUE)
+      out <- first_of(out, ifelse(!is.na(sd) & sd > 0 & m > 5 * sd, m, NA_real_))
+    }
+    out
+  }
+  first_of <- function(a, b) {
+    n <- max(length(a), length(b))
+    if (n %% length(a) || n %% length(b)) return(NA_real_)
+    ifelse(is.na(rep(a, length.out = n)), rep(b, length.out = n), rep(a, length.out = n))
   }
   # v 的每一次出現：下標、乘在它上面的資料、乘在它上面的有沒有潛在變項
   occ <- function(v, seen = v) {
@@ -679,15 +707,15 @@ jaba_data_slopes <- function(model, data, nm) {
         i <- k %||% if (length(p$idx)) tryCatch(eval(p$idx[[1L]], data, model$env), error = \(e) NULL)
         if (nrow(z) > 1L && !is.null(i)) z <- z[i, , drop = FALSE]
         x <- safe(if (length(p$x) == 1L) p$x[1L] * z else as.matrix(drop(p$x) * drop(z)))
-        out <- c(out, list(list(idx = if (length(o$idx) || is.null(k)) o$idx else list(k), x = x, lat = p$lat)))
+        out <- c(out, list(list(idx = if (length(o$idx) || is.null(k)) o$idx else list(k), x = x, big = first_of(large(o$fac), p$big), lat = p$lat)))
       }
       if (!length(up)) for (o in jaba_occurrences(s$e, v)) {
-        out <- c(out, list(list(idx = o$idx, x = times(o$fac), lat = any(unlist(lapply(o$fac, all.vars)) %in% latent))))
+        out <- c(out, list(list(idx = o$idx, x = times(o$fac), big = large(o$fac), lat = any(unlist(lapply(o$fac, all.vars)) %in% latent))))
       }
     }
     out
   }
-  far <- slope <- free <- character()
+  far <- slope <- dummy <- mixed <- free <- character()
   mean <- c()
   for (v in unique(base)) for (o in tryCatch(occ(v), error = \(e) NULL)) {
     own <- nm[base == v]
@@ -702,13 +730,19 @@ jaba_data_slopes <- function(model, data, nm) {
     if (v %in% scale) next
     m <- abs(colMeans(x, na.rm = TRUE))
     big <- sd > 0 & m > 5 * sd
+    part <- if (ncol(x) %% length(o$big)) NA_real_ else rep(o$big, length.out = ncol(x))
+    mixed <- c(mixed, of(!big & !is.na(part) & m < 0.5 * sd))
+    m <- ifelse(big | is.na(part), m, pmin(part, colMeans(abs(x), na.rm = TRUE)))
+    big <- big | (sd > 0 & !is.na(part))
     far <- c(far, of(big))
     mean[of(big)] <- if (length(own) == ncol(x)) m[big] else max(m[big], 0)
     slope <- c(slope, of(apply(x, 2L, \(z) length(unique(z[!is.na(z)])) > 2L)))
     if (!o$lat) free <- c(free, of(sd == 0))
+    if (!o$lat) dummy <- c(dummy, of(apply(x, 2L, \(z) length(unique(z[!is.na(z)])) == 2L)))
   }
   hidden <- any(vapply(latent, \(v) any(vapply(tryCatch(occ(v), error = \(e) NULL), \(o) nrow(o$x) == 1L, NA)), NA))
-  list(far = intersect(nm, far), mean = mean, slope = setdiff(slope, far), free = setdiff(free, c(far, slope)), hidden = hidden)
+  list(far = intersect(nm, far), mean = mean, slope = setdiff(slope, far), free = setdiff(free, c(far, slope)), hidden = hidden,
+    spread = unlist(lapply(sds, all.vars)), dummy = setdiff(dummy, c(far, slope, free)), mixed = mixed)
 }
 
 # x$far 裡被截距的先驗拉走的：從估計值走一步 Newton，目標裡截距的先驗只留 1%（全部拿掉時，只有先驗分得開的截距沒有解）。
@@ -716,6 +750,9 @@ jaba_data_slopes <- function(model, data, nm) {
 # 先拿掉 x$free 的先驗。截距在裡面時：斜率加 1，它就減少那份資料的平均數（這裡只要十分之一以上）。不在時加上其他的（0/1 變數的係數、SD、
 # 乘在權重上的截距），只留下別的共變量的斜率；它們要讓斜率的變異數膨脹 10 倍（平均數比 SD 大很多的資料幾乎是常數）才算包含截距。
 # 還是不在：截距都積掉了，或停在先驗的盡頭，這裡算不出來，改用 records$raw_units；沒有截距時不警告。沒有 Hessian 時 NULL
+# 乘在資料上的參數對年份來說也可以是截距：rate * exposure、m0 * w 旁邊有 g * year * w、k * (0/1) 旁邊有 g * year * (0/1)。同一個變數的元素
+# （或所有乘在 0/1 變數上的）一起讓年份的斜率的變異數膨脹 26 倍以上（平均數大於 5 個 SD 的資料旁邊的截距就是這樣）時，算是截距。
+# 幾個正的截距裡有一個估計成 0：它的界限也把斜率拉走，這裡算不出多少，也改用 records$raw_units
 jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
   mod <- fit$spec$module
   th <- setdiff(names(fit$par), fit$spec$psi)
@@ -746,6 +783,7 @@ jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
   held <- nm %in% fit$records$at_bound
   lost <- kind %in% c("log", "logit") & (held | replace(numeric(length(at)), free, diag(H)) < 1 / 400)
   on <- on & !lost
+  base <- sub("\\[.*$", "", nm)
   V <- pd_inverse(H[!(lost | held)[free], !(lost | held)[free], drop = FALSE])
   if (is.null(V)) return(NULL)
   se <- replace(rep(NA_real_, length(at)), free & !lost & !held, sqrt(diag(V)))
@@ -779,28 +817,49 @@ jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
   # 斜率 k 加 1 時，on 裡面的參數最多移動多少
   shift <- function(p, k) {
     B <- if (length(p$on) && k %in% use) pd_inverse(p$H[p$on, p$on, drop = FALSE])
-    if (is.null(B)) return(0)
+    if (is.null(B)) return(numeric(length(p$on)))
     i <- use[p$on]
-    max(abs(B %*% p$H[p$on, match(k, use)]) * ifelse(kind[i] == "log", pmax(1, J[i]), J[i]))
+    as.numeric(abs(B %*% p$H[p$on, match(k, use)]) * ifelse(kind[i] == "log", pmax(1, J[i]), J[i]))
   }
-  first <- pull(on & nm %in% x$free, curve(on & nm %in% x$free))
-  on <- on & !nm %in% x$slope
   all <- curve(on)
+  other <- on & nm %in% c(x$slope, x$dummy)
+  on <- on & !nm %in% x$slope
+  key <- ifelse(nm %in% x$dummy, "0/1", base)
+  # 這些參數的先驗拿掉之後，斜率 k 的變異數膨脹幾倍
+  joint <- function(v, k, with = FALSE) {
+    p <- pull((other & key == v | with) & seq_along(nm) != k, all)
+    if (is.null(p)) Inf else vif(p, k)
+  }
+  stand_in <- function(k) other & key %in% Filter(\(v) joint(v, k) >= 26, unique(key[other])) & seq_along(nm) != k
+  # seen：斜率改變時跟著移動的截距
+  edge <- (lost | held) & !base %in% x$spread
+  zero <- function(k, seen = NULL) {
+    any(edge & nm %in% x$free & (kind == "log" | base %in% seen)) ||
+      any(vapply(unique(key[edge & kind == "log" & nm %in% c(x$slope, x$dummy)]), \(v) {
+        f <- on & nm %in% x$free
+        any(other & key == v) && joint(v, k, f) >= 1.5 * joint("", k, f)
+      }, NA))
+  }
   blind <- x$hidden || any((lost | held) & nm %in% x$free)
   hit <- function(k) {
-    if (is.null(first)) return(TRUE)
     own <- seq_along(nm) == k
-    if (shift(first, k) >= 0.1 * x$mean[[nm[k]]]) {
-      if (first$moves[k]) return(TRUE)
+    also <- stand_in(k)
+    raw <- nm[k] %in% setdiff(fit$records$raw_units, x$mixed)
+    near <- on & nm %in% x$free | also
+    first <- pull(near, all)
+    if (is.null(first)) return(TRUE)
+    s <- shift(first, k) >= 0.1 * x$mean[[nm[k]]]
+    if (any(s)) {
+      if (first$moves[k] || (raw && zero(k, base[use[first$on][s]]))) return(TRUE)
       # 年份和它的平方：平方的係數也被年份的係數的先驗拉走
       far <- on & nm %in% x$far & !own
       if (vif(replace(first, "on", list(union(first$on, which(far[use])))), k) < 100 * vif(first, k)) return(FALSE)
-      p <- pull(on & nm %in% x$free | far, all)
+      p <- pull(near | far, all)
       return(is.null(p) || p$moves[k])
     }
-    p <- pull(on & !own, all)
+    p <- pull((on | also) & !own, all)
     if (is.null(p) || vif(p, k) >= 10) return(is.null(p) || p$moves[k])
-    blind && nm[k] %in% fit$records$raw_units
+    raw && (blind || zero(k))
   }
   k <- which(nm %in% x$far & free)
   nm[k][vapply(k, \(k) isTRUE(hit(k)), NA)]
