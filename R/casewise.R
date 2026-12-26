@@ -101,7 +101,7 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
   H <- fit$hessian
   ipc <- NULL
   if (!is.null(H) && all(dim(H) == ncol(S)) && all(is.finite(H))) {
-    Hi <- tryCatch(solve(H), error = \(e) NULL)
+    Hi <- pd_inverse(H)
     if (!is.null(Hi)) ipc <- sweep(n * Sc %*% Hi, 2, as.numeric(pv), `+`)
     if (!is.null(ipc)) colnames(ipc) <- lab
   }
@@ -151,7 +151,10 @@ jaba_held_fit <- function(fit, gm) {
   len <- vapply(fit$par, \(t) as.integer(t$numel()), integer(1))
   lab <- casewise_labels(gm, th, len)
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(lab)))
-  if (!is.null(fit$hessian) && nrow(fit$hessian) == sum(free)) dimnames(fit$hessian) <- list(lab[free], lab[free])
+  if (!is.null(fit$hessian) && nrow(fit$hessian) == sum(free)) {
+    if (length(fit$records$raw_units)) fit$records$raw_units <- lab[free][match(fit$records$raw_units, rownames(fit$hessian))]
+    dimnames(fit$hessian) <- list(lab[free], lab[free])
+  }
   if (length(fit$records$fixed)) fit$records$fixed <- lab[!free]
   fit$units <- jaba_held_units(fit$units, gm$unit_held)
   class(fit) <- unique(c("jaba_held_fit", class(fit)))

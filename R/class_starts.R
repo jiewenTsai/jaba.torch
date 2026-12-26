@@ -128,7 +128,8 @@ jaba_class_given <- function(gm, par, same) {
   }, ci$given)
 }
 
-# 估計值上的訊息矩陣是不是正定。有順序的類別擠在一起時，間隔的對數移動不了參數的值，那個座標不算；界限上的參數也不算。算不出來時是 NA
+# 估計值上的訊息矩陣是不是正定。有順序的類別擠在一起時，間隔的對數移動不了參數的值，那個座標不算；界限上的參數也不算。
+# 共變量的單位很大時（records$raw_units），它的斜率和類別的平均數幾乎共線，也不算。算不出來時是 NA
 jaba_class_max <- function(fit, gm) {
   ci <- gm$classes
   th <- setdiff(names(fit$par), fit$spec$psi %||% character())
@@ -159,6 +160,7 @@ jaba_class_max <- function(fit, gm) {
       if (max(abs(val(utils::modifyList(fit$par, y[v]))[[v]] - v0[[v]])) < 0.05 * max(ci$vars[[v]]$scale)) skip[j] <- TRUE
     }
   }
+  if (!is.null(rownames(H))) skip[i_free] <- skip[i_free] | rownames(H) %in% fit$records$raw_units
   H <- (0.5 * (H + t(H)))[!skip[i_free], !skip[i_free], drop = FALSE]
   if (!nrow(H)) return(TRUE)
   s <- diag(H)

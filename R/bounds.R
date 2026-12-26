@@ -100,8 +100,23 @@ gen_unbound <- function(gm) {
   gm
 }
 
+# 正定矩陣的反矩陣，先縮放成對角線是 1：共變量的單位很大時（年份、收入），原來的矩陣看起來像不正定，solve() 也會停下。
+# 不正定時 NULL
+pd_inverse <- function(H, tol = 1e-10) {
+  H <- 0.5 * (H + t(H))
+  d <- diag(H)
+  if (!all(is.finite(H)) || any(d <= 0)) return(NULL)
+  s <- 1 / sqrt(d)
+  e <- eigen(H * outer(s, s), symmetric = TRUE)
+  if (min(e$values) <= tol) return(NULL)
+  B <- s * e$vectors
+  B %*% (t(B) / e$values)
+}
+
 # 估計值停在界限上的參數：目標在那裡的梯度不是 0，曲率的反矩陣不是它的變異數。它的 SE 記成 0（固定在界限上），
 # 其他參數的共變異數改成以它們為條件的。原來的矩陣留在 records$vcov_free
+# V = H^-1 時，條件公式就是拿掉那些參數再求反矩陣。三明治 H^-1 B H^-1 不是：lumos 直接用其餘參數的 H 與 B 算好，
+# 界限上的參數在 vcov 裡已經是 0，這裡不再動它
 jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   md <- fit$spec$module
   psi <- fit$spec$psi %||% character()
@@ -118,23 +133,25 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   k <- length(x)
   V <- fit$vcov
   if (length(act)) {
-    if (!is.null(V)) {
+    sandwich <- identical(fit$records$se_kind, "sandwich")
+    if (sandwich) {
+      V2 <- V
+    } else if (!is.null(V)) {
       keep <- setdiff(seq_len(nrow(V)), act)
       V2 <- matrix(0, nrow(V), ncol(V), dimnames = dimnames(V))
-      if (length(keep)) V2[keep, keep] <- V[keep, keep] - V[keep, act, drop = FALSE] %*% solve(V[act, act, drop = FALSE], V[act, keep, drop = FALSE])
+      if (length(keep)) V2[keep, keep] <- V[keep, keep] - V[keep, act, drop = FALSE] %*% pd_inverse(V[act, act, drop = FALSE]) %*% V[act, keep, drop = FALSE]
       fit$records$vcov_free <- V
     } else {
       # 只因為界限上的參數而不正定：拿掉它們再試
       H <- fit$hessian
       V2 <- NULL
       i_free <- which(free)
-      if (!length(psi) && is.matrix(H) && nrow(H) == length(i_free) && all(is.finite(H))) {
+      if (!length(psi) && identical(fit$spec$objective, "mml") && is.matrix(H) && nrow(H) == length(i_free) && all(is.finite(H))) {
         r <- !i_free %in% act
-        Hr <- 0.5 * (H + t(H))[r, r, drop = FALSE]
-        ev <- if (any(r)) eigen(Hr, symmetric = TRUE, only.values = TRUE)$values else 0
-        if (min(ev) > 1e-10 * max(abs(ev))) {
+        Vr <- if (any(r)) pd_inverse(H[r, r, drop = FALSE])
+        if (!is.null(Vr)) {
           V2 <- matrix(0, k, k)
-          V2[i_free[r], i_free[r]] <- solve(Hr)
+          V2[i_free[r], i_free[r]] <- Vr
         }
       }
     }

@@ -48,7 +48,8 @@ slope of the latent variable; the sandwich SE was within 4 percent.
 estimates the sampling SD of the two-stage estimates, for the same units in both stages, also when a stage is
 misspecified. Both stages need the same latent variable of the units, integrated by \code{quadrature()}, and no other
 integrated layer. Observations that do not read the latent variable, such as \code{z ~ normal(g, 1)}, belong to no unit.
-Each of them counts as one independent observation, and \code{print()} names them.
+Each of them counts as one independent observation, and \code{print()} names them. A model with two latent variables that are
+related in one of the stages only has different units in the two stages, and \code{jaba_cut()} stops: use \code{"corrected"}.
 \item \code{"naive"} takes the cut parameters as known.
 }
 

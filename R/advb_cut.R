@@ -107,6 +107,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
     f <- jaba_held_fit(f, g)
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
+    jaba_check_df(m, f, caller = "jaba_cut")
     if (length(h <- jaba_mark_notes(list(g), sp, cut = TRUE))) f$records$marks <- h
     f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
     list(gen = g, fit = f)
@@ -201,7 +202,9 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       c1 <- jaba_casewise(s1$fit)
       c2 <- jaba_casewise(f2)
       if (nrow(c1$scores) != nrow(c2$scores)) {
-        stop(sprintf("cut_fit: se = \"sandwich\" needs the same units in both stages; stage 1 has %d and stage 2 has %d", nrow(c1$scores), nrow(c2$scores)), call. = FALSE)
+        stop(sprintf(paste0("cut_fit: se = \"sandwich\" needs the same units in both stages; stage 1 has %d and stage 2 has %d. This happens ",
+          "when only one stage joins two latent variables of a person, for example by a regression of one on the other. ",
+          "Use se = \"corrected\" (the SE of the cut posterior)"), nrow(c1$scores), nrow(c2$scores)), call. = FALSE)
       }
       both <- cut_scores(c1, c2, mods$from$renamed)
       if1 <- both$s1 %*% s1$fit$vcov %*% t(nat$jacobian[pick_idx, , drop = FALSE])
@@ -322,6 +325,9 @@ print.cut_fit <- function(x, digits = 4L, ...) {
     sandwich = say("SE: stacked sandwich over the units (", sh, ")", if (length(x$outside)) paste0(" and the observations of ",
       paste(sprintf("`%s`", x$outside), collapse = ", "), ", which belong to no unit"), ", the sampling SD of the two-stage estimates, also when a module is misspecified"),
     say("SE: naive, the cut parameters are taken as known"))
+  if (x$se_kind != "naive" && identical(x$stage2$spec$psi_method, "cvi")) {
+    say("note: the SEs of ", paste(sprintf("`%s`", x$stage2$spec$psi), collapse = ", "), " are posterior SDs that take the cut parameters as known")
+  }
   invisible(x)
 }
 #' @export
@@ -329,13 +335,23 @@ summary.cut_fit <- function(object, ...) {
   nat <- lumos::lumos_natural(object$stage2)
   tab <- as.data.frame(summary(object$stage2))
   se <- if (!is.null(object$vcov) && !is.null(nat$jacobian)) sqrt(pmax(diag(nat$jacobian %*% object$vcov %*% t(nat$jacobian)), 0)) else rep(NA_real_, length(nat$est))
-  data.frame(par = tab$par, estimate = nat$est, se = se)
+  # psi_method = "cvi"：共用的隨機效果不在 nat 裡，它們的列照 lumos 的後驗平均數與標準差（切斷的參數當成已知）
+  k <- seq_along(nat$est)
+  tab$estimate[k] <- nat$est
+  tab$se[k] <- se
+  tab[c("par", "estimate", "se")]
 }
 
-# pseudo-inverse of a symmetric matrix (eigenvalues below a relative 1e-12 treated as 0)
+# generalized inverse of a covariance matrix: rows with variance 0 (fixed elements) stay 0. The matrix is scaled to a unit diagonal first,
+# so the variance of a slope on an income, which is very small, is not taken for 0. Eigenvalues below 1e-12 are treated as 0
 cut_pinv <- function(V) {
-  e <- eigen(0.5 * (V + t(V)), symmetric = TRUE)
-  keep <- e$values > 1e-12 * max(abs(e$values), 1e-300)
-  if (!any(keep)) return(matrix(0, nrow(V), ncol(V)))
-  e$vectors[, keep, drop = FALSE] %*% (t(e$vectors[, keep, drop = FALSE]) / e$values[keep])
+  out <- matrix(0, nrow(V), ncol(V))
+  on <- diag(V) > 0
+  if (!any(on)) return(out)
+  s <- 1 / sqrt(diag(V)[on])
+  e <- eigen(0.5 * (V + t(V))[on, on, drop = FALSE] * outer(s, s), symmetric = TRUE)
+  keep <- e$values > 1e-12
+  B <- s * e$vectors[, keep, drop = FALSE]
+  out[on, on] <- B %*% (t(B) / e$values[keep])
+  out
 }

@@ -264,6 +264,17 @@ print.jaba_check_result <- function(x, ...) {
 #' for `w`. `fix()` at the end of the range of a prior, such as a guessing parameter with a `beta()` prior at 0, stops.
 #'
 #' A model with `cut()` stops: its estimates come from two stages, see [jaba_cut()].
+#' @section Predictors with large numbers:
+#' The slope of a calendar year or of an income gets the same estimate, log-likelihood and standard error as with the scaled
+#' predictor: the optimizer centres and scales by itself. It is still better to subtract the mean of the predictor and to
+#' divide it by its SD:
+#'
+#' * The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
+#'   standard errors.
+#' * With `method = "map"` the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
+#'   when the mean of the predictor is large for its SD.
+#' * The sampler of [jaba_draws()] is not tested with such predictors.
+#'
 #' @section Latent classes:
 #' Without `inits` the parameters of all classes (`b[item, z[person]]`) usually have the same starting values. The
 #' gradient is then the same for every class, and the optimizer ends at a point where all classes are equal, which is
@@ -574,6 +585,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
   }
+  if (isTRUE(checks) && is_bayes) jaba_check_raw_prior(fit)
   if (length(marks)) fit$records$marks <- marks
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
@@ -587,6 +599,19 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
     hessian = hessian, fixed = fixed, threads = threads, maxit = maxit, seed = seed, psi = psi_opt, dots = list(...),
     map = list(jacobian = isTRUE(jacobian), boundary = isTRUE(boundary), slope_prior = slope_prior))
   fit
+}
+
+# MAP，而且共變量的平均數比 SD 大很多（年份）：截距是共變量等於 0 時的值，離 0 很遠，它的先驗把截距和斜率一起拉走。
+# ML 沒有這個問題。lumos 記下數字很大的共變量的斜率（records$raw_units），縮放後的 Hessian 幾乎不可逆就是平均數遠大於 SD
+jaba_check_raw_prior <- function(fit) {
+  v <- fit$records$raw_units
+  H <- fit$hessian
+  if (!length(v) || !is.matrix(H) || nrow(H) < 2L || !all(is.finite(H)) || any(diag(H) <= 0)) return(invisible())
+  d <- 1 / sqrt(diag(H))
+  if (min(eigen(0.5 * (H + t(H)) * outer(d, d), symmetric = TRUE, only.values = TRUE)$values) >= 1e-3) return(invisible())
+  warning(sprintf(paste0("jaba_fit: %s looks like the slope of a predictor whose mean is large for its SD, such as a calendar year. The intercepts are ",
+    "then the values at 0 of the predictor, far from 0, and their priors pull them and the slope. Subtract the mean of the predictor ",
+    "and divide it by its SD, or use method = \"mml\""), paste(sprintf("`%s`", utils::head(v, 5L)), collapse = ", ")), call. = FALSE)
 }
 
 jaba_fix_advice <- function(v) {
@@ -698,7 +723,8 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #'   estimates the sampling SD of the two-stage estimates, for the same units in both stages, also when a stage is
 #'   misspecified. Both stages need the same latent variable of the units, integrated by `quadrature()`, and no other
 #'   integrated layer. Observations that do not read the latent variable, such as `z ~ normal(g, 1)`, belong to no unit.
-#'   Each of them counts as one independent observation, and `print()` names them.
+#'   Each of them counts as one independent observation, and `print()` names them. A model with two latent variables that are
+#'   related in one of the stages only has different units in the two stages, and `jaba_cut()` stops: use `"corrected"`.
 #' * `"naive"` takes the cut parameters as known.
 #'
 #' The prior of a cut parameter may have an unknown parameter, `b ~ normal(0, sb, dim = J) |> cut()`. Stage 1 then
