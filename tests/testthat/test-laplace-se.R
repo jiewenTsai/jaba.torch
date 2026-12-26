@@ -110,3 +110,47 @@ test_that("jaba_cut() with one or two SDs estimated at 0", {
     expect_true(all(s$se[s$estimate < 1e-3] == 0))
   }
 })
+
+test_that("school effects and parameters of which only the product is determined: no standard errors and a warning", {
+  skip_if_not_installed("lumos")
+  # free slopes with a free SD of the latent variable; these seeds had SEs of s of 0.9, 6.3 and 5.2 and no warning
+  m <- jaba_model({
+    a ~ normal(0, 9, dim = J); b ~ normal(0, 9, dim = J); s ~ half_normal(9); su ~ half_normal(9); g ~ normal(0, 9)
+    u ~ normal(0, su, dim = G) |> laplace()
+    th ~ normal(g * x + u[sc], s, dim = P) |> quadrature()
+    y ~ bernoulli(logit = a[it] * th[id] - b[it], observed = TRUE)
+  })
+  for (seed in 1:3) {
+    set.seed(seed)
+    P <- 300
+    J <- 6
+    G <- 15
+    id <- rep(1:P, J)
+    it <- rep(1:J, each = P)
+    sc <- rep(1:G, length.out = P)
+    x <- rnorm(P)
+    th <- .5 * x + rnorm(G, 0, .5)[sc] + rnorm(P)
+    d <- list(P = P, J = J, G = G, id = id, it = it, sc = sc, x = x, y = rbinom(P * J, 1, plogis(th[id] - seq(-1, 1, length.out = J)[it])))
+    r <- se_run(jaba_fit(m, d, method = "mml", threads = 1L, inits = list(a = rep(1, J))))
+    expect_null(r$fit$se)
+    expect_match(r$said, "not positive definite.*no standard errors", all = FALSE)
+  }
+})
+
+test_that("an SD estimated at 0 gives the warning with method = \"laplace\" as well", {
+  skip_if_not_installed("lumos")
+  m <- jaba_model({
+    b ~ normal(0, 9, dim = J); s ~ half_normal(5)
+    th ~ normal(0, s, dim = N) |> quadrature()
+    y ~ normal(th[id] + b[it], 1, observed = TRUE)
+  })
+  set.seed(11)
+  N <- 100
+  J <- 10
+  rnorm(N)
+  d <- list(N = N, J = J, id = rep(1:N, J), it = rep(1:J, each = N), y = rnorm(N * J))
+  # its sandwich standard error was 0.34 on the log scale
+  for (method in c("laplace", "mml")) expect_warning(jaba_fit(m, d, method = method, threads = 1L), "the likelihood is flat at the estimate of `s`", fixed = TRUE)
+  d$y <- d$y + rnorm(N)[d$id]
+  expect_silent(jaba_fit(m, d, method = "laplace", threads = 1L))
+})

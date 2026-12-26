@@ -210,7 +210,8 @@ predictor there.
 \item The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 standard errors.
 \item With \code{method = "map"} the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
-when the mean of the predictor is large for its SD.
+when the numbers are large and the mean is more than 5 SDs, as for a year. There is no warning for a predictor with small numbers,
+such as an age with mean 15.8 and SD 0.3, although the priors change its slope as well: subtract the mean.
 \item The sampler of \code{\link[=jaba_draws]{jaba_draws()}} is not tested with such predictors.
 }
 }

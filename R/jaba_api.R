@@ -275,7 +275,8 @@ print.jaba_check_result <- function(x, ...) {
 #' * The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 #'   standard errors.
 #' * With `method = "map"` the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
-#'   when the mean of the predictor is large for its SD.
+#'   when the numbers are large and the mean is more than 5 SDs, as for a year. There is no warning for a predictor with small numbers,
+#'   such as an age with mean 15.8 and SD 0.3, although the priors change its slope as well: subtract the mean.
 #' * The sampler of [jaba_draws()] is not tested with such predictors.
 #'
 #' @section Latent classes:
@@ -589,7 +590,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
   }
-  if (isTRUE(checks) && is_bayes) jaba_check_raw_prior(fit)
+  if (isTRUE(checks) && is_bayes) jaba_check_raw_prior(model, fit, data)
   if (length(marks)) fit$records$marks <- marks
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
@@ -609,7 +610,10 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
 # 沒有標準誤時 lumos 已經說了
 jaba_flat_note <- function(fit) {
   if (is.null(fit$vcov)) return(fit)
-  nm <- setdiff(cut_free_names(fit)$nm[cut_flat_scales(fit)], fit$records$at_bound)
+  flat <- cut_flat_scales(fit)
+  # 三明治的變異數不是曲率：平的地方它可以很小。那時也看 Hessian
+  if (identical(fit$records$se_kind, "sandwich")) flat <- sort(union(flat, cut_flat_scales(replace(fit, "vcov", list(NULL)))))
+  nm <- setdiff(cut_free_names(fit)$nm[flat], fit$records$at_bound)
   if (!length(nm)) return(fit)
   fit$records$flat_scales <- nm
   warning(sprintf(paste0("jaba_fit: the likelihood is flat at the estimate of %s%s, as it is for an SD estimated at 0, a probability at 0 or 1, ",
@@ -619,16 +623,34 @@ jaba_flat_note <- function(fit) {
 }
 
 # MAP，而且共變量的平均數比 SD 大很多（年份）：截距是共變量等於 0 時的值，離 0 很遠，它的先驗把截距和斜率一起拉走。
-# ML 沒有這個問題。lumos 記下數字很大的共變量的斜率（records$raw_units），縮放後的 Hessian 幾乎不可逆就是平均數遠大於 SD
-jaba_check_raw_prior <- function(fit) {
+# ML 沒有這個問題。lumos 記下數字很大的共變量的斜率（records$raw_units）。縮放後的 Hessian 幾乎不可逆，或資料裡有平均數大於 5 個 SD 的
+# 共變量，就警告。只看 Hessian 不夠：它含先驗的曲率，先驗越窄、拉得越多，它反而看起來越正常
+jaba_check_raw_prior <- function(model, fit, data) {
   v <- fit$records$raw_units
+  if (!length(v)) return(invisible())
   H <- fit$hessian
-  if (!length(v) || !is.matrix(H) || nrow(H) < 2L || !all(is.finite(H)) || any(diag(H) <= 0)) return(invisible())
-  d <- 1 / sqrt(diag(H))
-  if (min(eigen(0.5 * (H + t(H)) * outer(d, d), symmetric = TRUE, only.values = TRUE)$values) >= 1e-3) return(invisible())
+  near <- is.matrix(H) && nrow(H) > 1L && all(is.finite(H)) && all(diag(H) > 0) && {
+    d <- 1 / sqrt(diag(H))
+    min(eigen(0.5 * (H + t(H)) * outer(d, d), symmetric = TRUE, only.values = TRUE)$values) < 1e-3
+  }
+  if (!near && !jaba_far_predictor(model, data)) return(invisible())
   warning(sprintf(paste0("jaba_fit: %s looks like the slope of a predictor whose mean is large for its SD, such as a calendar year. The intercepts are ",
     "then the values at 0 of the predictor, far from 0, and their priors pull them and the slope. Subtract the mean of the predictor ",
     "and divide it by its SD, or use method = \"mml\""), paste(sprintf("`%s`", utils::head(v, 5L)), collapse = ", ")), call. = FALSE)
+}
+
+# 模式裡有沒有數字很大、平均數又大於 5 個 SD 的資料（觀察的反應不算）
+jaba_far_predictor <- function(model, data) {
+  if (!inherits(model, "jaba_dsl")) return(FALSE)
+  if (length(model$data)) data <- utils::modifyList(as.list(model$data), as.list(data %||% list()))
+  used <- unlist(lapply(tryCatch(jaba_statements(model), error = \(e) NULL), \(s) if (length(s) == 3L) all.vars(s[[3L]])))
+  any(vapply(data[intersect(names(data), used)], \(x) {
+    if (!is.numeric(x) || length(x) < 2L) return(FALSE)
+    x <- if (is.matrix(x)) x else matrix(x)
+    m <- abs(colMeans(x, na.rm = TRUE))
+    s <- apply(x, 2L, stats::sd, na.rm = TRUE)
+    any(s > 0 & m > 5 * s & m^2 > 300, na.rm = TRUE)
+  }, NA))
 }
 
 jaba_fix_advice <- function(v) {
