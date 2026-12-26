@@ -182,3 +182,64 @@ test_that("method = \"map\": a warning whenever the priors of the intercepts cha
   })
   expect_warning(jaba_fit(m, c(x$d, x$raw), threads = 1L), paste0("`g` ", far))
 })
+
+test_that("method = \"map\": the warning about raw predictors goes by the effect of the priors, not by how the model is written", {
+  skip_if_not_installed("lumos")
+  set.seed(1)
+  N <- 300
+  G <- 12
+  sc <- rep(1:G, length.out = N)
+  yr <- sample(2000:2020, N, TRUE)
+  z <- rnorm(N)
+  w <- rnorm(N, 10, 1)
+  d <- list(G = G, sc = sc, yr = yr, cy = yr - 2010, dd = sc %% 2, z = z, w = w)
+  d$y <- .05 * d$cy + rnorm(G, 0, .4)[sc] + rnorm(N)
+  d$y100 <- 100 + .5 * d$cy + rnorm(N, 0, 5)
+  d$yn <- rpois(N, 3 * exp(-.04 * d$cy))
+  d$yw <- 100 + 2 * z + 1.5 * w * rnorm(N)
+  # names of the parameters in the warning
+  warned <- function(m) {
+    w <- grep("mean is large for its SD", capture_warnings(jaba_fit(m, d[intersect(names(d), all.vars(m$expr))], threads = 1L)), value = TRUE)
+    if (length(w)) sub("^jaba_fit: (.*) looks like.*$", "\\1", w) else ""
+  }
+  slopes <- function(x, sd) {
+    eval(bquote(jaba_model({
+      m0 ~ normal(0, .(sd)); g ~ normal(0, 5); su ~ half_normal(3); sb ~ half_normal(1); e ~ half_normal(5)
+      u ~ normal(m0, su, dim = G) |> laplace(); b ~ normal(g, sb, dim = G) |> laplace()
+      y ~ normal(u[sc] + b[sc] * .(x), e, observed = TRUE)
+    })))
+  }
+  # the mean of random slopes
+  expect_identical(warned(slopes(quote(yr), 5)), "`g`")
+  expect_identical(warned(slopes(quote(yr), 5000)), "")
+  expect_identical(warned(slopes(quote(cy), 5)), "")
+  # intercepts with a positive or bounded prior, next to a dummy
+  expect_identical(warned(jaba_model({
+    m0 ~ half_normal(50); k ~ normal(0, 5); g ~ normal(0, 5); e ~ half_normal(5)
+    y100 ~ normal(m0 + k * dd + g * yr, e, observed = TRUE)
+  })), "`g`")
+  expect_identical(warned(jaba_model({
+    m0 ~ half_normal(50); k ~ normal(0, 5); g ~ normal(0, 5); e ~ half_normal(5)
+    y100 ~ normal(m0 + k * dd + g * cy, e, observed = TRUE)
+  })), "")
+  expect_identical(warned(jaba_model({
+    m0 ~ uniform(-5, 5); k ~ normal(0, 5); g ~ normal(0, 5); e ~ half_normal(5)
+    y ~ normal(m0 + k * dd + g * yr, e, observed = TRUE)
+  })), "`g`")
+  expect_identical(warned(jaba_model({
+    A ~ gamma(1, 1); k ~ normal(0, 5); g ~ normal(0, 5)
+    yn ~ poisson(A * exp(g * yr + k * dd), observed = TRUE)
+  })), "`g`")
+  # an SD that multiplies known weights is not a slope
+  for (v in expression(e * w, e / sqrt(1 / w))) {
+    expect_identical(warned(eval(bquote(jaba_model({
+      m0 ~ normal(0, 5); g ~ normal(0, 5); e ~ half_normal(500)
+      yw ~ normal(m0 + g * z, .(v), observed = TRUE)
+    })))), "")
+  }
+  # the prior of the slope of a year pulls the coefficient of its square
+  expect_identical(warned(jaba_model({
+    m0 ~ normal(0, 1e8); g ~ normal(0, 5); h ~ normal(0, 5); e ~ half_normal(5)
+    y ~ normal(m0 + g * yr + h * yr^2, e, observed = TRUE)
+  })), "`h`")
+})
