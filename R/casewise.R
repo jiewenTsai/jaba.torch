@@ -17,14 +17,19 @@
 #' log prior. The centred scores \eqn{\tilde s_i = s_i - \bar s} (Debelak, Pawel, Strobl &
 #' Merkle, 2022), which equal \eqn{s_i} plus each unit's share of the prior gradient, are used
 #' by [jaba_score_test()], [jaba_ipcr()] and [jaba_dif_tree()]. For a maximum likelihood fit
-#' (`method = "mml"`) they are the scores themselves.
+#' (`method = "mml"`) they are the scores themselves, unless some observations belong to no unit.
+#'
+#' **Observations that belong to no unit**, such as `z ~ normal(m, 1)` with an `m` that the units read too. They
+#' are not in `loglik`. Their scores are in `scores_outside`, one row for each observation. The scores of the units
+#' then do not sum to zero, so the scores are centred.
 #'
 #' @param fit A fit of [jaba_fit()] with `method = "map"` or `"mml"`.
 #' @param points Gauss-Hermite points per latent dimension; `NULL` uses 21, 11, 7 and 5 for 1,
 #'   2, 3 and more dimensions.
 #' @param chunk Units per block (memory).
 #' @return A list: `loglik` (per unit), `loglik_total`, `loglik_fit` (minus the objective of the
-#'   fit when it has no prior), `scores`, `scores_centred` (units x parameters), `ipc`
+#'   fit when it has no prior), `scores`, `scores_centred` (units x parameters), `scores_outside`
+#'   (observations that belong to no unit x parameters, or `NULL`), `ipc`
 #'   (\eqn{\hat\beta + n H^{-1}\tilde s_i}, with \eqn{H} the Hessian of the objective; `NULL`
 #'   without it), `eap` and `post_sd` (units x latent dimensions), `points`, `bayes`.
 #' @references Debelak, R., Pawel, S., Strobl, C., & Merkle, E. C. (2022). Score-based
@@ -87,7 +92,12 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
   colnames(S) <- lab
   loglik <- unlist(lapply(res, `[[`, "loglik"), use.names = FALSE)
   bayes <- isTRUE(mod$bayes)
-  Sc <- if (bayes) sweep(S, 2, colMeans(S)) else S
+  # 不屬於任何單位的資料列也提供分數：單位的分數加起來就不是 0，檢定用置中的
+  So <- if (is.function(mod$outer_rows)) {
+    as.matrix(casewise_jacobian(\(v) mod$outer_rows(unflat(v)), pv))
+  }
+  if (!is.null(So)) dimnames(So) <- list(mod$outer_rows_of, lab)
+  Sc <- if (bayes || !is.null(So)) sweep(S, 2, colMeans(S)) else S
   H <- fit$hessian
   ipc <- NULL
   if (!is.null(H) && all(dim(H) == ncol(S)) && all(is.finite(H))) {
@@ -96,7 +106,7 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
     if (!is.null(ipc)) colnames(ipc) <- lab
   }
   list(loglik = loglik, loglik_total = sum(loglik), loglik_fit = if (!bayes) -fit$value else NA_real_,
-    scores = S, scores_centred = Sc, ipc = ipc,
+    scores = S, scores_centred = Sc, scores_outside = So, ipc = ipc,
     eap = do.call(rbind, lapply(res, `[[`, "eap")), post_sd = do.call(rbind, lapply(res, `[[`, "post_sd")),
     points = points, bayes = bayes)
 }

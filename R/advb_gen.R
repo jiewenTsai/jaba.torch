@@ -1422,6 +1422,14 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     if (isTRUE(lp$mat)) gen_stop("the log density of `", target, "` is a matrix")
     if (lp$vec) lp <- reduce_last(lp, \(t, rowd) t$sum(-1L, keepdim = !rowd))
     f <- lp$f
+    # 每一列一個數（outer_rows）：外層的列排成一個單位，f(E) 是 [1, 1, 列] 或每一列相同的一個數
+    if (isTRUE(store$by_row)) {
+      r <- ctx$R
+      return(slim(function(E) {
+        t <- f(E)$reshape(-1L)
+        if (r > 1L && t$shape[1L] == 1L) t$expand(r) else t
+      }))
+    }
     if (!is.null(ctx$b_idx)) {
       M <- array(0, c(ctx$nu, ctx$R, ctx$B_max))
       M[cbind(ctx$unit, ctx$pos, ctx$b_idx)] <- 1
@@ -1489,6 +1497,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     }
     keep <- which(is_na)
     if (length(keep) == 0L) return(NULL)
+    store$kept <- keep
     cx <- sub_ctx(ctx, keep)
     sub_y <- stats::setNames(t_idx, vapply(y_idx, as.character, character(1)))
     y_args <- lapply(ir_dist_args(dy), \(ae) cmp(expand_ranges(do.call(substitute, list(ae, sub_y)), const_env), cx))
@@ -1685,6 +1694,11 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
   extra_f <- outer$extra %||% list()
   drop_v <- outer$drop %||% character()
   outer_f <- list()
+  # 不屬於任何單位的資料列（直接讀外層參數的觀測值、潛在變數已知的人的反應、as_data = TRUE 的固定值），每一列的對數密度。
+  # 三明治標準誤要每一列一項（lumos 的 outer_rows；jaba_casewise()）。有 ψ 層時沒有三明治
+  # outer_rows_of：每一列的名稱，例如 z[3]（z 的第 3 個元素）
+  row_f <- list()
+  row_of <- character()
   for (st in outer_k) {
     cx <- outer_ctx(st$k, st$keep)
     if (is.null(cx)) next
@@ -1693,6 +1707,20 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     } else if (!ir$decls[[st$k]]$target %in% drop_v) {
       fin <- build_decl(st$k, cx)
       if (!is.null(fin)) outer_f <- c(outer_f, list(slim(\(E) fin(E)$sum())))
+      seen <- st$keep & ir$row_obs
+      if (d_u > 0L && length(psi) == 0L && any(seen[ir_decl_rows(ir, st$k)])) {
+        store$by_row <- TRUE
+        store$kept <- NULL
+        fin <- build_decl(st$k, outer_ctx(st$k, seen))
+        store$by_row <- FALSE
+        if (!is.null(fin)) {
+          v <- ir$decls[[st$k]]$target
+          own <- ir_decl_rows(ir, st$k)
+          el <- match(own[seen[own]], ir$def[[v]])
+          row_f <- c(row_f, list(fin))
+          row_of <- c(row_of, sprintf("%s[%d]", v, if (is.null(store$kept)) el else el[store$kept]))
+        }
+      }
     }
   }
   for (h in psi_held) outer_f <- c(outer_f, list(gen_held_dummy(h$v, h$at, h$value, length(ir$values[[h$v]]))))
@@ -1723,6 +1751,10 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
       ll$neg()
     })
   }
+  outer_rows <- if (length(row_f) > 0L) slim(function(par) {
+    E <- new_E(par)
+    torch::torch_cat(lapply(row_f, \(f) f(E)))
+  })
   # 疊 S 組 ψ 的先驗：讀到 ψ 的項已經對 S 組加總，沒讀到的（外層參數的先驗與 Jacobian）乘 S。整個目標因此是 S 組的和
   prior_stacked <- if (!is.null(prior) && length(psi) > 0L) {
     slim(function(S) {
@@ -1997,7 +2029,7 @@ gen_build <- function(model, data, inits, bayes, latent, points, share, check, c
     gen_psi_chol_pattern(psi_nz_pattern, q_psi)
   }
   out <- list(d = d_u, points = pts_out, psi = psi, data = dat_t, par = par0,
-    lj = lj, prior = prior, prior_stacked = prior_stacked,
+    lj = lj, prior = prior, prior_stacked = prior_stacked, outer_rows = outer_rows, outer_rows_of = row_of,
     # lumos 的尺度轉換介面：自然尺度、fixed 的未受限尺度、名稱與種類、形狀與攤平順序
     transform = list(to_natural = natural, to_unconstrained = slim(function(fixed) gen_to_unconstrained(fixed, fixed_meta, psi)),
       names = nat_names, kinds = nat_kind, shapes = nat_shape, order = "col"),

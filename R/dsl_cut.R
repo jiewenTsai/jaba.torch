@@ -338,6 +338,8 @@ cut_modules <- function(model, data, inits = list()) {
       r <- cut_from_rows(s, stmts[[s$var]], data, model$env, name_of[!is_stoch], fresh)
       m1[[s$var]] <- r$stmt
       from$data1 <- c(from$data1, r$data)
+      # 新名稱的第 k 個值是哪個變數的第幾個（三明治標準誤把兩步的同一列對齊）
+      from$renamed[[names(r$data)[1]]] <- sprintf("%s[%d]", s$var, seq_len(s$n_all)[s$rows])
     }
   }
   mk <- function(b) {

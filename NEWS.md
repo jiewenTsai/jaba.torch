@@ -21,14 +21,31 @@
 - `jaba_cut()` stops, and says what to write, where the two stages differ also in large samples: items or covariates that go
   together with the predictors of the latent variable (R^2 of 0.1 or more), and observations that read two related latent
   variables. When the relation is weak (R^2 below 0.1), it fits the model and prints a note with the R^2.
+  Each predictor is compared with each parameter and covariate that a person reads, so a predictor with large numbers does
+  not hide the others, and groups and school-level predictors are seen. School effects are not checked.
 - `jaba_cut()` stops when the data of the first stage do not determine a cut parameter, such as a DIF parameter that is cut
-  without the difficulties.
+  without the difficulties. This also holds when the difficulties have a prior with unknown parameters, such as
+  `b ~ normal(mb, sb, dim = J)`: only that prior would then tell the two apart.
+- `jaba_cut()` looks at the model near the starting values in steps that fit the size of the predictors. With `exp()` links and
+  a predictor such as an income, a step could make the likelihood infinite, and the model was refused.
+  Still divide such a predictor by a number near its SD. In a model with an income of mean 40,000 the optimizer stopped 2.9
+  below the best log-likelihood, with a warning; with the income divided by 10,000 it did not.
 - A latent variable without a mark and with SD 1 is integrated out in the first stage. The first stage estimated it person
   by person, and `jaba_cut()` stopped because there was no covariance.
 - `jaba_cut()` warns when a latent variable is partly in `data`: its distribution then helps to estimate the cut parameters.
 - With the package jaba.rtmb loaded as well, `max()`, `min()`, `ilogit()` and some other functions in a model were evaluated one
   row at a time, which was slow. They are evaluated for all rows at once again. The numbers do not change.
 - `print()` names the added parameters and says in which units the structural parameters are and where the origin is.
+
+Standard errors that left out some of the data. The estimates do not change. Please compute these again.
+
+- `jaba_fit(method = "laplace")` left out data that read no free latent variable: the responses of persons held by `fix()`, and
+  statements such as `z ~ normal(m, e)`. In a normal model with 400 persons, 200 of them fixed, the standard error of the mean was
+  0.0072 and is now 0.0248 (by hand 0.0248). With 500 observations of `z` it was 0.0154 and is now 0.0366.
+- `jaba_cut(se = "sandwich")` left out the same data, in both stages. In one model the standard error of a slope was 0.0326 and is
+  now 0.0397 (by hand 0.0397). The default `se = "corrected"` was right. `print()` names these variables.
+- `jaba_casewise()` returns their scores in the new element `scores_outside`.
+- Each of these observations counts as one independent observation.
 
 Elements held by `|> fix()` follow one rule in every engine now. This changes estimates.
 
@@ -63,11 +80,21 @@ Elements held by `|> fix()` follow one rule in every engine now. This changes es
   integrated out.
 - The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
 - Other models with `fix()` keep their estimates.
+- The objective of a MAP fit no longer has the prior density of fixed elements whose prior has no unknown parameters. This is a
+  constant, so the estimates stay the same, but `fit$value` is not comparable with an earlier version.
 - `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
   and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
 - `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its origin and scale.
 - `fix()` on classes stops, and the message says how to give known classes in `data`. It had no effect before.
 - Needs jaba.ir 0.7.0 and lumos 0.9.1.
+
+Warnings and standard errors:
+
+- `zero_inflated_poisson()` models with `quadrature()` get standard errors. The repair is in lumos 0.9.1.
+- A new warning when the degrees of freedom of `student_t()` go to a very large value. A fit from poor starting values can
+  stop there with `convergence` 0, far from the best estimates.
+- The warnings about a steep latent effect and about one near zero no longer appear for `normal()` and `lognormal()` outcomes that
+  are linear in the latent variable. There the size depends on the unit of the outcome, and the integral is exact.
 
 New:
 
@@ -75,8 +102,9 @@ New:
   collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
   It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
   sets from a fit. Elements held by `fix()` keep their values in the simulated data, also with `as_data = TRUE`.
-- `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
-  the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
+- `psi = "cvi"` is faster in small models and gives the same estimates: the generated model evaluates the draws of the shared
+  layer in one pass. One thread, against the previous version: 1.35 s for 3.1 s in a crossed model with 420 responses, but
+  11.5 s for 10.1 s with 5000 responses. Models with a quantity derived from the shared layer keep the separate
   evaluation. `fit$records$cvi$stacked` tells which one was used.
 - An expression of data inside a statement is computed for each row, as it is written. Terms such as
   `x + min(visits, 1)`, `X %*% w + min(visits, 1)` or `x * sum(X[1:3, 1:3])` could give wrong estimates without a

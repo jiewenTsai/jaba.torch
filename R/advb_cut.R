@@ -189,8 +189,10 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       if (nrow(c1$scores) != nrow(c2$scores)) {
         stop(sprintf("cut_fit: se = \"sandwich\" needs the same units in both stages; stage 1 has %d and stage 2 has %d", nrow(c1$scores), nrow(c2$scores)), call. = FALSE)
       }
-      if1 <- c1$scores_centred %*% s1$fit$vcov %*% t(nat$jacobian[pick_idx, , drop = FALSE])
-      if2 <- (c2$scores_centred - if1 %*% t(C)) %*% V2
+      both <- cut_scores(c1, c2, mods$from$renamed)
+      if1 <- both$s1 %*% s1$fit$vcov %*% t(nat$jacobian[pick_idx, , drop = FALSE])
+      if2 <- (both$s2 - if1 %*% t(C)) %*% V2
+      out$outside <- both$outside
       out$vcov_cut_posterior <- out$vcov
       out$vcov <- crossprod(if2)
       dimnames(out$vcov) <- dimnames(f2$vcov)
@@ -215,6 +217,24 @@ jaba_fixed_values <- function(model, v, data) {
     }
   }
   NULL
+}
+
+# 兩步的分數，一列一個獨立的觀測：先是單位，再來是不屬於任何單位的資料列（z ~ normal(g, 1)）。同一列資料可以進兩步
+# （照名稱 z[3] 對齊），只進一步時另一步的分數是 0。MAP：扣掉全部的列的平均（每一列分到一份先驗的梯度）
+# renamed：cut(from = y[cond]) 的第一步裡換過名稱的列
+cut_scores <- function(c1, c2, renamed = NULL) {
+  for (v in names(renamed)) {
+    at <- match(rownames(c1$scores_outside), sprintf("%s[%d]", v, seq_along(renamed[[v]])))
+    rownames(c1$scores_outside)[!is.na(at)] <- renamed[[v]][at[!is.na(at)]]
+  }
+  key <- union(rownames(c1$scores_outside), rownames(c2$scores_outside))
+  one <- function(x) {
+    out <- matrix(0, length(key), ncol(x$scores), dimnames = list(key, NULL))
+    if (!is.null(x$scores_outside)) out[rownames(x$scores_outside), ] <- x$scores_outside
+    out <- rbind(x$scores, out)
+    if (x$bayes) sweep(out, 2, colMeans(out)) else out
+  }
+  list(s1 = one(c1), s2 = one(c2), outside = unique(sub("\\[[0-9]+\\]$", "", key)))
 }
 
 # 兩步共用的單位層潛在變項：同一批人的資料進了兩步
@@ -285,7 +305,8 @@ print.cut_fit <- function(x, digits = 4L, ...) {
           "sampling SD of the estimates (often larger); se = \"sandwich\" estimates that")
       }
     },
-    sandwich = say("SE: stacked sandwich over the units (", sh, "), the sampling SD of the two-stage estimates, also when a module is misspecified"),
+    sandwich = say("SE: stacked sandwich over the units (", sh, ")", if (length(x$outside)) paste0(" and the observations of ",
+      paste(sprintf("`%s`", x$outside), collapse = ", "), ", which belong to no unit"), ", the sampling SD of the two-stage estimates, also when a module is misspecified"),
     say("SE: naive, the cut parameters are taken as known"))
   invisible(x)
 }

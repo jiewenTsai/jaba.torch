@@ -224,3 +224,109 @@ test_that("cut(from = ) and a prior with unknown parameters follow the same rule
   expect_identical(unname(mods$added), "cut_loc_theta")
   expect_no_match(paste(deparse(mods$m1$expr), collapse = " "), "cut_mean_theta")
 })
+
+# ---- 起始值附近、預測變項的關聯、先驗有未知數的難度 ----
+
+test_that("predictors with large values: the origin and the unit are found, also with exp() links", {
+  skip_if_no_torch()
+  set.seed(12)
+  N <- 400
+  J <- 4
+  inc <- rnorm(N)
+  d <- list(N = N, J = J, p = rep(1:N, J), i = rep(1:J, each = N), x = inc)
+  th <- 0.6 * inc + rnorm(N, 0, 0.7)
+  d$y <- rpois(N * J, exp(th[d$p] - c(-0.5, 0, 0.3, 0.6)[d$i]))
+  m <- cu_model(b ~ normal(0, 5, dim = J) |> cut(), g ~ normal(0, 5), sw ~ half_normal(2), theta ~ normal(g * x, sw, dim = N) |> quadrature(points = 15),
+    y ~ poisson(log = theta[p] - b[i], observed = TRUE))
+  small <- cut_modules(m, d)
+  for (times in c(1e4, 1e8)) {
+    big <- cut_modules(m, utils::modifyList(d, list(x = times * inc)))
+    expect_identical(big$added, small$added)
+    expect_identical(deparse(big$m1$expr), deparse(small$m1$expr))
+  }
+})
+
+test_that("a relation between the predictors and what the elements read is found for groups, for two predictors and for schools", {
+  skip_if_no_torch()
+  N <- 1500
+  J <- 4
+  set.seed(41)
+  near <- \(x, r) r * as.vector(scale(x)) + sqrt(1 - r^2) * rnorm(length(x))
+  see <- function(mu, z, extra, data) {
+    d <- c(list(N = N, J = J, p = rep(1:N, J), i = rep(1:J, each = N)), data)
+    d$zi <- (d$i == 2) * z[d$p]
+    d$y <- rbinom(N * J, 1, 0.5)
+    m <- eval(bquote(jaba_model({
+      b ~ normal(0, 5, dim = J) |> cut()
+      dd ~ normal(0, 5) |> cut()
+      ..(extra)
+      sw ~ half_normal(2)
+      theta ~ normal(.(mu), sw, dim = N) |> quadrature()
+      y ~ bernoulli(logit = theta[p] - b[i] - dd * zi, observed = TRUE)
+    }), splice = TRUE))
+    tryCatch(cut_modules(m, d)$notes, error = conditionMessage)
+  }
+  r2 <- \(note) as.numeric(sub(".*R\\^2 = ([0-9.e-]+)\\. .*", "\\1", note))
+  one <- list(quote(g ~ normal(0, 5)))
+  two <- list(quote(g ~ normal(0, 5, dim = 2)))
+  stopped <- "read different parameters or covariates"
+  # 兩組、五個等級：以前 theta 的平均數只有 2 或 5 個不同的值，看不出來
+  grp <- rbinom(N, 1, 0.5)
+  lev <- sample(5, N, TRUE)
+  expect_match(see(quote(g * x), near(grp, 0.5), one, list(x = grp)), stopped)
+  expect_match(see(quote(g * x), near(lev, 0.5), one, list(x = lev)), stopped)
+  z <- near(grp, 0.2)
+  expect_equal(r2(see(quote(g * x), z, one, list(x = grp))), cor(z, grp)^2, tolerance = 0.05)
+  # 數字大的另一個預測變項不會把它蓋掉，印出來的 R^2 是兩個預測變項的迴歸的
+  x <- rnorm(N)
+  inc <- 40 + 15 * rnorm(N)
+  expect_match(see(quote(g[1] * x + g[2] * inc), near(x, 0.5), two, list(x = x, inc = inc)), stopped)
+  z <- near(x, 0.25)
+  expect_equal(r2(see(quote(g[1] * x + g[2] * inc), z, two, list(x = x, inc = inc))), summary(lm(z ~ x + inc))$r.squared, tolerance = 0.05)
+  # 學校的變數：60 所學校就是 60 個值；和它無關的不說話
+  school <- rep_len(1:60, N)
+  w <- rnorm(60)
+  expect_match(see(quote(g * w[s]), near(w[school], 0.6), one, list(w = w, s = school)), stopped)
+  expect_null(see(quote(g * w[s]), rnorm(N), one, list(w = w, s = school)))
+  expect_null(see(quote(g * w[s]), near(residuals(lm(rnorm(60) ~ w)), 1)[school], one, list(w = w, s = school)))
+  expect_null(see(quote(g * x), rnorm(N), one, list(x = grp)))
+})
+
+test_that("booklets given by a group with other probabilities stop", {
+  skip_if_no_torch()
+  set.seed(8)
+  N <- 1500
+  J <- 6
+  p <- rep(1:N, J)
+  i <- rep(1:J, each = N)
+  x <- rbinom(N, 1, 0.5)
+  book <- ifelse(runif(N) < ifelse(x == 1, 0.8, 0.2), 1, 3)
+  keep <- (i - 1) %/% 2 + 1 == 2 | (i - 1) %/% 2 + 1 == book[p]
+  d <- list(N = N, J = J, p = p[keep], i = i[keep], x = x, y = rbinom(sum(keep), 1, 0.5))
+  m <- cu_model(b ~ normal(0, 5, dim = J) |> cut(), g ~ normal(0, 5), sw ~ half_normal(2), theta ~ normal(g * x, sw, dim = N) |> quadrature(),
+    y ~ bernoulli(logit = theta[p] - b[i], observed = TRUE))
+  expect_error(cut_modules(m, d), "read different parameters or covariates")
+})
+
+test_that("DIF cut alone stops also when the difficulties have a prior with unknown parameters", {
+  skip_if_no_torch()
+  set.seed(5)
+  H <- 100
+  J <- 4
+  d <- list(H = H, J = J, q = rep(1:H, J), k = rep(1:J, each = H), o3 = c(0, 0, 0, NA), y1 = rbinom(H * J, 1, 0.5), y2 = rbinom(H * J, 1, 0.5))
+  m <- function(...) eval(bquote(jaba_model({
+    ..(as.list(substitute(list(...)))[-1])
+    dif ~ normal(0, 5, dim = J) |> fix(o3) |> cut()
+    m2 ~ normal(0, 5)
+    s1 ~ half_normal(2); s2 ~ half_normal(2)
+    th1 ~ normal(0, s1, dim = H) |> quadrature()
+    th2 ~ normal(m2, s2, dim = H) |> quadrature()
+    y1 ~ bernoulli(logit = th1[q] - b[k], observed = TRUE)
+    y2 ~ bernoulli(logit = th2[q] - b[k] - dif[k], observed = TRUE)
+  }), splice = TRUE))
+  hier <- m(mb ~ normal(0, 5), sb ~ half_normal(2), b ~ normal(mb, sb, dim = J) |> laplace())
+  expect_error(jaba_cut(hier, d, threads = 1L), "only the prior of `b` tells `dif` and `b` apart")
+  # 難度也切斷就可以
+  both <- m(b ~ normal(0, 5, dim = J) |> cut())
+  expect_null(cut_modules(both, d)$loose)
+})

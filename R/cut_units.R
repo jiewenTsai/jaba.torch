@@ -1,8 +1,7 @@
 # cut() 兩步之間的原點與單位（dsl_cut.R 的 cut_modules() 用）
 #
-# 來源：jaba.rtmb 的 R/cut_units.R（96923b3），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
-# 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改（只有 cut_related() 的類別情形改用各類的平均，數字相同、
-# 比較快）；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
+# 來源：jaba.rtmb 的 R/cut_units.R（2f2e8d4），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
+# 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
 # （cut_logdens()，不經過引擎），導數用七點的差分。適合搬到 jaba.ir，讓兩個引擎用同一份。
 #
 # 測量模組 p(y | theta, psi, xi)（psi 切斷、xi 沒有切斷）在 theta -> c + k * theta 之下，若有參數的變動能抵消，
@@ -66,10 +65,10 @@ cut_units <- function(mo) {
     s <- if (is.null(scale)) pr$scale else call("*", scale, pr$scale)
     dist(v, mu, s, pr$kind)
   }
-  build <- function(stmts, data) {
+  build <- function(stmts, data, soft = mo$psi) {
     m <- mo$mk(stmts)
     st <- c(starts, mo$inits)
-    cut_probe(m, data, st[names(st) %in% all.vars(m$expr) & lengths(st) > 0], mo$psi)
+    cut_probe(m, data, st[names(st) %in% all.vars(m$expr) & lengths(st) > 0], soft, mo$psi)
   }
 
   # 第一步：平均數與 SD 都自由時，哪些方向沒有定住
@@ -102,12 +101,15 @@ cut_units <- function(mo) {
   probe2 <- build(c(extra, wide2), mo$data)
   null2 <- cut_null(probe2, hold = names(extra))
   s2 <- cut_step2(null2, cells, s1, name_of("loc_name"), name_of("scale_name"))
-  notes <- cut_check_design(probe1, null1$point, probe2, null2$point, mo$latent, mo$obs1,
-    lapply(mo$prior, \(pr) intersect(unique(c(all.vars(pr$mu), all.vars(pr$scale))), names(mo$data))), mo$obs)
+  index <- function(stmts, data) data[intersect(cut_index_names(stmts), names(data))]
+  notes <- cut_check_design(probe1, null1, probe2, null2, mo$latent, mo$obs1,
+    lapply(mo$prior, \(pr) intersect(unique(c(all.vars(pr$mu), all.vars(pr$scale))), names(mo$data))), mo$obs,
+    labels = c(index(mo$first, mo$data1), index(mo$stmts, mo$data)))
 
   m1 <- do.call(c, lapply(mo$latent, \(v) first(v, s1$mean[own[[v]]], s1$sd[own[[v]]])))
   out <- list(m1 = m1, stmts = list(), added = list(), mapped = unique(cells$var[s2$map]), starts = starts,
-    notes = notes, loose = cut_loose(null1, probe1$psi_par))
+    notes = notes,
+    loose = cut_loose(null1, probe1$psi_par) %||% cut_loose_elements(probe1, mo, \(v) build(c(wide1, mo$first), mo$data1, c(mo$psi, v))))
   if (length(s2$add) == 0) return(out)
 
   # 每個方向一個參數，名稱照它的樞紐：同一個矩陣的各欄合成一個向量
@@ -193,7 +195,8 @@ cut_stop_held <- function(v, mo) {
 #   第一步把它們用 Laplace 積掉，但是它們的先驗不能用來定原點（題數少時先驗的平均和題目的平均不同），
 #   所以這裡當成參數，它們自己的先驗不算；
 #   latent：潛在變數；eval：各列的計算計畫；psi_par：切斷的參數在外層參數裡的名稱（tie() 的是 <名稱>_free）
-cut_probe <- function(model, data, inits, psi) {
+# as_par：當成參數的（切斷的參數；cut_loose_elements() 加上先驗有未知數的難度）
+cut_probe <- function(model, data, inits, as_par, psi = as_par) {
   prog <- tryCatch(suppressWarnings(suppressMessages(gen_plan(model, data, inits = inits))), error = function(e) {
     # 訊息裡可能有 jaba_cut() 加的名稱：換成使用者的
     stop("cut_fit: a module could not be turned into a function: ", cut_own_names(conditionMessage(e)), call. = FALSE)
@@ -201,7 +204,7 @@ cut_probe <- function(model, data, inits, psi) {
   ir <- prog$meta$ir
   lay <- ir$layer$vars
   tie <- prog$meta$tr$tie %||% list()
-  soft <- intersect(c(psi, unlist(lapply(tie[intersect(names(tie), psi)], `[[`, "free_var"))), c(lay$random, lay$sr))
+  soft <- intersect(c(as_par, unlist(lapply(tie[intersect(names(tie), as_par)], `[[`, "free_var"))), c(lay$random, lay$sr))
   psi_par <- unique(unlist(lapply(psi, \(v) if (is.null(tie[[v]])) v else tie[[v]]$free_var)))
   # 進目標函數的隨機列，加上被加總的類別自己的列
   rows <- which(ir$row_stoch & ir$layer$row_in_obj)
@@ -497,7 +500,8 @@ cut_null_run <- function(pr, hold) {
   own <- lapply(parts, \(x) tabulate(x$own[!is.na(x$own)], n_g))
   key <- do.call(rbind, lapply(parts, \(x) x[1, c("var", "col")]))
   par <- cut_par_moves(pr, gid)
-  start <- cut_random_point(pr, dens, hold, parts)
+  units <- cut_par_units(pr)
+  start <- cut_random_point(pr, dens, hold, parts, units)
   if (is.null(start)) {
     stop("jaba_cut: the likelihood of a module is not finite near the starting values, so jaba cannot see what sets ",
       "the origin and the unit of the latent variable; give `inits` close to the scale of the data", call. = FALSE)
@@ -593,7 +597,8 @@ cut_null_run <- function(pr, hold) {
     z <- qr.Q(qr(sweep(z, 2, sqrt(colSums(z^2)), "/"))) / unit
   }
   list(k = z[seq_len(k), , drop = FALSE], c = z[k + seq_len(k), , drop = FALSE], par = z[-seq_len(2 * k), , drop = FALSE],
-    key = key, par_names = par$table$name, d = s$d / max(s$d), point = start$values)
+    key = key, par_names = par$table$name, d = s$d / max(s$d), point = start$values,
+    p = start$p, units = units)
 }
 
 # 外層參數怎麼移動。table：每個參數一列（name）。moves：一次移動的一批參數，沒有兩個影響同一組列：
@@ -647,16 +652,52 @@ cut_par_moves <- function(pr, gid) {
   list(table = table %||% data.frame(name = character()), moves = moves)
 }
 
+# 每個外層參數動多少才算「動一點」：它的係數是收入（4 萬）時，動 0.01 就讓線性預測式動 400、exp() 溢位。
+# 在起始值上動 1，看各列的分配引數動多少（各列裡的方均根，沒動的列不算），大於 1 的除以它。
+# 先一個變數的元素一起動；動得都不大時就不用一個一個看。每個宣告最多抽 max_row 列
+cut_par_units <- function(pr, max_row = 2000) {
+  out <- rep(1, length(pr$p))
+  rows <- unlist(lapply(split(pr$rows, pr$ir$row_decl[pr$rows]), \(r) if (length(r) > max_row) r[sample.int(length(r), max_row)] else r))
+  rows <- sort(rows)
+  sub <- pr
+  sub$eval <- cut_eval_plan(pr$ir, rows)
+  args <- \(move) tryCatch(suppressWarnings(cut_eval(sub, cut_values_at(sub, pr$p + move), cut_fold_design)[rows]), error = \(e) NULL)
+  base <- args(0)
+  if (is.null(base)) return(out)
+  h <- 1e-3
+  change <- function(move) {
+    x <- args(h * move)
+    if (is.null(x)) return(0)
+    x <- abs(x - base) / (h * pmax(1, abs(base)))
+    x[is.finite(x)]
+  }
+  for (v in unique(pr$names)) {
+    at <- which(pr$names == v)
+    if (max(change(replace(0 * out, at, sample(c(-1, 1), length(at), TRUE))), 0) < 10) next
+    for (j in at) {
+      x <- change(replace(0 * out, j, 1))
+      x <- x[x > 0]
+      if (length(x) > 0) out[j] <- 1 / max(1, sqrt(mean(x^2)))
+    }
+  }
+  out
+}
+
 # 外層參數的隨機點與潛在變數的抽樣函數。外層參數從起始值擾動（起始值常有 0 或相等的值，看起來會像多一種不變）
-cut_random_point <- function(pr, dens, hold, parts) {
+# units：cut_par_units() 給的單位，沒有界限的參數用它
+cut_random_point <- function(pr, dens, hold, parts, units) {
   ir <- pr$ir
   x0 <- pr$p
   lo <- pr$lower
   hi <- pr$upper
   move <- !pr$names %in% hold
-  for (size in c(1, 0.4, 0.1, 0.02)) for (rep in 1:3) {
+  # 潛在變數先照先驗抽；都算不出有限值時（先驗的 SD 是 1、負荷量是 100），改在 0 附近越抽越小。不變的方向在哪一點都一樣
+  tries <- expand.grid(rep = 1:3, size = c(1, 0.4, 0.1, 0.02), near = c(NA, 1, 0.1, 0.01, 0.001))
+  for (i_try in seq_len(nrow(tries))) {
+    size <- tries$size[i_try]
+    near <- tries$near[i_try]
     z <- 0.5 * size * stats::rnorm(length(x0))
-    x <- x0 + z
+    x <- x0 + z * units
     # 靠近界限的從界限量起（log 尺度的參數，界限在很遠的地方，照一般的走）
     low <- is.finite(lo) & !is.finite(hi) & x0 - lo < 2
     x[low] <- lo[low] + ifelse(x0[low] > lo[low], x0[low] - lo[low], 1) * exp(z[low])
@@ -680,8 +721,8 @@ cut_random_point <- function(pr, dens, hold, parts) {
     values[pr$soft] <- soft
     base <- lapply(parts, \(q) {
       b <- as.numeric(values[[q$var[1]]])[q$elem]
-      if (!all(is.finite(b))) b <- stats::rnorm(length(b))
-      list(var = q$var[1], elem = q$elem, x = b, sd = if (length(b) > 1 && stats::sd(b) > 0) stats::sd(b) else 1, pos = all(b > 0) && length(b) > 5)
+      if (!is.na(near) || !all(is.finite(b))) b <- (if (is.na(near)) 1 else near) * stats::rnorm(length(b))
+      list(var = q$var[1], elem = q$elem, x = b, sd = if (length(b) > 1 && stats::sd(b) > 0) stats::sd(b) else if (is.na(near)) 1 else near, pos = all(b > 0) && length(b) > 5)
     })
     draw <- function() {
       lat <- c(soft, values[pr$latent])
@@ -792,12 +833,15 @@ cut_draw_latent <- function(pr, values, vars) {
 #      各組的差異會進到切斷的參數裡；
 #   2. 一列資料讀到兩個在結構部分相關的潛在變數（跨因素負荷）：第一步把相關當作 0；
 #   3. 兩個潛在變數只以固定的組合出現：第一步分不開。
-# pr1、p1：測量模組與它的隨機點；pr2、p2：原模式。latent：分配被換掉的潛在變數；obs1：測量模組的觀測變數（cut(from = ) 切過的
-# 名稱不同），obs：使用者的名稱；predictors：每個潛在變數的分配裡讀到的資料的名稱。回傳關聯小、只印出來的情形
-cut_check_design <- function(pr1, p1, pr2, p2, latent, obs1, predictors, obs = obs1, seed = 2, max_elem = 20000) {
-  sim_with_seed(seed, cut_check_design_run(pr1, p1, pr2, p2, latent, obs1, predictors, obs, max_elem))
+# pr1、null1：測量模組與它的 cut_null()（用裡面的隨機點）；pr2、null2：原模式。latent：分配被換掉的潛在變數；obs1：測量模組的
+# 觀測變數（cut(from = ) 切過的名稱不同），obs：使用者的名稱；predictors：每個潛在變數的分配裡讀到的資料的名稱；labels：data 裡
+# 用作索引的變數。
+# 每個預測變項、每個讀到的共變量各看各的（參數動一點時的變動），不看它們在隨機係數下的和：和裡數字大的會蓋掉其他的。
+# 回傳關聯小、只印出來的情形
+cut_check_design <- function(pr1, null1, pr2, null2, latent, obs1, predictors, obs = obs1, labels = list(), seed = 2, max_elem = 20000) {
+  sim_with_seed(seed, cut_check_design_run(pr1, null1, pr2, null2, latent, obs1, predictors, obs, labels, max_elem))
 }
-cut_check_design_run <- function(pr1, p1, pr2, p2, latent, obs1, predictors, obs, max_elem) {
+cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictors, obs, labels, max_elem) {
   ir1 <- pr1$ir
   ir2 <- pr2$ir
   all1 <- pr1$latent
@@ -814,22 +858,34 @@ cut_check_design_run <- function(pr1, p1, pr2, p2, latent, obs1, predictors, obs
     x[x$elem %in% keep, ]
   })
   rows <- unique(unlist(lapply(reads[latent], `[[`, "row")))
-  # 結構部分給每個元素的平均數與 SD（上游的潛在變數放在平均數），三組參數
-  moments <- lapply(1:3, \(i) {
-    values <- p2
-    if (i > 1) for (v in pr2$layers$fixed) values[[v]] <- values[[v]] * exp(0.4 * stats::rnorm(1))
-    tryCatch(suppressWarnings(cut_walk_latent(pr2, values, all2, FALSE)[c("m", "v")]), error = \(e) NULL)
-  })
-  moments <- Filter(Negate(is.null), moments)
+  # 結構部分給每個元素的平均數與 SD（上游的潛在變數放在平均數），與每個參數動一點時的變動
+  up <- ir_ancestors(ir2, ir_var_rows(ir2, latent))
+  up <- intersect(pr2$names, vapply(ir2$decls, \(d) d$target, "")[unique(ir2$row_decl[up])])
+  moved <- which(pr2$names %in% up)
+  # 每個元素只讀一個、而且很多個的（每校一個截距）：像學校的隨機效果，抽一組來看
+  many <- Filter(\(u) {
+    x <- cut_row_reads(ir2, u, ir_var_rows(ir2, latent))
+    length(unique(x$elem)) >= 20 && !anyDuplicated(x$row)
+  }, up)
+  moments <- cut_directions(\(move) {
+    p <- null2$p
+    p[moved] <- p[moved] + move
+    tryCatch({
+      mo <- suppressWarnings(cut_walk_latent(pr2, cut_values_at(pr2, p, null2$point[all2]), all2, FALSE))
+      c(unlist(mo$m[latent], use.names = FALSE), sqrt(unlist(mo$v[latent], use.names = FALSE)))
+    }, error = \(e) NULL)
+  }, pr2$names[moved], null2$units[moved], many)
+  size <- lengths(ir2$values[latent])
   struct <- function(v, elem) {
-    x <- do.call(cbind, lapply(moments, \(mo) cbind(mo$m[[v]][elem], sqrt(mo$v[[v]][elem]))))
-    if (is.null(x)) return(NULL)
+    if (is.null(moments)) return(NULL)
+    i <- sum(size[seq_len(match(v, latent) - 1)]) + elem
+    x <- cbind(moments[i, , drop = FALSE], moments[sum(size) + i, , drop = FALSE])
     # fix() 固定的元素沒有分配
     if (length(ir2$held[[v]]) > 0) x[elem %in% ir2$held[[v]], ] <- NA
     x
   }
   at <- function(shift = NULL) {
-    values <- p1
+    values <- null1$point
     for (v in all1) values[[v]][] <- 0.3
     if (!is.null(shift)) {
       cols <- (seq_along(values[[shift$var]]) - 1L) %/% ir1$vars[[shift$var]]$dims[1] + 1L
@@ -841,6 +897,68 @@ cut_check_design_run <- function(pr1, p1, pr2, p2, latent, obs1, predictors, obs
   args <- tryCatch(row_args(at()), error = \(e) NULL)
   if (is.null(args) || !all(is.finite(args))) return(NULL)
   notes <- NULL
+  # 測量參數 u 動一點時各列的變動：row、elem（u 的第幾個元素；0 是隨機的方向）、change
+  slow <- any(vapply(pr1$eval$groups, \(b) length(ls(b$slow)) > 0, NA))
+  args_moved <- function(u, move) {
+    values <- at()
+    values[[u]][] <- values[[u]] + 1e-3 * move
+    x <- tryCatch(suppressWarnings(row_args(values)), error = \(e) NULL)
+    if (is.null(x) || !all(is.finite(x))) NULL else (x - args) / 1e-3
+  }
+  changes <- lapply(names(pr1$reads), \(u) {
+    x <- cut_row_reads(ir1, u, rows)
+    if (nrow(x) == 0) return(NULL)
+    n_u <- length(ir1$values[[u]])
+    unit <- 1 / max(1 / null1$units[pr1$names == u], 1)
+    if (!anyDuplicated(x$row)) {
+      d <- args_moved(u, unit)
+      return(if (!is.null(d)) list(data.frame(row = x$row, elem = x$elem, change = d[match(x$row, rows)])))
+    }
+    elem <- sort(unique(x$elem))
+    k <- if (slow) 3 else 30
+    w <- if (length(elem) <= k) diag(length(elem)) else matrix(stats::rnorm(k * length(elem)), k)
+    lapply(seq_len(nrow(w)), \(i) {
+      d <- args_moved(u, unit * replace(numeric(n_u), elem, w[i, ]))
+      if (!is.null(d)) data.frame(row = rows, elem = 0L, change = d)
+    })
+  })
+  changes <- Filter(Negate(is.null), unlist(changes, recursive = FALSE))
+  # 每個元素讀到的：一個參數一欄（元素很多時用 31 個隨機的組合）。除以同一列對潛在變數（eff）的變動，就和連結函數無關：
+  # poisson() 的引數是 exp(eta)，共變量 z 的係數動一點時變動 z * exp(eta)，除完是 z
+  read_changes <- function(x, elem, eff) {
+    do.call(cbind, lapply(changes, \(ch) {
+      by <- eff[match(ch$row, rows)]
+      ch$change <- ifelse(abs(by) > 1e-10, ch$change / by, 0)
+      i <- match(ch$row, x$row)
+      one <- if (anyDuplicated(x$row)) merge(ch, x[c("row", "elem")], by = "row", suffixes = c("", ".x")) else
+        data.frame(elem = ch$elem, change = ch$change, elem.x = x$elem[i])[!is.na(i), ]
+      if (nrow(one) == 0) return(NULL)
+      e <- match(one$elem.x, elem)
+      u <- match(one$elem, unique(one$elem))
+      out <- matrix(0, length(elem), min(max(u), 31))
+      if (max(u) <= 30) {
+        cell <- rowsum(one$change, (u - 1) * length(elem) + e)
+        out[as.integer(rownames(cell))] <- cell
+      } else {
+        w <- matrix(stats::rnorm(31 * max(u)), max(u))
+        cell <- rowsum(one$change * w[u, ], e)
+        out[as.integer(rownames(cell)), ] <- cell
+      }
+      out
+    }))
+  }
+  # 索引在各元素上的值：長度是人數，或是某個觀測變數的列數（每個人的各列都一樣時）
+  label_of <- function(v, x, elem) {
+    n_v <- ir1$vars[[v]]$dims[1]
+    k <- ir1$row_decl[x$row]
+    r <- x$row - ir1$gid0[k]
+    lapply(labels, \(g) {
+      if (length(g) == n_v) return(g[(elem - 1) %% n_v + 1])
+      if (length(unique(k)) > 1 || length(g) != sum(ir1$row_decl == k[1])) return(NULL)
+      one <- unique(data.frame(elem = x$elem, g = g[r]))
+      if (nrow(one) == length(elem)) one$g[match(elem, one$elem)]
+    })
+  }
   # 1. 讀到的參數與共變量
   for (v in latent) for (j in unique(reads[[v]]$col)) {
     x <- reads[[v]][reads[[v]]$col == j, ]
@@ -852,12 +970,11 @@ cut_check_design_run <- function(pr1, p1, pr2, p2, latent, obs1, predictors, obs
     elem <- elem[has]
     y <- y[has, , drop = FALSE]
     x <- x[x$elem %in% elem, ]
-    sums <- cbind(tabulate(match(x$elem, elem)), vapply(1:3, \(i) {
-      a <- args[match(x$row, rows)]
-      if (i > 1) a <- if (i == 2) a^2 else cos(a)
-      as.vector(rowsum(a, x$elem))
-    }, numeric(length(elem))))
-    rel <- cut_related(y, sums)
+    # 每個元素讀到幾列、引數的和，與每個測量參數動一點時的變動（一個參數一欄，同樣的題本有同樣的值）
+    eff <- (row_args(at(list(var = v, col = j))) - args) / 1e-4
+    sums <- cbind(tabulate(match(x$elem, elem)), as.vector(rowsum(args[match(x$row, rows)], x$elem)), read_changes(x, elem, eff))
+    sums <- sums[, colSums(!is.finite(sums)) == 0, drop = FALSE]
+    rel <- cut_related(y, sums, cut_n_units(sums, label_of(v, x, elem)))
     if (rel$strong) cut_stop_groups(v, predictors[[v]], obs)
     if (rel$r2 > 0) notes <- c(notes, cut_text_weak(v, predictors[[v]], obs, rel$r2))
   }
@@ -951,6 +1068,50 @@ cut_map_measure <- function(mo, mapped, parts_of) {
   })
 }
 
+# 沒有切斷、先驗有未知數的難度 b ~ normal(mb, sb) 在第一步積掉了，cut_loose() 看不到它和 DIF 分不開：第一步的 DIF
+# 只由那一題難度的先驗決定，而能把兩者分開的資料（另一組的作答）不在第一步裡。
+# 所以對別的資料也讀到的、元素不多的潛在變數，把每個元素當作參數，只看資料的列（先驗不算），其他潛在變數不動：
+# 切斷的參數和不到 max_moved 個元素一起動、資料的機率不變時，就是分不開。整欄一起平移不算（那是原點，第二步會處理）。
+# probe_with(v)：把 v 也當成參數的 cut_probe()
+cut_loose_elements <- function(pr, mo, probe_with, max_elem = 200, max_moved = 20) {
+  chain <- names(which(!mo$is_stoch))
+  outside <- setdiff(intersect(names(which(mo$is_stoch)), names(mo$data)), mo$obs)
+  reads <- function(v) {
+    hit <- v
+    repeat {
+      new <- setdiff(chain[vapply(chain, \(x) uses_any(mo$stmts[[x]][[3]], hit), NA)], hit)
+      if (length(new) == 0) break
+      hit <- c(hit, new)
+    }
+    any(vapply(outside, \(x) uses_any(mo$stmts[[x]][[3]], hit), NA))
+  }
+  cand <- Filter(\(v) length(pr$ir$layer$idx[[v]]) <= max_elem && reads(v), pr$latent)
+  if (length(cand) == 0) return(NULL)
+  pr <- probe_with(cand)
+  null <- cut_null(pr)
+  z <- null$par %*% cut_kernel(rbind(null$k, null$c))
+  lat <- which(null$par_names %in% cand)
+  part <- setdiff(seq_along(null$par_names), lat)
+  if (ncol(z) == 0) return(NULL)
+  # 整欄平移的方向
+  of <- null$par_names[lat]
+  group <- paste(of, unlist(lapply(unique(of), \(v) (pr$ir$layer$idx[[v]] - 1L) %/% pr$ir$vars[[v]]$dims[1])))
+  centre <- \(x) x - rowsum(x, group)[group, , drop = FALSE] / as.vector(table(group)[group])
+  z <- sweep(z, 2, sqrt(colSums(z^2)), "/")
+  shift <- z %*% cut_kernel(centre(z[lat, , drop = FALSE]))
+  z <- z %*% cut_kernel(crossprod(shift, z))
+  if (ncol(z) == 0) return(NULL)
+  # 參數動 1 時，潛在變數的元素至少要動多少（平方和；動一個元素是 1）
+  e <- eigen(crossprod(z[lat, , drop = FALSE]), symmetric = TRUE)
+  keep <- e$values > 1e-10 * max(e$values)
+  half <- sweep(z %*% e$vectors[, keep, drop = FALSE], 2, sqrt(e$values[keep]), "/")
+  gain <- rowSums(half[part, , drop = FALSE]^2)
+  free <- part[null$par_names[part] %in% pr$psi_par & gain > 1 / max_moved]
+  if (length(free) == 0) return(NULL)
+  with <- unique(of[rowSums(abs(half[lat, , drop = FALSE] %*% t(half[free, , drop = FALSE]))) > 1e-6])
+  list(cut = unique(null$par_names[free]), with = with, integrated = TRUE)
+}
+
 # ---- 和 jaba.rtmb 相同的函數 ----
 
 # 潛在變數不動時，還有哪些切斷的參數可以動（測量模組只留讀到切斷參數的資料，難度與 DIF 只切斷 DIF 時就分不開）。
@@ -965,6 +1126,13 @@ cut_loose <- function(null, psi_par) {
 
 cut_text_loose <- function(loose) {
   bt <- \(x) paste0("`", x, "`", collapse = ", ")
+  if (isTRUE(loose$integrated)) {
+    one <- loose$with[1]
+    return(sprintf(paste0("the data of the first step do not determine %s. The first step uses only the data that read the cut ",
+      "parameters, and there only the prior of %s tells %s and %s apart. Give `%s` a prior with known numbers and cut it as well, ",
+      "such as `%s ~ normal(0, 5, dim = ...) |> cut()`, or fit the model without cut()"), bt(loose$cut), bt(loose$with),
+      bt(loose$cut), bt(loose$with), one, one))
+  }
   sprintf(paste0("the data of the first step do not determine %s. The first step uses only the data that read the cut ",
     "parameters%s"), bt(loose$cut), if (length(loose$with) == 0) "" else
     sprintf(", and there %s and %s cannot be told apart. Write `|> cut()` after the prior%s of %s as well, or fit the model without cut()",
@@ -1099,34 +1267,101 @@ cut_row_reads <- function(ir, v, rows) {
   unique(out)
 }
 
-# y 的各欄和 x（各列一個元素）的關聯。x 的不同的列很少時當作類別。回傳 r2（最大的 R^2，不是巧合的才算，
-# 沒有時是 0）與 strong：R^2 到 0.1 而且 p < 1e-6 時停下來，其餘的印出來。第一步的偏誤和相關成比例，相關 0.15 的共變量在 20000 人時
-# 已經讓它的係數差 0.06；但 R^2 大不一定差得多（缺一點資料的人和 x 有關），所以不全部停
-cut_related <- function(y, x) {
-  y <- as.matrix(y)
-  x <- signif(as.matrix(x), 8)
-  y <- y[, apply(y, 2, \(v) diff(range(v)) > 1e-8 * max(abs(v), 1)), drop = FALSE]
+# y 的各欄（每個預測變項一欄）和 x 的各欄（讀到的東西）的關聯，各列一個元素。r2：y 的各欄的線性組合能被 x 解釋的
+# 最大的 R^2（第一個典型相關的平方；y 只有一欄時就是迴歸的 R^2），不是巧合才算，沒有時是 0。x 的不同的列很少時當作
+# 類別。n：獨立的單位數（x 是學校的變數時是學校數）。strong：R^2 到 0.1 而且 p < 1e-6 時停下來，其餘的印出來。
+# 第一步的偏誤和相關成比例，相關 0.15 的共變量在 20000 人時已經讓它的係數差 0.06；但 R^2 大不一定差得多，所以不全部停
+cut_related <- function(y, x, n = nrow(as.matrix(y))) {
+  tidy <- function(z) {
+    z <- as.matrix(z)
+    z <- z[, apply(z, 2, \(v) diff(range(v)) > 1e-8 * max(abs(v), 1)), drop = FALSE]
+    # 很多欄時（每題一欄）換成 60 個隨機的組合
+    if (ncol(z) > 60) z <- sweep(z, 2, apply(z, 2, stats::sd), "/") %*% matrix(stats::rnorm(ncol(z) * 60), ncol(z))
+    z
+  }
+  y <- tidy(y)
+  x <- signif(tidy(x), 8)
   none <- list(r2 = 0, strong = FALSE)
-  if (ncol(y) == 0 || nrow(y) < 4) return(none)
-  # 不同的列編號（數字直接比，幾萬列時比貼成文字快得多）
+  if (ncol(y) == 0 || ncol(x) == 0 || nrow(y) < 4) return(none)
+  basis <- function(z) {
+    q <- qr(sweep(scale(z, scale = FALSE), 2, apply(z, 2, stats::sd), "/"), tol = 1e-6)
+    qr.Q(q)[, seq_len(q$rank), drop = FALSE]
+  }
+  y <- basis(y)
+  kind <- cut_kinds(x)
+  if (max(kind) <= n / 5) {
+    df <- max(kind) - 1
+    fit <- (rowsum(y, kind) / tabulate(kind))[kind, , drop = FALSE]
+  } else {
+    x <- basis(x)
+    df <- ncol(x)
+    fit <- x %*% crossprod(x, y)
+  }
+  r2 <- pmin(eigen(crossprod(fit), symmetric = TRUE, only.values = TRUE)$values, 1)
+  # Pillai 的跡的 F 近似；y 一欄時就是迴歸的 F 檢定
+  q <- ncol(y)
+  s <- min(q, df)
+  err <- n - 1 - df
+  df2 <- s * (err - q + s)
+  if (df2 <= 0) return(none)
+  v <- sum(r2) / s
+  p <- if (v > 1 - 1e-12) 0 else stats::pf(v / (1 - v) * df2 / (s * max(q, df)), s * max(q, df), df2, lower.tail = FALSE)
+  list(r2 = if (p < 1e-4) r2[1] else 0, strong = r2[1] >= 0.1 && p < 1e-6)
+}
+
+# 不同的列編號（數字直接比，幾萬列時比貼成文字快得多）
+cut_kinds <- function(x) {
   kind <- rep(1L, nrow(x))
   for (j in seq_len(ncol(x))) {
     id <- (kind - 1) * nrow(x) + match(x[, j], unique(x[, j]))
     kind <- match(id, unique(id))
   }
-  if (max(kind) == 1) return(none)
-  # 類別：各類的平均就是配適值（類別多時比設計矩陣的 QR 快得多）
-  q <- if (max(kind) > nrow(y) / 5) qr(cbind(1, x))
-  n <- min(nrow(y), nrow(unique(signif(y, 8))))
-  df <- if (is.null(q)) max(kind) - 1 else q$rank - 1
-  if (df < 1) return(none)
-  r2 <- apply(y, 2, \(v) {
-    v <- v - mean(v)
-    1 - sum((if (is.null(q)) v - stats::ave(v, kind) else qr.resid(q, v))^2) / sum(v^2)
-  })
-  p <- if (n - df > 1) stats::pf(r2 / df / ((1 - r2) / (n - df - 1)), df, n - df - 1, lower.tail = FALSE) else rep(1, length(r2))
-  p[r2 > 0.99] <- 0
-  list(r2 = max(r2[p < 1e-4], 0), strong = any(r2 >= 0.1 & p < 1e-6))
+  kind
+}
+
+# 模式裡用在索引的名稱（person、school[person]）
+cut_index_names <- function(stmts) {
+  walk <- function(e) {
+    if (!is.call(e)) return(NULL)
+    kids <- unlist(lapply(as.list(e)[-1], \(a) if (!identical(a, quote(expr = ))) walk(a)))
+    if (!identical(e[[1]], as.name("["))) return(kids)
+    c(kids, unlist(lapply(as.list(e)[-(1:2)], \(a) if (!identical(a, quote(expr = ))) all.vars(a))))
+  }
+  unique(unlist(lapply(stmts, walk)))
+}
+
+# x 的獨立的單位數：模式裡有一個索引（學校），x 在每一群裡都一樣時，是群數（人各讀各的共變量時是人數）。
+# 不到 20 群的當作固定的組（年級），不是抽出來的單位。label：每個索引在各元素上的值
+cut_n_units <- function(x, label) {
+  n <- nrow(x)
+  kind <- cut_kinds(signif(x, 8))
+  for (g in label) {
+    if (is.null(g) || anyNA(g)) next
+    size <- length(unique(g))
+    if (size >= 20 && size < n && !anyDuplicated(unique(cbind(g, kind))[, 1])) n <- size
+  }
+  n
+}
+
+# 參數動一點時，f(move) 的變動：每個參數一欄。元素很多的變數用幾個隨機的方向
+cut_directions <- function(f, names, unit, many = character()) {
+  h <- 1e-3
+  base <- f(numeric(length(names)))
+  if (is.null(base)) return(NULL)
+  out <- list(base)
+  for (v in unique(names)) {
+    at <- which(names == v)
+    w <- if (v %in% many) matrix(stats::rnorm(length(at)), 1) else if (length(at) > 60) {
+      matrix(stats::rnorm(60 * length(at)), 60)
+    } else {
+      diag(length(at))
+    }
+    for (i in seq_len(nrow(w))) {
+      x <- f(replace(numeric(length(names)), at, h * w[i, ] * unit[at]))
+      if (!is.null(x)) out <- c(out, list((x - base) / h))
+    }
+  }
+  do.call(cbind, out)
 }
 
 cut_text_weak <- function(v, predictors, obs, r2) {

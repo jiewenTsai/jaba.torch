@@ -70,6 +70,8 @@ gen_unbound <- function(gm) {
     for (v in names(sp)) out <- out - unbound_forward(sp[[v]], par[[v]]$reshape(-1L))$jac
     out
   }
+  rows0 <- gm$outer_rows
+  if (is.function(rows0)) gm$outer_rows <- function(par) rows0(bounded(par))
   # 疊 S 組抽樣點的目標是 S 組的和：界限的 Jacobian 也要算 S 次
   if (is.function(stacked0)) gm$prior_stacked <- function(S) {
     f <- stacked0(S)
