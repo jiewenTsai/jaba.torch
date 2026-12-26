@@ -130,17 +130,20 @@ Warnings and standard errors:
 - Predictors with large numbers, such as a calendar year or an income, give the right estimates and standard errors in `jaba_fit()`
   and `jaba_cut()`. Before, the fit could stop far from the best estimates, and it had no standard errors. In a Rasch model with a year
   as predictor the log-likelihood was -2007.53 and is now -2002.29, as with the centred and scaled year. The repair is in lumos 0.9.1.
-  This holds for `method = "mml"` and `"laplace"`. With `method = "elbo"` centre and scale the predictor.
+  This holds for `method = "mml"` and `"laplace"`. With `method = "elbo"` centre and scale the predictor. Models for counts or with
+  `gamma()` that have `laplace()` effects and a time in seconds or an income stopped with an error. They now fit.
 - Models with `laplace()` effects keep their estimates when the standard errors cannot be computed. `jaba_fit()` and `jaba_cut()` could
   stop with an error when an SD was estimated at 0 or when one predictor was a multiple of another. The repair is in lumos 0.9.1.
-- Models with `laplace()` effects whose parameters the data do not determine have no standard errors, with a warning. Some fits gave
+- Models with `laplace()` effects whose parameters the data do not determine have no standard errors, with a warning. This includes
+  models where only a product matters, such as free slopes with a free SD of the latent variable. Some fits gave
   standard errors around 1e11 without a warning, and wrong ones for other parameters.
 - `jaba_fit()` warns when the likelihood is flat at an estimate, as for an SD estimated at 0 or a guessing parameter at 0. The standard
-  error there can be a very large number and has no meaning.
+  error there has no meaning: it can be a very large number, or a very small one with `method = "laplace"`.
 - `jaba_cut()` no longer says that there are no standard errors when only an estimate on a bound of its prior has none.
 - A slope with a narrow prior, such as `uniform(-1e-7, 1e-7)` for a time in seconds, was treated as on a bound when it was not.
-- `method = "map"` warns when the mean of a predictor is large for its SD. The priors of the intercepts then change the slope:
-  subtract the mean and divide by the SD, or use `method = "mml"`.
+- `method = "map"` warns when a predictor with large numbers has a mean of more than 5 SDs, such as a calendar year. The priors of
+  the intercepts then change the slope: subtract the mean and divide by the SD, or use `method = "mml"`. In a Rasch model with
+  `b ~ normal(0, 3)` the slope of a year was 0.0001, and 0.07 with the centred year.
 - `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one
   model the standard error of the mean was 0.0733 and is now 0.0822 (by hand 0.0825, bootstrap 0.0820). Please compute these again.
 - The warning about a steep latent effect no longer appears for a parameter that multiplies a function of the latent variable,

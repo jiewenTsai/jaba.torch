@@ -66,3 +66,44 @@ test_that("generalized inverses do not take the small variance of a slope on an 
   expect_equal(pd_inverse(V) %*% V, diag(3), tolerance = 1e-6)
   expect_null(pd_inverse(matrix(1, 2, 2)))
 })
+
+test_that("method = \"map\": a warning about a raw year with usual priors, and none when the mean is not large for the SD", {
+  skip_if_not_installed("lumos")
+  x <- raw_x_data()
+  d <- c(x$d, list(yr = x$raw$yr, inc = x$raw$inc))
+  for (p in c(1, 3)) {
+    m <- eval(bquote(jaba_model({
+      b ~ normal(0, .(p), dim = J); g ~ normal(0, 3); s ~ half_normal(3)
+      theta ~ normal(g * yr, s, dim = N) |> quadrature()
+      y ~ bernoulli(logit = theta[id] - b[it], observed = TRUE)
+    })))
+    expect_warning(jaba_fit(m, d, threads = 1L), "`g` looks like the slope of a predictor whose mean is large for its SD")
+    # an income with a mean of 2.7 SDs
+    d2 <- d
+    d2$yr <- d$inc
+    expect_no_warning(jaba_fit(m, d2, threads = 1L), message = "mean is large for its SD")
+  }
+})
+
+test_that("jaba_fit(): school effects, counts and a time in seconds", {
+  skip_if_not_installed("lumos")
+  m <- jaba_model({
+    m0 ~ normal(0, 1000); g ~ normal(0, 1000); su ~ half_normal(9)
+    u ~ normal(0, su, dim = G) |> laplace()
+    y ~ poisson(log = m0 + g * x + u[sc], observed = TRUE)
+  })
+  # the slope per SD was 0.02 and 0.03 for 0.31 and 0.36, with convergence 0
+  for (seed in 1:2) {
+    set.seed(seed)
+    N <- 240
+    G <- 16
+    sc <- rep(1:G, length.out = N)
+    z <- rnorm(N)
+    d <- list(G = G, sc = sc, y = rpois(N, exp(.4 + .3 * z + rnorm(G, 0, .4)[sc])))
+    f0 <- jaba_fit(m, c(d, list(x = z)), method = "mml", threads = 1L)
+    expect_silent(f <- jaba_fit(m, c(d, list(x = 1.7e9 + 5e7 * z)), method = "mml", threads = 1L))
+    expect_equal(f$value, f0$value, tolerance = 1e-7)
+    expect_equal(coef(f)[["g"]] * 5e7, coef(f0)[["g"]], tolerance = 1e-3)
+    expect_equal(f$se[["g"]] * 5e7, f0$se[["g"]], tolerance = 2e-3)
+  }
+})
