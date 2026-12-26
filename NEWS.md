@@ -134,6 +134,8 @@ Warnings and standard errors:
   as predictor the log-likelihood was -2007.53 and is now -2002.29, as with the centred and scaled year. The repair is in lumos 0.9.1.
   This holds for `method = "mml"` and `"laplace"`. With `method = "elbo"` centre and scale the predictor. Models for counts or with
   `gamma()` that have `laplace()` effects and a time in seconds or an income stopped with an error. They now fit.
+- A year next to its square has the same standard errors as the centred year. It had none, with a warning. This can still happen when
+  the years span only a few years and the sample is small.
 - Models with `laplace()` effects keep their estimates when the standard errors cannot be computed. `jaba_fit()` and `jaba_cut()` could
   stop with an error when an SD was estimated at 0 or when one predictor was a multiple of another. The repair is in lumos 0.9.1.
 - Models with `laplace()` effects whose parameters the data do not determine have no standard errors, with a warning. This includes
@@ -143,9 +145,10 @@ Warnings and standard errors:
   error there has no meaning: it can be a very large number, or a very small one with `method = "laplace"`.
 - `jaba_cut()` no longer says that there are no standard errors when only an estimate on a bound of its prior has none.
 - A slope with a narrow prior, such as `uniform(-1e-7, 1e-7)` for a time in seconds, was treated as on a bound when it was not.
-- `method = "map"` warns when a predictor with large numbers has a mean of more than 5 SDs, such as a calendar year. The priors of
-  the intercepts then change the slope: subtract the mean and divide by the SD, or use `method = "mml"`. In a Rasch model with
-  `b ~ normal(0, 3)` the slope of a year was 0.0001, and 0.07 with the centred year.
+- `method = "map"` warns when the priors of the intercepts change the slope of a predictor with a mean of more than 5 SDs, such as a
+  calendar year: subtract the mean and divide by the SD, or use `method = "mml"`. In a Rasch model with
+  `b ~ normal(0, 3)` the slope of a year was 0.0001, and 0.07 with the centred year. In a model for test scores with usual priors it was
+  0.03 (standard error 0.10), and 3.6 (0.93) with the centred year. There is no warning when the priors are so wide that they do not matter.
 - `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one
   model the standard error of the mean was 0.0733 and is now 0.0822 (by hand 0.0825, bootstrap 0.0820). Please compute these again.
 - The warning about a steep latent effect no longer appears for a parameter that multiplies a function of the latent variable,

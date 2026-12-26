@@ -206,12 +206,14 @@ mean of the predictor and to divide it by its SD:
 \itemize{
 \item With \code{method = "elbo"} the fit can stop a little short of the best estimates or have no standard errors. Centre and scale the
 predictor there.
-\item A year next to its square usually has no standard errors, and a warning says so. Subtract the mean of the year before you square it.
+\item A year next to its square can have no standard errors when it spans only a few years, such as 2018 to 2022, and the sample is small. A
+warning says so. Subtract the mean of the year before you square it.
 \item The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 standard errors.
-\item With \code{method = "map"} the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
-when the numbers are large and the mean is more than 5 SDs, as for a year. There is no warning for a predictor with small numbers,
-such as an age with mean 15.8 and SD 0.3, although the priors change its slope as well: subtract the mean.
+\item With \code{method = "map"} the priors of the intercepts act on these values and can change the slope and its standard error a lot. When
+the mean of a predictor is more than 5 SDs, as for a year, \code{jaba_fit()} computes how far the slope would move without the
+priors of the intercepts. A warning comes when this is more than 0.3 standard errors, or when the standard error would be more
+than 1.3 times as large. With \code{se = FALSE} this cannot be computed, and the warning comes only for some predictors with large numbers.
 \item The sampler of \code{\link[=jaba_draws]{jaba_draws()}} is not tested with such predictors.
 }
 }

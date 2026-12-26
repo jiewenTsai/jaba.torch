@@ -271,12 +271,14 @@ print.jaba_check_result <- function(x, ...) {
 #'
 #' * With `method = "elbo"` the fit can stop a little short of the best estimates or have no standard errors. Centre and scale the
 #'   predictor there.
-#' * A year next to its square usually has no standard errors, and a warning says so. Subtract the mean of the year before you square it.
+#' * A year next to its square can have no standard errors when it spans only a few years, such as 2018 to 2022, and the sample is small. A
+#'   warning says so. Subtract the mean of the year before you square it.
 #' * The intercepts, difficulties or thresholds are the values at 0 of the predictor. For a year they are far from the data and have large
 #'   standard errors.
-#' * With `method = "map"` the priors of the intercepts and of the slope act on these values and change the estimates. A warning says so
-#'   when the numbers are large and the mean is more than 5 SDs, as for a year. There is no warning for a predictor with small numbers,
-#'   such as an age with mean 15.8 and SD 0.3, although the priors change its slope as well: subtract the mean.
+#' * With `method = "map"` the priors of the intercepts act on these values and can change the slope and its standard error a lot. When
+#'   the mean of a predictor is more than 5 SDs, as for a year, `jaba_fit()` computes how far the slope would move without the
+#'   priors of the intercepts. A warning comes when this is more than 0.3 standard errors, or when the standard error would be more
+#'   than 1.3 times as large. With `se = FALSE` this cannot be computed, and the warning comes only for some predictors with large numbers.
 #' * The sampler of [jaba_draws()] is not tested with such predictors.
 #'
 #' @section Latent classes:
@@ -590,7 +592,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
       slope_written = oi$slope_written, no_boundary = oi$no_boundary)
     if (isTRUE(checks)) fit$records$map$at_boundary <- jaba_check_boundary(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
   }
-  if (isTRUE(checks) && is_bayes) jaba_check_raw_prior(model, fit, data)
+  if (isTRUE(checks) && is_bayes) jaba_check_raw_prior(model, fit, data, inits, coords)
   if (length(marks)) fit$records$marks <- marks
   if (is.list(gm)) fit$records$methods <- tryCatch(jaba_method_lines(gm, fit, method, fit$records$map), error = \(e) NULL)
   # 各類相同的起始值換過之後：之後用同一份模式重新擬合時（jaba_draws()、jaba_dif_tree()）從找到的估計值出發，類別的號碼才不會變
@@ -623,34 +625,75 @@ jaba_flat_note <- function(fit) {
 }
 
 # MAP，而且共變量的平均數比 SD 大很多（年份）：截距是共變量等於 0 時的值，離 0 很遠，它的先驗把截距和斜率一起拉走。
-# ML 沒有這個問題。lumos 記下數字很大的共變量的斜率（records$raw_units）。縮放後的 Hessian 幾乎不可逆，或資料裡有平均數大於 5 個 SD 的
-# 共變量，就警告。只看 Hessian 不夠：它含先驗的曲率，先驗越窄、拉得越多，它反而看起來越正常
-jaba_check_raw_prior <- function(model, fit, data) {
-  v <- fit$records$raw_units
+# ML 沒有這個問題。截距的先驗拿掉之後，斜率會移動 0.3 個標準誤以上，或標準誤會大 1.3 倍以上時才警告
+jaba_check_raw_prior <- function(model, fit, data, inits = NULL, coords = NULL) {
+  if (!inherits(model, "jaba_dsl")) return(invisible())
+  nm <- cut_free_names(fit)$nm
+  x <- tryCatch(jaba_data_slopes(model, data, nm), error = \(e) NULL)
+  if (!length(x$far)) return(invisible())
+  v <- tryCatch(jaba_prior_pull(model, fit, data, inits, coords, x), error = \(e) NULL)
+  # 沒有 Hessian（se = FALSE）或沒有自由的截距：lumos 記下的數字很大的共變量的斜率（records$raw_units）
+  if (is.null(v)) v <- intersect(x$far, fit$records$raw_units)
   if (!length(v)) return(invisible())
-  H <- fit$hessian
-  near <- is.matrix(H) && nrow(H) > 1L && all(is.finite(H)) && all(diag(H) > 0) && {
-    d <- 1 / sqrt(diag(H))
-    min(eigen(0.5 * (H + t(H)) * outer(d, d), symmetric = TRUE, only.values = TRUE)$values) < 1e-3
-  }
-  if (!near && !jaba_far_predictor(model, data)) return(invisible())
   warning(sprintf(paste0("jaba_fit: %s looks like the slope of a predictor whose mean is large for its SD, such as a calendar year. The intercepts are ",
     "then the values at 0 of the predictor, far from 0, and their priors pull them and the slope. Subtract the mean of the predictor ",
     "and divide it by its SD, or use method = \"mml\""), paste(sprintf("`%s`", utils::head(v, 5L)), collapse = ", ")), call. = FALSE)
 }
 
-# 模式裡有沒有數字很大、平均數又大於 5 個 SD 的資料（觀察的反應不算）
-jaba_far_predictor <- function(model, data) {
-  if (!inherits(model, "jaba_dsl")) return(FALSE)
+# 乘在資料上的參數元素。nm：全部元素的名稱。far：那份資料的平均數大於 5 個 SD；slope：那份資料有三個以上不同的值
+jaba_data_slopes <- function(model, data, nm) {
   if (length(model$data)) data <- utils::modifyList(as.list(model$data), as.list(data %||% list()))
-  used <- unlist(lapply(tryCatch(jaba_statements(model), error = \(e) NULL), \(s) if (length(s) == 3L) all.vars(s[[3L]])))
-  any(vapply(data[intersect(names(data), used)], \(x) {
-    if (!is.numeric(x) || length(x) < 2L) return(FALSE)
-    x <- if (is.matrix(x)) x else matrix(x)
-    m <- abs(colMeans(x, na.rm = TRUE))
-    s <- apply(x, 2L, stats::sd, na.rm = TRUE)
-    any(s > 0 & m > 5 * s & m^2 > 300, na.rm = TRUE)
-  }, NA))
+  base <- sub("\\[.*$", "", nm)
+  far <- slope <- character()
+  for (s in jaba_statements(model)) for (v in intersect(all.vars(s[[3L]]), base)) for (o in jaba_occurrences(s[[3L]], v)) {
+    own <- nm[base == v]
+    f <- Filter(\(e) length(all.vars(e)) && all(all.vars(e) %in% names(data)), o$fac)
+    x <- tryCatch(as.matrix(Reduce(`*`, lapply(f, eval, data, model$env))), error = \(e) NULL, warning = \(w) NULL)
+    if (!is.numeric(x) || nrow(x) < 2L) next
+    k <- if (length(o$idx) == 1L) jaba_number(o$idx[[1L]])
+    of <- function(hit) if (!any(hit)) character() else if (!is.null(k)) own[k] else if (length(own) == ncol(x)) own[hit] else own
+    sd <- apply(x, 2L, stats::sd, na.rm = TRUE)
+    far <- c(far, of(sd > 0 & abs(colMeans(x, na.rm = TRUE)) > 5 * sd))
+    slope <- c(slope, of(apply(x, 2L, \(z) length(unique(z[!is.na(z)])) > 2L)))
+  }
+  list(far = intersect(nm, far), slope = slope)
+}
+
+# x$far 裡被截距的先驗拉走的：從估計值走一步 Newton，目標裡截距的先驗只留 1%（全部拿掉時，只有先驗分得開的截距沒有解）。
+# 模組的 prior() 是負的 log 先驗，兩份模組（貝氏與 ML）的差只有外層參數的先驗與 Jacobian。算不出來時 NULL
+jaba_prior_pull <- function(model, fit, data, inits, coords, x) {
+  mod <- fit$spec$module
+  th <- setdiff(names(fit$par), fit$spec$psi)
+  at <- lumos_pack(fit$par[th])
+  free <- !(fit$records$fixed_mask %||% rep(FALSE, length(at)))
+  lab <- cut_free_names(fit)
+  nm <- lab$nm
+  # 截距：在自己的尺度上（有序的切點是每一塊的第一個），不是共變量的斜率。一個也沒有時（難度都積掉了）NULL
+  kind <- vapply(mod$fixed_meta[th], \(m) as.character(m$kind)[1L], "")
+  on <- rep(kind %in% c("identity", "ordered"), vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)) & is.na(lab$before) & !nm %in% c(x$far, x$slope)
+  if (!any(on)) return(NULL)
+  # 有界限的換過尺度，它的先驗是平的
+  if (is.function(mod$bounded)) on <- on & lumos_pack(mod$bounded(fit$par)[th]) == at
+  V <- pd_inverse(fit$hessian)
+  if (is.null(V) || nrow(V) != sum(free)) return(NULL)
+  g0 <- gen_model(model, data, inits = inits, bayes = FALSE, coords = coords, check = FALSE)
+  grad <- function(z) {
+    par <- fit$par
+    par[th] <- lapply(lumos_unpack(z, fit$par[th]), \(t) t$detach()$clone()$requires_grad_(TRUE))
+    d <- mod$prior(par)
+    if (is.function(g0$prior)) d <- d - g0$prior(if (is.function(mod$bounded)) mod$bounded(par) else par)
+    # 先驗都是平的
+    if (!d$requires_grad) return(numeric(length(at)))
+    unlist(Map(\(g, p) if (inherits(g, "torch_tensor") && length(g)) as.numeric(g$reshape(-1L)) else numeric(p$numel()),
+      torch::autograd_grad(d, par[th], allow_unused = TRUE), par[th]))
+  }
+  h <- 1e-4 * (1 + abs(at)) * on
+  curv <- ifelse(on, (grad(at + h) - grad(at - h)) / (2 * h), 0)
+  V1 <- pd_inverse(fit$hessian - diag(0.99 * curv[free], sum(free)))
+  far <- match(x$far, nm[free], nomatch = 0L)
+  if (is.null(V1)) return(nm[free][far])
+  step <- as.numeric(V1 %*% (0.99 * grad(at) * on)[free])
+  nm[free][far][(abs(step) > 0.3 * sqrt(diag(V1)) | diag(V1) > 1.3^2 * diag(V))[far]]
 }
 
 jaba_fix_advice <- function(v) {
