@@ -1,6 +1,6 @@
 # cut() 兩步之間的原點與單位（dsl_cut.R 的 cut_modules() 用）
 #
-# 來源：jaba.rtmb 的 R/cut_units.R（d8790d1），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
+# 來源：jaba.rtmb 的 R/cut_units.R（cc72588），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
 # 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改（test-cut-shared.R 會提醒）；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
 # （cut_logdens()，不經過引擎），導數用七點的差分。適合搬到 jaba.ir，讓兩個引擎用同一份。
 #
@@ -339,6 +339,7 @@ cut_eval_plan <- function(ir, rows) {
     el <- elems[b]
     dist <- d$dist
     args <- if (d$type == "stoch") ir_dist_args(d)
+    design <- lapply(args, cut_linear)
     # 連結函數接近 0 或 1 時機率的 log 沒有精度：直接用連結的那一邊
     link <- if (dist %in% c("dbern", "dbin") && is.call(args$prob) && length(args$prob) == 2) {
       f <- c(ilogit = "logit", expit = "logit", plogis = "logit", iprobit = "probit", phi = "probit", pnorm = "probit", icloglog = "cloglog")[
@@ -357,7 +358,7 @@ cut_eval_plan <- function(ir, rows) {
     list(rows = b, n = length(b), d = d, dist = dist, target = d$target, stoch = d$type == "stoch",
       el = if (length(unique(lengths(el))) == 1) matrix(unlist(el), length(b), byrow = TRUE) else el,
       grid = as.list(as.data.frame(d$grid[b - ir$gid0[ir$row_decl[b[1]]], , drop = FALSE])),
-      args = if (d$type == "stoch") c(args, bounds) else list(value = d$rhs), slow = new.env(parent = emptyenv()))
+      args = if (d$type == "stoch") c(args, bounds) else list(value = d$rhs), design = c(design, bounds), slow = new.env(parent = emptyenv()))
   })
   # mixture() 展開後的函數，和使用者寫在工作環境裡的函數
   mix <- function(lw, lps) {
@@ -373,6 +374,31 @@ cut_eval_plan <- function(ir, rows) {
   mine <- names_all[!names_all %in% c(names(ir$vars), names(ir$inputs)) & !vapply(names_all, exists, NA, envir = known, mode = "function")]
   user <- Filter(is.function, sapply(mine, \(f) tryCatch(gen_user_fun(f), error = \(e) NULL), simplify = FALSE))
   list(groups = unname(groups), fun = list2env(user, parent = known), n_row = ir_n_rows(ir))
+}
+
+# 引數是連結函數的反函數（plogis(E)、pnorm(E)、exp(E)、手寫的 logistic）時，回傳裡面的線性預測式 E，其餘照原樣。
+# 看各列讀到什麼時用：機率是共變量的曲線函數，會讓 cut_related() 的 R^2 偏大（同 jaba.rtmb 的 cut_row_args()）
+cut_linear <- function(e) {
+  strip <- function(x) {
+    while (is.call(x) && identical(x[[1]], as.name("(")) && length(x) == 2) x <- x[[2]]
+    x
+  }
+  inner <- function(x, funs = "exp") {
+    x <- strip(x)
+    if (is.call(x) && length(x) == 2 && is.name(x[[1]]) && as.character(x[[1]]) %in% funs) x[[2]]
+  }
+  known <- inner(e, c("exp", "ilogit", "expit", "plogis", "iprobit", "phi", "pnorm", "icloglog"))
+  if (!is.null(known)) return(known)
+  # 1 / (1 + exp(A)) 與 exp(E) / (1 + exp(E))
+  x <- strip(e)
+  if (!is.call(x) || !identical(x[[1]], as.name("/"))) return(e)
+  den <- strip(x[[3]])
+  if (!is.call(den) || !identical(den[[1]], as.name("+")) || length(den) != 3) return(e)
+  one <- which(c(identical(strip(den[[2]]), 1), identical(strip(den[[3]]), 1)))
+  a <- if (length(one) == 1) inner(den[[4 - one]])
+  if (is.null(a)) return(e)
+  if (identical(strip(x[[2]]), 1)) return(call("-", call("(", a)))
+  if (identical(inner(x[[2]]), a)) a else e
 }
 
 # 一個引數在一批列的值：長度 n 的向量、n x C 的矩陣，或（每列一個矩陣時）list
@@ -394,7 +420,8 @@ cut_eval <- function(pr, values, fold = cut_fold_density) {
   env <- list2env(c(ir$inputs[setdiff(names(ir$inputs), names(values))], values), parent = pr$eval$fun)
   out <- rep(NA_real_, pr$eval$n_row)
   for (b in pr$eval$groups) {
-    a <- lapply(stats::setNames(nm = names(b$args)), \(nm) cut_eval_arg(b$args[[nm]], b, nm, env))
+    e <- if (b$stoch && identical(fold, cut_fold_design)) b$design else b$args
+    a <- lapply(stats::setNames(nm = names(e)), \(nm) cut_eval_arg(e[[nm]], b, nm, env))
     x <- env[[b$target]]
     if (!b$stoch) {
       if (is.matrix(b$el)) x[as.vector(b$el)] <- as.vector(as.matrix(a$value)) else for (r in seq_len(b$n)) x[b$el[[r]]] <- as.vector(a$value[[r]])
@@ -431,7 +458,7 @@ cut_fold_args <- function(b, x, a) {
   }
   out
 }
-# 每一列的引數縮成一個數（各引數乘上不同的常數再相加，每一列的常數相同）
+# 每一列的引數縮成一個數（各引數乘上不同的常數再相加，每一列的常數相同）。引數用 cut_linear() 換過
 cut_fold_design <- function(b, x, a) {
   weight <- sqrt(c(2, 3, 5, 7, 11, 13, 17, 19, 23, 29))
   out <- 0
@@ -1347,16 +1374,17 @@ cut_row_reads <- function(ir, v, rows) {
 # 類別。n：獨立的單位數（x 是學校的變數時是學校數）。strong：R^2 到 0.1 而且 p < 1e-6 時停下來，其餘的印出來。
 # 第一步的偏誤和相關成比例，相關 0.15 的共變量在 20000 人時已經讓它的係數差 0.06；但 R^2 大不一定差得多，所以不全部停
 cut_related <- function(y, x, n = nrow(as.matrix(y))) {
-  tidy <- function(z) {
+  tidy <- function(z, least = 1e-8) {
     z <- as.matrix(z)
-    z <- z[, apply(z, 2, \(v) diff(range(v)) > 1e-8 * max(abs(v), 1)), drop = FALSE]
+    z <- z[, apply(z, 2, \(v) diff(range(v)) > max(least * max(abs(v)), 1e-8)), drop = FALSE]
     # 很多欄時（每題一欄）換成 60 個隨機的組合
     if (ncol(z) > 60) z <- sweep(z, 2, apply(z, 2, stats::sd), "/") %*% matrix(stats::rnorm(ncol(z) * 60), ncol(z))
     z
   }
   y <- tidy(y)
-  # 先捨入再挑欄：只差在第 9 位的欄（差分的誤差）捨入後是常數，SD 是 0
-  x <- signif(tidy(signif(as.matrix(x), 8)), 8)
+  # x 是差分（步長 1e-5）得到的：只差在第 5、6 位的欄是差分的誤差，不是讀到的東西（是共變量的曲線函數，算進去會多一個
+  # 自由度，R^2 偏大、p 也偏大）。先捨入再挑欄：只差在第 9 位的欄捨入後是常數，SD 是 0
+  x <- signif(tidy(signif(as.matrix(x), 8), 3e-5), 8)
   none <- list(r2 = 0, strong = FALSE)
   if (ncol(y) == 0 || ncol(x) == 0 || nrow(y) < 4) return(none)
   basis <- function(z) {
