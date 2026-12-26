@@ -57,6 +57,10 @@ The prior of a cut parameter may have an unknown parameter, \code{b ~ normal(0, 
 estimates \code{sb} and integrates \code{b} out with the Laplace approximation; the values that stage 2 gets are the modes of
 \code{b}. When another variable is marked, for example with \code{quadrature()}, write \verb{|> laplace() |> cut()}.
 
+An SD that is estimated at 0 has no standard error, and neither has a parameter at a bound of its prior. It is shown as 0 with a
+warning, and the other standard errors take the parameter as known. When a cut parameter has no standard error in stage 1, a
+warning names it: the standard errors of stage 2 can then be too small.
+
 Both stages integrate shared variables, such as school or rater effects, by the Laplace approximation, and variables of the
 units by quadrature. This also holds when the model marks them with \code{variational()}. One message then names the variables.
 
@@ -92,6 +96,7 @@ check runs before the fit, so it does not know which predictor matters. School e
 
 \code{jaba_cut()} also stops when the data of stage 1 do not determine a cut parameter, for example a DIF parameter that is cut
 without the difficulties. When only a prior with unknown parameters (\code{b ~ normal(mb, sb, dim = J)}) tells the two apart, it
-stops as well.
+stops as well. Thresholds are not determined when nobody chose two neighbouring categories of an item. The message names the
+item and the categories: join them with their neighbours.
 }
 

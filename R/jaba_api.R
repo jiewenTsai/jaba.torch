@@ -731,6 +731,10 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' estimates `sb` and integrates `b` out with the Laplace approximation; the values that stage 2 gets are the modes of
 #' `b`. When another variable is marked, for example with `quadrature()`, write `|> laplace() |> cut()`.
 #'
+#' An SD that is estimated at 0 has no standard error, and neither has a parameter at a bound of its prior. It is shown as 0 with a
+#' warning, and the other standard errors take the parameter as known. When a cut parameter has no standard error in stage 1, a
+#' warning names it: the standard errors of stage 2 can then be too small.
+#'
 #' Both stages integrate shared variables, such as school or rater effects, by the Laplace approximation, and variables of the
 #' units by quadrature. This also holds when the model marks them with `variational()`. One message then names the variables.
 #'
@@ -764,7 +768,8 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #'
 #' `jaba_cut()` also stops when the data of stage 1 do not determine a cut parameter, for example a DIF parameter that is cut
 #' without the difficulties. When only a prior with unknown parameters (`b ~ normal(mb, sb, dim = J)`) tells the two apart, it
-#' stops as well.
+#' stops as well. Thresholds are not determined when nobody chose two neighbouring categories of an item. The message names the
+#' item and the categories: join them with their neighbours.
 #'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.

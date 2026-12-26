@@ -5,8 +5,8 @@
 - The first stage held the mean of the latent variable at 0 and, with free slopes, its SD at 1. The second stage added
   `cut_loc_<name>` and `cut_scale_<name>` in some models only. This went by how the equations were written, and the numbers
   could be wrong without a message. jaba now works out from the model itself what sets the origin and the unit. The rule is
-  the one of `cut()` in jaba.rtmb. On 32 test models the two packages give the same estimates, and the same corrected standard
-  errors on 31. On the other one jaba.torch agrees with a calculation by hand. These models were wrong:
+  the one of `cut()` in jaba.rtmb. On 32 test models the two packages give the same estimates and the same corrected standard
+  errors. These models were wrong:
     - Free thresholds (`ordered_logistic()`, `ordered_probit()`, `partial_credit()`) with a latent mean that is not 0. In one
       model a slope was 0.37 for 0.72. The second stage now adds `cut_loc_<name>`.
     - Origin set by a difficulty that is fixed (`|> fix()`) or in `data`, or by a model without intercepts. The first stage now
@@ -26,6 +26,10 @@
 - `jaba_cut()` stops when the data of the first stage do not determine a cut parameter, such as a DIF parameter that is cut
   without the difficulties. This also holds when the difficulties have a prior with unknown parameters, such as
   `b ~ normal(mb, sb, dim = J)`: only that prior would then tell the two apart.
+- These checks do not depend on the unit of a covariate. With an income in a `gamma()` or `beta()` model, `jaba_cut()` could miss
+  that the covariate goes together with the predictors, and with very large numbers it could stop for no reason.
+- When the data do not determine a threshold because nobody chose some categories of an item, the message names the threshold,
+  the item and the categories.
 - `jaba_cut()` looks at the model near the starting values in steps that fit the size of the predictors. With `exp()` links and
   a predictor such as an income, a step could make the likelihood infinite, and the model was refused.
 - A latent variable without a mark and with SD 1 is integrated out in the first stage. The first stage estimated it person
@@ -52,6 +56,18 @@ The fit says when it does not use the method that the model marks. The estimates
 - `jaba_draws()` integrates shared variables by the Laplace approximation, also after a fit with collapsed variational inference. It
   now says so. On a MAP fit made with `psi =` it did not keep `psi` when it fitted the model again to start the sampler. It does
   now. This does not change the posterior that is sampled.
+
+Standard errors of `jaba_cut()`. The estimates do not change. Please compute these again.
+
+- When a covariate with a cut coefficient has large numbers, such as an income or a year, the corrected and the sandwich standard
+  errors were wrong. In a model with a year, the standard error of a regression coefficient was 0.70 and is now 0.079, as with the
+  same covariate centred.
+- An SD that is estimated at 0, such as the SD of school effects, has no standard error. `jaba_cut()` showed a number without
+  meaning, and in some data sets the other standard errors were wrong or missing. It now shows 0 with a warning, and the other
+  standard errors are those of the model with this SD at 0.
+- `jaba_cut()` warns when a cut parameter has no standard error in stage 1, for example because it is at a bound. Stage 2 takes it
+  as known. It also warns when two ordered thresholds are equal because nobody chose the category between them.
+- When stage 2 has no standard errors, `print()` says so. It called them corrected.
 
 Standard errors that left out some of the data. The estimates do not change. Please compute these again.
 

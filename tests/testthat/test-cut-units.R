@@ -1,7 +1,7 @@
 # jaba_cut()：兩步之間的原點與單位（R/cut_units.R）
 #   1. 逐列的對數密度（cut_logdens）對照 jaba.ir 的 ir_logjoint()
 #   2. 對照手算的兩步估計與修正的標準誤
-#   3. 32 個模式對照 jaba.rtmb（96923b3）的估計、標準誤與加的參數
+#   3. 32 個模式對照 jaba.rtmb的估計、標準誤與加的參數
 #   4. 停下來的情形與印出來的說明
 
 test_that("the row densities that find the origin and the unit agree with ir_logjoint()", {
