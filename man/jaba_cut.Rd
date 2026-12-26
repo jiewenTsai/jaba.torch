@@ -47,7 +47,8 @@ slope of the latent variable; the sandwich SE was within 4 percent.
 \item \code{"sandwich"} is the stacked sandwich SE from the scores of every unit in both stages (\code{\link[=jaba_casewise]{jaba_casewise()}}). It
 estimates the sampling SD of the two-stage estimates, for the same units in both stages, also when a stage is
 misspecified. Both stages need the same latent variable of the units, integrated by \code{quadrature()}, and no other
-integrated layer.
+integrated layer. Observations that do not read the latent variable, such as \code{z ~ normal(g, 1)}, belong to no unit.
+Each of them counts as one independent observation, and \code{print()} names them.
 \item \code{"naive"} takes the cut parameters as known.
 }
 
@@ -81,7 +82,12 @@ model. \code{print()} names what was added and says in which units the structura
 Stage 1 leaves out the predictors of the latent variable. When these go together with the items or covariates that a
 person has, or when an observation reads two related latent variables, the cut parameters are wrong also in large
 samples. With R^2 of 0.1 or more, \code{jaba_cut()} stops. A smaller R^2 that is not chance (p < 0.0001) gives a note with its
-size: compare the result with a fit without \code{cut()}. \code{jaba_cut()} also stops when the data of stage 1 do not determine a cut
-parameter, for example a DIF parameter that is cut without the difficulties.
+size: compare the result with a fit without \code{cut()}. The R^2 is the largest one over all combinations of the predictors. The
+check runs before the fit, so it does not know which predictor matters. School effects (random, or one intercept for each of
+20 or more schools) are not checked.
+
+\code{jaba_cut()} also stops when the data of stage 1 do not determine a cut parameter, for example a DIF parameter that is cut
+without the difficulties. When only a prior with unknown parameters (\code{b ~ normal(mb, sb, dim = J)}) tells the two apart, it
+stops as well.
 }
 

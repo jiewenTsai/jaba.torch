@@ -545,6 +545,7 @@ jaba_fit_once <- function(model, data, method, inits, coords, se, units, points,
   if (isTRUE(checks) && method %in% c("mml", "map", "laplace")) {
     sc <- jaba_check_slopes(jaba_mark_held(model, if (is.list(gm)) gm$held_how), fit)
     if (!is.null(sc)) fit$records$latent_slope <- sc
+    jaba_check_df(model, fit)
   }
   if (is_bayes) {
     oi <- if (is.list(gm)) gm$outer_info
@@ -675,7 +676,8 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' * `"sandwich"` is the stacked sandwich SE from the scores of every unit in both stages ([jaba_casewise()]). It
 #'   estimates the sampling SD of the two-stage estimates, for the same units in both stages, also when a stage is
 #'   misspecified. Both stages need the same latent variable of the units, integrated by `quadrature()`, and no other
-#'   integrated layer.
+#'   integrated layer. Observations that do not read the latent variable, such as `z ~ normal(g, 1)`, belong to no unit.
+#'   Each of them counts as one independent observation, and `print()` names them.
 #' * `"naive"` takes the cut parameters as known.
 #'
 #' The prior of a cut parameter may have an unknown parameter, `b ~ normal(0, sb, dim = J) |> cut()`. Stage 1 then
@@ -706,8 +708,13 @@ jaba_load <- function(file, ...) lumos_load(file, ...)
 #' Stage 1 leaves out the predictors of the latent variable. When these go together with the items or covariates that a
 #' person has, or when an observation reads two related latent variables, the cut parameters are wrong also in large
 #' samples. With R^2 of 0.1 or more, `jaba_cut()` stops. A smaller R^2 that is not chance (p < 0.0001) gives a note with its
-#' size: compare the result with a fit without `cut()`. `jaba_cut()` also stops when the data of stage 1 do not determine a cut
-#' parameter, for example a DIF parameter that is cut without the difficulties.
+#' size: compare the result with a fit without `cut()`. The R^2 is the largest one over all combinations of the predictors. The
+#' check runs before the fit, so it does not know which predictor matters. School effects (random, or one intercept for each of
+#' 20 or more schools) are not checked.
+#'
+#' `jaba_cut()` also stops when the data of stage 1 do not determine a cut parameter, for example a DIF parameter that is cut
+#' without the difficulties. When only a prior with unknown parameters (`b ~ normal(mb, sb, dim = J)`) tells the two apart, it
+#' stops as well.
 #'
 #' @param model A model from [jaba_model()] containing `cut()` declarations.
 #' @param data Named list or data.frame of observed data.

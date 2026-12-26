@@ -37,7 +37,14 @@ jaba_latent_slopes <- function(model, par_nat) {
     }
     for (i in seq_along(e)[-1L]) if (!is.null(e[[i]])) walk(e[[i]])
   }
-  for (s in st) if (length(s) == 3L && is.call(s[[3L]]) && isTRUE(s[[3L]]$observed)) walk(s[[3L]])
+  # 常態反應、平均數是潛在變數的線性式：斜率以反應的單位計，大小不說明什麼，而且適應性求積是精確的
+  exact <- function(e) {
+    d <- jaba_unpipe(e)$dist
+    if (!is.call(d) || !as.character(d[[1L]])[1L] %in% c("normal", "lognormal")) return(FALSE)
+    sdv <- if (length(d) >= 3L) d[[3L]]
+    !length(intersect(all.vars(sdv), names(lat))) && all(setdiff(all.names(d[[2L]]), all.vars(d[[2L]])) %in% c("+", "-", "*", "(", "["))
+  }
+  for (s in st) if (length(s) == 3L && is.call(s[[3L]]) && isTRUE(s[[3L]]$observed) && !exact(s[[3L]])) walk(s[[3L]])
   if (!length(out)) return(NULL)
   unique(do.call(rbind, out))
 }
@@ -67,4 +74,25 @@ jaba_check_slopes <- function(model, fit, steep = 5, flat = 0.05, warn = TRUE) {
     "jaba_fit: effect of the latent variable near zero (%s, threshold %g): those parameters carry almost no information",
     fmt(which(lo)), flat), call. = FALSE)
   list(slopes = sl, steep = which(hi), flat = which(lo), thresholds = c(flat = flat, steep = steep))
+}
+
+# student_t() 的自由度估到很大：那裡就是常態分配，概似對自由度是平的，最佳化器停在那裡也算收斂。
+# 從不好的起始值走過去時，估計值可以差很多而沒有訊息
+jaba_check_df <- function(model, fit, large = 1e4) {
+  nat <- tryCatch(fit$spec$module$transform$to_natural(fit$par), error = \(e) NULL)
+  if (is.null(nat) || !inherits(model, "jaba_dsl")) return(invisible())
+  st <- tryCatch(jaba_statements(model), error = \(e) NULL)
+  for (s in st) {
+    d <- if (length(s) == 3L && is.call(s[[3L]])) jaba_unpipe(s[[3L]])$dist
+    if (!is.call(d) || !identical(d[[1L]], as.name("student_t")) || length(d) < 2L) next
+    v <- intersect(all.vars(d[[2L]]), names(nat))
+    v <- v[vapply(v, \(x) max(as.numeric(nat[[x]])) > large, NA)]
+    if (length(v)) {
+      warning(sprintf(paste0("jaba_fit: the degrees of freedom `%s` of student_t() went to %.2g, where the t distribution is a normal ",
+        "distribution. The fit can stop there from poor starting values: fit again with inits = list(%s = 5) and keep the fit with ",
+        "the higher logLik(). If that one ends here too, use normal()"), v[1L], max(as.numeric(nat[[v[1L]]])), v[1L]), call. = FALSE)
+      return(invisible())
+    }
+  }
+  invisible()
 }
