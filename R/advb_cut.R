@@ -7,13 +7,13 @@
 # 標準誤（se = "corrected"，切斷後驗的標準誤：第二步的後驗變異加上第一步的不確定性。兩步用同一批單位時，它不是
 # 估計值在重複抽樣下的標準差，因為沒有兩步分數的共變數；se = "sandwich" 才是）：
 #   V = V2 + V2 C V1 Cᵀ V2，C = d(第二步的梯度)/d(ψc)，V1 是 ψc 的共變數，V2 是第二步外層參數的共變數
-#   C 用前向差分：每個 ψc 的元素移一小步，在第二步的估計值上算梯度。第二步的模式另外編譯一次、把 ψc 當成
+#   C 用前向差分：ψc 沿著 V1 的每個主軸移 h 個標準誤，在第二步的估計值上算梯度。第二步的模式另外編譯一次、把 ψc 當成
 #   參數（ψc ~ flat()，不進最佳化），移動 ψc 只是換一個輸入值，不必每次重建模式
 #   只修正第二步的外層參數。第二步 ψ 層的變數照原樣
 # se = "sandwich"（兩步堆疊的三明治，不必假設兩步的模式都對）：每個單位的影響函數
 #   IF1_i = J V1 s1_i（ψc，自然尺度），IF2_i = V2 (s2_i - C IF1_i)，V = sum_i IF2_i IF2_iᵀ，s 是 jaba_casewise() 的分數
 # 被切斷的變數要是第一步的外層參數或 ψ 層變數。其他情形（每個單位的潛在變項）拒絕
-cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), h = 1e-4, ...) {
+cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich", "naive"), h = 1e-3, ...) {
   se_given <- !missing(se)
   se <- match.arg(se)
   mods <- cut_modules(model, data, inits)
@@ -101,10 +101,32 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
     gens[[stage]] <<- g
     if (stage == 2L) say_marks(sp)
     fa <- c(list(spec = sp, se = se_fit), fa)
-    again <- jaba_class_fit(fa, g, setup, seed = setup_args$seed %||% 1L, caller = "jaba_cut")
+    # 警告（訊息矩陣不正定）先留著：只因為一個 SD 的估計值是 0 時，下面固定它再算就有標準誤
+    not_pd <- NULL
+    again <- withCallingHandlers(jaba_class_fit(fa, g, setup, seed = setup_args$seed %||% 1L, caller = "jaba_cut"), warning = \(w) {
+      if (!se_fit || !grepl("not positive definite", conditionMessage(w), fixed = TRUE)) return()
+      not_pd <<- w
+      invokeRestart("muffleWarning")
+    })
     f <- again$fit
     g <- again$gm
+    flat <- if (se_fit) cut_flat_scales(f)
+    if (length(flat) && is.null(f$vcov)) {
+      g2 <- g
+      g2$par <- f$par
+      fa$spec <- setup(g2)
+      fa$fixed <- cut_hold(f, flat, fa$fixed)
+      f2 <- tryCatch(suppressWarnings(jaba_run_fit(fa, g2)), error = \(e) NULL)
+      if (!is.null(f2$vcov) && f2$convergence == 0L) {
+        f <- f2
+        not_pd <- NULL
+      } else {
+        flat <- NULL
+      }
+    }
+    if (!is.null(not_pd)) warning(not_pd)
     f <- jaba_held_fit(f, g)
+    if (length(flat)) f <- cut_flat_se(f, flat)
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
     jaba_check_df(m, f, caller = "jaba_cut")
@@ -126,6 +148,14 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
   vals <- lapply(stats::setNames(psi_c, psi_c), \(v) to_arr(nat$est[nat$var == v], nat$shape[[v]]))
   v1 <- if (!is.null(nat$vcov)) nat$vcov[pick_idx, pick_idx, drop = FALSE]
   if (se != "naive" && is.null(v1)) stop("cut_fit: the first module has no covariance (its Hessian is not positive definite); use se = \"naive\"", call. = FALSE)
+  # 切斷的參數在第一步沒有標準誤（停在界限上，或估計成 0）：第二步的標準誤把它當成已知。fix() 固定的不用說
+  none <- unique(sub("\\[.*", "", c(s1$fit$records$at_bound, s1$fit$records$flat_scales)))
+  known <- if (se != "naive") which(diag(v1) == 0 & rep(psi_c, lengths(vals)) %in% none)
+  if (length(known)) {
+    of <- unlist(lapply(psi_c, \(v) if (length(vals[[v]]) == 1L) v else sprintf("%s[%s]", v, elem_index(vals[[v]]))))[known]
+    warning(sprintf(paste0("jaba_cut: %s %s no standard error in stage 1, so the standard errors of stage 2 take %s as known and can be too small"),
+      paste(sprintf("`%s`", utils::head(of, 6L)), collapse = ", "), if (length(of) == 1L) "has" else "have", if (length(of) == 1L) "it" else "them"), call. = FALSE)
+  }
   s2 <- run(mods$m2, c(data, vals), start_of(mods$m2), 2L)
   f2 <- s2$fit
   th2 <- setdiff(names(f2$par), f2$spec$psi)
@@ -169,9 +199,11 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
     # 編譯不出來（ψc 不能當成沒有限制的參數）時退回逐次重建
     if (!single) grad2 <- function(v) engine_of(build(mods$m2, c(data, v), start_of(mods$m2)))$eval(f2$par)$g
     g0 <- grad2(vals)
-    C <- vapply(seq_along(x1), \(i) {
-      hi <- h * (1 + abs(x1[i]))
-      xi <- replace(x1, i, x1[i] + hi)
+    # 沿著 V1 的主軸差分，V1 = L Lᵀ，每次移 h 個標準誤。一個元素一個元素移時，步長要配合它的單位（收入的係數是 3e-5），
+    # 而且截距和年份的係數相關到 0.999999：V1 裡抵消的部分會把 C 的捨入誤差放大一百萬倍
+    root <- cut_root(v1)
+    CL <- vapply(seq_len(ncol(root$L)), \(i) {
+      xi <- x1 + h * root$L[, i]
       at <- 0L
       v <- lapply(stats::setNames(psi_c, psi_c), \(nm) {
         sh <- nat$shape[[nm]]
@@ -180,11 +212,11 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
         at <<- at + n_el
         to_arr(b, sh)
       })
-      (grad2(v) - g0) / hi
+      (grad2(v) - g0) / h
     }, numeric(k2))
-    C <- matrix(C, k2)
+    CL <- matrix(CL, k2)
     V2 <- f2$vcov[seq_len(k2), seq_len(k2), drop = FALSE]
-    dV2 <- V2 %*% C %*% v1 %*% t(C) %*% V2
+    dV2 <- tcrossprod(V2 %*% CL)
     out$vcov[seq_len(k2), seq_len(k2)] <- V2 + dV2
     if (nrow(out$vcov) > k2) {
       # 第二步含 ψ 層時同步傳遞外層不確定性增量到 (θ, ψ) 與 (ψ, ψ) 區塊，維持聯合共變數正定
@@ -195,7 +227,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       out$vcov[seq_len(k2), (k2 + 1L):nrow(out$vcov)] <- t(out$vcov[(k2 + 1L):nrow(out$vcov), seq_len(k2)])
       out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] <- out$vcov[(k2 + 1L):nrow(out$vcov), (k2 + 1L):nrow(out$vcov)] + J2 %*% dV2 %*% t(J2)
     }
-    out$cross_hessian <- C
+    out$cross_hessian <- CL %*% root$inverse
     out$cross_single_compile <- single
     out$se_kind <- "corrected"
     if (se == "sandwich") {
@@ -208,7 +240,7 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       }
       both <- cut_scores(c1, c2, mods$from$renamed)
       if1 <- both$s1 %*% s1$fit$vcov %*% t(nat$jacobian[pick_idx, , drop = FALSE])
-      if2 <- (both$s2 - if1 %*% t(C)) %*% V2
+      if2 <- (both$s2 - if1 %*% t(root$inverse) %*% t(CL)) %*% V2
       out$outside <- both$outside
       out$vcov_cut_posterior <- out$vcov
       out$vcov <- crossprod(if2)
@@ -217,8 +249,90 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       out$se_kind <- "sandwich"
     }
   }
-  out$se <- sqrt(diag(out$vcov))
+  # 第二步的訊息矩陣不正定：沒有標準誤
+  if (is.null(out$vcov)) out$se_kind <- "none"
+  out$se <- if (is.null(out$vcov)) stats::setNames(rep(NA_real_, k2), rep(th2, vapply(f2$par[th2], \(t) as.integer(t$numel()), 1L))) else sqrt(diag(out$vcov))
   structure(out, class = "cut_fit")
+}
+
+# 估計成 0 的 SD（學校的變異是 0）：log 尺度上的目標是平的，曲率接近 0，可以是負的。它沒有標準誤，也不能讓其他參數沒有
+# 標準誤。log、logit 尺度的標準誤大於 20 的算（估計值不到標準誤的 1/20）。回傳在外層參數的自由向量裡的位置
+cut_flat_scales <- function(fit) {
+  psi <- fit$spec$psi %||% character()
+  th <- setdiff(names(fit$par), psi)
+  n <- vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)
+  meta <- fit$spec$module$fixed_meta
+  if (!all(th %in% names(meta))) return(integer())
+  on_log <- unlist(lapply(th, \(v) {
+    kind <- as.character(meta[[v]]$kind)[1L]
+    size <- if (kind == "ordered") lengths(meta[[v]]$tr_info$blocks)
+    # 有序的切點：每一塊的第一個照原樣，其餘是相差的 log
+    if (length(size) && sum(size) == n[[v]]) sequence(size) > 1L else rep(kind %in% c("log", "logit"), n[[v]])
+  }))
+  free <- !(fit$records$fixed_mask %||% rep(FALSE, sum(n)))
+  info <- rep(Inf, sum(n))
+  if (!is.null(fit$vcov)) {
+    info <- 1 / diag(fit$vcov)[seq_len(sum(n))]
+  } else if (is.matrix(fit$hessian) && nrow(fit$hessian) == sum(free)) {
+    info[free] <- diag(fit$hessian)
+  }
+  which(on_log & free & is.finite(info) & info < 1 / 400)
+}
+# 陣列各元素的編號："1"、"3, 2"
+elem_index <- function(x) {
+  if (length(dim(x)) < 2L) return(as.character(seq_along(x)))
+  apply(arrayInd(seq_along(x), dim(x)), 1L, paste, collapse = ", ")
+}
+# lumos_fit(fixed = )：元素 at 停在估計值
+cut_hold <- function(fit, at, fixed = NULL) {
+  th <- setdiff(names(fit$par), fit$spec$psi)
+  x <- lapply(fit$par[th], as.numeric)
+  of <- rep(th, lengths(x))
+  for (v in unique(of[at])) {
+    i <- match(at, which(of == v))
+    i <- i[!is.na(i)]
+    fixed[[v]] <- replace(as.numeric(fixed[[v]] %||% rep(NA_real_, length(x[[v]]))), i, x[[v]][i])
+  }
+  fixed
+}
+# 其他參數的共變異數以元素 at 為條件（當成已知），at 的列與欄是 0
+cut_flat_se <- function(fit, at) {
+  V <- fit$vcov
+  on <- at[diag(V)[at] > 0]
+  if (length(on)) {
+    keep <- setdiff(seq_len(nrow(V)), on)
+    B <- pd_inverse(V[on, on, drop = FALSE])
+    if (is.null(B)) return(fit)
+    V2 <- 0 * V
+    V2[keep, keep] <- V[keep, keep] - V[keep, on, drop = FALSE] %*% B %*% V[on, keep, drop = FALSE]
+    fit$vcov <- V2
+    fit$se <- stats::setNames(sqrt(pmax(diag(V2), 0)), names(fit$se))
+  }
+  th <- setdiff(names(fit$par), fit$spec$psi)
+  n <- vapply(fit$par[th], \(t) as.integer(t$numel()), 1L)
+  nm <- casewise_labels(fit$spec$module, th, n)
+  # 有序的切點：自由向量一塊接一塊（k[1, 1]、k[1, 2]……），元素的名稱是一欄接一欄
+  before <- rep(NA_character_, length(nm))
+  for (v in th) {
+    b <- if (identical(as.character(fit$spec$module$fixed_meta[[v]]$kind)[1L], "ordered")) fit$spec$module$fixed_meta[[v]]$tr_info$blocks
+    if (sum(lengths(b)) != n[[v]]) next
+    i <- which(rep(th, n) == v)
+    nm[i] <- nm[i][unlist(b)]
+    before[i] <- unlist(lapply(split(nm[i], rep(seq_along(b), lengths(b))), \(x) c(NA, x[-length(x)])))
+  }
+  fit$records$flat_scales <- nm[at]
+  some <- \(x) paste(utils::head(x, 6L), collapse = ", ")
+  for (o in at[!is.na(before[at])]) {
+    warning(sprintf(paste0("jaba_cut: the estimates of `%s` and `%s` are equal, as they are when nobody chose the category between them. ",
+      "The standard errors take the distance of 0 as known"), before[o], nm[o]), call. = FALSE)
+  }
+  at <- at[is.na(before[at])]
+  it <- if (length(at) == 1L) "it" else "them"
+  if (length(at)) {
+    warning(sprintf(paste0("jaba_cut: the likelihood is flat at the estimate of %s, as it is for an SD that is estimated at 0. There is no standard error ",
+      "for %s (shown as 0), and the other standard errors take %s as known"), some(sprintf("`%s`", nm[at])), it, it), call. = FALSE)
+  }
+  fit
 }
 
 # 敘述 v ~ ... |> fix(x) 的 x；沒有 fix() 或算不出來時是 NULL
@@ -324,8 +438,9 @@ print.cut_fit <- function(x, digits = 4L, ...) {
     },
     sandwich = say("SE: stacked sandwich over the units (", sh, ")", if (length(x$outside)) paste0(" and the observations of ",
       paste(sprintf("`%s`", x$outside), collapse = ", "), ", which belong to no unit"), ", the sampling SD of the two-stage estimates, also when a module is misspecified"),
+    none = say("SE: none, the information matrix of stage 2 is not positive definite"),
     say("SE: naive, the cut parameters are taken as known"))
-  if (x$se_kind != "naive" && identical(x$stage2$spec$psi_method, "cvi")) {
+  if (x$se_kind %in% c("corrected", "sandwich") && identical(x$stage2$spec$psi_method, "cvi")) {
     say("note: the SEs of ", paste(sprintf("`%s`", x$stage2$spec$psi), collapse = ", "), " are posterior SDs that take the cut parameters as known")
   }
   invisible(x)
@@ -340,6 +455,20 @@ summary.cut_fit <- function(object, ...) {
   tab$estimate[k] <- nat$est
   tab$se[k] <- se
   tab[c("par", "estimate", "se")]
+}
+
+# V = L Lᵀ，L 每個主軸一欄，inverse %*% L = I。先縮放成對角線是 1（參數的單位可以差很多）；變異是 0 的列（固定的元素）是 0
+cut_root <- function(V) {
+  on <- which(diag(V) > 0)
+  s <- sqrt(diag(V)[on])
+  e <- if (length(on)) eigen(0.5 * (V + t(V))[on, on, drop = FALSE] / outer(s, s), symmetric = TRUE) else list(values = numeric(), vectors = matrix(0, 0, 0))
+  keep <- e$values > 1e-13
+  size <- rep(sqrt(e$values[keep]), each = length(on))
+  L <- matrix(0, nrow(V), sum(keep))
+  inverse <- t(L)
+  L[on, ] <- s * e$vectors[, keep, drop = FALSE] * size
+  inverse[, on] <- t(e$vectors[, keep, drop = FALSE] / size / s)
+  list(L = L, inverse = inverse)
 }
 
 # generalized inverse of a covariance matrix: rows with variance 0 (fixed elements) stay 0. The matrix is scaled to a unit diagonal first,

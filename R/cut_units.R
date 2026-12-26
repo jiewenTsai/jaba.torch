@@ -1,7 +1,7 @@
 # cut() 兩步之間的原點與單位（dsl_cut.R 的 cut_modules() 用）
 #
-# 來源：jaba.rtmb 的 R/cut_units.R（2f2e8d4），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
-# 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
+# 來源：jaba.rtmb 的 R/cut_units.R（d8790d1），規則相同：第一步固定什麼、第二步加什麼、什麼時候停、印什麼。
+# 「# ---- 和 jaba.rtmb 相同的函數 ----」以下照抄，兩邊要一起改（test-cut-shared.R 會提醒）；以上改成不需要 RTMB：各列的對數密度由 IR 直接算
 # （cut_logdens()，不經過引擎），導數用七點的差分。適合搬到 jaba.ir，讓兩個引擎用同一份。
 #
 # 測量模組 p(y | theta, psi, xi)（psi 切斷、xi 沒有切斷）在 theta -> c + k * theta 之下，若有參數的變動能抵消，
@@ -107,9 +107,11 @@ cut_units <- function(mo) {
     labels = c(index(mo$first, mo$data1), index(mo$stmts, mo$data)))
 
   m1 <- do.call(c, lapply(mo$latent, \(v) first(v, s1$mean[own[[v]]], s1$sd[own[[v]]])))
+  natural1 <- cut_natural(probe1, null1)
   out <- list(m1 = m1, stmts = list(), added = list(), mapped = unique(cells$var[s2$map]), starts = starts,
-    notes = notes,
-    loose = cut_loose(null1, probe1$psi_par) %||% cut_loose_elements(probe1, mo, \(v) build(c(wide1, mo$first), mo$data1, c(mo$psi, v))))
+    notes = notes, loose = cut_loose(natural1, probe1$psi_par, natural1$labels) %||%
+      cut_loose_elements(probe1, mo, \(v) build(c(wide1, mo$first), mo$data1, c(mo$psi, v))))
+  if (!is.null(out$loose$elements)) out$loose$empty <- cut_empty(probe1, out$loose$elements, mo$obs1)
   if (length(s2$add) == 0) return(out)
 
   # 每個方向一個參數，名稱照它的樞紐：同一個矩陣的各欄合成一個向量
@@ -545,7 +547,7 @@ cut_null_run <- function(pr, hold) {
     d_par <- lapply(par$moves, \(m) {
       if (is.null(m$var)) {
         now <- start$p[m$at]
-        by <- pmax(abs(now), 1)
+        by <- pmax(abs(now), units[m$at])
         d <- along(\(t) {
           p <- start$p
           p[m$at] <- now + t * by
@@ -652,8 +654,34 @@ cut_par_moves <- function(pr, gid) {
   list(table = table %||% data.frame(name = character()), moves = moves)
 }
 
+# cut_null() 的 par 換成自然尺度的元素，每列一個，labels 是元素的名稱：有序的切點在自由向量裡是相差的 log，k[3, 2] 一個
+# 切點移動時兩個相差都變，照自由向量看會說成兩個切點
+cut_natural <- function(pr, null) {
+  one <- lapply(unique(null$par_names), \(v) {
+    x <- null$par[null$par_names == v, , drop = FALSE]
+    if (v %in% pr$soft) return(list(x = x, elem = pr$ir$layer$idx[[v]], var = v))
+    # 方向是在 cut_null() 的隨機點算的
+    p <- null$p[pr$names == v]
+    value <- \(p_v) as.vector(cut_values_at(pr, replace(null$p, pr$names == v, p_v))[[v]])
+    out <- vapply(seq_len(ncol(x)), \(j) {
+      size <- max(abs(x[, j]) / pmax(1, abs(p)))
+      if (size == 0) return(0 * value(p))
+      h <- 1e-4 / size
+      (value(p + h * x[, j]) - value(p - h * x[, j])) / (2 * h)
+    }, value(p))
+    n <- length(value(p))
+    list(x = matrix(out, n), elem = seq_len(n), var = v)
+  })
+  null$par <- do.call(rbind, lapply(one, `[[`, "x")) %||% null$par
+  null$par_names <- unlist(lapply(one, \(o) rep(o$var, nrow(o$x)))) %||% character()
+  null$labels <- unlist(lapply(one, \(o) ir_elem_names(pr$ir, o$var, o$elem)))
+  null
+}
+
 # 每個外層參數動多少才算「動一點」：它的係數是收入（4 萬）時，動 0.01 就讓線性預測式動 400、exp() 溢位。
-# 在起始值上動 1，看各列的分配引數動多少（各列裡的方均根，沒動的列不算），大於 1 的除以它。
+# 在起始值上看各列的分配引數動多快（各列裡的方均根，沒動的列不算），大於 1 的除以它。
+# 步長要很小：係數動 0.001 時收入已經讓線性預測式動 45，機率停在 0 或 1、exp() 溢位，看到的速度就不對。
+# 引數是機率時，動多快和起始的機率有關；潛在變數也動得了那一列時，除以潛在變數動 1 的變動，就是線性預測式的單位。
 # 先一個變數的元素一起動；動得都不大時就不用一個一個看。每個宣告最多抽 max_row 列
 cut_par_units <- function(pr, max_row = 2000) {
   out <- rep(1, length(pr$p))
@@ -661,19 +689,30 @@ cut_par_units <- function(pr, max_row = 2000) {
   rows <- sort(rows)
   sub <- pr
   sub$eval <- cut_eval_plan(pr$ir, rows)
-  args <- \(move) tryCatch(suppressWarnings(cut_eval(sub, cut_values_at(sub, pr$p + move), cut_fold_design)[rows]), error = \(e) NULL)
+  args <- function(move, shift = 0) {
+    tryCatch({
+      values <- cut_values_at(sub, pr$p + move)
+      # cut_values_at() 只換外層參數；潛在變數要自己放，不然讀到它的列都是 NA
+      for (v in c(pr$soft, pr$latent)) values[[v]][pr$ir$layer$idx[[v]]] <- 0.3 + if (v %in% pr$latent) shift else 0
+      suppressWarnings(cut_eval(sub, values, cut_fold_design)[rows])
+    }, error = \(e) NULL)
+  }
   base <- args(0)
   if (is.null(base)) return(out)
-  h <- 1e-3
+  h <- 1e-9
+  speed <- \(x) abs(x - base) / (h * pmax(1, abs(base)))
+  by_lat <- args(0, h)
+  by_lat <- if (is.null(by_lat)) 0 * base else speed(by_lat)
+  link <- ifelse(is.finite(by_lat) & by_lat > 1e-3, pmin(by_lat, 1), 1)
   change <- function(move) {
     x <- args(h * move)
     if (is.null(x)) return(0)
-    x <- abs(x - base) / (h * pmax(1, abs(base)))
+    x <- speed(x) / link
     x[is.finite(x)]
   }
   for (v in unique(pr$names)) {
     at <- which(pr$names == v)
-    if (max(change(replace(0 * out, at, sample(c(-1, 1), length(at), TRUE))), 0) < 10) next
+    if (max(change(replace(0 * out, at, sample(c(-1, 1), length(at), TRUE))), 0) < 3) next
     for (j in at) {
       x <- change(replace(0 * out, j, 1))
       x <- x[x > 0]
@@ -884,12 +923,14 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
     if (length(ir2$held[[v]]) > 0) x[elem %in% ir2$held[[v]], ] <- NA
     x
   }
-  at <- function(shift = NULL) {
+  # 步長小：引數裡有很大的共變量時（年份、收入），步長大的差分彎曲的誤差會蓋掉共變量自己的差異
+  h <- 1e-5
+  at <- function(shift = NULL, by = 1e-4) {
     values <- null1$point
     for (v in all1) values[[v]][] <- 0.3
     if (!is.null(shift)) {
       cols <- (seq_along(values[[shift$var]]) - 1L) %/% ir1$vars[[shift$var]]$dims[1] + 1L
-      values[[shift$var]][cols == shift$col] <- 0.3 + 1e-4
+      values[[shift$var]][cols == shift$col] <- 0.3 + by
     }
     values
   }
@@ -901,9 +942,9 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
   slow <- any(vapply(pr1$eval$groups, \(b) length(ls(b$slow)) > 0, NA))
   args_moved <- function(u, move) {
     values <- at()
-    values[[u]][] <- values[[u]] + 1e-3 * move
+    values[[u]][] <- values[[u]] + h * move
     x <- tryCatch(suppressWarnings(row_args(values)), error = \(e) NULL)
-    if (is.null(x) || !all(is.finite(x))) NULL else (x - args) / 1e-3
+    if (is.null(x) || !all(is.finite(x))) NULL else (x - args) / h
   }
   changes <- lapply(names(pr1$reads), \(u) {
     x <- cut_row_reads(ir1, u, rows)
@@ -971,7 +1012,7 @@ cut_check_design_run <- function(pr1, null1, pr2, null2, latent, obs1, predictor
     y <- y[has, , drop = FALSE]
     x <- x[x$elem %in% elem, ]
     # 每個元素讀到幾列、引數的和，與每個測量參數動一點時的變動（一個參數一欄，同樣的題本有同樣的值）
-    eff <- (row_args(at(list(var = v, col = j))) - args) / 1e-4
+    eff <- (row_args(at(list(var = v, col = j), h)) - args) / h
     sums <- cbind(tabulate(match(x$elem, elem)), as.vector(rowsum(args[match(x$row, rows)], x$elem)), read_changes(x, elem, eff))
     sums <- sums[, colSums(!is.finite(sums)) == 0, drop = FALSE]
     rel <- cut_related(y, sums, cut_n_units(sums, label_of(v, x, elem)))
@@ -1115,13 +1156,43 @@ cut_loose_elements <- function(pr, mo, probe_with, max_elem = 200, max_moved = 2
 # ---- 和 jaba.rtmb 相同的函數 ----
 
 # 潛在變數不動時，還有哪些切斷的參數可以動（測量模組只留讀到切斷參數的資料，難度與 DIF 只切斷 DIF 時就分不開）。
-# 回傳 NULL，或 cut（這些參數）與 with（一起動的、沒有切斷的參數）
-cut_loose <- function(null, psi_par) {
+# 回傳 NULL，或 cut（這些參數）、with（一起動的、沒有切斷的參數）與 elements（切斷的參數裡會動的元素）。
+# labels：各外層參數的元素名稱（k[3, 2]），和 null$par_names 對齊
+cut_loose <- function(null, psi_par, labels = NULL) {
   w <- null$par %*% cut_kernel(rbind(null$k, null$c))
   if (ncol(w) == 0) return(NULL)
-  moves <- unique(null$par_names[apply(abs(w), 1, max) > 1e-6 * max(abs(w))])
+  is_loose <- apply(abs(w), 1, max) > 1e-6 * max(abs(w))
+  moves <- unique(null$par_names[is_loose])
   if (!any(moves %in% psi_par)) return(NULL)
-  list(cut = intersect(moves, psi_par), with = setdiff(moves, psi_par))
+  list(cut = intersect(moves, psi_par), with = setdiff(moves, psi_par), elements = labels[is_loose & null$par_names %in% psi_par])
+}
+
+# 定不出來的切點 k[3, 2]：讀到它的作答裡有沒有沒人選的類別。elements：cut_loose() 的元素名稱。
+# 回傳一個句子，或 NULL（不是有序的類別，或每個類別都有人選）
+cut_empty <- function(m, elements, obs) {
+  ir <- m$ir
+  rows <- unlist(lapply(obs, \(v) ir_var_rows(ir, v)))
+  rows <- rows[ir$row_stoch[rows] & ir_row_dist(ir, rows) %in% c("dordlogit", "dordprobit", "dpcm", "dtppcm")]
+  if (length(rows) == 0) return(NULL)
+  one <- function(label) {
+    v <- sub("\\[.*", "", label)
+    if (is.null(ir$vars[[v]])) return(NULL)
+    e <- match(label, ir_elem_names(ir, v, seq_along(ir$values[[v]])))
+    x <- cut_row_reads(ir, v, rows)
+    of <- unique(x$row[x$elem %in% e])
+    if (length(of) == 0) return(NULL)
+    # 一列讀到的切點數加 1 是類別數
+    n_cat <- max(tabulate(match(x$row[x$row %in% of], of))) + 1L
+    y <- unlist(lapply(obs, \(o) as.numeric(ir$values[[o]])[which(ir$def[[o]] %in% of)]))
+    none <- setdiff(seq_len(n_cat), y)
+    if (length(none) > 0) paste(if (length(none) == 1) "category" else "categories", paste(none, collapse = " and "))
+  }
+  none <- lapply(stats::setNames(nm = elements), one)
+  none <- none[lengths(none) > 0]
+  if (length(none) == 0) return(NULL)
+  by <- split(names(none), unlist(none))
+  paste(vapply(names(by), \(k) sprintf("nobody chose %s of the item that reads %s", k, paste0("`", by[[k]], "`", collapse = ", ")), ""),
+    collapse = "; ")
 }
 
 cut_text_loose <- function(loose) {
@@ -1132,6 +1203,10 @@ cut_text_loose <- function(loose) {
       "parameters, and there only the prior of %s tells %s and %s apart. Give `%s` a prior with known numbers and cut it as well, ",
       "such as `%s ~ normal(0, 5, dim = ...) |> cut()`, or fit the model without cut()"), bt(loose$cut), bt(loose$with),
       bt(loose$cut), bt(loose$with), one, one))
+  }
+  if (!is.null(loose$empty)) {
+    return(sprintf(paste0("the data of the first step do not determine %s: %s. Join empty categories with their neighbours, ",
+      "or fit this item with fewer categories"), bt(loose$elements), loose$empty))
   }
   sprintf(paste0("the data of the first step do not determine %s. The first step uses only the data that read the cut ",
     "parameters%s"), bt(loose$cut), if (length(loose$with) == 0) "" else
@@ -1280,7 +1355,8 @@ cut_related <- function(y, x, n = nrow(as.matrix(y))) {
     z
   }
   y <- tidy(y)
-  x <- signif(tidy(x), 8)
+  # 先捨入再挑欄：只差在第 9 位的欄（差分的誤差）捨入後是常數，SD 是 0
+  x <- signif(tidy(signif(as.matrix(x), 8)), 8)
   none <- list(r2 = 0, strong = FALSE)
   if (ncol(y) == 0 || ncol(x) == 0 || nrow(y) < 4) return(none)
   basis <- function(z) {

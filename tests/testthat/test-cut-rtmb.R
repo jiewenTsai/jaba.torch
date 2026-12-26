@@ -1,7 +1,7 @@
 # jaba_cut() 與 jaba.rtmb 的 cut() 對照：32 個模式，theta 的平均數不是 0
-# cr_rtmb 是 jaba.rtmb（96923b3，method = "ml"，cut(se = "corrected")）的結果：第二步加了什麼、測量式有沒有換算、兩步的對數概似
+# cr_rtmb 是 jaba.rtmb（96923b3，d8790d1 再跑一次相同；method = "ml"，cut(se = "corrected")）的結果：第二步加了什麼、測量式有沒有換算、兩步的對數概似
 # （負值）、第二步的估計與標準誤（自然尺度，照 summary() 的順序，不含積掉的 u）。
-# a_gpcm 沒有標準誤：96923b3 的兩步修正在兩步的參數順序不同時對錯了欄；test-cut-units.R 有對照手算的同類模式
+# a_gpcm 的標準誤是 d8790d1 的：96923b3 的兩步修正在兩步的參數順序不同時對錯了欄
 
 cr_data <- local({
   set.seed(1); N <- 500; J <- 5
@@ -94,7 +94,7 @@ cr_rtmb <- list(
     se = c(0.11655, 0.068037, 0.072202)),
   a_gpcm = list(added = "cut_loc_theta cut_scale_theta", mapped = FALSE, ll = c(2734.57937, 2679.08022),
     est = c(-0.496789, 0.869237, 0.486379),
-    se = NULL),
+    se = c(0.081193, 0.056198, 0.049885)),
   b_known = list(added = "", mapped = FALSE, ll = c(1446.80734, 1415.2789),
     est = c(0.655116, 1.22316),
     se = c(0.076051, 0.12962)),
