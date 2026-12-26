@@ -107,3 +107,78 @@ test_that("jaba_fit(): school effects, counts and a time in seconds", {
     expect_equal(f$se[["g"]] * 5e7, f0$se[["g"]], tolerance = 2e-3)
   }
 })
+
+test_that("method = \"map\": no warning about a raw predictor when it is not the slope that has the large numbers", {
+  skip_if_not_installed("lumos")
+  set.seed(1)
+  N <- 240
+  G <- 12
+  sc <- rep(1:G, length.out = N)
+  z <- rnorm(N)
+  u <- rnorm(G, 0, .4)[sc]
+  n <- round(rnorm(N, 1000, 100))
+  d <- list(G = G, sc = sc, z = z, n = n, y = rpois(N, n * exp(-.5 + .1 * z + u)), yr = sample(2000:2020, N, TRUE))
+  # exposures
+  m <- jaba_model({
+    m0 ~ normal(0, 5); g ~ normal(0, 5); su ~ half_normal(3); u ~ normal(0, su, dim = G) |> laplace()
+    y ~ poisson(n * exp(m0 + g * z + u[sc]), observed = TRUE)
+  })
+  expect_silent(f <- jaba_fit(m, d, threads = 1L))
+  expect_identical(f$records$raw_units, "g")
+  # known standard errors
+  d$n <- round(rnorm(N, 400, 40))
+  d$y <- .2 + .1 * z + u + rnorm(N) / sqrt(d$n)
+  m <- jaba_model({
+    m0 ~ normal(0, 5); g ~ normal(0, 5); su ~ half_normal(3); u ~ normal(0, su, dim = G) |> laplace()
+    y ~ normal(m0 + g * z + u[sc], 1 / sqrt(n), observed = TRUE)
+  })
+  expect_silent(jaba_fit(m, d, threads = 1L))
+  # a year with priors so wide that they do not matter, and a year that is centred in the model
+  d$y <- .05 * (d$yr - 2010) + rnorm(N)
+  m <- jaba_model({ m0 ~ normal(0, 10000); g ~ normal(0, 5); e ~ half_normal(5); y ~ normal(m0 + g * yr, e, observed = TRUE) })
+  expect_silent(jaba_fit(m, d, threads = 1L))
+  m <- jaba_model({ m0 ~ normal(0, 5); g ~ normal(0, 5); e ~ half_normal(5); y ~ normal(m0 + g * (yr - 2010), e, observed = TRUE) })
+  expect_silent(jaba_fit(m, d, threads = 1L))
+})
+
+test_that("method = \"map\": a warning whenever the priors of the intercepts change the slope, also with small numbers or a large outcome", {
+  skip_if_not_installed("lumos")
+  set.seed(1)
+  N <- 300
+  G <- 15
+  sc <- rep(1:G, length.out = N)
+  yr <- sample(2000:2020, N, TRUE)
+  far <- "looks like the slope of a predictor whose mean is large for its SD"
+  # test scores with a mean of 500 and an SD of 100
+  m <- jaba_model({
+    m0 ~ normal(500, 200); g ~ normal(0, 50); e ~ half_normal(200); su ~ half_normal(50); u ~ normal(0, su, dim = G) |> laplace()
+    y ~ normal(m0 + g * x + u[sc], e, observed = TRUE)
+  })
+  d <- list(G = G, sc = sc, x = yr, y = 500 + 3 * (yr - 2010) + rnorm(G, 0, 25)[sc] + rnorm(N, 0, 95))
+  expect_warning(f <- jaba_fit(m, d, threads = 1L), paste0("`g` ", far))
+  d$x <- yr - 2010
+  expect_silent(f0 <- jaba_fit(m, d, threads = 1L))
+  expect_gt(coef(f0)[["g"]], 20 * coef(f)[["g"]])
+  # an age, in a design matrix: only its own column is named
+  age <- rnorm(N, 15.8, .3)
+  m <- jaba_model({ b ~ normal(0, 5, dim = 3); e ~ half_normal(5); y ~ normal(X %*% b, e, observed = TRUE) })
+  z <- rnorm(N)
+  expect_warning(jaba_fit(m, list(X = cbind(1, age, z), y = 1.5 * (age - 15.8) + .2 * z + rnorm(N)), threads = 1L), paste0("jaba_fit: `b\\[2\\]` ", far))
+  # thresholds in a matrix (graded response model)
+  J <- 4
+  d <- list(P = N, J = J, id = rep(1:N, J), it = rep(1:J, each = N), yr = yr)
+  l <- (.4 * (yr - 2010) / 6 + rnorm(N))[d$id] + rlogis(N * J)
+  d$y <- 1L + (l > -1) + (l > 1)
+  m <- jaba_model({
+    k ~ normal(0, 3, dim = c(J, 2)) |> ordered(); g ~ normal(0, 5); th ~ normal(g * yr, 1, dim = P) |> quadrature()
+    y ~ ordered_logistic(th[id], k[it, ], observed = TRUE)
+  })
+  expect_warning(jaba_fit(m, d, threads = 1L), paste0("`g` ", far))
+  # difficulties that are integrated out
+  x <- raw_x_data()
+  m <- jaba_model({
+    b ~ normal(0, 3, dim = J) |> laplace(); g ~ normal(0, 5); s ~ half_normal(3); theta ~ normal(g * yr, s, dim = N) |> quadrature()
+    y ~ bernoulli(logit = theta[id] - b[it], observed = TRUE)
+  })
+  expect_warning(jaba_fit(m, c(x$d, x$raw), threads = 1L), paste0("`g` ", far))
+})

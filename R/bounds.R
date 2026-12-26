@@ -101,8 +101,8 @@ gen_unbound <- function(gm) {
 }
 
 # 正定矩陣的反矩陣，先縮放成對角線是 1：共變量的單位很大時（年份、收入），原來的矩陣看起來像不正定，solve() 也會停下。
-# 不正定時 NULL
-pd_inverse <- function(H, tol = 1e-10) {
+# 不正定時 NULL。門檻和 lumos 的 um_flat_tol 相同
+pd_inverse <- function(H, tol = 1e-13) {
   H <- 0.5 * (H + t(H))
   d <- diag(H)
   if (!all(is.finite(H)) || any(d <= 0)) return(NULL)
