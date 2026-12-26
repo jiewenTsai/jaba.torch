@@ -54,7 +54,9 @@ jobs:
       - name: Build lumos again and require its engine
         if: runner.os != 'Windows'
         run: |
-          git clone --depth 1 https://github.com/jiewenTsai/lumos.git "$RUNNER_TEMP/lumos"
+          # the branch that Remotes in DESCRIPTION names, or main
+          ref=$(sed -n 's#^ *jiewenTsai/lumos@\([^, ]*\).*#\1#p' DESCRIPTION)
+          git clone --depth 1 --branch "${ref:-main}" https://github.com/jiewenTsai/lumos.git "$RUNNER_TEMP/lumos"
           R CMD INSTALL --no-multiarch "$RUNNER_TEMP/lumos"
           Rscript -e 'print(lumos::lumos_sitrep()); stopifnot(lumos::lumos_ad_available())'
 
