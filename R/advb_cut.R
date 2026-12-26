@@ -76,6 +76,15 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       stop("cut_fit: fixed names that are not parameters of either module: ", paste(setdiff(names(fixed_all), owners), collapse = ", "), call. = FALSE)
     }
   }
+  # 模式裡寫的方法沒有照用的（jaba_mark_notes()）：兩步合成一則。第一步停下時，離開之前說
+  gens <- list()
+  say_marks <- function(sp) {
+    h <- jaba_mark_notes(gens, sp, cut = TRUE)
+    if (length(h)) message("jaba_cut: ", paste(h, collapse = ". "))
+    gens <<- list()
+  }
+  on.exit(if (length(gens)) say_marks(sp1))
+  sp1 <- NULL
   run <- function(m, dat, st, stage, se_fit = TRUE) {
     g <- build(m, dat, st)
     # jaba_cut() 自己固定的（第一步沒有定住的平均數與 SD）不用說；其餘的說明不能有 cut_ 開頭的名稱
@@ -87,13 +96,18 @@ cut_fit <- function(model, data, inits = list(), se = c("corrected", "sandwich",
       fx <- fixed_all[intersect(names(fixed_all), names(g$par))]
       if (length(fx)) fa$fixed <- fx
     }
-    fa <- c(list(spec = setup(g), se = se_fit), fa)
+    sp <- setup(g)
+    sp1 <<- sp
+    gens[[stage]] <<- g
+    if (stage == 2L) say_marks(sp)
+    fa <- c(list(spec = sp, se = se_fit), fa)
     again <- jaba_class_fit(fa, g, setup, seed = setup_args$seed %||% 1L, caller = "jaba_cut")
     f <- again$fit
     g <- again$gm
     f <- jaba_held_fit(f, g)
     if (se_fit) f <- jaba_bound_se(f, caller = "jaba_cut")
     f <- jaba_dense_check(f, method = "mml", caller = "jaba_cut")
+    if (length(h <- jaba_mark_notes(list(g), sp, cut = TRUE))) f$records$marks <- h
     f$records$methods <- tryCatch(jaba_method_lines(g, f, "mml"), error = \(e) NULL)
     list(gen = g, fit = f)
   }

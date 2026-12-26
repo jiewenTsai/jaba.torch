@@ -199,6 +199,8 @@ jaba_score_check <- function(fit, nsim = 100L, n_draws = 200L, points_ref = NULL
   if (length(fit$records$fixed)) fail("fits with fixed parameters are not supported yet")
   nsim <- as.integer(nsim)
   if (is.na(nsim) || nsim < 10L) fail("`nsim` must be at least 10")
+  # 模式裡寫的方法沒有照用的，檢查的是實際用的方法：說一次
+  if (length(fit$records$marks)) message("jaba_score_check: ", paste(fit$records$marks, collapse = ". "))
   threads <- as.integer(threads %||% attr(fit$engine$um_fn, "um_threads", exact = TRUE) %||% 1L)
   t0 <- proc.time()[[3L]]
   pl <- sim_plan(fit)

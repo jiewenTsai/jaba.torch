@@ -54,7 +54,7 @@ specific factors \code{"auto"} is \code{"exact"}: the row-by-row algorithm of \c
 \item{fixed}{Optional named list of outer parameter elements fixed on the natural scale (\code{NA} for free elements). This argument does not take variables that are integrated out. \code{|> fix()} in the model does, see the section on fixed values. Not available with \code{method = "iwvi"}.}
 \item{threads}{Number of C++ worker threads (\code{NULL} = automatic physical cores).}
 \item{maxit}{Maximum outer optimizer iterations. With collapsed variational inference it caps the outer rounds: the smaller of \code{maxit} and the default 20 rounds is used, unless \code{cvi = list(max_rounds = )} is given.}
-\item{psi}{How the shared latent layer is handled (latent variables that the units have in common, such as raters or random item effects, marked \code{|> laplace()} or \code{|> variational()}). \code{"auto"} (default) follows the model: \code{|> variational()} (or its short form \code{|> vi()}) on the shared variable together with \code{|> quadrature()} on the variable of each unit gives collapsed variational inference, otherwise Laplace. \code{"cvi"} asks for collapsed variational inference on a model written with \code{|> laplace()}; it needs a variable integrated by quadrature for each unit. \code{"laplace"} uses the Laplace approximation and warns when it overrides a \code{|> variational()} in the model.}
+\item{psi}{How the shared latent layer is handled (latent variables that the units have in common, such as raters or random item effects, marked \code{|> laplace()} or \code{|> variational()}). \code{"auto"} (default) follows the model: \code{|> variational()} (or its short form \code{|> vi()}) on the shared variable together with \code{|> quadrature()} on the variable of each unit gives collapsed variational inference, otherwise Laplace. \code{"cvi"} asks for collapsed variational inference on a model written with \code{|> laplace()}; it needs a variable integrated by quadrature for each unit. \code{"laplace"} uses the Laplace approximation and warns when it overrides a \code{|> variational()} in the model. All shared variables get one method, see the section on marks.}
 \item{seed}{Integer random seed. It also sets the random starting values of latent classes, see that section.}
 
 \item{checks}{Run the default checks (\code{TRUE}). With \code{method = "mml"} or \code{"map"}: the quadrature check
@@ -131,6 +131,25 @@ fit <- jaba_fit(m, data)
 
 Each unit's latent variable is integrated out by quadrature, the shared layer gets a Gaussian whose precision matrix follows the graph of the model, and the outer parameters maximize the resulting lower bound. The printed objective is an estimate of that bound from \code{S} draws and quadrature, so it is not itself guaranteed to lie below the log-likelihood (\code{logLik()} warns that it is not a log-likelihood). \code{summary()} and \code{confint()} report the outer parameters with profiled linear-response standard errors and the shared layer with its posterior means and standard deviations. \code{fit$records$cvi} holds the number of draws, the rounds and the bound; \code{fit$records$psi_check} the check that doubles \code{S}.
 }
+\section{Marks that are not followed}{
+
+The marks in the model (\code{quadrature()}, \code{laplace()}, \code{variational()}) say how each latent variable is integrated out. In
+some models the fit uses another method. It then gives one message with the names of the variables, what the model says and
+what is used. \code{print()} repeats it, and \code{fit$records$marks} holds the text.
+
+\itemize{
+\item All shared variables get one method. When one is marked \code{laplace()} and another \code{variational()}, collapsed variational
+inference is used for all of them. \code{psi = "laplace"} uses the Laplace approximation for all of them, with a warning.
+\item \code{method = "map"}, \code{"mml"} and \code{"laplace"} integrate a variable of the units that is marked \code{variational()} by quadrature or by
+the Laplace approximation. \code{method = "elbo"}, the default for such a model, uses the variational approximation.
+\item With four or more latent variables per unit the integral uses quasi-Monte Carlo (Halton) points, also when the model has
+\code{quadrature(points = )}. The argument \code{points} of \code{jaba_fit()} gives a grid.
+}
+
+There is no message when an argument names the method itself, such as \code{method = "elbo"} with \code{quadrature()} in the model or
+\code{psi = "cvi"} when all shared variables are marked \code{laplace()}.
+}
+
 \section{Fixed values}{
 
 \verb{|> fix(values)} holds elements of a variable at known values (\code{NA} = free): \code{b ~ normal(0, 2, dim = J) |> fix(v)}. This
