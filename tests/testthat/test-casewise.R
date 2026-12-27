@@ -246,4 +246,8 @@ test_that("the derivatives without the C++ engine equal those with it", {
   fn <- \(v) torch::torch_sin(x[, 1] * v[1]) + x[, 2] * v[2]$pow(3)
   j <- \(engine) as.array(jaba.torch:::casewise_jacobian(fn, v, engine))
   expect_equal(j(FALSE), j(TRUE), tolerance = 1e-12)
+  # rows that no parameter reaches: the derivatives are 0
+  fn <- \(v) x[, 1] * 2
+  expect_identical(j(FALSE), matrix(0, 3L, 2L))
+  expect_equal(j(TRUE), j(FALSE))
 })
