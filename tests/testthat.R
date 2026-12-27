@@ -7,8 +7,8 @@ part <- as.integer(strsplit(if (nzchar(part)) part else "1/1", "/", fixed = TRUE
 files <- sort(sub("^test-(.*)[.]R$", "\\1", list.files("testthat", "^test-.*[.]R$")), method = "radix")
 
 # The files that take longest without the C++ engine, slowest first. They are dealt out before the others: 1 2 3 4 4 3 2 1 1 2 ...
-slow <- c("cut-scales", "dense-check", "laplace-se", "fixed-elements", "fix-cut-classes", "cut-rtmb", "map-priors", "casewise", "unbalanced-index",
-  "bounds", "factor-labels", "quad-check-folded")
+slow <- c("fixed-elements", "cut-scales", "dense-check", "fix-cut-classes", "laplace-se", "smooth-curve", "cut-rtmb", "raw-predictors",
+  "map-priors", "casewise", "cut-units", "unbalanced-index", "factor-labels")
 files <- c(intersect(slow, files), setdiff(files, slow))
 deal <- rep_len(c(seq_len(part[2]), rev(seq_len(part[2]))), length(files))
 
