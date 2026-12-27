@@ -151,7 +151,8 @@ test_that("jaba_simulate() with fix() on a parameter whose prior is estimated, a
 
 test_that("jaba_score_check() of a normal model with fixed elements finds no bias, and names the free elements", {
   skip_if_no_torch()
-  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", if (lumos::lumos_ad_available()) "cvi")) {
+  skip_if_not(lumos::lumos_ad_available())
+  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", "cvi")) {
     f <- cf_fit("|> quadrature()", sprintf("|> fix(vb%s)", rule), psi, cvi = if (psi == "cvi") list(S = 64L))
     t <- jaba_score_check(f, nsim = 20L, n_draws = 50L)$table
     expect_identical(t$parameter, c("m", "s", "sb", "e"))
