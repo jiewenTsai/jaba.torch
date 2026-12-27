@@ -2,12 +2,13 @@
 #
 # The versions of torch are the ones lumos is checked with. lumos looks for libtorch when it is built, and the step that
 # installs the dependencies builds it before libtorch is there. So lumos is built again after libtorch, and its C++ engine
-# is required. On Windows lumos has no engine: the tests that need it are skipped.
+# is required. On Windows lumos has no engine: the tests that need it are skipped, and the others take much longer. So
+# Windows has four jobs, and each runs one quarter of the test files (JABA_TEST_PART, read by tests/testthat.R).
 name: R-CMD-check
 
 on:
   push:
-    branches: [main, "dev/**", "feat/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -16,7 +17,7 @@ permissions:
 
 jobs:
   check:
-    name: ${{ matrix.os }} (R ${{ matrix.r }}, torch ${{ matrix.torch }})
+    name: ${{ matrix.os }} (R ${{ matrix.r }}, torch ${{ matrix.torch }})${{ matrix.part && format(', tests {0}', matrix.part) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -25,7 +26,10 @@ jobs:
         include:
           - {os: ubuntu-latest, r: release, torch: "0.17.0"}
           - {os: macos-latest, r: release, torch: "0.17.0"}
-          - {os: windows-latest, r: release, torch: "0.17.0"}
+          - {os: windows-latest, r: release, torch: "0.17.0", part: 1/4}
+          - {os: windows-latest, r: release, torch: "0.17.0", part: 2/4}
+          - {os: windows-latest, r: release, torch: "0.17.0", part: 3/4}
+          - {os: windows-latest, r: release, torch: "0.17.0", part: 4/4}
           - {os: ubuntu-latest, r: "4.5", torch: "0.16.3"}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -33,6 +37,7 @@ jobs:
       R_KEEP_PKG_SOURCE: "no"
       NOT_CRAN: "true"
       OMP_NUM_THREADS: 2
+      JABA_TEST_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
 

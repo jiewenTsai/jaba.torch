@@ -611,6 +611,8 @@ casewise_jacobian <- function(fn, v, engine = lumos::lumos_ad_available()) {
   torch::with_enable_grad({
     vr <- v$detach()$clone()$requires_grad_(TRUE)
     y <- fn(vr)
+    # rows that no parameter reaches, such as fixed elements that count as data under a prior without unknown parameters
+    if (!y$requires_grad) return(torch::torch_zeros(c(y$numel(), vr$numel()), dtype = vr$dtype, device = vr$device))
     w <- torch::torch_zeros_like(y)$detach()$requires_grad_(TRUE)
     g <- torch::autograd_grad(y, vr, grad_outputs = w, create_graph = TRUE)[[1]]
     cols <- lapply(seq_len(vr$numel()), \(j) torch::autograd_grad(g[j], w, retain_graph = TRUE)[[1]])

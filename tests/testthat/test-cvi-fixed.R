@@ -51,6 +51,7 @@ cf_fit <- function(th, b, psi = "cvi", ...) {
 
 test_that("CVI with fix() on the raters, the persons or both equals the exact answer under both rules", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   for (rule in c(FALSE, TRUE)) {
     fix <- \(v) sprintf("|> fix(%s%s)", v, if (rule) ", as_data = TRUE" else "")
     cases <- list(
@@ -80,6 +81,7 @@ test_that("CVI with fix() on the raters, the persons or both equals the exact an
 
 test_that("the stacked prior and log density equal the sum over the draws when elements are fixed", {
   skip_if_no_torch()
+  skip_if_not(lumos::lumos_ad_available())
   for (rule in c("", ", as_data = TRUE")) for (bayes in c(FALSE, TRUE)) {
     gm <- jaba.torch:::gen_model(cf_model("|> quadrature()", sprintf("|> fix(vb%s)", rule)), cf_data, bayes = bayes)
     set.seed(9)
@@ -103,7 +105,7 @@ test_that("the stacked prior and log density equal the sum over the draws when e
 test_that("simulated data keep the fixed elements at their values under both rules", {
   skip_if_no_torch()
   d <- cf_data
-  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", "cvi")) {
+  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", if (lumos::lumos_ad_available()) "cvi")) {
     f <- cf_fit(sprintf("|> fix(vt%s)", rule), sprintf("|> fix(vb%s)", rule), psi)
     s <- jaba_simulate(f, nsim = 40L, seed = 4L)
     expect_setequal(names(s[[1L]]$data), names(d))
@@ -149,7 +151,7 @@ test_that("jaba_simulate() with fix() on a parameter whose prior is estimated, a
 
 test_that("jaba_score_check() of a normal model with fixed elements finds no bias, and names the free elements", {
   skip_if_no_torch()
-  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", "cvi")) {
+  for (rule in c("", ", as_data = TRUE")) for (psi in c("laplace", if (lumos::lumos_ad_available()) "cvi")) {
     f <- cf_fit("|> quadrature()", sprintf("|> fix(vb%s)", rule), psi, cvi = if (psi == "cvi") list(S = 64L))
     t <- jaba_score_check(f, nsim = 20L, n_draws = 50L)$table
     expect_identical(t$parameter, c("m", "s", "sb", "e"))
