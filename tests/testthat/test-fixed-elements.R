@@ -297,11 +297,13 @@ test_that("crossed effects with fixed elements: Laplace, collapsed variational i
     o2 <- he_hess_max(c(0, -0.3, -0.2), \(q) if (any(abs(q) > 4)) -1e6 else ll(exp(q), as) + sum(dnorm(exp(q), 0, 2, log = TRUE)))
     expect_equal(unname(coef(g)[1:3]), exp(o2$par), tolerance = 1e-4)
     # CVI：常態模式的變分分配是準的
+    if (!lumos::lumos_ad_available()) next
     g <- he_fit(m, d, method = "mml", psi = "cvi", cvi = list(S = 64))
     expect_equal(unname(coef(g)[1:3]), exp(o$par), tolerance = 1e-3)
     expect_equal(-g$value, -o$value, tolerance = 1e-5)
     expect_equal(as.data.frame(summary(g))$se[4:5], c(0, 0))
   }
+  skip_if_not(lumos::lumos_ad_available())
   dr <- suppressWarnings(suppressMessages(jaba_draws(m, d, n_samples = 40, n_warmup = 40, units = TRUE, seed = 1)))
   expect_equal(unname(colMeans(dr$units$psi_draws)[1:2]), c(0.5, -1))
   expect_equal(unname(dr$units$psi_sd[1:2]), c(0, 0))
