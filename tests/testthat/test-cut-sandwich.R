@@ -78,6 +78,7 @@ test_that("se = \"sandwich\" with other units in the two stages names se = \"cor
 })
 
 test_that("collapsed variational inference: the shared effects are listed with their own estimates", {
+  skip_if_not(lumos::lumos_ad_available())
   skip_if_not_installed("lumos")
   set.seed(2)
   N <- 80
