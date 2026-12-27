@@ -55,6 +55,57 @@ test_that("se = \"sandwich\" is the stacked sandwich of a hand-written two-step 
   expect_equal(cm$se, cf$se, tolerance = 1e-8)
 })
 
+test_that("se = \"sandwich\" with other units in the two stages names se = \"corrected\", which works", {
+  skip_if_not_installed("lumos")
+  set.seed(1)
+  N <- 120
+  J <- 4
+  id <- rep(1:N, J)
+  it <- rep(1:J, each = N)
+  th <- rnorm(N)
+  et <- 0.5 * th + rnorm(N, 0, 0.8)
+  d <- list(N = N, J = J, id = id, it = it, y = th[id] - it / 2 + rnorm(N * J), w = et[id] - it / 3 + rnorm(N * J))
+  # stage 1 measures theta and eta apart (2 N units), stage 2 joins them by the regression (N units)
+  m <- jaba_model({
+    b ~ normal(0, 5, dim = J) |> cut(); k ~ normal(0, 5, dim = J) |> cut(); g ~ normal(0, 5); s ~ half_normal(2)
+    theta ~ normal(0, 1, dim = N) |> quadrature()
+    eta ~ normal(g * theta, s, dim = N) |> quadrature()
+    y ~ normal(theta[id] - b[it], 1, observed = TRUE); w ~ normal(eta[id] - k[it], 1, observed = TRUE)
+  })
+  expect_error(jaba_cut(m, d, se = "sandwich", threads = 1L), "stage 1 has 240 and stage 2 has 120.*Use se = \"corrected\"")
+  f <- jaba_cut(m, d, se = "corrected", threads = 1L)
+  expect_true(all(f$se > 0))
+})
+
+test_that("collapsed variational inference: the shared effects are listed with their own estimates", {
+  skip_if_not(lumos::lumos_ad_available())
+  skip_if_not_installed("lumos")
+  set.seed(2)
+  N <- 80
+  J <- 4
+  R <- 6
+  id <- rep(1:N, J)
+  it <- rep(1:J, each = N)
+  r <- sample(R, N * J, TRUE)
+  v <- rnorm(R, 0, 0.7)
+  d <- list(N = N, J = J, R = R, id = id, it = it, r = r, y = rnorm(N)[id] - it / 2 + v[r] + rnorm(N * J, 0, 0.5))
+  m <- jaba_model({
+    b ~ normal(0, 5, dim = J) |> cut(); s ~ half_normal(2); sr ~ half_normal(2); e ~ half_normal(2)
+    v ~ normal(0, sr, dim = R) |> laplace()
+    theta ~ normal(0, s, dim = N) |> quadrature()
+    y ~ normal(theta[id] - b[it] + v[r], e, observed = TRUE)
+  })
+  f <- jaba_cut(m, d, psi_method = "cvi", threads = 1L)
+  a <- jaba_cut(m, d, threads = 1L)
+  s <- summary(f)
+  at <- grepl("^v\\[", s$par)
+  expect_identical(s$par, summary(a)$par)
+  expect_equal(sum(at), R)
+  expect_gt(cor(s$estimate[at], v), 0.95)
+  expect_equal(s$estimate[at], summary(a)$estimate[at], tolerance = 0.05)
+  expect_output(print(f), "the SEs of `v` are posterior SDs that take the cut parameters as known", fixed = TRUE)
+})
+
 test_that("se = \"sandwich\" stops before any fit when the units cannot be matched", {
   set.seed(1)
   d <- list(z1 = rnorm(20), y2 = rnorm(20), x1 = rnorm(20))

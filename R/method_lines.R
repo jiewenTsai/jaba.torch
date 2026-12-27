@@ -1,3 +1,65 @@
+# 使用者在模式裡寫的計算方法：具名字串，變數 → 寫的字（vi() 與 variational() 照原樣）。rules 是 jaba.ir 讀到的，
+# jaba_model(inference = ) 給的只在那裡。latent() 是「自動選」，不是一種方法
+jaba_marks <- function(dsl, rules) {
+  rules <- vapply(rules, `[[`, character(1), "rule")
+  rules <- rules[rules %in% c("quadrature", "laplace", "vi")]
+  out <- ifelse(rules == "vi", "variational", rules)
+  for (s in jaba_statements(dsl)) {
+    v <- if (is.name(s[[2L]])) as.character(s[[2L]]) else next
+    if (v %in% names(rules) && identical(rules[[v]], "vi") && identical(jaba_unpipe(s[[3L]])$how, "vi")) out[[v]] <- "vi"
+  }
+  out
+}
+
+# 模式裡寫的方法沒有照用時的說明：shared 共用層只用一種方法；unit 單位層的 variational() 改用求積或 Laplace；
+# points 四維以上改用 Halton 點，標記裡的點數沒有用到。引數直接指名方法時（method = "elbo" 配 quadrature()、psi = "cvi" 配
+# laplace()）是使用者自己選的，不說。gms：一個模組，或 jaba_cut() 兩步的兩個模組（合成一則）
+jaba_mark_notes <- function(gms, sp, method = "mml", cut = FALSE) {
+  marks <- unlist(lapply(gms, \(g) g$marks))
+  marks <- marks[!duplicated(names(marks))]
+  if (!length(marks)) return(character())
+  nm <- function(v) paste(sprintf("`%s`", v), collapse = ", ")
+  # "`a`, `b` are marked laplace() and `c` is marked variational()"
+  written <- function(v) paste(vapply(unique(marks[v]), \(m) {
+    w <- v[marks[v] == m]
+    sprintf("%s %s marked %s()", nm(w), if (length(w) > 1L) "are" else "is", m)
+  }, character(1)), collapse = " and ")
+  # 第二步的共用變數最完整，照它的順序
+  shared <- unique(unlist(lapply(rev(gms), `[[`, "psi")))
+  vi <- names(marks)[marks %in% c("vi", "variational")]
+  vi_shared <- intersect(shared, vi)
+  other <- intersect(shared, names(marks)[marks == "laplace"])
+  cvi <- identical(sp$psi_method, "cvi")
+  out <- character()
+  if (cvi && length(vi_shared) && length(other)) {
+    out[["shared"]] <- sprintf("%s. One method is used for all shared variables: collapsed variational inference for %s%s",
+      written(intersect(shared, c(other, vi_shared))), nm(shared), if (cut) "" else ". psi = \"laplace\" uses the Laplace approximation for them")
+  } else if (!cvi && length(vi_shared)) {
+    out[["shared"]] <- sprintf("%s, but %s uses the Laplace approximation%s%s", written(vi_shared),
+      if (cut) "jaba_cut()" else "psi = \"laplace\"", if (length(shared) > length(vi_shared)) sprintf(" for all shared variables (%s)", nm(shared)) else "",
+      if (cut) "" else ". psi = \"auto\" uses collapsed variational inference")
+  }
+  d <- max(0L, unlist(lapply(gms, \(g) as.integer(g$d %||% 0L))))
+  halton <- identical(sp$nodes, "halton") || (d >= 4L && !isTRUE(sp$points_given) && !identical(sp$nodes, "grid"))
+  by_args <- method %in% c("elbo", "iwvi")
+  vi_unit <- setdiff(vi, shared)
+  if (length(vi_unit) && !by_args) {
+    out[["unit"]] <- sprintf("%s, but %s uses %s%s", written(vi_unit), if (cut) "jaba_cut()" else sprintf("method = \"%s\"", method),
+      if (method == "laplace" || (!halton && identical(as.integer(sp$points), 1L))) "the Laplace approximation" else
+        if (halton) "adaptive quasi-Monte Carlo" else "adaptive quadrature",
+      if (cut) "" else if (length(shared)) sprintf(". method = \"elbo\" is not available with shared variables (%s)", nm(shared)) else
+        ". method = \"elbo\" uses the variational approximation")
+  }
+  pts <- Filter(\(v) !v %in% shared && !is.null(unlist(lapply(gms, \(g) g$rules[[v]]$points))), names(marks)[marks == "quadrature"])
+  if (length(pts) && d >= 4L && halton && !by_args && method != "laplace") {
+    k <- max(unlist(lapply(gms, \(g) lapply(pts, \(v) as.integer(g$rules[[v]]$points)))))
+    out[["points"]] <- sprintf(paste0("%s %s marked quadrature(points = ), but with %d latent variables per unit the integral uses quasi-Monte Carlo ",
+      "(Halton) points and not a grid. points = %d uses a grid with %d points in each dimension"),
+      nm(pts), if (length(pts) > 1L) "are" else "is", d, k, k)
+  }
+  out
+}
+
 # 每個潛在變項實際用的計算方法、生效的先驗與標準誤的意義，一行一件事（records$methods）。
 # lumos 的 print() 與 summary() 印這些行
 jaba_method_lines <- function(gm, fit, method, map = NULL) {
@@ -21,7 +83,7 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
       "variational, one normal distribution per unit (ELBO, a lower bound)"
     } else if (method == "laplace" || (d <= 3L && identical(as.integer(sp$points), 1L))) {
       "Laplace approximation"
-    } else if (d >= 4L || identical(sp$nodes, "halton")) {
+    } else if (identical(sp$nodes, "halton") || (d >= 4L && !isTRUE(sp$points_given) && !identical(sp$nodes, "grid"))) {
       sprintf("adaptive quasi-Monte Carlo, %s Halton points for %d dimensions", K, d)
     } else {
       sprintf("adaptive quadrature(%d)%s", as.integer(sp$points), if (d > 1L) sprintf(" in each of %d dimensions", d) else "")
@@ -33,7 +95,7 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
   }
   if (length(bk$enumerate)) out <- c(out, sprintf("%s: exact sum over the classes", nm(bk$enumerate)))
   if (length(gm$psi)) {
-    q <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1)))
+    q <- sum(vapply(gm$psi, \(v) as.integer(gm$par[[v]]$numel()), integer(1))) - length(unlist(gm$psi_held))
     out <- c(out, if (identical(sp$psi_method, "cvi")) {
       sprintf("%s: collapsed variational inference (%s draws); the objective estimates a lower bound and is not itself a guaranteed bound",
         nm(gm$psi), fit$records$cvi$S %||% sp$cvi$S %||% 16L)
@@ -41,6 +103,9 @@ jaba_method_lines <- function(gm, fit, method, map = NULL) {
       sprintf("%s: Laplace approximation (%d effects together)", nm(gm$psi), q)
     })
   }
+  # 模式裡寫的方法沒有照用的（jaba_mark_notes()，擬合時也說過一次）
+  if (length(fit$records$marks)) out <- c(out, paste0("marks: ", fit$records$marks))
+  out <- c(out, gm$held_notes)
   if (!is.null(map)) {
     fl <- map$slope_params
     if (length(fl) && identical(map$slope_prior, "float")) {

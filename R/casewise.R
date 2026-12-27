@@ -17,14 +17,19 @@
 #' log prior. The centred scores \eqn{\tilde s_i = s_i - \bar s} (Debelak, Pawel, Strobl &
 #' Merkle, 2022), which equal \eqn{s_i} plus each unit's share of the prior gradient, are used
 #' by [jaba_score_test()], [jaba_ipcr()] and [jaba_dif_tree()]. For a maximum likelihood fit
-#' (`method = "mml"`) they are the scores themselves.
+#' (`method = "mml"`) they are the scores themselves, unless some observations belong to no unit.
+#'
+#' **Observations that belong to no unit**, such as `z ~ normal(m, 1)` with an `m` that the units read too. They
+#' are not in `loglik`. Their scores are in `scores_outside`, one row for each observation. The scores of the units
+#' then do not sum to zero, so the scores are centred.
 #'
 #' @param fit A fit of [jaba_fit()] with `method = "map"` or `"mml"`.
 #' @param points Gauss-Hermite points per latent dimension; `NULL` uses 21, 11, 7 and 5 for 1,
 #'   2, 3 and more dimensions.
 #' @param chunk Units per block (memory).
 #' @return A list: `loglik` (per unit), `loglik_total`, `loglik_fit` (minus the objective of the
-#'   fit when it has no prior), `scores`, `scores_centred` (units x parameters), `ipc`
+#'   fit when it has no prior), `scores`, `scores_centred` (units x parameters), `scores_outside`
+#'   (observations that belong to no unit x parameters, or `NULL`), `ipc`
 #'   (\eqn{\hat\beta + n H^{-1}\tilde s_i}, with \eqn{H} the Hessian of the objective; `NULL`
 #'   without it), `eap` and `post_sd` (units x latent dimensions), `points`, `bayes`.
 #' @references Debelak, R., Pawel, S., Strobl, C., & Merkle, E. C. (2022). Score-based
@@ -87,16 +92,21 @@ jaba_casewise <- function(fit, points = NULL, chunk = 4096L) {
   colnames(S) <- lab
   loglik <- unlist(lapply(res, `[[`, "loglik"), use.names = FALSE)
   bayes <- isTRUE(mod$bayes)
-  Sc <- if (bayes) sweep(S, 2, colMeans(S)) else S
+  # 不屬於任何單位的資料列也提供分數：單位的分數加起來就不是 0，檢定用置中的
+  So <- if (is.function(mod$outer_rows)) {
+    as.matrix(casewise_jacobian(\(v) mod$outer_rows(unflat(v)), pv))
+  }
+  if (!is.null(So)) dimnames(So) <- list(mod$outer_rows_of, lab)
+  Sc <- if (bayes || !is.null(So)) sweep(S, 2, colMeans(S)) else S
   H <- fit$hessian
   ipc <- NULL
   if (!is.null(H) && all(dim(H) == ncol(S)) && all(is.finite(H))) {
-    Hi <- tryCatch(solve(H), error = \(e) NULL)
+    Hi <- pd_inverse(H)
     if (!is.null(Hi)) ipc <- sweep(n * Sc %*% Hi, 2, as.numeric(pv), `+`)
     if (!is.null(ipc)) colnames(ipc) <- lab
   }
   list(loglik = loglik, loglik_total = sum(loglik), loglik_fit = if (!bayes) -fit$value else NA_real_,
-    scores = S, scores_centred = Sc, ipc = ipc,
+    scores = S, scores_centred = Sc, scores_outside = So, ipc = ipc,
     eap = do.call(rbind, lapply(res, `[[`, "eap")), post_sd = do.call(rbind, lapply(res, `[[`, "post_sd")),
     points = points, bayes = bayes)
 }
@@ -115,14 +125,125 @@ casewise_module <- function(fit) {
   }
   if (!is.numeric(mod$d) || mod$d < 1L) stop("jaba_casewise: the model has no latent variable per unit", call. = FALSE)
   if (!is.function(mod$lj)) stop("jaba_casewise: the module has no per-unit log density", call. = FALSE)
+  if (!is.null(mod$unit_held) && any(rowSums(mod$unit_held$free) == 0)) {
+    stop("jaba_casewise: fix() holds the latent variable of some units, and this engine computes no scores for them. ",
+      "Fit the model without fix(), or without these units", call. = FALSE)
+  }
   mod
 }
 
-# 參數的標籤：模組的自然尺度名稱只有在長度和未受限向量相同時才能用（衍生量、fix()、lkj_corr 等會不同）
+# 未受限向量每個元素的標籤。一個變數要估計的元素（種類是 "outer"，fix() 固定的不是）和它的未受限元素一樣多時用
+# 模組的自然尺度名稱（a[3]、b[item08]），否則（lkj_corr、dirichlet）照順序編號
 casewise_labels <- function(mod, nm, len) {
-  tn <- mod$transform$names
-  if (!is.null(tn) && length(tn) == sum(len)) return(tn)
-  unlist(lapply(nm, \(k) if (len[[k]] == 1L) k else sprintf("%s[%d]", k, seq_len(len[[k]]))), use.names = FALSE)
+  lab <- mod$transform$names[mod$transform$kinds == "outer"]
+  of <- sub("\\[.*", "", lab)
+  unlist(lapply(nm, \(k) {
+    own <- lab[of == k]
+    if (length(own) == len[[k]]) own else if (len[[k]] == 1L) k else sprintf("%s[%d]", k, seq_len(len[[k]]))
+  }), use.names = FALSE)
+}
+
+# fix() 固定了元素的模式：lumos 的結果用使用者的元素編號（Hessian 的列名），ψ 層固定的元素沒有不確定性
+jaba_held_fit <- function(fit, gm) {
+  if (!is.list(gm) || !length(gm$held_notes)) return(fit)
+  psi <- gm$psi %||% character()
+  th <- setdiff(names(fit$par), psi)
+  len <- vapply(fit$par, \(t) as.integer(t$numel()), integer(1))
+  lab <- casewise_labels(gm, th, len)
+  free <- !(fit$records$fixed_mask %||% rep(FALSE, length(lab)))
+  if (!is.null(fit$hessian) && nrow(fit$hessian) == sum(free)) {
+    if (length(fit$records$raw_units)) fit$records$raw_units <- lab[free][match(fit$records$raw_units, rownames(fit$hessian))]
+    dimnames(fit$hessian) <- list(lab[free], lab[free])
+  }
+  if (length(fit$records$fixed)) fit$records$fixed <- lab[!free]
+  fit$units <- jaba_held_units(fit$units, gm$unit_held)
+  class(fit) <- unique(c("jaba_held_fit", class(fit)))
+  at <- jaba_held_psi(gm, len)
+  if (!length(at)) return(fit)
+  if (length(fit$records$cvi$psi_sd)) fit$records$cvi$psi_sd[at] <- 0
+  k <- sum(len[th])
+  if (!is.null(fit$vcov) && nrow(fit$vcov) > k) {
+    fit$vcov[k + at, ] <- 0
+    fit$vcov[, k + at] <- 0
+    if (length(fit$se) == nrow(fit$vcov)) fit$se[k + at] <- 0
+  }
+  fit
+}
+#' @export
+nobs.jaba_held_fit <- function(object, type = c("auto", "units", "rows"), ...) {
+  n <- object$spec$module$n_held
+  if (match.arg(type) == "auto" && length(n) && n > 0L) n else NextMethod()
+}
+# 單位層的結果（每個單位一列）放回變數的位置：固定的元素是固定值，SD 0
+jaba_held_units <- function(units, at) {
+  if (is.null(units) || is.null(at)) return(units)
+  place <- function(x, fill) {
+    x <- if (inherits(x, "torch_tensor")) as.matrix(x$cpu()) else as.matrix(x)
+    out <- fill
+    out[at$free] <- x[at$cell]
+    out
+  }
+  zero <- 0 * at$value
+  for (nm in intersect(names(units), c("mean", "sd", "sd_plugin"))) {
+    was <- inherits(units[[nm]], "torch_tensor")
+    out <- place(units[[nm]], if (nm == "mean") at$value else zero)
+    units[[nm]] <- if (was) tt(out) else out
+  }
+  if (is.array(units$draws)) {
+    dr <- aperm(array(at$value, c(dim(at$value), dim(units$draws)[1L])), c(3L, 1L, 2L))
+    cell <- which(at$free, arr.ind = TRUE)
+    for (i in seq_len(nrow(cell))) dr[, cell[i, 1L], cell[i, 2L]] <- units$draws[, at$cell[i, 1L], at$cell[i, 2L]]
+    units$draws <- dr
+  }
+  if (!is.null(units$accept)) {
+    a <- rep(NA_real_, nrow(at$value))
+    a[row(at$value)[at$free]] <- units$accept[at$cell[, 1L]]
+    units$accept <- a
+  }
+  units
+}
+# lumos_draws() 的結果：單位照位置，ψ 層固定的元素是固定值
+jaba_held_draws <- function(out, fit) {
+  gm <- fit$spec$module
+  if (!is.list(gm) || !length(gm$held_notes) || is.null(out$units)) return(out)
+  out$units <- jaba_held_units(out$units, gm$unit_held)
+  at <- jaba_held_psi(gm, vapply(fit$par, \(t) as.integer(t$numel()), integer(1)))
+  if (length(at) && !is.null(out$units$psi_draws)) {
+    x <- unlist(lapply(fit$par[gm$psi], as.numeric), use.names = FALSE)[at]
+    out$units$psi_draws[, at] <- rep(x, each = nrow(out$units$psi_draws))
+    out$units$psi_mean[at] <- x
+    out$units$psi_sd[at] <- 0
+  }
+  out
+}
+# jaba_profile() 的參數：有固定元素的變數，lumos 只看自由的元素。位置與名稱照整個變數
+jaba_held_index <- function(fit, par, index) {
+  md <- fit$spec$module
+  if (!is.list(md) || !is.character(par) || length(par) != 1L) return(NULL)
+  base <- if (par %in% names(md$fixed_meta)) par else sub("\\[.*$", "", par)
+  h <- md$fixed_meta[[base]]$held
+  if (is.null(h) || !md$fixed_meta[[base]]$kind %in% c("identity", "log", "logit")) return(NULL)
+  lab <- md$transform$names[sub("\\[.*", "", md$transform$names) == base]
+  if (!identical(par, base)) index <- if (par %in% lab) match(par, lab) else as.integer(sub("^.+\\[([0-9]+)\\]$", "\\1", par))
+  if (length(index) != 1L || is.na(index) || index < 1L || index > length(h)) {
+    stop(sprintf("jaba_profile: `%s` has %d elements; `index` is a position in it", base, length(h)), call. = FALSE)
+  }
+  if (!is.na(h[index])) stop(sprintf("jaba_profile: `%s` is held by fix(), so it has no profile", lab[index]), call. = FALSE)
+  free <- which(is.na(h))
+  nat0 <- md$transform$to_natural
+  it <- tl(free)
+  fit$spec$module$transform$to_natural <- function(par) {
+    out <- nat0(par)
+    out[[base]] <- out[[base]]$reshape(-1L)$index_select(1L, it)
+    out
+  }
+  list(fit = fit, par = base, index = match(index, free), label = lab[index])
+}
+# ψ 層固定的元素在 ψ 向量裡的位置
+jaba_held_psi <- function(gm, len) {
+  psi <- gm$psi %||% character()
+  off <- cumsum(c(0L, len[psi]))
+  as.integer(unlist(lapply(seq_along(psi), \(i) if (length(h <- gm$psi_held[[psi[i]]])) off[i] + h)))
 }
 
 # 起點：0 和標準常態求積節點裡對數密度最高的一點（多峰的單位，例如 3PL，從 0 出發可能停在錯的峰或鞍點）
@@ -490,6 +611,8 @@ casewise_jacobian <- function(fn, v, engine = lumos::lumos_ad_available()) {
   torch::with_enable_grad({
     vr <- v$detach()$clone()$requires_grad_(TRUE)
     y <- fn(vr)
+    # rows that no parameter reaches, such as fixed elements that count as data under a prior without unknown parameters
+    if (!y$requires_grad) return(torch::torch_zeros(c(y$numel(), vr$numel()), dtype = vr$dtype, device = vr$device))
     w <- torch::torch_zeros_like(y)$detach()$requires_grad_(TRUE)
     g <- torch::autograd_grad(y, vr, grad_outputs = w, create_graph = TRUE)[[1]]
     cols <- lapply(seq_len(vr$numel()), \(j) torch::autograd_grad(g[j], w, retain_graph = TRUE)[[1]])

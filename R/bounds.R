@@ -70,6 +70,8 @@ gen_unbound <- function(gm) {
     for (v in names(sp)) out <- out - unbound_forward(sp[[v]], par[[v]]$reshape(-1L))$jac
     out
   }
+  rows0 <- gm$outer_rows
+  if (is.function(rows0)) gm$outer_rows <- function(par) rows0(bounded(par))
   # 疊 S 組抽樣點的目標是 S 組的和：界限的 Jacobian 也要算 S 次
   if (is.function(stacked0)) gm$prior_stacked <- function(S) {
     f <- stacked0(S)
@@ -98,8 +100,23 @@ gen_unbound <- function(gm) {
   gm
 }
 
+# 正定矩陣的反矩陣，先縮放成對角線是 1：共變量的單位很大時（年份、收入），原來的矩陣看起來像不正定，solve() 也會停下。
+# 不正定時 NULL。門檻和 lumos 的 um_flat_tol 相同
+pd_inverse <- function(H, tol = 1e-13) {
+  H <- 0.5 * (H + t(H))
+  d <- diag(H)
+  if (!all(is.finite(H)) || any(d <= 0)) return(NULL)
+  s <- 1 / sqrt(d)
+  e <- eigen(H * outer(s, s), symmetric = TRUE)
+  if (min(e$values) <= tol) return(NULL)
+  B <- s * e$vectors
+  B %*% (t(B) / e$values)
+}
+
 # 估計值停在界限上的參數：目標在那裡的梯度不是 0，曲率的反矩陣不是它的變異數。它的 SE 記成 0（固定在界限上），
 # 其他參數的共變異數改成以它們為條件的。原來的矩陣留在 records$vcov_free
+# V = H^-1 時，條件公式就是拿掉那些參數再求反矩陣。三明治 H^-1 B H^-1 不是：lumos 直接用其餘參數的 H 與 B 算好，
+# 界限上的參數在 vcov 裡已經是 0，這裡不再動它
 jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   md <- fit$spec$module
   psi <- fit$spec$psi %||% character()
@@ -110,35 +127,37 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
   if (length(lo) != length(x) || length(hi) != length(x)) return(fit)
   free <- !(fit$records$fixed_mask %||% rep(FALSE, length(x)))
   # CVI 的外層解法在步長小於 tol_p 時停：離界限不到這個距離，就分不出是不是在界限上
-  tol <- (if (identical(fit$spec$psi_method, "cvi")) fit$spec$cvi$tol_p %||% 5e-4 else 1e-7) * pmax(1, abs(x))
+  # 界限很窄時（每秒的斜率，uniform(-1e-7, 1e-7)）看它的寬度
+  tol <- if (identical(fit$spec$psi_method, "cvi")) (fit$spec$cvi$tol_p %||% 5e-4) * pmax(1, abs(x)) else 1e-7 * pmin(pmax(1, abs(x)), hi - lo)
   act <- which(free & ((is.finite(lo) & x <= lo + tol) | (is.finite(hi) & x >= hi - tol)))
-  nm <- unlist(lapply(th, \(v) {
-    n <- fit$par[[v]]$numel()
-    # 有標籤的元素用標籤（b[item08]）
-    lab <- md$transform$names[md$transform$kinds == "outer"]
-    lab <- lab[sub("\\[.*", "", lab) == v]
-    if (n == 1L) v else if (length(lab) == n) lab else sprintf("%s[%d]", v, seq_len(n))
-  }))
+  nm <- casewise_labels(md, th, vapply(fit$par, \(t) as.integer(t$numel()), integer(1)))
   k <- length(x)
   V <- fit$vcov
   if (length(act)) {
-    if (!is.null(V)) {
+    sandwich <- identical(fit$records$se_kind, "sandwich")
+    if (sandwich) {
+      V2 <- V
+    } else if (!is.null(V)) {
       keep <- setdiff(seq_len(nrow(V)), act)
+      # 已經當成已知的（jaba_cut() 裡估計成 0 的 SD，變異數是 0）不用再以它為條件
+      on <- act[diag(V)[act] > 0]
       V2 <- matrix(0, nrow(V), ncol(V), dimnames = dimnames(V))
-      if (length(keep)) V2[keep, keep] <- V[keep, keep] - V[keep, act, drop = FALSE] %*% solve(V[act, act, drop = FALSE], V[act, keep, drop = FALSE])
+      if (length(keep)) {
+        V2[keep, keep] <- V[keep, keep]
+        if (length(on)) V2[keep, keep] <- V[keep, keep] - V[keep, on, drop = FALSE] %*% pd_inverse(V[on, on, drop = FALSE]) %*% V[on, keep, drop = FALSE]
+      }
       fit$records$vcov_free <- V
     } else {
       # 只因為界限上的參數而不正定：拿掉它們再試
       H <- fit$hessian
       V2 <- NULL
       i_free <- which(free)
-      if (!length(psi) && is.matrix(H) && nrow(H) == length(i_free) && all(is.finite(H))) {
+      if (!length(psi) && identical(fit$spec$objective, "mml") && is.matrix(H) && nrow(H) == length(i_free) && all(is.finite(H))) {
         r <- !i_free %in% act
-        Hr <- 0.5 * (H + t(H))[r, r, drop = FALSE]
-        ev <- if (any(r)) eigen(Hr, symmetric = TRUE, only.values = TRUE)$values else 0
-        if (min(ev) > 1e-10 * max(abs(ev))) {
+        Vr <- if (any(r)) pd_inverse(H[r, r, drop = FALSE])
+        if (!is.null(Vr)) {
           V2 <- matrix(0, k, k)
-          V2[i_free[r], i_free[r]] <- solve(Hr)
+          V2[i_free[r], i_free[r]] <- Vr
         }
       }
     }
@@ -150,8 +169,9 @@ jaba_bound_se <- function(fit, warn = TRUE, caller = "jaba_fit") {
     fit$records$at_bound <- nm[act]
     if (warn) {
       shown <- paste0(paste(sprintf("`%s`", utils::head(nm[act], 6L)), collapse = ", "), if (length(act) > 6L) sprintf(" and %d more", length(act) - 6L))
-      warning(sprintf(paste0("%s: the estimate of %s lies on a bound of its prior. It has no standard error (shown as 0), and the other standard errors ",
-        "take it as fixed there. For intervals sample the posterior with jaba_draws()"), caller, shown), call. = FALSE)
+      # 完全沒有標準誤時（lumos 另外說了原因）不提其他參數的標準誤
+      warning(sprintf("%s: the estimate of %s lies on a bound of its prior. %sFor intervals sample the posterior with jaba_draws()", caller, shown,
+        if (is.null(fit$vcov)) "" else "It has no standard error (shown as 0), and the other standard errors take it as fixed there. "), call. = FALSE)
     }
   }
   if (!is.null(fit$vcov)) {

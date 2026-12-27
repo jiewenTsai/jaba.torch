@@ -16,7 +16,8 @@ jaba_casewise(fit, points = NULL, chunk = 4096L)
 }
 \value{
 A list: \code{loglik} (per unit), \code{loglik_total}, \code{loglik_fit} (minus the objective of the
-fit when it has no prior), \code{scores}, \code{scores_centred} (units x parameters), \code{ipc}
+fit when it has no prior), \code{scores}, \code{scores_centred} (units x parameters), \code{scores_outside}
+(observations that belong to no unit x parameters, or \code{NULL}), \code{ipc}
 (\eqn{\hat\beta + n H^{-1}\tilde s_i}, with \eqn{H} the Hessian of the objective; \code{NULL}
 without it), \code{eap} and \code{post_sd} (units x latent dimensions), \code{points}, \code{bayes}.
 }
@@ -35,7 +36,11 @@ with \code{points} per dimension, whatever the fit used.
 log prior. The centred scores \eqn{\tilde s_i = s_i - \bar s} (Debelak, Pawel, Strobl &
 Merkle, 2022), which equal \eqn{s_i} plus each unit's share of the prior gradient, are used
 by \code{\link[=jaba_score_test]{jaba_score_test()}}, \code{\link[=jaba_ipcr]{jaba_ipcr()}} and \code{\link[=jaba_dif_tree]{jaba_dif_tree()}}. For a maximum likelihood fit
-(\code{method = "mml"}) they are the scores themselves.
+(\code{method = "mml"}) they are the scores themselves, unless some observations belong to no unit.
+
+\strong{Observations that belong to no unit}, such as \code{z ~ normal(m, 1)} with an \code{m} that the units read too. They
+are not in \code{loglik}. Their scores are in \code{scores_outside}, one row for each observation. The scores of the units
+then do not sum to zero, so the scores are centred.
 }
 \references{
 Debelak, R., Pawel, S., Strobl, C., & Merkle, E. C. (2022). Score-based

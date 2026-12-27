@@ -20,3 +20,6 @@ jaba_report(fit, level = 0.95)
 \description{
 The estimation engine is in \pkg{lumos} (see \code{?lumos::lumos_fit}); these functions compile a \code{jaba_model()} and call it. Posterior sampling is done only by \code{jaba_draws()}. With \code{units = TRUE} the draws of the latent variables of each unit come from its continuous posterior, one for every outer draw, so they can be used as plausible values and for quantiles.
 }
+\details{
+The sampler integrates shared variables, such as rater effects, by the Laplace approximation, also when the model marks them with \code{variational()}. A message says so.
+}

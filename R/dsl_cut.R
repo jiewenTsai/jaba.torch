@@ -133,7 +133,7 @@ cut_inside <- function(e) {
 }
 # 從一份模式碼切出兩步需要的三個模式（doc3 §4.2）。model 是內嵌語法（jaba_dsl）；BUGS 碼的 cut() 已不支援
 # （2026-12-20 封存至 jaba.torch-legacy）
-cut_modules <- function(model, data, latent_arg = NULL) {
+cut_modules <- function(model, data, inits = list()) {
   if (!inherits(model, "jaba_dsl")) {
     stop("jaba_cut: the model must come from jaba_model() (BUGS code with cut() is not supported)", call. = FALSE)
   }
@@ -201,6 +201,19 @@ cut_modules <- function(model, data, latent_arg = NULL) {
       "example `%s ~ dnorm(0, sd = 10)`, so that it can be estimated in the first step"), no_decl[1], no_decl[1]),
       call. = FALSE)
   }
+  # 先驗含未知超參數的參數（b ~ normal(0, sb)）在第一步用 Laplace 積掉，可以寫明 laplace()
+  stoch_unknown <- name_of[is_stoch & !is_obs]
+  hier <- vapply(psi, \(v) {
+    up <- all.vars(peeled[[v]]$dist)
+    repeat {
+      new <- setdiff(unlist(lapply(rhs_of[intersect(up, name_of[!is_stoch])], all.vars)), up)
+      if (!length(new)) break
+      up <- c(up, new)
+    }
+    any(setdiff(stoch_unknown, v) %in% up)
+  }, logical(1))
+  marks <- lapply(wrap_names[psi], intersect, integ)
+  is_latent_marked[psi] <- lengths(marks) > 0L & !(hier & vapply(marks, identical, logical(1), "laplace"))
   if (any(is_latent_marked[psi])) {
     stop(sprintf("jaba_model: `%s` is integrated out, so it cannot be cut; cut() is for parameters such as item parameters",
       psi[is_latent_marked[psi]][1]), call. = FALSE)
@@ -223,6 +236,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   }
   obs1 <- name_of[is_obs & vapply(rhs_of, uses_any, logical(1), names = tainted)]
   if (length(obs1) == 0) stop("jaba_model: no observed variable depends on the cut() parameters", call. = FALSE)
+  obs_all <- obs1
   from <- NULL
   if (!is.null(from_expr)) {
     from <- cut_from_check(from_expr, psi, name_of, is_stoch, is_obs, rhs_of, data, model$env)
@@ -230,7 +244,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     obs1 <- from$vars
   }
   # 有結構部分的未知數：分配裡用到其他未知數或決定性變數（例如 theta ~ normal(u[school], sw)）。
-  # 模組 1 用到它時換成飽和版本 normal(0, sd)，它的上游（u、sw、z 的係數）不進模組 1
+  # 模組 1 用到它時換成飽和版本 normal(平均數, sd)（cut_units.R），它的上游（u、sw、z 的係數）不進模組 1
   structural <- vapply(unknown, \(v) !v %in% psi && uses_any(peeled[[v]]$dist, setdiff(name_of, v)), logical(1))
   # 離散潛在變項 cls ~ categorical(p)，p 是自由的比例參數（p 自己的分配不含其他未知數，例如 dirichlet(alpha)）：
   # 已經是飽和的類別比例，模組 1 照原樣保留（Bakk & Kuha 2018 第一步的 π），不算有結構部分
@@ -248,15 +262,25 @@ cut_modules <- function(model, data, latent_arg = NULL) {
   }
   cand <- unknown[structural]
   # 模組 1：從 obs1 往上追（經決定性式子與參數），遇到有結構的潛在變項就停
-  keep <- obs1
-  repeat {
-    open <- setdiff(keep, cand)
-    used <- unique(unlist(lapply(rhs_of[open], all.vars)))
-    new <- setdiff(intersect(used, name_of), keep)
-    if (length(new) == 0) break
-    keep <- c(keep, new)
+  chain_of <- function(keep) {
+    repeat {
+      open <- setdiff(keep, cand)
+      used <- unique(unlist(lapply(rhs_of[open], all.vars)))
+      new <- setdiff(intersect(used, name_of), keep)
+      if (length(new) == 0) return(keep)
+      keep <- c(keep, new)
+    }
   }
+  keep <- chain_of(obs1)
   latent <- keep[keep %in% cand]
+  # 部分觀測的潛在變數（theta 在 data 裡、有 NA）：它的分配整個進模組 1，結構參數也參與估計 ψ
+  partly <- Filter(\(v) is_obs[[v]] && anyNA(data[[v]]) && uses_any(peeled[[v]]$dist, setdiff(unknown, psi)), setdiff(keep, obs1))
+  if (length(partly) > 0) {
+    warning(sprintf(paste0("jaba_cut: `%s` is in `data` with missing values, so its whole distribution (with `%s`) is ",
+      "part of the measurement module and helps to estimate the cut parameters. If `%s` is the latent variable that links ",
+      "the two modules, take it out of `data`"), partly[1],
+      paste(intersect(all.vars(peeled[[partly[1]]]$dist), unknown), collapse = "`, `"), partly[1]), call. = FALSE)
+  }
   # 模組 1 裡的離散潛在變項（enumerate 的 categorical）：一次只支援一個
   cat_in_m1 <- keep[keep %in% unknown & vapply(keep, \(v) v %in% unknown && is_cat(v), logical(1))]
   if (length(cat_in_m1) > 1) {
@@ -304,48 +328,7 @@ cut_modules <- function(model, data, latent_arg = NULL) {
     data1_extra[[al_name]] <- rep(1, n_cls)
     info[[v]] <- list(fix_scale = NA, added = character(), discrete = TRUE, n_classes = n_cls, pi = pi_name)
   }
-  for (v in setdiff(latent, cat_latent)) {
-    # 乘在 θ 上、所有元素都自由的參數（鑑別度、負荷量）：尺度由它們決定，模組 1 的 SD 固定為 1（doc3 §4.2 第 4 條）
-    mult <- unique(unlist(lapply(obs_exprs, paired_names, ops = "*", a = v, b = params1)))
-    mult_free <- mult[!vapply(mult, has_fix, logical(1))]
-    fix_scale <- length(mult_free) > 0
-    # 和 θ 相加減、在 ψ 裡、所有元素都自由的參數（難度、截距）：第二步要補位置參數（第 5 條）
-    add <- unique(unlist(lapply(obs_exprs, paired_names, ops = c("+", "-"), a = v, b = psi)))
-    add_free <- add[!vapply(add, has_fix, logical(1))]
-    need_loc <- length(add_free) > 0
-    need_scale <- fix_scale && all(mult_free %in% psi)
-    la <- cut_normal_args(peeled[[v]]$dist, v)
-    new_stmts <- list()
-    if (fix_scale) {
-      d1 <- la$rebuild(0, 1, "sd")
-    } else {
-      sd_name <- fresh(paste0("cut_sd_", v))
-      d1 <- la$rebuild(0, as.name(sd_name), "sd")
-      new_stmts[[sd_name]] <- call("~", as.name(sd_name), quote(half_normal(1)))
-    }
-    m1 <- c(m1, new_stmts)
-    m1[[v]] <- call("~", as.name(v), cut_wrap(d1, peeled[[v]]$wraps))
-    # 第二步：位置與尺度
-    mu2 <- la$mu
-    s2 <- la$scale
-    added <- character()
-    if (need_loc) {
-      loc <- fresh(paste0("cut_loc_", v))
-      mu2 <- call("+", as.name(loc), mu2)
-      st2[[loc]] <- call("~", as.name(loc), quote(normal(0, 5)))
-      added <- c(added, loc)
-    }
-    if (need_scale && !uses_any(la$scale, c(unknown, name_of[!is_stoch]))) {
-      sc <- fresh(paste0("cut_scale_", v))
-      sc2 <- call("*", as.name(sc), as.name(sc))
-      s2 <- switch(la$kind, tau = call("/", s2, sc2), var = call("*", s2, sc2), call("*", as.name(sc), s2))
-      st2[[sc]] <- call("~", as.name(sc), quote(half_normal(1)))
-      added <- c(added, sc)
-    }
-    d2 <- la$rebuild(mu2, s2, la$kind)
-    info[[v]] <- list(fix_scale = fix_scale, added = added)
-    stmts[[v]] <- call("~", as.name(v), cut_wrap(d2, peeled[[v]]$wraps))
-  }
+  cat_first <- names(m1)
   for (v in setdiff(keep, latent)) m1[[v]] <- stmts[[v]]
   # cut(from = y[cond])：模組 1 裡 y 的敘述只留選到的列（新的資料名，逐列的資料一起切）
   if (!is.null(from)) {
@@ -355,21 +338,58 @@ cut_modules <- function(model, data, latent_arg = NULL) {
       r <- cut_from_rows(s, stmts[[s$var]], data, model$env, name_of[!is_stoch], fresh)
       m1[[s$var]] <- r$stmt
       from$data1 <- c(from$data1, r$data)
+      # 新名稱的第 k 個值是哪個變數的第幾個（三明治標準誤把兩步的同一列對齊）
+      from$renamed[[names(r$data)[1]]] <- sprintf("%s[%d]", s$var, seq_len(s$n_all)[s$rows])
     }
   }
-  body1 <- as.call(c(list(as.name("{")), unname(m1)))
-  # 第二步：ψ 的敘述拿掉（ψ 在 data 裡），其餘照原模式（潛在變項加位置、尺度）
-  body2 <- as.call(c(list(as.name("{")), unname(c(st2, stmts[!name_of %in% psi]))))
-  # 交叉 Hessian 用的聯合模式：第二步的模式加回 ψ 的敘述
-  body_joint <- as.call(c(list(as.name("{")), unname(c(st2, stmts))))
-  # 回饋檢查（F）用的完整模式：原模式拿掉 cut()，不加位置、尺度
-  body_full <- as.call(c(list(as.name("{")), unname(stmts_full)))
   mk <- function(b) {
-    structure(list(expr = b, env = model$env), class = "jaba_dsl")
+    structure(list(expr = as.call(c(list(as.name("{")), unname(b))), env = model$env), class = "jaba_dsl")
   }
-  out <- list(m1 = mk(body1), m2 = mk(body2), joint = mk(body_joint), full = mk(body_full), psi = psi,
+  # 常態的潛在變數：模組 1 用 normal(平均數, SD)，哪些固定、第二步要不要補位置與尺度由模式的導數決定（cut_units.R）
+  units <- NULL
+  normal_latent <- setdiff(latent, cat_latent)
+  if (length(normal_latent) > 0) {
+    prior <- lapply(stats::setNames(normal_latent, normal_latent), \(v) {
+      la <- cut_normal_args(peeled[[v]]$dist, v)
+      # 平均數是模式寫的一個數字
+      known <- if (!uses_any(la$mu, name_of)) tryCatch(unique(as.numeric(eval(la$mu, data, model$env))), error = \(e) NULL)
+      dims <- tryCatch(as.numeric(eval(peeled[[v]]$dist$dim, data, model$env)), error = \(e) NULL)
+      while (length(dims) > 1 && dims[length(dims)] == 1) dims <- dims[-length(dims)]
+      # 每欄一個平均數與 SD：只有矩陣寫得出來（長度和人數相同時分不出是哪一軸）
+      if (length(dims) > 1 && (length(dims) > 2 || dims[1] == dims[2])) cut_stop_array(v)
+      c(la, list(known = if (length(known) == 1 && is.finite(known)) known else NA_real_, n_col = if (length(dims) > 1) dims[2] else 1,
+        mean_name = fresh(paste0("cut_mean_", v)), sd_name = fresh(paste0("cut_sd_", v)),
+        loc_name = fresh(paste0("cut_loc_", v)), scale_name = fresh(paste0("cut_scale_", v)), marked = is_latent_marked[[v]]))
+    })
+    whole <- list(from = from, data1_extra = data1_extra)
+    units <- cut_units(list(stmts = stmts, peeled = peeled, latent = normal_latent, prior = prior, first = m1, data1 = cut_data1(whole, data),
+      obs1 = vapply(m1[obs1], \(s) as.character(s[[2]]), ""), measure = setdiff(chain_of(obs_all), latent), obs = obs_all, from = !is.null(from),
+      psi = psi, held = name_of[vapply(name_of, has_fix, logical(1))], is_stoch = stats::setNames(is_stoch, name_of), data = data, inits = inits, mk = mk))
+    m1 <- c(m1[cat_first], units$m1, m1[setdiff(names(m1), cat_first)])
+    stmts[names(units$stmts)] <- units$stmts
+    st2 <- units$added
+    for (v in normal_latent) {
+      pr <- prior[[v]]
+      info[[v]] <- list(added = intersect(names(st2), c(pr$loc_name, pr$scale_name)))
+    }
+  }
+  # 第二步：ψ 的敘述拿掉（ψ 在 data 裡），其餘照原模式（潛在變項加位置、尺度）
+  # 只有 ψ 的先驗用到的超參數（b ~ normal(0, sb) |> cut() 的 sb）只屬於第一步：第二步沒有敘述用它，留著會停下
+  m2 <- c(st2, stmts[!name_of %in% psi])
+  above <- unlist(lapply(rhs_of[psi], all.vars))
+  repeat {
+    drop <- vapply(names(m2), \(v) v %in% above && (v %in% params1 || v %in% name_of[!is_stoch] && uses_any(rhs_of[[v]], params1)) &&
+      !any(vapply(m2[names(m2) != v], \(s) uses_any(s[[3L]], v), logical(1))), logical(1))
+    if (!any(drop)) break
+    above <- c(above, unlist(lapply(rhs_of[names(m2)[drop]], all.vars)))
+    m2 <- m2[!drop]
+  }
+  # 交叉 Hessian 用的聯合模式：第二步的模式加回 ψ 的敘述
+  body_joint <- c(st2, stmts)
+  # 回饋檢查（F）用的完整模式：原模式拿掉 cut()，不加位置、尺度
+  out <- list(m1 = mk(m1), m2 = mk(m2), joint = mk(body_joint), full = mk(stmts_full), psi = psi,
     se = se, draws = draws, feedback = feedback, seed = seed, mode = mode, latent = info,
-    added = unlist(lapply(info, `[[`, "added")))
+    added = names(st2), mapped = units$mapped, starts = units$starts, notes = units$notes, loose = units$loose)
   # 沒寫 from 時不加欄位（和改前的物件相同）
   if (!is.null(from)) out$from <- from
   if (length(data1_extra) > 0) out$data1_extra <- data1_extra

@@ -1,14 +1,184 @@
 # jaba.torch (development version)
 
+`jaba_cut()` has a new rule for the origin and the unit of a latent variable. This changes estimates.
+
+- The first stage held the mean of the latent variable at 0 and, with free slopes, its SD at 1. The second stage added
+  `cut_loc_<name>` and `cut_scale_<name>` in some models only. This went by how the equations were written, and the numbers
+  could be wrong without a message. jaba now works out from the model itself what sets the origin and the unit. The rule is
+  the one of `cut()` in jaba.rtmb. On 32 test models the two packages give the same estimates and the same corrected standard
+  errors. These models were wrong:
+    - Free thresholds (`ordered_logistic()`, `ordered_probit()`, `partial_credit()`) with a latent mean that is not 0. In one
+      model a slope was 0.37 for 0.72. The second stage now adds `cut_loc_<name>`.
+    - Origin set by a difficulty that is fixed (`|> fix()`) or in `data`, or by a model without intercepts. The first stage now
+      has a free mean (`cut_mean_<name>`). In one model with known difficulties a slope was 0.52 for 0.66.
+    - One difficulty fixed at a value that is not 0, with free slopes and no intercept. In one model a slope was 0.29 for 0.68.
+    - Structural parts that cannot take up the change, such as a latent mean that is known, and models with more data that read
+      the latent variable. The measurement part now reads a converted latent variable, such as `cut_loc + cut_scale * theta`,
+      and the structural parameters keep the units of your model.
+    - Two groups with a latent variable each and common items. The first stage held both means at 0.
+- `cut_loc_<name>` is no longer added next to a free intercept. The two could not be told apart, and the fit had no standard
+  errors.
+- `jaba_cut()` stops, and says what to write, where the two stages differ also in large samples: items or covariates that go
+  together with the predictors of the latent variable (R^2 of 0.1 or more), and observations that read two related latent
+  variables. When the relation is weak (R^2 below 0.1), it fits the model and prints a note with the R^2.
+  Each predictor is compared with each parameter and covariate that a person reads, so a predictor with large numbers does
+  not hide the others, and groups and school-level predictors are seen. School effects are not checked.
+- `jaba_cut()` stops when the data of the first stage do not determine a cut parameter, such as a DIF parameter that is cut
+  without the difficulties. This also holds when the difficulties have a prior with unknown parameters, such as
+  `b ~ normal(mb, sb, dim = J)`: only that prior would then tell the two apart.
+- These checks do not depend on the unit of a covariate. With an income in a `gamma()` or `beta()` model, `jaba_cut()` could miss
+  that the covariate goes together with the predictors, and with very large numbers it could stop for no reason.
+  Dates need not be centred: Julian days that span a week and seconds since 1970 that span a few hours are checked. Only a
+  covariate with an SD below 0.00001 percent of its value, such as seconds since 1970 within a few minutes, is not checked.
+  Subtract its mean.
+- The R^2 of these checks no longer counts rounding errors as covariates. With 40 items and a mean such as `5 * plogis(...)`, or with
+  a `beta()` model, the R^2 could be 0.12 where `lm()` gives 0.04, and `jaba_cut()` stopped for no reason, or the note was missing.
+  For a logistic function written by hand and for `exp()` in any distribution, the R^2 is measured on the linear predictor.
+  With many items or with years the R^2 could still be 0.01 above the one of `lm()`, and the note could be missing. This is repaired.
+- When the data do not determine a threshold because nobody chose some categories of an item, the message names the threshold,
+  the item and the categories.
+- `jaba_cut()` looks at the model near the starting values in steps that fit the size of the predictors. With `exp()` links and
+  a predictor such as an income, a step could make the likelihood infinite, and the model was refused.
+- A latent variable without a mark and with SD 1 is integrated out in the first stage. The first stage estimated it person
+  by person, and `jaba_cut()` stopped because there was no covariance.
+- `jaba_cut()` warns when a latent variable is partly in `data`: its distribution then helps to estimate the cut parameters.
+- With the package jaba.rtmb loaded as well, `max()`, `min()`, `ilogit()` and some other functions in a model were evaluated one
+  row at a time, which was slow. They are evaluated for all rows at once again. The numbers do not change.
+- `print()` names the added parameters and says in which units the structural parameters are and where the origin is.
+
+The fit says when it does not use the method that the model marks. The estimates do not change.
+
+- All shared variables get one method. When one is marked `laplace()` and another `variational()`, collapsed variational inference
+  is used for all of them, and the fit did not say so. `jaba_fit()` now gives one message with the names of the variables, what is
+  marked and what is used. `psi = "laplace"` uses the Laplace approximation for all of them, with one warning, also when it is given
+  as `psi_method = "laplace"`.
+- The same message comes when a variable of the units is marked `variational()` and `method = "map"`, `"mml"` or `"laplace"`
+  integrates it by quadrature or the Laplace approximation, and when a model with four or more latent variables per unit has
+  `quadrature(points = )`, because quasi-Monte Carlo points are used there. `points =` in `jaba_fit()` gives a grid.
+- `jaba_cut()` uses the Laplace approximation for shared variables and quadrature for variables of the units, also when they are
+  marked `variational()`. It now says so, in one message for both stages.
+- `print()`, `summary()` and `jaba_check()` show these lines, and `jaba_score_check()` repeats the message.
+- `print()` said quasi-Monte Carlo for fits with four or more latent variables per unit and `points =`. These use a grid, and
+  `print()` now says so.
+- `jaba_draws()` integrates shared variables by the Laplace approximation, also after a fit with collapsed variational inference. It
+  now says so. On a MAP fit made with `psi =` it did not keep `psi` when it fitted the model again to start the sampler. It does
+  now. This does not change the posterior that is sampled.
+
+Standard errors of `jaba_cut()`. The estimates do not change. Please compute these again.
+
+- When a covariate with a cut coefficient has large numbers, such as an income or a year, the corrected and the sandwich standard
+  errors were wrong. In a model with a year, the standard error of a regression coefficient was 0.70 and is now 0.079, as with the
+  same covariate centred.
+- An SD that is estimated at 0, such as the SD of school effects, has no standard error. `jaba_cut()` showed a number without
+  meaning, and in some data sets the other standard errors were wrong or missing. It now shows 0 with a warning, and the other
+  standard errors are those of the model with this SD at 0.
+- `jaba_cut()` warns when a cut parameter has no standard error in stage 1, for example because it is at a bound. Stage 2 takes it
+  as known. It also warns when two ordered thresholds are equal because nobody chose the category between them.
+- When stage 2 has no standard errors, `print()` says so. It called them corrected.
+
+Standard errors that left out some of the data. The estimates do not change. Please compute these again.
+
+- `jaba_fit(method = "laplace")` left out data that read no free latent variable: the responses of persons held by `fix()`, and
+  statements such as `z ~ normal(m, e)`. In a normal model with 400 persons, 200 of them fixed, the standard error of the mean was
+  0.0072 and is now 0.0248 (by hand 0.0248). With 500 observations of `z` it was 0.0154 and is now 0.0366.
+- `jaba_cut(se = "sandwich")` left out the same data, in both stages. In one model the standard error of a slope was 0.0326 and is
+  now 0.0397 (by hand 0.0397). The default `se = "corrected"` was right. `print()` names these variables.
+- `jaba_casewise()` returns their scores in the new element `scores_outside`.
+- Each of these observations counts as one independent observation.
+
+Elements held by `|> fix()` follow one rule in every engine now. This changes estimates.
+
+- The fixed values do not count as data for the parameters of their prior. In `u ~ normal(0, s, dim = 12) |> fix(v)` with
+  8 fixed elements, `s` is estimated from the 4 free ones. `|> fix(v, as_data = TRUE)` counts the 8 values as data for `s`.
+  Each fit prints which rule it used, and `print()` and `summary()` show it.
+- Estimates change when the prior of the variable has an unknown parameter. Before, `fix()` had no effect there: the
+  variable was integrated out as if nothing was fixed. It now works for variables that are integrated out, with every
+  method, with `tie()`, and for some elements of a `multi_normal()` row.
+- Estimates of MAP change when some slopes are fixed: the default slope prior (`slope_prior = "float"`) takes the mean over
+  the free slopes only. With `as_data = TRUE` it takes all slopes, as before. The printed line says so.
+- `nobs()`, and so `BIC()`, counts one for each unit with a free latent variable and one for each observation of a unit
+  whose latent variable is fixed, as jaba.rtmb does.
+- With MAP a variable that is integrated out and has `fix()` gets the defaults of a variable marked `quadrature()` or
+  `laplace()`: the boundary term for its SD and the floating slope prior. It cannot be marked, so adding `fix()` used to drop
+  them without a message. The fit prints which defaults it used. `boundary = FALSE` and `slope_prior = "model"` turn them off.
+- `fix()` follows the same rule with `psi = "cvi"`. When the shared variable is marked `|> variational()` and the variable of
+  each unit has `fix()`, the model is fitted by collapsed variational inference; `fix()` counts as the mark it replaces.
+- The warning about many free outer elements says how to integrate a variable with `fix()` whose prior has no unknown
+  parameter, such as `theta ~ normal(0, 1, dim = N) |> fix(v)`.
+- With two kinds of slopes in one model, `a[item]` and `exp(la[item])`, the floating slope prior used the scale of the last one
+  for both. Each now has its own scale. MAP estimates of such models change.
+- `method = "elbo"` works when a parameter is called `m` or `s`. It stopped with "the outer optimizer ended at a point where
+  the objective cannot be evaluated", with and without `fix()`. The fault was in lumos and is repaired in 0.9.1.
+  When ELBO or IWVI finds no estimates, the message says why and what to do.
+- Poor starting values (`inits`) could give wrong estimates with `convergence` 0 and no warning. This is repaired in lumos 0.9.1.
+- The message about too few points and the warning about a wrong integral print the log-likelihood of the whole fit, the same as
+  `logLik()`. With fixed persons, or with effects shared by the units, they printed the part that the check computes. For a
+  variable with `fix()` they advise `points =` in `jaba_fit()`, because it cannot be marked with `quadrature()`.
+- `jaba_fit(method = "elbo", fixed = )` works. Before, it stopped.
+- `method = "elbo"` and `"iwvi"` say what to do when the units share a latent variable (crossed effects) or when no variable is
+  integrated out.
+- The fit names parameters that only fixed elements depend on, such as the SD of a group whose effects are all fixed.
+- Other models with `fix()` keep their estimates.
+- The objective of a MAP fit no longer has the prior density of fixed elements whose prior has no unknown parameters. This is a
+  constant, so the estimates stay the same, but `fit$value` is not comparable with an earlier version.
+- `summary()` shows fixed elements with the layer `fixed` and a standard error of 0. They are not in `vcov(natural = TRUE)`,
+  and `jaba_profile()`, `jaba_casewise()` and `fit$hessian` use the numbers of the elements in the variable.
+- `jaba_cut()` takes `fix()` on the latent variable: the fixed values set its origin and scale.
+- `fix()` on classes stops, and the message says how to give known classes in `data`. It had no effect before.
+- Needs jaba.ir 0.7.0 and lumos 0.9.1.
+
+Warnings and standard errors:
+
+- Predictors with large numbers, such as a calendar year or an income, give the right estimates and standard errors in `jaba_fit()`
+  and `jaba_cut()`. Before, the fit could stop far from the best estimates, and it had no standard errors. In a Rasch model with a year
+  as predictor the log-likelihood was -2007.53 and is now -2002.29, as with the centred and scaled year. The repair is in lumos 0.9.1.
+  This holds for `method = "mml"` and `"laplace"`. With `method = "elbo"` centre and scale the predictor. Models for counts or with
+  `gamma()` that have `laplace()` effects and a time in seconds or an income stopped with an error. They now fit.
+- A year next to its square has the same standard errors as the centred year. It had none, with a warning. This can still happen when
+  the years span only a few years, such as 2018 to 2022, also in a large sample. The estimates can then be wrong as well. A warning
+  says that there are no standard errors. Subtract the mean of the year before you square it.
+- Models with `laplace()` effects keep their estimates when the standard errors cannot be computed. `jaba_fit()` and `jaba_cut()` could
+  stop with an error when an SD was estimated at 0 or when one predictor was a multiple of another. The repair is in lumos 0.9.1.
+- Models with `laplace()` effects whose parameters the data do not determine have no standard errors, with a warning. This includes
+  models where only a product matters, such as free slopes with a free SD of the latent variable. Some fits gave
+  standard errors around 1e11 without a warning, and wrong ones for other parameters.
+- `jaba_fit()` warns when the likelihood is flat at an estimate, as for an SD estimated at 0 or a guessing parameter at 0. The standard
+  error there has no meaning: it can be a very large number, or a very small one with `method = "laplace"`.
+- `jaba_cut()` no longer says that there are no standard errors when only an estimate on a bound of its prior has none.
+- A slope with a narrow prior, such as `uniform(-1e-7, 1e-7)` for a time in seconds, was treated as on a bound when it was not.
+- `method = "map"` warns when the priors of the intercepts change the slope of a predictor with a mean of more than 5 SDs, such as a
+  calendar year: subtract the mean and divide by the SD, or use `method = "mml"`. In a Rasch model with
+  `b ~ normal(0, 3)` the slope of a year was 0.0001, and 0.07 with the centred year. In a model for test scores with usual priors it was
+  0.03 (standard error 0.10), and 3.6 (0.93) with the centred year. There is no warning when the priors are so wide that they do not matter.
+  The mean of random slopes (`b ~ normal(g, sb, dim = G) |> laplace()`), intercepts with a positive or bounded prior, rates with an
+  exposure, and a predictor that the model multiplies by weights, known loadings or a 0/1 variable are covered. When a positive intercept
+  is estimated at 0, the effect is not computed either.
+  When all difficulties are integrated out and their prior has no free mean, the effect is not computed: the warning then comes only for
+  predictors with large numbers, such as a year, and not for an age with a mean of 15.8 and an SD of 0.3. See `?jaba_fit`.
+- `method = "laplace"` with an estimate on a bound of its prior: the standard errors of the other parameters were wrong. In one
+  model the standard error of the mean was 0.0733 and is now 0.0822 (by hand 0.0825, bootstrap 0.0820). Please compute these again.
+- The warning about a steep latent effect no longer appears for a parameter that multiplies a function of the latent variable,
+  such as the precision `ph` in `beta(mu * ph, (1 - mu) * ph)` with `mu <- plogis(b[item] + theta[person])`.
+- `jaba_cut()` also warns when the degrees of freedom of `student_t()` go to a very large value.
+- `jaba_cut(se = "sandwich")` says what to use when the two stages have different units: `se = "corrected"`.
+- `print()` and `summary()` of `jaba_cut(psi_method = "cvi")` listed the estimates of other parameters in the rows of the shared
+  effects. They now show the effects.
+- `zero_inflated_poisson()` models with `quadrature()` get standard errors. The repair is in lumos 0.9.1.
+- A new warning when the degrees of freedom of `student_t()` go to a very large value. A fit from poor starting values can
+  stop there with `convergence` 0, far from the best estimates.
+- The warnings about a steep latent effect and about one near zero no longer appear for `normal()` and `lognormal()` outcomes that
+  are linear in the latent variable. There the size depends on the unit of the outcome, and the integral is exact.
+
 New:
 
 - New `jaba_score_check()` measures, for a fit with a shared layer, how far the approximation of that layer (Laplace or
   collapsed variational inference) and the quadrature points of the unit layer move the estimates, in standard errors.
   It simulates data sets from the fit and compares gradients; no model is refitted. New `jaba_simulate()` draws data
-  sets from a fit. Both need a lumos with `lumos_layer_score()`.
-- `psi = "cvi"` is 2 to 15 times faster with the same estimates (22 models, one thread): the generated model evaluates
-  the draws of the shared layer in one pass. Models with a quantity derived from the shared layer keep the separate
-  evaluation. `fit$records$cvi$stacked` tells which one was used. Needs the same lumos.
+  sets from a fit. Elements held by `fix()` keep their values in the simulated data, also with `as_data = TRUE`.
+- `psi = "cvi"` is faster in small models and gives the same estimates: the generated model evaluates the draws of the shared
+  layer in one pass. One thread, against the previous version: 1.35 s for 3.1 s in a crossed model with 420 responses, but
+  11.5 s for 10.1 s with 5000 responses. Models with a quantity derived from the shared layer keep the separate
+  evaluation. `fit$records$cvi$stacked` tells which one was used.
 - An expression of data inside a statement is computed for each row, as it is written. Terms such as
   `x + min(visits, 1)`, `X %*% w + min(visits, 1)` or `x * sum(X[1:3, 1:3])` could give wrong estimates without a
   message: all rows were computed at once, `min()` then took the smallest value of all rows, and only the first and the
@@ -47,6 +217,18 @@ New:
 
 Models that were computed wrong now stop, or are computed right:
 
+- `jaba_fit()`, `fit()` and `jaba_draws()` stop on a model with `cut()` and name `jaba_cut()`. They ignored `cut()` and
+  gave the joint estimates. `jaba_check()` still accepts the model and says which function estimates it.
+- Latent classes without starting values: all classes started at the same values, and the fit ended there with equal
+  classes and `convergence = 0`. When classes have the same or almost the same estimates, `jaba_fit()` and `jaba_cut()` now
+  start again from 10 random points (`seed`) and keep the best, with a message. If you gave `inits` for the classes and a
+  better fit exists, your result is kept with `convergence = 1`, a warning, and better starting values in
+  `fit$records$class_starts$inits`. Equal classes at the maximum keep `convergence = 0`. Fits that told the classes apart
+  are not changed. See `?jaba_fit`.
+- `jaba_cut()` accepts a cut parameter whose prior has an unknown parameter, `b ~ normal(0, sb) |> cut()`. It stopped with a
+  message about `sb`.
+- The message for `markov()` no longer sends you to jaba.rtmb, which does not support it either. It gives the form with one
+  class variable for each time point (jaba, jaba.rtmb), and `?jaba_fit` the form that works here.
 - Bounds (`lower =`, `upper =`) are used for `lognormal()`, `gamma()`, `exponential()` and `beta()` priors as well. They
   were ignored without a message. `student_t()` with a bound runs. Bounds can be one number or one per element.
 - An estimate on a bound of its prior has no standard error (shown as 0, with a warning), and the other standard errors

@@ -68,6 +68,31 @@ test_that("an estimate on its bound has no standard error, and the others are co
   expect_output(print(summary(f)), "at a bound of the prior")
 })
 
+test_that("method = \"laplace\": standard errors with an estimate on its bound are the sandwich of the model without this parameter", {
+  # effects that are not normal, so that the sandwich is not the inverse Hessian
+  set.seed(3)
+  N <- 150L
+  J <- 4L
+  Y <- 0.5 + rexp(N) - 1 + matrix(rnorm(N * J, 0, 0.8) * c(0.5, 1.5)[1 + seq_len(N) %% 2], N)
+  m <- jaba_model({
+    mu ~ normal(0, 50); s ~ uniform(0, 0.5); e ~ half_normal(50)
+    theta ~ normal(0, s, dim = N) |> quadrature()
+    y ~ normal(mu + theta[id], e, observed = TRUE)
+  })
+  expect_warning(f <- jaba_fit(m, list(N = N, id = rep(1:N, J), y = as.vector(Y)), method = "laplace", threads = 1L), "`s` lies on a bound of its prior")
+  per <- function(q) {
+    R <- chol(0.25 + diag(exp(2 * q[2]), J))
+    -sum(log(diag(R))) - 0.5 * colSums(backsolve(R, t(Y - q[1]), transpose = TRUE)^2)
+  }
+  q <- c(coef(f)[["mu"]], log(coef(f)[["e"]]))
+  H <- solve(optimHess(q, \(q) -sum(per(q)), control = list(ndeps = c(1e-4, 1e-4))))
+  G <- vapply(1:2, \(k) { e <- replace(c(0, 0), k, 1e-5); (per(q + e) - per(q - e)) / 2e-5 }, numeric(N))
+  hand <- sqrt(diag(H %*% crossprod(G) %*% H))
+  expect_equal(unname(f$se), c(hand[1], 0, hand[2]), tolerance = 1e-3)
+  # with the bound the estimate of mu is the mean of the person means
+  expect_equal(f$se[["mu"]], sd(rowMeans(Y)) / sqrt(N), tolerance = 5e-3)
+})
+
 test_that("the sampler works on an unbounded scale, and its density is the truncated one with the Jacobian", {
   set.seed(5)
   x <- rnorm(20, -0.3)
@@ -118,4 +143,50 @@ test_that("a range far in the tail of a prior keeps its probability", {
     expect_equal(unname(coef(f)), o$maximum, tolerance = 1e-5, info = deparse1(k[[1]]))
     expect_equal(-f$value, ll(coef(f)) + k[[2]](unname(coef(f))) - log(k[[4]]), tolerance = 1e-6, info = deparse1(k[[1]]))
   }
+})
+
+test_that("a slope with narrow bounds is on a bound only when it is there", {
+  skip_if_not_installed("lumos")
+  m <- jaba_model({
+    m0 ~ normal(0, 50); g ~ uniform(-1e-7, 1e-7); s ~ half_normal(5); e ~ half_normal(5)
+    th ~ normal(m0 + g * x, s, dim = N) |> quadrature()
+    y ~ normal(th[id], e, observed = TRUE)
+  })
+  set.seed(1)
+  N <- 200
+  z <- rnorm(N)
+  id <- rep(1:N, 4)
+  d <- list(N = N, id = id, x = 1.7e9 + 5e7 * z, y = (.5 * z + rnorm(N))[id] + rnorm(4 * N, 0, .7))
+  # a time in seconds; the person means follow lm()
+  ref <- summary(lm(rowMeans(matrix(d$y, N)) ~ z))$coefficients["z", ]
+  expect_silent(f <- jaba_fit(m, d, method = "mml", threads = 1L))
+  expect_equal(coef(f)[["g"]] * 5e7, ref[[1]], tolerance = 1e-4)
+  expect_equal(f$se[["g"]] * 5e7, ref[[2]] * sqrt((N - 2) / N), tolerance = 1e-3)
+  f <- suppressWarnings(jaba_fit(m, d, method = "laplace", threads = 1L))
+  expect_gt(f$se[["g"]] * 5e7, 0.05)
+  # and on it
+  m$expr[[3]] <- quote(g ~ uniform(-1e-9, 1e-9))
+  expect_warning(f <- jaba_fit(m, d, method = "mml", threads = 1L), "`g` lies on a bound of its prior")
+  expect_identical(f$se[["g"]], 0)
+})
+
+test_that("jaba_cut() gives one message about an estimate on a bound of its prior", {
+  skip_if_not_installed("lumos")
+  m <- jaba_model({
+    b ~ normal(0, 50, dim = J) |> cut(); g ~ normal(0, 50); s ~ uniform(0, .3); e ~ half_normal(50)
+    theta ~ normal(g * x, s, dim = N) |> quadrature()
+    y ~ normal(theta[id] + b[it], e, observed = TRUE)
+  })
+  set.seed(21)
+  N <- 200
+  J <- 4
+  id <- rep(1:N, J)
+  x <- rnorm(N)
+  d <- list(N = N, J = J, id = id, it = rep(1:J, each = N), x = x, y = (.3 * x + rnorm(N))[id] + rnorm(N * J, 0, .8))
+  w <- capture_warnings(f <- jaba_cut(m, d, threads = 1L))
+  expect_match(w, "`s` lies on a bound of its prior", all = FALSE)
+  expect_length(grep("not positive definite", w), 0L)
+  s <- summary(f)
+  expect_identical(s$se[s$par == "s"], 0)
+  expect_gt(s$se[s$par == "g"], 0.03)
 })
