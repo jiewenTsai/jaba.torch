@@ -241,6 +241,63 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
   )
 }
 
+#' @rdname jaba_torch_methods
+#' @param name Registered Python solver name (for `torch_solver()`).
+#' @param file Optional path to an external `.py` plugin file registering `name` via
+#'   `@jaba_py.engine.register_solver(name)`. Automatically reloaded when modified on disk.
+#' @param mode Inference mode metadata for `jaba.ir`: `"vi"`, `"bayes"`, or `"point"`.
+#' @param max_d_theta Maximum continuous Layer 1 dimension supported by the plugin (default `Inf`).
+#' @param max_C Maximum discrete Layer 1 states supported by the plugin (default `1L`).
+#' @param max_dim_h Maximum Layer 3 hyperparameter dimension supported (default `15L`).
+#' @param has_marginal_lik Logical; whether the plugin returns a valid marginal log-likelihood.
+#' @export
+torch_solver <- function(name, file = NULL, ...,
+                         mode = c("vi", "bayes", "point"),
+                         max_d_theta = Inf, max_C = 1L, max_dim_h = 15L,
+                         has_marginal_lik = FALSE,
+                         threads = 1L, device = "cpu", seed = NULL, python = NULL) {
+  if (!is.character(name) || length(name) != 1L || !nzchar(name)) {
+    stop("torch_solver(): `name` must be a non-empty single character string", call. = FALSE)
+  }
+  mode <- match.arg(mode)
+  solver_file <- NULL
+  if (!is.null(file)) {
+    if (!is.character(file) || length(file) != 1L || !file.exists(file)) {
+      stop(sprintf("torch_solver(): external Python file not found: %s", as.character(file)[1]), call. = FALSE)
+    }
+    solver_file <- normalizePath(file, winslash = "/", mustWork = TRUE)
+  }
+  extra <- list(...)
+  if ("objective" %in% names(extra)) {
+    stop("torch_solver(): `objective` is not supported", call. = FALSE)
+  }
+  base_args <- list(
+    solver_name = name,
+    solver_file = solver_file,
+    threads = as.integer(threads),
+    device = as.character(device),
+    seed = if (is.null(seed)) NULL else as.integer(seed),
+    python = python
+  )
+  jaba.ir::graph_method(
+    name = "torch_solver",
+    objective = NULL,
+    integral = NULL,
+    args = c(base_args, extra),
+    capabilities = list(
+      mode = mode,
+      supports_actions = "integrate_out",
+      supports_crossed_mixed = TRUE,
+      requires_gllvam = TRUE,
+      max_d_theta = max_d_theta,
+      max_C = as.integer(max_C),
+      max_dim_h = as.integer(max_dim_h),
+      supports_fix_integrated = TRUE,
+      has_marginal_lik = isTRUE(has_marginal_lik)
+    )
+  )
+}
+
 # Read Fortran-order little-endian float64 arrays from companion result.bin
 read_result_bin <- function(bin_path, manifest) {
   out <- list()
@@ -284,12 +341,15 @@ torch_fit_graph_core <- function(method, g) {
 
   out_json <- file.path(work_dir, "result.json")
   out_bin <- file.path(work_dir, "result.bin")
-  py_args <- Filter(Negate(is.null), a[setdiff(names(a), "python")])
+  req_method <- if (identical(mname, "torch_solver")) as.character(a$solver_name) else mname
+  solver_file <- if (identical(mname, "torch_solver")) a$solver_file else NULL
+  py_args <- Filter(Negate(is.null), a[setdiff(names(a), c("python", "solver_name", "solver_file"))])
   py_args$seed <- resolved_seed
 
   req <- list(
     cmd = "fit",
-    method = mname,
+    method = req_method,
+    solver_file = solver_file,
     spec = normalizePath(spec_obj$spec_path, winslash = "/", mustWork = TRUE),
     data = normalizePath(spec_obj$bin_path, winslash = "/", mustWork = TRUE),
     out = normalizePath(out_json, winslash = "/", mustWork = FALSE),
@@ -369,3 +429,4 @@ fit_graph.jaba_method_gva  <- function(method, g) torch_fit_graph_core(method, g
 fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_gvaq <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_amvi <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_torch_solver <- function(method, g) torch_fit_graph_core(method, g)

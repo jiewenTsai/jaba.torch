@@ -43,3 +43,41 @@ test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schu
   expect_gt(unname(coef(fg)["Rm[2,1]"]), 0.2)
   expect_gt(unname(coef(fa)["Rm[2,1]"]), 0.2)
 })
+
+test_that("torch_solver() dynamically loads and runs an external Python plugin file", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(910)
+  N <- 80L; J <- 6L
+  th <- rnorm(N)
+  b_t <- seq(-0.8, 0.8, length.out = J)
+  p <- rep(seq_len(N), each = J); i <- rep(seq_len(J), N)
+  y <- rbinom(N * J, 1L, plogis(th[p] - b_t[i]))
+  m <- jaba.ir::jaba_model({
+    b     ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N)
+    y     ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
+  })
+  g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |>
+    jaba.ir::integrate_out(theta)
+
+  py_plugin <- tempfile(fileext = ".py")
+  on.exit(unlink(py_plugin), add = TRUE)
+  writeLines(c(
+    "from jaba_py.engine import register_solver, solve_gvaq",
+    "@register_solver('ext_custom_gvaq')",
+    "def solve_ext_custom_gvaq(eng, custom_tag='ok', **kwargs):",
+    "    res = solve_gvaq(eng, **kwargs)",
+    "    res.diagnostics['custom_tag'] = str(custom_tag)",
+    "    return res"
+  ), py_plugin)
+
+  f_ext <- jaba.ir::fit(
+    g,
+    torch_solver("ext_custom_gvaq", file = py_plugin, points = 11L, maxiter = 100L,
+                 S = 200L, seed = 910L, custom_tag = "plugin_verified")
+  )
+  expect_true(f_ext$converged)
+  expect_equal(f_ext$diagnostics$custom_tag, "plugin_verified")
+  expect_gt(cor(coef(f_ext), b_t), 0.85)
+  expect_true(all(is.finite(sqrt(diag(vcov(f_ext))))))
+})

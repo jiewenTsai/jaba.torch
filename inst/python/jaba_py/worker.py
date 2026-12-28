@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import gc
+import importlib.util
 import json
 import math
 import os
@@ -123,6 +124,27 @@ def _write_result_bin(bin_path: str, arrays: Dict[str, Optional[np.ndarray]]) ->
     return manifest
 
 
+_LOADED_SOLVER_FILES: Dict[str, float] = {}
+
+
+def _load_external_solver_file(solver_file: str) -> None:
+    """Dynamically load (or reload on mtime change) an external Python solver plugin file."""
+    abs_path = os.path.abspath(solver_file)
+    if not os.path.isfile(abs_path):
+        raise FileNotFoundError(f"External solver file not found: {abs_path}")
+    mtime = os.path.getmtime(abs_path)
+    if _LOADED_SOLVER_FILES.get(abs_path) == mtime:
+        return
+    mod_name = f"jaba_py_plugin_{abs(hash((abs_path, mtime)))}"
+    spec = importlib.util.spec_from_file_location(mod_name, abs_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not create module spec for solver file: {abs_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    _LOADED_SOLVER_FILES[abs_path] = mtime
+
+
 def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     spec_path = req["spec"]
     data_path = req["data"]
@@ -130,6 +152,9 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     out_bin_path = req.get("out_bin") or (os.path.splitext(out_json_path)[0] + ".bin")
     method = str(req.get("method", "cvb"))
     args = req.get("args", {}) or {}
+    solver_file = req.get("solver_file") or args.get("solver_file")
+    if solver_file:
+        _load_external_solver_file(str(solver_file))
 
     with open(spec_path, "r", encoding="utf-8") as sf:
         spec = json.load(sf)
@@ -165,6 +190,11 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "maxiter": int(_opt(args, "maxiter", 300)),
         "hidden": int(_opt(args, "hidden", 64)),
     }
+    # Forward any custom solver-specific kwargs seamlessly
+    reserved = {"threads", "device", "python", "solver_file", "solver_name", "S", "M"}
+    for k_ext, v_ext in args.items():
+        if k_ext not in fit_kwargs and k_ext not in reserved and v_ext is not None:
+            fit_kwargs[k_ext] = v_ext
     res = eng.fit(method=method, **fit_kwargs)
 
     arrays_to_pack: Dict[str, Optional[np.ndarray]] = {
