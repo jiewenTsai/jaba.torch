@@ -158,6 +158,12 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "curvature": str(_opt(args, "curvature", "auto")),
         "louis_gamma": None if args.get("louis_gamma") is None else float(args.get("louis_gamma")),
         "fisher_mc_draws": int(_opt(args, "fisher_mc_draws", 32)),
+        "cov": str(_opt(args, "cov", "auto")),
+        "se": str(_opt(args, "se", "auto")),
+        "polish": int(_opt(args, "polish", 40)),
+        "gh_points": int(_opt(args, "gh_points", _opt(args, "points", 15))),
+        "maxiter": int(_opt(args, "maxiter", 300)),
+        "hidden": int(_opt(args, "hidden", 64)),
     }
     res = eng.fit(method=method, **fit_kwargs)
 

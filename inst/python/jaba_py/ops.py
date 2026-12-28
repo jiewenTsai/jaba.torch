@@ -514,18 +514,27 @@ def ordered_logistic_loglik(y_1based: torch.Tensor, eta: torch.Tensor, cutpoints
     cut = cutpoints
     while cut.ndim < eta.ndim + 1:
         cut = cut.unsqueeze(0)
-    e_b, c_b = torch.broadcast_tensors(eta.unsqueeze(-1), cut)
-    K_m1 = c_b.shape[-1]
-    lp_first = -F.softplus(e_b[..., 0] - c_b[..., 0])
-    lp_last = -F.softplus(c_b[..., -1] - e_b[..., -1])
-    mids = []
-    for k in range(1, K_m1):
-        dk = torch.clamp(c_b[..., k] - c_b[..., k - 1], min=1e-12)
-        log_diff = torch.log(torch.clamp(-torch.expm1(-dk), min=1e-300))
-        mids.append(-F.softplus(e_b[..., k] - c_b[..., k]) - F.softplus(c_b[..., k - 1] - e_b[..., k - 1]) + log_diff)
-    log_probs = torch.stack([lp_first, *mids, lp_last], dim=-1)
-    y_idx = torch.clamp(y_1based.long() - 1, 0, K_m1).expand(log_probs.shape[:-1]).unsqueeze(-1)
-    return torch.gather(log_probs, dim=-1, index=y_idx).squeeze(-1)
+    K_m1 = cut.shape[-1]
+    y_t = y_1based
+    while y_t.ndim < eta.ndim:
+        y_t = y_t.unsqueeze(0)
+    # Gather cutpoints and compute log_diff on the minimal (y, cut) broadcast shape (avoids Q-fold work!)
+    yc_prefix = torch.broadcast_shapes(y_t.shape, cut.shape[:-1])
+    cut_e = cut.expand(*yc_prefix, K_m1)
+    y0 = torch.clamp(y_t.long() - 1, 0, K_m1).expand(yc_prefix)
+    idx_lo = torch.clamp(y0 - 1, 0, K_m1 - 1).unsqueeze(-1)
+    idx_hi = torch.clamp(y0, 0, K_m1 - 1).unsqueeze(-1)
+    c_lo = torch.gather(cut_e, dim=-1, index=idx_lo).squeeze(-1)
+    c_hi = torch.gather(cut_e, dim=-1, index=idx_hi).squeeze(-1)
+    is_first = y0 == 0
+    is_last = y0 == K_m1
+    is_edge = is_first | is_last
+    dk = torch.where(is_edge, torch.ones_like(c_hi), torch.clamp(c_hi - c_lo, min=1e-12))
+    log_diff = torch.log(torch.clamp(-torch.expm1(-dk), min=1e-300))
+    lp_hi = -F.softplus(eta - c_hi)
+    lp_lo = -F.softplus(c_lo - eta)
+    lp_mid = lp_hi + lp_lo + log_diff
+    return torch.where(is_first, lp_hi, torch.where(is_last, lp_lo, lp_mid))
 
 
 def partial_credit_loglik(

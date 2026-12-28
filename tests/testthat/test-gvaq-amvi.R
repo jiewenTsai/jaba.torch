@@ -1,0 +1,45 @@
+# Tests for gvaq() (1D-GH + full Cholesky + Schur SE) and amvi() (MLP encoder + 1D-GH + Schur SE)
+
+test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schur SEs", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(909)
+  N <- 120L; J <- 8L; K <- 2L; R1 <- 2L
+  dim_of <- rep(1:2, each = 4L)
+  a_t <- seq(0.8, 1.5, length.out = J)
+  k_t <- cbind(rep(-0.7, J), rep(0.7, J))
+  S <- matrix(c(1, 0.6, 0.6, 1), 2, 2)
+  th <- matrix(rnorm(N * K), N, K) %*% chol(S)
+  eta <- sweep(th[, dim_of], 2, a_t, "*")
+  u <- matrix(runif(N * J), N, J)
+  Y <- matrix(1L, N, J)
+  for (r in 1:2) Y <- Y + as.integer(u < plogis(sweep(eta, 2, k_t[, r], "-")))
+
+  m <- jaba.ir::jaba_model({
+    a     ~ lognormal(0, 1, dim = J)
+    k     ~ ordered(normal(0, 3, dim = c(J, R1)), axis = 2)
+    Rm    ~ lkj_corr(2, dim = K)
+    theta ~ quadrature(multi_normal(zero, cov = Rm, dim = N))
+    y     ~ ordered_logistic(a[item] * theta[person, dimn[item]], k[item, ], observed = TRUE)
+  })
+  dat <- list(
+    y = as.integer(t(Y)), person = rep(seq_len(N), each = J), item = rep(seq_len(J), N),
+    dimn = dim_of, N = N, J = J, K = K, R1 = R1, zero = c(0, 0)
+  )
+  g <- jaba.ir::jaba_graph(m, dat)
+
+  fg <- jaba.ir::fit(g, gvaq(points = 15L, maxiter = 150L, S = 200L, seed = 909L))
+  fa <- jaba.ir::fit(g, amvi(points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
+
+  expect_true(fg$converged)
+  expect_true(fa$converged)
+  expect_equal(fg$diagnostics$se_method, "schur")
+  expect_equal(fa$diagnostics$se_method, "schur")
+  expect_true(all(is.finite(sqrt(diag(vcov(fg))))))
+  expect_true(all(is.finite(sqrt(diag(vcov(fa))))))
+  # gvaq and amvi should converge to essentially the same ELBO and parameters
+  expect_lt(abs(fg$log_lik - fa$log_lik), 2.0)
+  a_nm <- sprintf("a[%d]", seq_len(J))
+  expect_gt(cor(coef(fg)[a_nm], coef(fa)[a_nm]), 0.99)
+  expect_gt(unname(coef(fg)["Rm[2,1]"]), 0.2)
+  expect_gt(unname(coef(fa)["Rm[2,1]"]), 0.2)
+})

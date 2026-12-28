@@ -84,8 +84,12 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
 #' @rdname jaba_torch_methods
 #' @export
 gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
+                cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
+                polish = 40L,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("gva", ...)
+  cov <- match.arg(cov)
+  se <- match.arg(se)
   jaba.ir::graph_method(
     name = "gva",
     objective = NULL,
@@ -95,6 +99,9 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
       steps = as.integer(steps),
       lr = as.numeric(lr),
       S = as.integer(S),
+      cov = cov,
+      se = se,
+      polish = as.integer(polish),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -117,8 +124,12 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
 #' @rdname jaba_torch_methods
 #' @export
 iwvi <- function(K = 16L, batch = 500L, steps = 800L, lr = 0.04, S = 1000L,
+                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
+                 polish = 40L,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("iwvi", ...)
+  cov <- match.arg(cov)
+  se <- match.arg(se)
   jaba.ir::graph_method(
     name = "iwvi",
     objective = NULL,
@@ -129,6 +140,88 @@ iwvi <- function(K = 16L, batch = 500L, steps = 800L, lr = 0.04, S = 1000L,
       steps = as.integer(steps),
       lr = as.numeric(lr),
       S = as.integer(S),
+      cov = cov,
+      se = se,
+      polish = as.integer(polish),
+      threads = as.integer(threads),
+      device = as.character(device),
+      seed = if (is.null(seed)) NULL else as.integer(seed),
+      python = python
+    ),
+    capabilities = list(
+      mode = "vi",
+      supports_actions = "integrate_out",
+      supports_crossed_mixed = TRUE,
+      requires_gllvam = TRUE,
+      max_d_theta = Inf,
+      max_C = 1L,
+      max_dim_h = 15L,
+      supports_fix_integrated = TRUE,
+      has_marginal_lik = FALSE
+    )
+  )
+}
+
+#' @rdname jaba_torch_methods
+#' @export
+gvaq <- function(points = 15L, maxiter = 300L, S = 1000L,
+                 cov = c("auto", "full", "diag"), se = c("schur", "naive"),
+                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  jaba.ir::graph_method_dots("gvaq", ...)
+  cov <- match.arg(cov)
+  se <- match.arg(se)
+  jaba.ir::graph_method(
+    name = "gvaq",
+    objective = NULL,
+    integral = NULL,
+    args = list(
+      gh_points = as.integer(points),
+      maxiter = as.integer(maxiter),
+      S = as.integer(S),
+      cov = cov,
+      se = se,
+      threads = as.integer(threads),
+      device = as.character(device),
+      seed = if (is.null(seed)) NULL else as.integer(seed),
+      python = python
+    ),
+    capabilities = list(
+      mode = "vi",
+      supports_actions = "integrate_out",
+      supports_crossed_mixed = TRUE,
+      requires_gllvam = TRUE,
+      max_d_theta = Inf,
+      max_C = 1L,
+      max_dim_h = 15L,
+      supports_fix_integrated = TRUE,
+      has_marginal_lik = FALSE
+    )
+  )
+}
+
+#' @rdname jaba_torch_methods
+#' @export
+amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
+                 lr = 0.02, polish = 30L, S = 1000L,
+                 cov = c("auto", "full", "diag"), se = c("schur", "naive"),
+                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  jaba.ir::graph_method_dots("amvi", ...)
+  cov <- match.arg(cov)
+  se <- match.arg(se)
+  jaba.ir::graph_method(
+    name = "amvi",
+    objective = NULL,
+    integral = NULL,
+    args = list(
+      gh_points = as.integer(points),
+      hidden = as.integer(hidden),
+      steps = as.integer(steps),
+      batch = as.integer(batch),
+      lr = as.numeric(lr),
+      polish = as.integer(polish),
+      S = as.integer(S),
+      cov = cov,
+      se = se,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -274,3 +367,5 @@ torch_fit_graph_core <- function(method, g) {
 fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_gva  <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_gvaq <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_amvi <- function(method, g) torch_fit_graph_core(method, g)
