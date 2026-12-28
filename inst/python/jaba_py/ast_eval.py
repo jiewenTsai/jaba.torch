@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -15,6 +15,31 @@ def _as_tensor(val: Any, device: Optional[torch.device] = None) -> torch.Tensor:
     if isinstance(val, torch.Tensor):
         return val
     return torch.tensor(val, dtype=torch.float64, device=device)
+
+
+def _align_binary(
+    a: torch.Tensor,
+    b: torch.Tensor,
+    context: str = "obs",
+    n_units: Optional[int] = None,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Align 3D [B, Q, R] with 4D [B, Q, R, K], 1D [K] with 3D [B, Q, R] in obs, and [N] with [C] in unit."""
+    if a.ndim == 4 and b.ndim == 3:
+        return a, b.unsqueeze(-1)
+    if a.ndim == 3 and b.ndim == 4:
+        return a.unsqueeze(-1), b
+    if context == "obs":
+        if a.ndim == 1 and b.ndim == 3 and a.shape[0] > 1:
+            return a.view(1, 1, 1, -1), b.unsqueeze(-1)
+        if b.ndim == 1 and a.ndim == 3 and b.shape[0] > 1:
+            return a.unsqueeze(-1), b.view(1, 1, 1, -1)
+    elif context == "unit":
+        if a.ndim == 1 and b.ndim == 1 and a.shape[0] != b.shape[0] and a.shape[0] > 1 and b.shape[0] > 1:
+            if n_units is not None and a.shape[0] == n_units:
+                return a.unsqueeze(1), b.unsqueeze(0)
+            if n_units is not None and b.shape[0] == n_units:
+                return a.unsqueeze(0), b.unsqueeze(1)
+    return a, b
 
 
 def _to_0based_index(idx_val: Any, dim_size: int, device: Optional[torch.device] = None) -> torch.Tensor:
@@ -65,17 +90,19 @@ def eval_ast(
     if kind == "index":
         target_node = node["target"]
         idx_nodes = node["idx"]
-        # Fast path: Layer 1 latent indexed by primary plate: theta[person] or theta[person, k]
+        # Fast path: Layer 1 latent indexed by primary/outcome plate: theta[person], eta[person, k], alpha[person, ]
         if (
             l1_tensors is not None
             and target_node["kind"] == "var"
             and target_node["name"] in l1_tensors
             and idx_nodes[0]["kind"] == "var"
-            and (plate_var is None or idx_nodes[0]["name"] == plate_var)
         ):
             base_l1 = l1_tensors[target_node["name"]]
             if len(idx_nodes) == 1:
                 return base_l1
+            # Second axis is slice_all (e.g. alpha[person, ] -> [B, Q, 1, K])
+            if idx_nodes[1]["kind"] == "slice_all":
+                return base_l1.unsqueeze(2) if base_l1.ndim == 3 else base_l1
             # Multi-column Layer 1: base_l1 has shape [B, Q, C_k] -> select column axis 2
             col_ix = eval_ast(
                 idx_nodes[1], env, context=context, plate_var=plate_var,
@@ -84,9 +111,10 @@ def eval_ast(
             col_0 = _to_0based_index(col_ix, base_l1.shape[2], device=device)
             if col_0.ndim == 0:
                 return base_l1[:, :, col_0].unsqueeze(-1)
-            # col_0 has shape [B, 1, R_max] -> gather along dim=2
-            col_exp = col_0.expand(base_l1.shape[0], base_l1.shape[1], col_0.shape[-1])
-            return torch.gather(base_l1, 2, col_exp)
+            if col_0.ndim == 3:
+                col_exp = col_0.expand(base_l1.shape[0], base_l1.shape[1], col_0.shape[-1])
+                return torch.gather(base_l1, 2, col_exp)
+            return base_l1[:, :, col_0]
 
         target_t = eval_ast(
             target_node, env, context="param", plate_var=plate_var,
@@ -122,7 +150,6 @@ def eval_ast(
         fn = node["fn"]
         args = node["args"]
         if fn == "%*%":
-            # If lhs is packed observation-level 4D [B, 1, R_max, K], matmul yields [B, 1, R_max] directly!
             lhs_try = eval_ast(
                 args[0], env, context=context, plate_var=plate_var,
                 l1_tensors=l1_tensors, n_units=n_units, r_max=r_max, device=device,
@@ -144,17 +171,22 @@ def eval_ast(
             for a in args
         ]
         if fn == "+":
-            return ev_args[0] + ev_args[1]
+            a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
+            return a0 + a1
         if fn == "-":
-            return ev_args[0] - ev_args[1]
+            a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
+            return a0 - a1
         if fn == "neg":
             return -ev_args[0]
         if fn == "*":
-            return ev_args[0] * ev_args[1]
+            a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
+            return a0 * a1
         if fn == "/":
-            return ev_args[0] / ev_args[1]
+            a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
+            return a0 / a1
         if fn in ("^", "pow"):
-            return torch.pow(ev_args[0], ev_args[1])
+            a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
+            return torch.pow(a0, a1)
         if fn == "exp":
             return torch.exp(ev_args[0])
         if fn == "log":
@@ -199,9 +231,10 @@ def eval_ast(
         if fn == "mean":
             return torch.mean(ev_args[0])
         if fn == "sum":
-            return torch.sum(ev_args[0])
+            return torch.sum(ev_args[0], dim=-1) if (context == "obs" and ev_args[0].ndim >= 4) else torch.sum(ev_args[0])
         if fn == "prod":
-            return torch.prod(ev_args[0])
+            # In obs context with 4D [B, Q, R, K] (e.g. prod(alpha[person, ]^Q[item, ])), reduce over K!
+            return torch.prod(ev_args[0], dim=-1) if (context == "obs" and ev_args[0].ndim >= 4) else torch.prod(ev_args[0])
         if fn == ":":
             lo = int(round(float(ev_args[0].item())))
             hi = int(round(float(ev_args[1].item())))

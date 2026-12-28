@@ -94,7 +94,7 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
       requires_gllvam = TRUE,
       max_d_theta = Inf,
       max_C = 1L,
-      max_dim_h = 0L,
+      max_dim_h = 15L,
       supports_fix_integrated = TRUE,
       has_marginal_lik = FALSE
     )
@@ -128,7 +128,7 @@ iwvi <- function(K = 16L, batch = 500L, steps = 800L, lr = 0.04, S = 1000L,
       requires_gllvam = TRUE,
       max_d_theta = Inf,
       max_C = 1L,
-      max_dim_h = 0L,
+      max_dim_h = 15L,
       supports_fix_integrated = TRUE,
       has_marginal_lik = FALSE
     )
