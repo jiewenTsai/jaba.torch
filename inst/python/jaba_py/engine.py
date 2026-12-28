@@ -879,6 +879,823 @@ class GLLVAMPyTorchEngine:
 
         return eval_colored_hessian(grad_u, u, self.hess_rows, self.hess_cols, self.color_groups, g0=g0)
 
+    def _assemble_colored_matvec(self, matvec_fn: Callable[[torch.Tensor], torch.Tensor]) -> np.ndarray:
+        """Reconstruct symmetric [q_u, q_u] matrix via Distance-2 colored matrix-vector products."""
+        q = self.q_u
+        if q == 0:
+            return np.zeros((0, 0), dtype=np.float64)
+        adj: List[set[int]] = [set([i]) for i in range(q)]
+        for r, c in zip(self.hess_rows, self.hess_cols):
+            ri, ci = int(r), int(c)
+            if 0 <= ri < q and 0 <= ci < q:
+                adj[ri].add(ci)
+                adj[ci].add(ri)
+        H = np.zeros((q, q), dtype=np.float64)
+        for grp in self.color_groups:
+            v = torch.zeros(q, dtype=torch.float64, device=self.device)
+            v[grp] = 1.0
+            col = matvec_fn(v).detach().cpu().numpy()
+            for j in grp:
+                ji = int(j)
+                for r in adj[ji]:
+                    H[r, ji] = col[r]
+        return 0.5 * (H + H.T)
+
+    @staticmethod
+    def _double_reverse_jvp(
+        out: torch.Tensor,
+        u_t: torch.Tensor,
+        v: torch.Tensor,
+        g_u_cache: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+    ) -> torch.Tensor:
+        """Exact matrix-free Jv using pure reverse-mode double-VJP (no torch.func.jacfwd)."""
+        if g_u_cache is None:
+            w_dummy = torch.zeros_like(out, requires_grad=True)
+            g_u = torch.autograd.grad(
+                (out * w_dummy).sum(), u_t, create_graph=True, retain_graph=True, allow_unused=True
+            )[0]
+            if g_u is None:
+                return torch.zeros_like(out)
+        else:
+            w_dummy, g_u = g_u_cache
+            if g_u is None:
+                return torch.zeros_like(out)
+        jv = torch.autograd.grad((g_u * v).sum(), w_dummy, retain_graph=True, allow_unused=True)[0]
+        return torch.zeros_like(out) if jv is None else jv
+
+    def _prepare_double_reverse(self, out: torch.Tensor, u_t: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        w_dummy = torch.zeros_like(out, requires_grad=True)
+        g_u = torch.autograd.grad(
+            (out * w_dummy).sum(), u_t, create_graph=True, retain_graph=True, allow_unused=True
+        )[0]
+        return w_dummy, g_u
+
+    def _prior_hessian_u(self, u: np.ndarray, h: np.ndarray) -> np.ndarray:
+        """Exact colored prior Hessian -d^2 log p(u | h) / du^2."""
+        if self.q_u == 0:
+            return np.zeros((0, 0), dtype=np.float64)
+        u_t = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(True)
+        h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device).clone()
+        _, lp_u, _ = self._unpack_env(u_t, h_t)
+        g_prior = torch.autograd.grad(-lp_u, u_t, create_graph=True, allow_unused=True)[0]
+        if g_prior is None:
+            return np.zeros((self.q_u, self.q_u), dtype=np.float64)
+
+        def mv(v: torch.Tensor) -> torch.Tensor:
+            hv = torch.autograd.grad((g_prior * v).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+            return torch.zeros_like(u_t) if hv is None else hv
+
+        return self._assemble_colored_matvec(mv)
+
+    def _freeze_layer1_posterior(
+        self,
+        u: np.ndarray,
+        h: np.ndarray,
+        z_cache: Any = None,
+    ) -> Dict[str, Any]:
+        """Freeze Layer 1 adaptive quadrature grid / discrete states and posterior weights r_{is}."""
+        u_det = torch.as_tensor(u, dtype=torch.float64, device=self.device)
+        h_det = torch.as_tensor(h, dtype=torch.float64, device=self.device)
+        with torch.no_grad():
+            param_det, _, _ = self._unpack_env(u_det, h_det)
+        obs_f = self.has_obs_unit.to(torch.float64)
+
+        if self.d_theta > 0 and self.C_classes == 1:
+            if self.Z_t is None:
+                raise RuntimeError(f"cvb() quadrature Layer 1 requires d_theta <= 3 (got {self.d_theta}).")
+            z_hat, S_z = self._solve_unit_modes(param_det, z_init=z_cache, newton_steps=4)
+            with torch.no_grad():
+                log_det_S = torch.log(torch.diagonal(S_z, dim1=1, dim2=2)).sum(dim=1)
+                z_grid = z_hat.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z, self.Z_t)
+                lj_grid = self._unit_log_joint_cont(z_grid, param_det)
+                lw = lj_grid + self.lw_adj_t.unsqueeze(0) + log_det_S.unsqueeze(1)
+                r_post = torch.softmax(lw, dim=1) * obs_f.unsqueeze(1)
+            return {"mode": "cont", "z_grid": z_grid.detach(), "r_post": r_post.detach()}
+
+        if self.d_theta > 0 and self.C_classes > 1:
+            if self.Z_t is None:
+                raise RuntimeError(f"cvb() hybrid Layer 1 requires d_theta <= 3 (got {self.d_theta}).")
+            spec_d = self.l1_disc[0]
+            d_var = spec_d["var"]
+            states, A_t = self._disc_states_list(spec_d)
+            z_cache_list = z_cache if isinstance(z_cache, list) and len(z_cache) == len(states) else [None] * len(states)
+            z_grids: List[torch.Tensor] = []
+            lw_cols: List[torch.Tensor] = []
+            for c_idx, c_val in enumerate(states):
+                ds = {d_var: c_val}
+                z_hat_c, S_z_c = self._solve_unit_modes(
+                    param_det, z_init=z_cache_list[c_idx], newton_steps=4,
+                    disc_state=ds, disc_spec=spec_d, disc_c_idx=c_idx, disc_A_t=A_t,
+                )
+                with torch.no_grad():
+                    log_det_S = torch.log(torch.diagonal(S_z_c, dim1=1, dim2=2)).sum(dim=1)
+                    zg_c = z_hat_c.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z_c, self.Z_t)
+                    lj_c = self._unit_log_joint_cont(
+                        zg_c, param_det, disc_state=ds, disc_spec=spec_d, disc_c_idx=c_idx, disc_A_t=A_t,
+                    )
+                    lw_cols.append(lj_c + self.lw_adj_t.unsqueeze(0) + log_det_S.unsqueeze(1))
+                    z_grids.append(zg_c.detach())
+            with torch.no_grad():
+                lw_all = torch.cat(lw_cols, dim=1)
+                r_post = torch.softmax(lw_all, dim=1) * obs_f.unsqueeze(1)
+            return {
+                "mode": "hybrid", "spec_d": spec_d, "states": states, "A_t": A_t,
+                "z_grids": z_grids, "r_post": r_post.detach(),
+            }
+
+        if self.C_classes > 1:
+            spec_d = self.l1_disc[0]
+            d_var = spec_d["var"]
+            states, A_t = self._disc_states_list(spec_d)
+            C_k = len(states)
+            c_grid = torch.cat(states, dim=1)
+            with torch.no_grad():
+                lp_cols = [
+                    self._eval_disc_logp_for_state(spec_d, c_idx, A_t, param_det, None, self.n_units).reshape(-1)
+                    for c_idx in range(C_k)
+                ]
+                max_len = max(col.numel() for col in lp_cols)
+                log_pi = torch.stack(
+                    [col.expand(max_len) if col.numel() == 1 else col for col in lp_cols], dim=1
+                )
+                l1_tensors = {d_var: c_grid}
+                ll_mat = torch.zeros((self.n_units, C_k), dtype=torch.float64, device=self.device)
+                for ov in self.outcomes:
+                    pk = self.outcome_packs[ov["name"]]
+                    ov_env = dict(pk["env"])
+                    for pname in param_det:
+                        if pname not in pk["env"]:
+                            ov_env[pname] = param_det[pname]
+                    y_t = ov_env[ov["name"]]
+                    eta_t = eval_ast(
+                        ov["eta_ast"], ov_env, context=pk["context"], plate_var=pk["plate"],
+                        l1_tensors=l1_tensors, n_units=self.n_units, r_max=pk["r_max"], device=self.device,
+                    )
+                    extra_dict = ov["extra_asts"] if isinstance(ov.get("extra_asts"), dict) else {}
+                    extra_t = {
+                        ek: eval_ast(
+                            east, ov_env, context=pk["context"], plate_var=pk["plate"],
+                            l1_tensors=l1_tensors, n_units=self.n_units, r_max=pk["r_max"], device=self.device,
+                        )
+                        for ek, east in extra_dict.items()
+                    }
+                    ll_elem = outcome_loglik_safe(y_t, eta_t, pk["mask"], ov["dist"], ov["link"], extra_t)
+                    ll_mat = ll_mat + ll_elem.sum(dim=2)
+                r_post = torch.softmax(ll_mat + log_pi, dim=1) * obs_f.unsqueeze(1)
+            return {
+                "mode": "disc", "spec_d": spec_d, "states": states, "A_t": A_t,
+                "c_grid": c_grid, "r_post": r_post.detach(),
+            }
+
+        return {"mode": "none", "r_post": obs_f.unsqueeze(1)}
+
+    def _ggn_or_louis_u(
+        self,
+        u: np.ndarray,
+        h: np.ndarray,
+        z_cache: Any = None,
+        use_louis: bool = True,
+        louis_gamma: float = 1.0,
+    ) -> np.ndarray:
+        """Matrix-free colored Head-Space GGN or Louis-GGN curvature at (u, h)."""
+        if self.q_u == 0:
+            return np.zeros((0, 0), dtype=np.float64)
+
+        frozen = self._freeze_layer1_posterior(u, h, z_cache=z_cache)
+        mode = frozen["mode"]
+        r_post: torch.Tensor = frozen["r_post"]  # [N, S]
+        obs_f = self.has_obs_unit.to(torch.float64)
+
+        u_t = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(True)
+        h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device).clone()
+        param_env, lp_u, _ = self._unpack_env(u_t, h_t)
+
+        # Build list of (r_slice [N, S_c], l1_tensors_or_None, disc_lp [N, S_c] or None, context_override)
+        slices: List[Dict[str, Any]] = []
+        if mode == "cont":
+            l1_t = self._build_l1_cont_tensors(frozen["z_grid"], param_env)
+            slices.append({"r": r_post, "l1": l1_t, "disc_lp": None, "no_l1": False})
+        elif mode == "hybrid":
+            spec_d = frozen["spec_d"]
+            d_var = spec_d["var"]
+            states = frozen["states"]
+            A_t = frozen["A_t"]
+            Q = frozen["z_grids"][0].shape[1]
+            for c_idx, c_val in enumerate(states):
+                ds = {d_var: c_val}
+                l1_t = self._build_l1_cont_tensors(frozen["z_grids"][c_idx], param_env, disc_state=ds)
+                disc_lp = self._eval_disc_logp_for_state(spec_d, c_idx, A_t, param_env, l1_t, self.n_units)
+                if disc_lp.ndim == 1:
+                    disc_lp = disc_lp.unsqueeze(1)
+                if disc_lp.shape[0] == 1:
+                    disc_lp = disc_lp.expand(self.n_units, -1)
+                if disc_lp.shape[1] == 1:
+                    disc_lp = disc_lp.expand(-1, Q)
+                slices.append({
+                    "r": r_post[:, c_idx * Q : (c_idx + 1) * Q],
+                    "l1": l1_t,
+                    "disc_lp": disc_lp,
+                    "no_l1": False,
+                })
+        elif mode == "disc":
+            spec_d = frozen["spec_d"]
+            d_var = spec_d["var"]
+            states = frozen["states"]
+            A_t = frozen["A_t"]
+            C_k = len(states)
+            lp_cols = [
+                self._eval_disc_logp_for_state(spec_d, c_idx, A_t, param_env, None, self.n_units).reshape(-1)
+                for c_idx in range(C_k)
+            ]
+            log_pi = torch.stack(
+                [col.expand(self.n_units) if col.numel() == 1 else col for col in lp_cols], dim=1
+            )  # [N, C]
+            slices.append({
+                "r": r_post,
+                "l1": {d_var: frozen["c_grid"]},
+                "disc_lp": log_pi,
+                "no_l1": False,
+            })
+        else:
+            slices.append({"r": r_post, "l1": None, "disc_lp": None, "no_l1": True})
+
+        # Prior + discrete prior Hessian terms
+        neg_prior_plus_disc = -lp_u
+        ll_state_blocks: List[torch.Tensor] = []
+        head_terms: List[Dict[str, Any]] = []
+
+        for sl in slices:
+            r_sl: torch.Tensor = sl["r"]  # [N, S_sl]
+            S_sl = r_sl.shape[1]
+            ll_sl = torch.zeros((self.n_units, S_sl), dtype=torch.float64, device=self.device)
+            if sl["disc_lp"] is not None:
+                neg_prior_plus_disc = neg_prior_plus_disc - (r_sl * sl["disc_lp"]).sum()
+                ll_sl = ll_sl + sl["disc_lp"]
+
+            for ov in self.outcomes:
+                pk = self.outcome_packs[ov["name"]]
+                ov_env = dict(pk["env"])
+                for pname in param_env:
+                    if sl["no_l1"] or pname not in pk["env"]:
+                        ov_env[pname] = param_env[pname]
+                y_t = ov_env[ov["name"]]
+                ctx = "unit" if sl["no_l1"] else pk["context"]
+                pv = None if sl["no_l1"] else pk["plate"]
+                rmax = 1 if sl["no_l1"] else pk["r_max"]
+
+                eta_t = eval_ast(
+                    ov["eta_ast"], ov_env, context=ctx, plate_var=pv,
+                    l1_tensors=sl["l1"], n_units=self.n_units, r_max=rmax, device=self.device,
+                )
+                extra_dict = ov["extra_asts"] if isinstance(ov.get("extra_asts"), dict) else {}
+                extra_t = {
+                    ek: eval_ast(
+                        east, ov_env, context=ctx, plate_var=pv,
+                        l1_tensors=sl["l1"], n_units=self.n_units, r_max=rmax, device=self.device,
+                    )
+                    for ek, east in extra_dict.items()
+                }
+                ll_elem = outcome_loglik_safe(y_t, eta_t, pk["mask"], ov["dist"], ov["link"], extra_t)
+                if sl["no_l1"]:
+                    ll_sl = ll_sl + ll_elem.reshape(self.n_units, 1)
+                else:
+                    ll_sl = ll_sl + ll_elem.sum(dim=2)
+
+                # Build head-space curvature operator for this outcome slice
+                r_b = r_sl.reshape(self.n_units) if sl["no_l1"] else r_sl.unsqueeze(2)
+                if ov["dist"] in ("bernoulli_3pl", "bernoulli_4pl"):
+                    eta_s = torch.where(pk["mask"], eta_t, torch.zeros_like(eta_t))
+                    g_s = torch.clamp(torch.where(pk["mask"], extra_t["g"], torch.full_like(eta_s, 0.2)), 1e-12, 1.0 - 1e-12)
+                    if ov["dist"] == "bernoulli_3pl":
+                        p_u = torch.clamp(g_s + (1.0 - g_s) * torch.sigmoid(eta_s), 1e-12, 1.0 - 1e-12)
+                    else:
+                        u_s = torch.clamp(torch.where(pk["mask"], extra_t["u"], torch.full_like(eta_s, 0.9)), 1e-12, 1.0 - 1e-12)
+                        p_u = torch.clamp(g_s + (u_s - g_s) * torch.sigmoid(eta_s), 1e-12, 1.0 - 1e-12)
+                    if p_u.requires_grad:
+                        p_det = p_u.detach()
+                        w_p = (r_b * pk["mask"].to(torch.float64) / torch.clamp(p_det * (1.0 - p_det), min=1e-12)).detach()
+                        head_terms.append({
+                            "kind": "diag",
+                            "tensor": p_u,
+                            "weight": w_p,
+                            "cache": self._prepare_double_reverse(p_u, u_t),
+                        })
+                else:
+                    active_keys: List[str] = []
+                    heads_u: List[torch.Tensor] = []
+                    if eta_t.requires_grad:
+                        active_keys.append("__eta__")
+                        heads_u.append(eta_t)
+                    for ek in sorted(extra_t):
+                        if extra_t[ek].requires_grad:
+                            active_keys.append(ek)
+                            heads_u.append(extra_t[ek])
+                    if not heads_u:
+                        continue
+
+                    if len(heads_u) == 1 and active_keys[0] == "__eta__":
+                        eta_det = eta_t.detach().requires_grad_(True)
+                        extra_det = {ek: ev.detach() for ek, ev in extra_t.items()}
+                        ll_d = outcome_loglik_safe(y_t, eta_det, pk["mask"], ov["dist"], ov["link"], extra_det)
+                        loss_d = -(r_b * ll_d).sum()
+                        g_eta = torch.autograd.grad(loss_d, eta_det, create_graph=True)[0]
+                        h_eta = torch.autograd.grad(g_eta.sum(), eta_det, create_graph=False)[0]
+                        w_eta = torch.clamp(h_eta.detach(), min=0.0)
+                        head_terms.append({
+                            "kind": "diag",
+                            "tensor": eta_t,
+                            "weight": w_eta,
+                            "cache": self._prepare_double_reverse(eta_t, u_t),
+                        })
+                    else:
+                        heads_det = [t.detach().requires_grad_(True) for t in heads_u]
+                        det_map = dict(zip(active_keys, heads_det))
+                        eta_d = det_map.get("__eta__", eta_t.detach())
+                        extra_d = {ek: det_map.get(ek, extra_t[ek].detach()) for ek in extra_t}
+                        ll_d = outcome_loglik_safe(y_t, eta_d, pk["mask"], ov["dist"], ov["link"], extra_d)
+                        loss_d = -(r_b * ll_d).sum()
+                        g_heads = torch.autograd.grad(loss_d, heads_det, create_graph=True, allow_unused=True)
+                        head_terms.append({
+                            "kind": "multi",
+                            "heads_u": heads_u,
+                            "heads_det": heads_det,
+                            "g_heads": g_heads,
+                            "caches": [self._prepare_double_reverse(hu, u_t) for hu in heads_u],
+                        })
+
+            ll_state_blocks.append(ll_sl * obs_f.unsqueeze(1))
+
+        g_prior_disc = torch.autograd.grad(neg_prior_plus_disc, u_t, create_graph=True, allow_unused=True)[0]
+
+        ll_unit_state = torch.cat(ll_state_blocks, dim=1)  # [N, S_total]
+        do_louis = bool(use_louis and (abs(float(louis_gamma)) > 0.0) and ll_unit_state.shape[1] > 1 and ll_unit_state.requires_grad)
+        ll_cache = self._prepare_double_reverse(ll_unit_state, u_t) if do_louis else None
+
+        def matvec(v: torch.Tensor) -> torch.Tensor:
+            out_v = torch.zeros_like(u_t)
+            if g_prior_disc is not None:
+                hv = torch.autograd.grad((g_prior_disc * v).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+                if hv is not None:
+                    out_v = out_v + hv
+            for ht in head_terms:
+                if ht["kind"] == "diag":
+                    jv = self._double_reverse_jvp(ht["tensor"], u_t, v, g_u_cache=ht["cache"])
+                    wj = (ht["weight"] * jv).detach()
+                    pb = torch.autograd.grad((wj * ht["tensor"]).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+                    if pb is not None:
+                        out_v = out_v + pb
+                else:
+                    d_heads = [
+                        self._double_reverse_jvp(hu, u_t, v, g_u_cache=cc)
+                        for hu, cc in zip(ht["heads_u"], ht["caches"])
+                    ]
+                    dot_terms = [
+                        (gk * dk).sum()
+                        for gk, dk in zip(ht["g_heads"], d_heads)
+                        if gk is not None
+                    ]
+                    if dot_terms:
+                        hvp_heads = torch.autograd.grad(
+                            sum(dot_terms), ht["heads_det"], retain_graph=True, allow_unused=True
+                        )
+                        pb_scalar = sum(
+                            (hv_k.detach() * hu).sum()
+                            for hv_k, hu in zip(hvp_heads, ht["heads_u"])
+                            if hv_k is not None
+                        )
+                        if isinstance(pb_scalar, torch.Tensor):
+                            pb = torch.autograd.grad(pb_scalar, u_t, retain_graph=True, allow_unused=True)[0]
+                            if pb is not None:
+                                out_v = out_v + pb
+            if do_louis and ll_cache is not None:
+                d_ll = self._double_reverse_jvp(ll_unit_state, u_t, v, g_u_cache=ll_cache)
+                centered = d_ll - (r_post * d_ll).sum(dim=1, keepdim=True)
+                w_im = (r_post * centered).detach()
+                im_v = torch.autograd.grad((w_im * ll_unit_state).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+                if im_v is not None:
+                    out_v = out_v - float(louis_gamma) * im_v
+            return out_v
+
+        return self._assemble_colored_matvec(matvec)
+
+    def _simulate_outcome_y(
+        self,
+        eta: torch.Tensor,
+        mask: torch.Tensor,
+        dist: str,
+        link: str,
+        extra: Dict[str, torch.Tensor],
+        rng: np.random.Generator,
+        gen: torch.Generator,
+    ) -> torch.Tensor:
+        """Sample synthetic response y ~ p(y | eta, extra) for parametric Fisher MC."""
+        eta_s = torch.where(mask, eta, torch.zeros_like(eta))
+        if dist in ("bernoulli", "bern"):
+            if link == "logit":
+                p = torch.sigmoid(eta_s)
+            elif link == "probit":
+                p = torch.special.ndtr(eta_s)
+            elif link == "cloglog":
+                ec = torch.exp(torch.clamp(eta_s, -30.0, 20.0))
+                p = torch.clamp(-torch.expm1(-ec), 1e-12, 1.0 - 1e-12)
+            else:
+                p = torch.clamp(eta_s, 1e-12, 1.0 - 1e-12)
+            return torch.bernoulli(torch.clamp(p, 0.0, 1.0), generator=gen)
+        if dist == "bernoulli_3pl":
+            g_s = torch.clamp(torch.where(mask, extra["g"], torch.full_like(eta_s, 0.2)), 1e-12, 1.0 - 1e-12)
+            p = torch.clamp(g_s + (1.0 - g_s) * torch.sigmoid(eta_s), 0.0, 1.0)
+            return torch.bernoulli(p, generator=gen)
+        if dist == "bernoulli_4pl":
+            g_s = torch.clamp(torch.where(mask, extra["g"], torch.full_like(eta_s, 0.2)), 1e-12, 1.0 - 1e-12)
+            u_s = torch.clamp(torch.where(mask, extra["u"], torch.full_like(eta_s, 0.9)), 1e-12, 1.0 - 1e-12)
+            p = torch.clamp(g_s + (u_s - g_s) * torch.sigmoid(eta_s), 0.0, 1.0)
+            return torch.bernoulli(p, generator=gen)
+        if dist == "normal":
+            sd_s = torch.clamp(torch.where(mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
+            return eta_s + sd_s * torch.randn(eta_s.shape, generator=gen, dtype=torch.float64, device=self.device)
+        if dist == "lognormal":
+            sd_s = torch.clamp(torch.where(mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
+            return torch.exp(eta_s + sd_s * torch.randn(eta_s.shape, generator=gen, dtype=torch.float64, device=self.device))
+        if dist == "poisson":
+            lam = torch.exp(torch.clamp(eta_s, -20.0, 15.0)) if link == "log" else torch.clamp(eta_s, 1e-8, 1e6)
+            return torch.poisson(lam, generator=gen)
+        if dist in ("binomial", "binom"):
+            n_np = np.maximum(1, np.rint(torch.where(mask, extra["size"].to(torch.float64), torch.ones_like(eta_s)).cpu().numpy()).astype(np.int64))
+            p_t = torch.sigmoid(eta_s) if link == "logit" else torch.clamp(eta_s, 1e-12, 1.0 - 1e-12)
+            p_np = np.clip(p_t.cpu().numpy(), 0.0, 1.0)
+            return torch.as_tensor(rng.binomial(n_np, p_np).astype(np.float64), dtype=torch.float64, device=self.device)
+        if dist in ("ordered_logistic", "ordlogit", "ordered_probit", "ordprobit"):
+            cut = extra["cut"]
+            while cut.ndim < eta_s.ndim + 1:
+                cut = cut.unsqueeze(0)
+            e_b, c_b = torch.broadcast_tensors(eta_s.unsqueeze(-1), cut)
+            cdf = torch.sigmoid(c_b - e_b) if dist in ("ordered_logistic", "ordlogit") else torch.special.ndtr(c_b - e_b)
+            u_r = torch.rand(eta_s.shape, generator=gen, dtype=torch.float64, device=self.device).unsqueeze(-1)
+            return (1 + (u_r > cdf).sum(dim=-1)).to(torch.float64)
+        if dist in ("partial_credit", "pcm", "gpcm"):
+            cut = extra["cut"]
+            while cut.ndim < eta_s.ndim + 1:
+                cut = cut.unsqueeze(0)
+            e_b, c_b = torch.broadcast_tensors(eta_s.unsqueeze(-1), cut)
+            disc_t = extra.get("disc")
+            if disc_t is not None:
+                d_s = disc_t if disc_t.ndim == eta_s.ndim + 1 else disc_t.unsqueeze(-1)
+                st = d_s * (e_b - c_b)
+            else:
+                st = e_b - c_b
+            zeros = torch.zeros_like(st[..., :1])
+            probs = torch.softmax(torch.cat([zeros, torch.cumsum(st, dim=-1)], dim=-1), dim=-1)
+            cdf = torch.cumsum(probs, dim=-1)
+            u_r = torch.rand(eta_s.shape, generator=gen, dtype=torch.float64, device=self.device).unsqueeze(-1)
+            return (1 + (u_r > cdf[..., :-1]).sum(dim=-1)).to(torch.float64)
+        if dist in ("categorical", "cat"):
+            probs = torch.softmax(eta_s, dim=-1) if link == "logit" else torch.clamp(eta_s, min=1e-12)
+            probs = probs / probs.sum(dim=-1, keepdim=True)
+            cdf = torch.cumsum(probs, dim=-1)
+            u_r = torch.rand(probs.shape[:-1], generator=gen, dtype=torch.float64, device=self.device).unsqueeze(-1)
+            return (1 + (u_r > cdf[..., :-1]).sum(dim=-1)).to(torch.float64)
+        if dist in ("negative_binomial", "neg_binomial"):
+            mu = torch.exp(torch.clamp(eta_s, -20.0, 15.0)) if link == "log" else torch.clamp(eta_s, 1e-8, 1e6)
+            phi_raw = extra.get("phi", extra.get("size"))
+            phi_s = torch.clamp(torch.where(mask, phi_raw, torch.ones_like(eta_s)), min=1e-6)
+            mu_np = mu.cpu().numpy()
+            phi_np = phi_s.cpu().numpy()
+            lam_np = rng.gamma(phi_np, mu_np / phi_np)
+            return torch.as_tensor(rng.poisson(np.clip(lam_np, 0.0, 1e9)).astype(np.float64), dtype=torch.float64, device=self.device)
+        if dist in ("exponential", "exp"):
+            rate = torch.exp(torch.clamp(eta_s, -20.0, 20.0)) if link == "log" else torch.clamp(eta_s, min=1e-12)
+            u_r = torch.clamp(torch.rand(eta_s.shape, generator=gen, dtype=torch.float64, device=self.device), 1e-12, 1.0 - 1e-12)
+            return -torch.log1p(-u_r) / rate
+        if dist == "gamma":
+            shape_s = torch.clamp(torch.where(mask, extra["shape"], torch.ones_like(eta_s)), min=1e-6)
+            if link == "log":
+                scale_s = torch.exp(torch.clamp(eta_s, -20.0, 20.0)) / shape_s
+            else:
+                rate_s = torch.clamp(extra["rate"] if "rate" in extra else shape_s / torch.clamp(eta_s, min=1e-12), min=1e-12)
+                scale_s = 1.0 / rate_s
+            return torch.as_tensor(rng.gamma(shape_s.cpu().numpy(), scale_s.cpu().numpy()), dtype=torch.float64, device=self.device)
+        if dist == "beta":
+            phi_s = torch.clamp(torch.where(mask, extra["phi"], torch.full_like(eta_s, 2.0)), min=1e-6)
+            mu = torch.sigmoid(eta_s) if link == "logit" else torch.clamp(eta_s, 1e-12, 1.0 - 1e-12)
+            a_np = np.clip((mu * phi_s).cpu().numpy(), 1e-6, 1e6)
+            b_np = np.clip(((1.0 - mu) * phi_s).cpu().numpy(), 1e-6, 1e6)
+            return torch.as_tensor(rng.beta(a_np, b_np), dtype=torch.float64, device=self.device)
+        if dist in ("student_t", "t"):
+            df_s = torch.clamp(torch.where(mask, extra["df"], torch.full_like(eta_s, 3.0)), min=1e-3)
+            sd_s = torch.clamp(torch.where(mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
+            t_np = rng.standard_t(df_s.cpu().numpy())
+            return eta_s + sd_s * torch.as_tensor(t_np, dtype=torch.float64, device=self.device)
+        raise ValueError(f"fisher_mc does not support outcome distribution '{dist}'.")
+
+    def _eval_unit_mll_vector(
+        self,
+        u_t: torch.Tensor,
+        h_t: torch.Tensor,
+        y_override: Dict[str, torch.Tensor],
+        z_init: Any = None,
+    ) -> torch.Tensor:
+        """Evaluate per-unit marginal log-likelihood vector [N] with synthetic outcome override."""
+        param_env, _, _ = self._unpack_env(u_t, h_t)
+        p_det = {k: v.detach() for k, v in param_env.items()}
+        orig_y = {ov["name"]: self.outcome_packs[ov["name"]]["env"][ov["name"]] for ov in self.outcomes}
+        try:
+            for nm, yt in y_override.items():
+                self.outcome_packs[nm]["env"][nm] = yt
+
+            if self.d_theta > 0 and self.C_classes == 1:
+                z_hat, S_z = self._solve_unit_modes(p_det, z_init=z_init, newton_steps=4)
+                log_det_S = torch.log(torch.diagonal(S_z, dim1=1, dim2=2)).sum(dim=1)
+                z_grid = z_hat.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z, self.Z_t)
+                lj_grid = self._unit_log_joint_cont(z_grid, param_env)
+                log_terms = lj_grid + self.lw_adj_t.unsqueeze(0) + log_det_S.unsqueeze(1)
+                unit_mll = torch.logsumexp(log_terms, dim=1)
+                return torch.where(self.has_obs_unit, unit_mll, torch.zeros_like(unit_mll))
+
+            if self.d_theta > 0 and self.C_classes > 1:
+                spec_d = self.l1_disc[0]
+                d_var = spec_d["var"]
+                states, A_t = self._disc_states_list(spec_d)
+                mll_cols: List[torch.Tensor] = []
+                for c_idx, c_val in enumerate(states):
+                    ds = {d_var: c_val}
+                    z_hat_c, S_z_c = self._solve_unit_modes(
+                        p_det, z_init=None, newton_steps=4,
+                        disc_state=ds, disc_spec=spec_d, disc_c_idx=c_idx, disc_A_t=A_t,
+                    )
+                    log_det_S = torch.log(torch.diagonal(S_z_c, dim1=1, dim2=2)).sum(dim=1)
+                    z_grid = z_hat_c.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z_c, self.Z_t)
+                    lj_grid = self._unit_log_joint_cont(
+                        z_grid, param_env, disc_state=ds, disc_spec=spec_d, disc_c_idx=c_idx, disc_A_t=A_t,
+                    )
+                    mll_cols.append(torch.logsumexp(lj_grid + self.lw_adj_t.unsqueeze(0) + log_det_S.unsqueeze(1), dim=1))
+                unit_mll = torch.logsumexp(torch.stack(mll_cols, dim=1), dim=1)
+                return torch.where(self.has_obs_unit, unit_mll, torch.zeros_like(unit_mll))
+
+            if self.C_classes > 1:
+                spec_d = self.l1_disc[0]
+                d_var = spec_d["var"]
+                states, A_t = self._disc_states_list(spec_d)
+                C_k = len(states)
+                c_grid = torch.cat(states, dim=1)
+                lp_cols = [
+                    self._eval_disc_logp_for_state(spec_d, c_idx, A_t, param_env, None, self.n_units).reshape(-1)
+                    for c_idx in range(C_k)
+                ]
+                max_len = max(col.numel() for col in lp_cols)
+                log_pi = torch.stack(
+                    [col.expand(max_len) if col.numel() == 1 else col for col in lp_cols], dim=1
+                )
+                l1_tensors = {d_var: c_grid}
+                ll_mat = torch.zeros((self.n_units, C_k), dtype=torch.float64, device=self.device)
+                for ov in self.outcomes:
+                    pk = self.outcome_packs[ov["name"]]
+                    ov_env = dict(pk["env"])
+                    for pname in param_env:
+                        if pname not in pk["env"]:
+                            ov_env[pname] = param_env[pname]
+                    y_t = ov_env[ov["name"]]
+                    eta_t = eval_ast(
+                        ov["eta_ast"], ov_env, context=pk["context"], plate_var=pk["plate"],
+                        l1_tensors=l1_tensors, n_units=self.n_units, r_max=pk["r_max"], device=self.device,
+                    )
+                    extra_dict = ov["extra_asts"] if isinstance(ov.get("extra_asts"), dict) else {}
+                    extra_t = {
+                        ek: eval_ast(
+                            east, ov_env, context=pk["context"], plate_var=pk["plate"],
+                            l1_tensors=l1_tensors, n_units=self.n_units, r_max=pk["r_max"], device=self.device,
+                        )
+                        for ek, east in extra_dict.items()
+                    }
+                    ll_elem = outcome_loglik_safe(y_t, eta_t, pk["mask"], ov["dist"], ov["link"], extra_t)
+                    ll_mat = ll_mat + ll_elem.sum(dim=2)
+                unit_mll = torch.logsumexp(ll_mat + log_pi, dim=1)
+                return torch.where(self.has_obs_unit, unit_mll, torch.zeros_like(unit_mll))
+
+            unit_mll = torch.zeros(self.n_units, dtype=torch.float64, device=self.device)
+            for ov in self.outcomes:
+                pk = self.outcome_packs[ov["name"]]
+                ov_env = dict(pk["env"])
+                for pname in param_env:
+                    ov_env[pname] = param_env[pname]
+                y_t = ov_env[ov["name"]]
+                eta_t = eval_ast(
+                    ov["eta_ast"], ov_env, context="unit", plate_var=None,
+                    l1_tensors=None, n_units=self.n_units, r_max=1, device=self.device,
+                )
+                extra_dict = ov["extra_asts"] if isinstance(ov.get("extra_asts"), dict) else {}
+                extra_t = {
+                    ek: eval_ast(
+                        east, ov_env, context="unit", plate_var=None,
+                        l1_tensors=None, n_units=self.n_units, r_max=1, device=self.device,
+                    )
+                    for ek, east in extra_dict.items()
+                }
+                ll_elem = outcome_loglik_safe(y_t, eta_t, pk["mask"], ov["dist"], ov["link"], extra_t)
+                unit_mll = unit_mll + ll_elem.reshape(self.n_units)
+            return unit_mll
+        finally:
+            for nm, yt in orig_y.items():
+                self.outcome_packs[nm]["env"][nm] = yt
+
+    def _fisher_mc_u(
+        self,
+        u: np.ndarray,
+        h: np.ndarray,
+        fisher_mc_draws: int = 32,
+        seed: int = 1,
+    ) -> np.ndarray:
+        """Strictly PSD Expected Observed Fisher MC via Common Random Numbers + matrix-free coloring."""
+        if self.q_u == 0:
+            return np.zeros((0, 0), dtype=np.float64)
+        M_mc = max(1, int(fisher_mc_draws))
+        rng = np.random.default_rng(int(seed) + 7919)
+        gen = torch.Generator(device=self.device).manual_seed(int(seed) + 7919)
+
+        H_prior = self._prior_hessian_u(u, h)
+        u_det = torch.as_tensor(u, dtype=torch.float64, device=self.device)
+        h_det = torch.as_tensor(h, dtype=torch.float64, device=self.device)
+        with torch.no_grad():
+            param_det, _, _ = self._unpack_env(u_det, h_det)
+
+        use_colored = (2 * self.n_colors) < self.q_u
+        H_acc = np.zeros((self.q_u, self.q_u), dtype=np.float64)
+
+        for _ in range(M_mc):
+            with torch.no_grad():
+                l1_sim: Optional[Dict[str, torch.Tensor]] = None
+                z_sim_init = None
+                if self.d_theta > 0 and self.C_classes == 1:
+                    z_sim = torch.randn((self.n_units, 1, self.d_theta), generator=gen, dtype=torch.float64, device=self.device)
+                    l1_sim = self._build_l1_cont_tensors(z_sim, param_det)
+                    z_sim_init = z_sim.squeeze(1)
+                elif self.d_theta > 0 and self.C_classes > 1:
+                    spec_d = self.l1_disc[0]
+                    d_var = spec_d["var"]
+                    states, A_t = self._disc_states_list(spec_d)
+                    z_sim = torch.randn((self.n_units, 1, self.d_theta), generator=gen, dtype=torch.float64, device=self.device)
+                    l1_cont = self._build_l1_cont_tensors(z_sim, param_det)
+                    lp_cols = [
+                        self._eval_disc_logp_for_state(spec_d, ci, A_t, param_det, l1_cont, self.n_units).reshape(-1)
+                        for ci in range(len(states))
+                    ]
+                    log_pi = torch.stack([c.expand(self.n_units) if c.numel() == 1 else c for c in lp_cols], dim=1)
+                    probs = torch.softmax(log_pi, dim=1)
+                    cdf = torch.cumsum(probs, dim=1)
+                    u_r = torch.rand((self.n_units, 1), generator=gen, dtype=torch.float64, device=self.device)
+                    c_draw = (u_r > cdf[:, :-1]).sum(dim=1)
+                    c_stack = torch.cat(states, dim=1).squeeze(0)  # [C, K or 1]
+                    l1_sim = dict(l1_cont)
+                    l1_sim[d_var] = c_stack[c_draw].unsqueeze(1)
+                elif self.C_classes > 1:
+                    spec_d = self.l1_disc[0]
+                    d_var = spec_d["var"]
+                    states, A_t = self._disc_states_list(spec_d)
+                    lp_cols = [
+                        self._eval_disc_logp_for_state(spec_d, ci, A_t, param_det, None, self.n_units).reshape(-1)
+                        for ci in range(len(states))
+                    ]
+                    log_pi = torch.stack([c.expand(self.n_units) if c.numel() == 1 else c for c in lp_cols], dim=1)
+                    probs = torch.softmax(log_pi, dim=1)
+                    cdf = torch.cumsum(probs, dim=1)
+                    u_r = torch.rand((self.n_units, 1), generator=gen, dtype=torch.float64, device=self.device)
+                    c_draw = (u_r > cdf[:, :-1]).sum(dim=1)
+                    c_stack = torch.cat(states, dim=1).squeeze(0)
+                    l1_sim = {d_var: c_stack[c_draw].unsqueeze(1)}
+
+                y_override: Dict[str, torch.Tensor] = {}
+                no_l1 = (self.d_theta == 0 and self.C_classes == 1)
+                for ov in self.outcomes:
+                    pk = self.outcome_packs[ov["name"]]
+                    ov_env = dict(pk["env"])
+                    for pname in param_det:
+                        if no_l1 or pname not in pk["env"]:
+                            ov_env[pname] = param_det[pname]
+                    ctx = "unit" if no_l1 else pk["context"]
+                    pv = None if no_l1 else pk["plate"]
+                    rmax = 1 if no_l1 else pk["r_max"]
+                    eta_s = eval_ast(
+                        ov["eta_ast"], ov_env, context=ctx, plate_var=pv,
+                        l1_tensors=l1_sim, n_units=self.n_units, r_max=rmax, device=self.device,
+                    )
+                    extra_dict = ov["extra_asts"] if isinstance(ov.get("extra_asts"), dict) else {}
+                    extra_s = {
+                        ek: eval_ast(
+                            east, ov_env, context=ctx, plate_var=pv,
+                            l1_tensors=l1_sim, n_units=self.n_units, r_max=rmax, device=self.device,
+                        )
+                        for ek, east in extra_dict.items()
+                    }
+                    y_s = self._simulate_outcome_y(eta_s, pk["mask"], ov["dist"], ov["link"], extra_s, rng, gen)
+                    y_override[ov["name"]] = y_s.reshape(pk["env"][ov["name"]].shape)
+
+            u_t = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(True)
+            unit_mll = self._eval_unit_mll_vector(u_t, h_det, y_override, z_init=z_sim_init)
+            if not unit_mll.requires_grad:
+                continue
+            w_dummy, g_u = self._prepare_double_reverse(unit_mll, u_t)
+            if g_u is None:
+                continue
+
+            if use_colored:
+                def mv_mc(v: torch.Tensor) -> torch.Tensor:
+                    d_ll = self._double_reverse_jvp(unit_mll, u_t, v, g_u_cache=(w_dummy, g_u))
+                    pb = torch.autograd.grad((d_ll.detach() * unit_mll).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+                    return torch.zeros_like(u_t) if pb is None else pb
+                H_acc += self._assemble_colored_matvec(mv_mc)
+            else:
+                cols = []
+                for j in range(self.q_u):
+                    cj = torch.autograd.grad(g_u[j], w_dummy, retain_graph=(j + 1 < self.q_u), allow_unused=True)[0]
+                    cols.append(torch.zeros_like(unit_mll) if cj is None else cj.detach())
+                G = torch.stack(cols, dim=1).cpu().numpy()  # [N, q_u]
+                H_acc += G.T @ G
+
+        H_mc = H_prior + H_acc / float(M_mc)
+        return 0.5 * (H_mc + H_mc.T)
+
+    def _curvature_u(
+        self,
+        u: np.ndarray,
+        h: np.ndarray,
+        z_cache: Any = None,
+        curvature: str = "auto",
+        louis_gamma: Optional[float] = None,
+        fisher_mc_draws: int = 32,
+        seed: int = 1,
+    ) -> Tuple[np.ndarray, Dict[str, Any]]:
+        """Dispatch Layer 2 curvature estimation: auto/hessian/ggn/louis_ggn/fisher_mc."""
+        curv_req = str(curvature).lower()
+        valid = ("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")
+        if curv_req not in valid:
+            raise ValueError(f"Unknown curvature '{curvature}'. Expected one of {valid}.")
+        if self.q_u == 0:
+            return np.zeros((0, 0), dtype=np.float64), {
+                "curvature_requested": curv_req,
+                "curvature_used": "none",
+                "damping_added": 0.0,
+                "fallback_to_fisher_mc": False,
+            }
+
+        curv_eff = "hessian" if curv_req == "auto" else curv_req
+        if curv_eff == "hessian":
+            H = self._hessian_u(u, h, z_cache)
+            return H, {
+                "curvature_requested": curv_req,
+                "curvature_used": "hessian",
+                "damping_added": 0.0,
+                "fallback_to_fisher_mc": False,
+            }
+
+        if curv_eff == "ggn":
+            H = self._ggn_or_louis_u(u, h, z_cache=z_cache, use_louis=False, louis_gamma=0.0)
+            return H, {
+                "curvature_requested": curv_req,
+                "curvature_used": "ggn",
+                "damping_added": 0.0,
+                "fallback_to_fisher_mc": False,
+            }
+
+        if curv_eff == "louis_ggn":
+            gamma = 1.0 if louis_gamma is None else float(louis_gamma)
+            H = self._ggn_or_louis_u(u, h, z_cache=z_cache, use_louis=True, louis_gamma=gamma)
+            min_eig = float(np.min(np.linalg.eigvalsh(0.5 * (H + H.T))))
+            if min_eig <= 1e-8:
+                if louis_gamma is None:
+                    H_fb = self._fisher_mc_u(u, h, fisher_mc_draws=fisher_mc_draws, seed=seed)
+                    return H_fb, {
+                        "curvature_requested": curv_req,
+                        "curvature_used": "fisher_mc",
+                        "damping_added": 0.0,
+                        "fallback_to_fisher_mc": True,
+                        "louis_gamma": gamma,
+                        "fisher_mc_draws": int(fisher_mc_draws),
+                    }
+                damp = float(max(1e-6 - min_eig, 0.0))
+                H = H + damp * np.eye(self.q_u, dtype=np.float64)
+                return H, {
+                    "curvature_requested": curv_req,
+                    "curvature_used": "louis_ggn",
+                    "damping_added": damp,
+                    "fallback_to_fisher_mc": False,
+                    "louis_gamma": gamma,
+                }
+            return H, {
+                "curvature_requested": curv_req,
+                "curvature_used": "louis_ggn",
+                "damping_added": 0.0,
+                "fallback_to_fisher_mc": False,
+                "louis_gamma": gamma,
+            }
+
+        H_mc = self._fisher_mc_u(u, h, fisher_mc_draws=fisher_mc_draws, seed=seed)
+        return H_mc, {
+            "curvature_requested": curv_req,
+            "curvature_used": "fisher_mc",
+            "damping_added": 0.0,
+            "fallback_to_fisher_mc": False,
+            "fisher_mc_draws": int(fisher_mc_draws),
+        }
+
     def _try_eval_scalar(self, ast_node: Dict[str, Any]) -> Optional[float]:
         """Safely evaluate a constant/data AST node (handles negative constants `neg(const)`!)."""
         try:
@@ -957,6 +1774,9 @@ def solve_cvb(
     M_psis: int = 800,
     k_stop: float = 0.7,
     seed: int = 1,
+    curvature: str = "auto",
+    louis_gamma: Optional[float] = None,
+    fisher_mc_draws: int = 32,
     **_: Any,
 ) -> FitResult:
     """3-Layer Collapsed Variational / Quadrature-Laplace Bayes solver."""
@@ -970,8 +1790,20 @@ def solve_cvb(
         else (torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device) if eng.d_theta > 0 else None)
     )
     z_anchor = [z_zero]
+    last_curv_meta: List[Dict[str, Any]] = [{
+        "curvature_requested": str(curvature).lower(),
+        "curvature_used": "hessian" if str(curvature).lower() == "auto" else str(curvature).lower(),
+        "damping_added": 0.0,
+        "fallback_to_fisher_mc": False,
+    }]
 
-    def solve_layer2(h_vec: np.ndarray, u_start: np.ndarray, gtol: float = 1e-6, maxiter: int = 200):
+    def solve_layer2(
+        h_vec: np.ndarray,
+        u_start: np.ndarray,
+        gtol: float = 1e-6,
+        maxiter: int = 200,
+        curv_override: Optional[str] = None,
+    ):
         if eng.q_u == 0:
             val, _, _, z_out = eng.eval_neg_log_post(np.zeros(0), h_vec, z_cache=z_anchor[0], need_grad=False)
             z_anchor[0] = z_out
@@ -990,7 +1822,14 @@ def solve_cvb(
         )
         u_star = r_u.x
         z_anchor[0] = z_cur[0]
-        H_u = eng._hessian_u(u_star, h_vec, z_cur[0])
+        curv_use = curvature if curv_override is None else curv_override
+        H_u, c_meta = eng._curvature_u(
+            u_star, h_vec, z_cache=z_cur[0],
+            curvature=curv_use, louis_gamma=louis_gamma,
+            fisher_mc_draws=fisher_mc_draws, seed=seed,
+        )
+        if curv_override is None:
+            last_curv_meta[0] = c_meta
         L_perm, perm, logdet_H = rcm_cholesky(H_u)
         log_post_h = -float(r_u.fun) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet_H
         ok_u = bool(r_u.success or r_u.status == 0)
@@ -1028,15 +1867,22 @@ def solve_cvb(
                 "n_colors": eng.n_colors,
                 "outer_method": "laplace",
                 "pareto_k_h": None,
+                **last_curv_meta[0],
             },
         )
 
     u_mode_anchor = [u_init.copy()]
     inner_failures = [0]
     inner_maxit = max(120, 2 * eng.q_u)
+    # Discrete-outcome Fisher MC is piecewise-constant in h; use smooth louis_ggn
+    # only to locate the outer proposal center (h_hat, H_h), then evaluate all
+    # outer quadrature/PSIS nodes with the exact requested curvature.
+    outer_prop_curv = "louis_ggn" if str(curvature).lower() == "fisher_mc" else None
 
     def neg_marginal_h_opt(h_vec: np.ndarray) -> float:
-        lp, u_s, _, _, _, _ = solve_layer2(h_vec, u_mode_anchor[0], gtol=1e-4, maxiter=inner_maxit)
+        lp, u_s, _, _, _, _ = solve_layer2(
+            h_vec, u_mode_anchor[0], gtol=1e-4, maxiter=inner_maxit, curv_override=outer_prop_curv
+        )
         if np.all(np.isfinite(u_s)):
             u_mode_anchor[0] = u_s
         return -lp
@@ -1046,11 +1892,15 @@ def solve_cvb(
         options={"gtol": 2e-3, "eps": 2e-3, "maxiter": 25},
     )
     h_hat = res_h.x
-    lp0, u_hat_mode, _, _, z_hat_mode, ok_mode = solve_layer2(h_hat, u_mode_anchor[0], gtol=1e-6, maxiter=max(180, 3 * eng.q_u))
+    lp0, u_hat_mode, _, _, z_hat_mode, ok_mode = solve_layer2(
+        h_hat, u_mode_anchor[0], gtol=1e-6, maxiter=max(180, 3 * eng.q_u), curv_override=outer_prop_curv
+    )
     f0 = -lp0
 
     def neg_marginal_h_fixed(h_vec: np.ndarray) -> float:
-        lp, _, _, _, _, _ = solve_layer2(h_vec, u_hat_mode, gtol=1e-5, maxiter=inner_maxit)
+        lp, _, _, _, _, _ = solve_layer2(
+            h_vec, u_hat_mode, gtol=1e-5, maxiter=inner_maxit, curv_override=outer_prop_curv
+        )
         return -lp
 
     H_h = np.zeros((eng.dim_h, eng.dim_h), dtype=np.float64)
@@ -1192,6 +2042,7 @@ def solve_cvb(
             "outer_nodes": int(M),
             "pareto_k_h": pareto_k,
             "inner_failures": int(inner_failures[0]),
+            **last_curv_meta[0],
         },
     )
 

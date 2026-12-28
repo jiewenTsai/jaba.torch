@@ -25,6 +25,13 @@
 #' @param device Compute device: `"cpu"` (default) or `"cuda"`.
 #' @param seed Optional integer RNG seed. When `NULL` (default), draws a fresh 31-bit seed from
 #'   R's active RNG stream (integrating cleanly with `set.seed()`, `SimDesign`, and `future.seed`).
+#' @param curvature Layer 2 curvature matrix for `cvb()`: `"auto"` (defaults to observed sparse
+#'   `"hessian"` for classical `jaba.ir` graphs), `"hessian"`, `"ggn"`, `"louis_ggn"`
+#'   (colored matrix-free Louis-corrected GGN with automatic `"fisher_mc"` fallback if non-PD),
+#'   or `"fisher_mc"` (Monte Carlo expected marginal Fisher).
+#' @param louis_gamma Optional explicit damping factor in `(0, 1]` for `curvature = "louis_ggn"`.
+#' @param fisher_mc_draws Integer number of simulated replicate datasets for `curvature = "fisher_mc"`
+#'   (default `32L`).
 #' @param python Optional explicit path to a Python executable.
 #' @param ... Unused; passing `objective` raises an error.
 #' @return A `jaba_method` object for [jaba.ir::fit()].
@@ -35,9 +42,12 @@ NULL
 #' @export
 cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
                 outer_gh = 5L, S = 1000L, M = 800L, k_stop = 0.7,
+                curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
+                louis_gamma = NULL, fisher_mc_draws = 32L,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
+  curvature <- match.arg(curvature)
   jaba.ir::graph_method(
     name = "cvb",
     objective = NULL,
@@ -49,6 +59,9 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
       S = as.integer(S),
       M = as.integer(M),
       k_stop = as.numeric(k_stop),
+      curvature = curvature,
+      louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
+      fisher_mc_draws = as.integer(fisher_mc_draws),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
