@@ -5,7 +5,7 @@ probing, and single-pass Reverse Cuthill-McKee Cholesky factorization + sampling
 
 from __future__ import annotations
 
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple, Union
 
 import numpy as np
 from scipy import linalg, sparse
@@ -122,10 +122,13 @@ def eval_colored_hessian(
 def rcm_cholesky(
     H: np.ndarray,
     min_eig: float = 1e-6,
-) -> Tuple[np.ndarray, np.ndarray, float]:
+    return_info: bool = False,
+) -> Union[Tuple[np.ndarray, np.ndarray, float], Tuple[np.ndarray, np.ndarray, float, float]]:
     """Single-pass Reverse Cuthill-McKee permutation + Cholesky of H[perm, perm]."""
     q = H.shape[0]
     if q == 0:
+        if return_info:
+            return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0, 0.0
         return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0
 
     H_sym = 0.5 * (H + H.T)
@@ -139,15 +142,20 @@ def rcm_cholesky(
             A = Hp if jitter == 0.0 else (Hp + jitter * np.eye(q, dtype=np.float64))
             L_perm = linalg.cholesky(A, lower=True)
             logdet = 2.0 * float(np.sum(np.log(np.diag(L_perm))))
+            if return_info:
+                return L_perm, perm, logdet, float(jitter)
             return L_perm, perm, logdet
         except linalg.LinAlgError:
             jitter = min_eig if jitter == 0.0 else jitter * 10.0
 
     evals, evecs = linalg.eigh(Hp)
+    damping = float(max(0.0, float(min_eig) - float(evals[0])))
     evals_clamped = np.maximum(evals, min_eig)
     Hp_pd = (evecs * evals_clamped[None, :]) @ evecs.T
     L_perm = linalg.cholesky(0.5 * (Hp_pd + Hp_pd.T), lower=True)
     logdet = 2.0 * float(np.sum(np.log(np.diag(L_perm))))
+    if return_info:
+        return L_perm, perm, logdet, damping
     return L_perm, perm, logdet
 
 

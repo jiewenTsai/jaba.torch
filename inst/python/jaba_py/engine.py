@@ -115,6 +115,7 @@ class FitResult:
     unit_mean: Optional[np.ndarray]
     unit_sd: Optional[np.ndarray]
     diagnostics: Dict[str, Any]
+    unit_probs: Optional[np.ndarray] = None
 
     def summary(self, max_rows: int = 25) -> str:
         """Return a clean English tabular summary of parameter estimates and diagnostics."""
