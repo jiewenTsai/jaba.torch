@@ -241,17 +241,62 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
   )
 }
 
-#' @rdname jaba_torch_methods
-#' @param name Registered Python solver name (for `torch_solver()`).
-#' @param file Optional path to an external `.py` plugin file registering `name` via
-#'   `@jaba_py.engine.register_solver(name)`. Automatically reloaded when modified on disk.
+.solver_registry <- new.env(parent = emptyenv())
+
+.resolve_solver_file <- function(name, file = NULL, code = NULL) {
+  if (!is.null(file) && !is.null(code)) {
+    stop("Provide either `file` or `code`, not both", call. = FALSE)
+  }
+  if (!is.null(code)) {
+    if (!is.character(code) || length(code) == 0L) {
+      stop("`code` must be a non-empty character vector of Python source lines", call. = FALSE)
+    }
+    tmp <- file.path(tempdir(), sprintf("jaba_solver_%s_%d.py", gsub("[^A-Za-z0-9_]", "_", name), Sys.getpid()))
+    writeLines(code, tmp, useBytes = TRUE)
+    return(normalizePath(tmp, winslash = "/", mustWork = TRUE))
+  }
+  if (!is.null(file)) {
+    if (!is.character(file) || length(file) != 1L || !file.exists(file)) {
+      stop(sprintf("External Python solver file not found: %s", as.character(file)[1]), call. = FALSE)
+    }
+    return(normalizePath(file, winslash = "/", mustWork = TRUE))
+  }
+  if (exists(name, envir = .solver_registry, inherits = FALSE)) {
+    return(get(name, envir = .solver_registry, inherits = FALSE)$file)
+  }
+  NULL
+}
+
+#' Plugin API for custom PyTorch solvers in `jaba.torch`
+#'
+#' Load and call custom Python/PyTorch inference algorithms (registered via
+#' `@jaba_py.plugin.solver(name)`) directly on any certified `jaba.ir` GLLVAM graph:
+#' - `register_torch_solver()`: register a `.py` plugin file (or inline `code`) once and
+#'   receive a reusable R method constructor that works identically to `gvaq()` / `cvb()`.
+#' - `torch_solver()`: construct a `jaba_method` for a built-in or external plugin solver.
+#' - `list_torch_solvers()`: list all built-in, loaded, and R-registered solver names.
+#' - `use_torch_solver_template()`: write a clean, runnable plugin `.py` starter file.
+#'
+#' External plugin files are automatically hot-reloaded whenever their mtime changes on disk.
+#'
+#' @param name Registered Python solver name.
+#' @param file Optional path to an external `.py` plugin file.
+#' @param code Optional character vector of inline Python source code (alternative to `file`).
+#' @param ... Default or per-call solver-specific keyword arguments forwarded to Python.
 #' @param mode Inference mode metadata for `jaba.ir`: `"vi"`, `"bayes"`, or `"point"`.
 #' @param max_d_theta Maximum continuous Layer 1 dimension supported by the plugin (default `Inf`).
 #' @param max_C Maximum discrete Layer 1 states supported by the plugin (default `1L`).
 #' @param max_dim_h Maximum Layer 3 hyperparameter dimension supported (default `15L`).
 #' @param has_marginal_lik Logical; whether the plugin returns a valid marginal log-likelihood.
+#' @param threads CPU threads for the persistent Python worker (default `1L`).
+#' @param device Compute device (`"cpu"` or `"cuda"`).
+#' @param seed Optional integer RNG seed.
+#' @param python Optional explicit path to a Python executable.
+#' @param path File path where `use_torch_solver_template()` writes the starter `.py` file.
+#' @param overwrite Logical; overwrite existing file in `use_torch_solver_template()`.
+#' @name jaba_torch_plugins
 #' @export
-torch_solver <- function(name, file = NULL, ...,
+torch_solver <- function(name, file = NULL, code = NULL, ...,
                          mode = c("vi", "bayes", "point"),
                          max_d_theta = Inf, max_C = 1L, max_dim_h = 15L,
                          has_marginal_lik = FALSE,
@@ -259,15 +304,24 @@ torch_solver <- function(name, file = NULL, ...,
   if (!is.character(name) || length(name) != 1L || !nzchar(name)) {
     stop("torch_solver(): `name` must be a non-empty single character string", call. = FALSE)
   }
-  mode <- match.arg(mode)
-  solver_file <- NULL
-  if (!is.null(file)) {
-    if (!is.character(file) || length(file) != 1L || !file.exists(file)) {
-      stop(sprintf("torch_solver(): external Python file not found: %s", as.character(file)[1]), call. = FALSE)
-    }
-    solver_file <- normalizePath(file, winslash = "/", mustWork = TRUE)
+  reg <- if (exists(name, envir = .solver_registry, inherits = FALSE)) {
+    get(name, envir = .solver_registry, inherits = FALSE)
+  } else {
+    NULL
   }
+  mode <- if (missing(mode) && !is.null(reg)) reg$mode else match.arg(mode)
+  if (missing(max_d_theta) && !is.null(reg)) max_d_theta <- reg$max_d_theta
+  if (missing(max_C) && !is.null(reg)) max_C <- reg$max_C
+  if (missing(max_dim_h) && !is.null(reg)) max_dim_h <- reg$max_dim_h
+  if (missing(has_marginal_lik) && !is.null(reg)) has_marginal_lik <- reg$has_marginal_lik
+
+  solver_file <- .resolve_solver_file(name, file = file, code = code)
   extra <- list(...)
+  if (!is.null(reg) && length(reg$defaults) > 0L) {
+    merged <- reg$defaults
+    for (nm in names(extra)) merged[[nm]] <- extra[[nm]]
+    extra <- merged
+  }
   if ("objective" %in% names(extra)) {
     stop("torch_solver(): `objective` is not supported", call. = FALSE)
   }
@@ -296,6 +350,125 @@ torch_solver <- function(name, file = NULL, ...,
       has_marginal_lik = isTRUE(has_marginal_lik)
     )
   )
+}
+
+#' @rdname jaba_torch_plugins
+#' @export
+register_torch_solver <- function(name, file = NULL, code = NULL, ...,
+                                  mode = c("vi", "bayes", "point"),
+                                  max_d_theta = Inf, max_C = 1L, max_dim_h = 15L,
+                                  has_marginal_lik = FALSE) {
+  if (!is.character(name) || length(name) != 1L || !nzchar(name)) {
+    stop("register_torch_solver(): `name` must be a non-empty single character string", call. = FALSE)
+  }
+  mode <- match.arg(mode)
+  solver_file <- .resolve_solver_file(name, file = file, code = code)
+  if (is.null(solver_file)) {
+    stop("register_torch_solver(): supply either `file` or `code`", call. = FALSE)
+  }
+  defaults <- list(...)
+  assign(
+    name,
+    list(
+      name = name,
+      file = solver_file,
+      defaults = defaults,
+      mode = mode,
+      max_d_theta = max_d_theta,
+      max_C = as.integer(max_C),
+      max_dim_h = as.integer(max_dim_h),
+      has_marginal_lik = isTRUE(has_marginal_lik)
+    ),
+    envir = .solver_registry
+  )
+  # Return a clean ready-to-call method constructor (e.g., my_algo(steps = 200))
+  function(..., threads = 1L, device = "cpu", seed = NULL, python = NULL) {
+    torch_solver(
+      name = name,
+      ...,
+      threads = threads,
+      device = device,
+      seed = seed,
+      python = python
+    )
+  }
+}
+
+#' @rdname jaba_torch_plugins
+#' @export
+list_torch_solvers <- function(python = NULL) {
+  built_in <- c("amvi", "cvb", "gva", "gvaq", "iwvi")
+  r_reg <- ls(envir = .solver_registry, all.names = FALSE)
+  worker_solvers <- character(0)
+  if (jaba_py_available(python)) {
+    rep <- tryCatch(worker_send_request(list(cmd = "ping"), threads = 1L, python = python), error = function(e) NULL)
+    if (is.list(rep) && !is.null(rep$solvers)) {
+      worker_solvers <- as.character(unlist(rep$solvers, use.names = FALSE))
+    }
+  }
+  sort(unique(c(built_in, worker_solvers, r_reg)))
+}
+
+#' @rdname jaba_torch_plugins
+#' @export
+use_torch_solver_template <- function(path, name = "my_solver", overwrite = FALSE) {
+  if (file.exists(path) && !isTRUE(overwrite)) {
+    stop(sprintf("File already exists: %s (pass overwrite = TRUE to replace)", path), call. = FALSE)
+  }
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  lines <- c(
+    sprintf('"""Custom jaba.torch / pyjaba plugin solver: %s"""', name),
+    "import time",
+    "import numpy as np",
+    "import torch",
+    "from scipy import optimize",
+    "from jaba_py.plugin import (",
+    "    solver, gh_1d, phi_dim, unpack_variational,",
+    "    elbo_1d_gh, schur_vcov, unit_scores, pack_fit_result,",
+    ")",
+    "",
+    sprintf('@solver("%s")', name),
+    sprintf("def solve_%s(eng, gh_points=15, maxiter=200, S_draws=1000, seed=1, **_):", gsub("[^A-Za-z0-9_]", "_", name)),
+    "    t0 = time.perf_counter()",
+    "    rng = np.random.default_rng(int(seed))",
+    "    full_cov = 1 < eng.d_theta <= 8",
+    "    r_phi = phi_dim(eng.d_theta, full_cov)",
+    "    p_psi = eng.q_u + eng.dim_h",
+    "    gh_x, gh_w = gh_1d(gh_points, eng.device)",
+    "",
+    "    def neg_elbo(psi_t, phi_t):",
+    "        p_e, lp_u, lp_h = eng._unpack_env(psi_t[:eng.q_u], psi_t[eng.q_u:])",
+    "        mu, lsd, L = unpack_variational(phi_t, eng.d_theta, full_cov)",
+    "        u_elbo = elbo_1d_gh(eng, mu, lsd, L, p_e, gh_x, gh_w)",
+    "        return -(torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u + lp_h)",
+    "",
+    "    u0, h0 = eng._smart_init()",
+    "    phi0 = np.zeros((eng.n_units, r_phi))",
+    "    phi0[:, eng.d_theta : 2 * eng.d_theta] = -0.35",
+    "    x0 = np.concatenate([u0, h0, phi0.reshape(-1)])",
+    "",
+    "    def fg(x):",
+    "        pt = torch.tensor(x[:p_psi], dtype=torch.float64, device=eng.device, requires_grad=True)",
+    "        ph = torch.tensor(x[p_psi:].reshape(eng.n_units, r_phi), dtype=torch.float64, device=eng.device, requires_grad=True)",
+    "        loss = neg_elbo(pt, ph)",
+    "        gp, gph = torch.autograd.grad(loss, (pt, ph))",
+    "        return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])",
+    "",
+    "    res = optimize.minimize(fg, x0, method='L-BFGS-B', jac=True, options={'maxiter': int(maxiter), 'gtol': 1e-5})",
+    "    psi_hat = res.x[:p_psi].copy()",
+    "    phi_hat = res.x[p_psi:].reshape(eng.n_units, r_phi).copy()",
+    "    draws_u, draws_h, se_meta = schur_vcov(eng, neg_elbo, psi_hat, phi_hat, S_draws, rng)",
+    "    with torch.no_grad():",
+    "        mu_d, _, L_d = unpack_variational(torch.tensor(phi_hat, device=eng.device), eng.d_theta, full_cov)",
+    "    u_m, u_s = unit_scores(eng, mu_d, L_d, torch.tensor(psi_hat[:eng.q_u], device=eng.device), torch.tensor(psi_hat[eng.q_u:], device=eng.device))",
+    "    return pack_fit_result(",
+    "        eng, psi_hat, log_evidence=-float(res.fun), converged=bool(res.success),",
+    "        draws_u=draws_u, draws_h=draws_h, unit_mean=u_m, unit_sd=u_s,",
+    sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, **se_meta},", name),
+    "    )"
+  )
+  writeLines(lines, path, useBytes = TRUE)
+  invisible(normalizePath(path, winslash = "/", mustWork = TRUE))
 }
 
 # Read Fortran-order little-endian float64 arrays from companion result.bin

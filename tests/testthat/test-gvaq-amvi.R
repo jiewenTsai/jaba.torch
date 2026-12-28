@@ -80,4 +80,15 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_equal(f_ext$diagnostics$custom_tag, "plugin_verified")
   expect_gt(cor(coef(f_ext), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_ext))))))
+
+  # User-friendly plugin workflow: template + register_torch_solver + list_torch_solvers
+  tpl_path <- tempfile(fileext = ".py")
+  on.exit(unlink(tpl_path), add = TRUE)
+  use_torch_solver_template(tpl_path, name = "tpl_gvaq")
+  tpl_fn <- register_torch_solver("tpl_gvaq", file = tpl_path, gh_points = 11L, maxiter = 100L)
+  expect_true("tpl_gvaq" %in% list_torch_solvers())
+  f_tpl <- jaba.ir::fit(g, tpl_fn(S = 150L, seed = 910L))
+  expect_true(f_tpl$converged)
+  expect_gt(cor(coef(f_tpl), b_t), 0.85)
+  expect_true(all(is.finite(sqrt(diag(vcov(f_tpl))))))
 })

@@ -310,6 +310,7 @@ def main() -> None:
                     "pid": os.getpid(),
                     "pyjaba_version": PYJABA_VERSION,
                     "schema_version": SCHEMA_VERSION,
+                    "solvers": sorted(SOLVER_REGISTRY.keys()),
                     "rss_mb": _get_rss_mb(),
                 })
             elif cmd == "shutdown":
