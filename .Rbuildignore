@@ -1,0 +1,11 @@
+^\.git$
+^\.git/
+^inst/python/.*__pycache__
+\.pyc$
+\.pyo$
+\.so$
+\.dylib$
+\.dll$
+^\.venv$
+^.*\.Rproj$
+^\.Rproj\.user$
