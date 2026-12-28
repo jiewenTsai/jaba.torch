@@ -1,0 +1,169 @@
+# Tests for GLLVAM distribution, constraint, and Layer 1/3 extensions in jaba.torch v1.0.0
+
+test_that("ordered_logistic with ordered(axis = 2) fits GRM cleanly", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(101)
+  N <- 60L; J <- 4L; K <- 3L
+  th <- rnorm(N)
+  a_true <- c(1.0, 1.3, 0.9, 1.1)
+  k_true <- cbind(rep(-0.8, J), rep(0.8, J))
+  person <- rep(seq_len(N), each = J)
+  item <- rep(seq_len(J), times = N)
+  eta <- a_true[item] * th[person]
+  p1 <- plogis(k_true[item, 1] - eta)
+  p2 <- plogis(k_true[item, 2] - eta) - p1
+  p3 <- 1 - p1 - p2
+  u <- runif(length(eta))
+  y <- ifelse(u < p1, 1L, ifelse(u < p1 + p2, 2L, 3L))
+
+  m <- jaba.ir::jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    k ~ ordered(normal(0, 2, dim = c(J, 2)), axis = 2)
+    theta ~ quadrature(normal(0, 1, dim = N))
+    y ~ ordered_logistic(a[item] * theta[person], k[item, ], observed = TRUE)
+  })
+  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
+  f <- jaba.ir::fit(g, cvb(points = 9L, S = 150L, seed = 101L))
+
+  expect_true(is.finite(as.numeric(logLik(f))))
+  cf <- coef(f)
+  # Verify strict ordering along axis 2 for every item
+  for (j in seq_len(J)) {
+    expect_lt(cf[sprintf("k[%d,1]", j)], cf[sprintf("k[%d,2]", j)])
+  }
+})
+
+test_that("partial_credit with fix() and category-specific disc fits cleanly", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(102)
+  N <- 60L; J <- 4L
+  th <- rnorm(N)
+  b_true <- c(-0.6, -0.2, 0.2, 0.6)
+  d_true <- c(0.0, 0.7)
+  person <- rep(seq_len(N), each = J)
+  item <- rep(seq_len(J), times = N)
+  y <- integer(N * J)
+  for (r in seq_len(N * J)) {
+    e <- th[person[r]] - b_true[item[r]]
+    logits <- c(0, e - d_true[1], 2 * e - d_true[1] - d_true[2])
+    pr <- exp(logits - max(logits)); pr <- pr / sum(pr)
+    y[r] <- sample.int(3L, 1L, prob = pr)
+  }
+
+  m <- jaba.ir::jaba_model({
+    b ~ normal(0, 2, dim = J)
+    d ~ fix(normal(0, 2, dim = 2), c(0, NA))
+    theta ~ quadrature(normal(0, 1, dim = N))
+    y ~ partial_credit(theta[person] - b[item], d, observed = TRUE)
+  })
+  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
+  f <- jaba.ir::fit(g, cvb(points = 9L, S = 150L, seed = 102L))
+
+  expect_true(is.finite(as.numeric(logLik(f))))
+  expect_equal(unname(coef(f)["d[1]"]), 0.0, tolerance = 1e-12)
+  expect_equal(unname(sqrt(diag(vcov(f)))["d[1]"]), 0.0, tolerance = 1e-12)
+})
+
+test_that("multi_normal with inv_wishart(df, Sigma) and fix() fits 2-factor CFA", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(103)
+  N <- 70L; J <- 4L
+  f_map <- c(1L, 1L, 2L, 2L)
+  fl <- c(1, NA, 1, NA)
+  z1 <- rnorm(N); z2 <- 0.5 * z1 + sqrt(1 - 0.25) * rnorm(N)
+  eta <- cbind(z1, z2)
+  lam_t <- c(1, 0.9, 1, 1.1)
+  person <- rep(seq_len(N), each = J)
+  item <- rep(seq_len(J), times = N)
+  y <- lam_t[item] * eta[cbind(person, f_map[item])] + rnorm(N * J, 0, 0.6)
+
+  m <- jaba.ir::jaba_model({
+    nu ~ normal(0, 3, dim = J)
+    lam ~ fix(normal(1, 1, dim = J), fl)
+    s ~ half_normal(1, dim = J)
+    Phi ~ inv_wishart(4, I2)
+    eta ~ quadrature(multi_normal(zero, cov = Phi, dim = N))
+    y ~ normal(nu[item] + lam[item] * eta[person, f[item]], s[item], observed = TRUE)
+  })
+  g <- jaba.ir::jaba_graph(m, list(
+    y = y, person = person, item = item, N = N, J = J,
+    f = f_map, fl = fl, zero = c(0, 0), I2 = diag(2)
+  ))
+  f <- jaba.ir::fit(g, cvb(points = 5L, outer_gh = 3L, S = 150L, seed = 103L))
+
+  expect_true(is.finite(as.numeric(logLik(f))))
+  cf <- coef(f)
+  expect_equal(unname(cf["lam[1]"]), 1.0, tolerance = 1e-12)
+  expect_equal(unname(cf["lam[3]"]), 1.0, tolerance = 1e-12)
+  expect_gt(unname(cf["Phi[1,1]"]), 0.0)
+  expect_gt(unname(cf["Phi[2,2]"]), 0.0)
+  expect_equal(unname(cf["Phi[1,2]"]), unname(cf["Phi[2,1]"]), tolerance = 1e-10)
+})
+
+test_that("hybrid continuous + discrete Layer 1 fits Mixture Rasch cleanly", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(104)
+  N <- 60L; J <- 5L
+  z_true <- sample(1:2, N, replace = TRUE)
+  th <- rnorm(N, 0, 1)
+  b_mat <- cbind(c(-1, -0.5, 0, 0.5, 1), c(1, 0.5, 0, -0.5, -1))
+  person <- rep(seq_len(N), each = J)
+  item <- rep(seq_len(J), times = N)
+  p <- plogis(th[person] - b_mat[cbind(item, z_true[person])])
+  y <- rbinom(N * J, 1L, p)
+
+  m <- jaba.ir::jaba_model({
+    w ~ dirichlet(al)
+    b ~ normal(0, 2, dim = c(J, 2))
+    theta ~ quadrature(normal(0, 1, dim = N))
+    z ~ enumerate(categorical(w, dim = N))
+    y ~ bernoulli(logit = theta[person] - b[item, z[person]], observed = TRUE)
+  })
+  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J, al = c(2, 2)))
+  f <- jaba.ir::fit(g, cvb(points = 7L, S = 150L, seed = 104L))
+
+  expect_true(is.finite(as.numeric(logLik(f))))
+  expect_equal(sum(coef(f)[c("w[1]", "w[2]")]), 1.0, tolerance = 1e-6)
+  expect_equal(nrow(f$unit_scores$mean), N)
+  expect_true(all(is.finite(f$unit_scores$mean)))
+})
+
+test_that("zero Layer 1 direct 1D model (meta-analysis) and iwvi() with dim_h > 0 fit cleanly", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(105)
+  K <- 12L
+  se <- runif(K, 0.15, 0.35)
+  y <- rnorm(K, 0.5 + rnorm(K, 0, 0.25), se)
+  m_meta <- jaba.ir::jaba_model({
+    mu ~ normal(0, 2)
+    tau ~ half_normal(1)
+    d ~ laplace(normal(mu, tau, dim = K))
+    y ~ normal(d, se, observed = TRUE)
+  })
+  g_meta <- jaba.ir::jaba_graph(m_meta, list(y = y, se = se, K = K))
+  f_meta <- jaba.ir::fit(g_meta, cvb(outer_gh = 5L, S = 150L, seed = 105L))
+  expect_true(is.finite(as.numeric(logLik(f_meta))))
+  expect_true(abs(unname(coef(f_meta)["mu"]) - mean(y)) < 0.5)
+
+  # iwvi() with dim_h > 0 (2D MIRT with LKJ correlation matrix)
+  N <- 60L; J <- 6L
+  f_map <- c(1L, 1L, 1L, 2L, 2L, 2L)
+  z1 <- rnorm(N); z2 <- 0.4 * z1 + sqrt(1 - 0.16) * rnorm(N)
+  th <- cbind(z1, z2)
+  person <- rep(seq_len(N), each = J)
+  item <- rep(seq_len(J), times = N)
+  y_bin <- rbinom(N * J, 1L, plogis(th[cbind(person, f_map[item])] - seq(-0.5, 0.5, length.out = J)[item]))
+  m_mirt <- jaba.ir::jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    R ~ lkj_corr(2, dim = 2)
+    theta ~ quadrature(multi_normal(zero, cov = R, dim = N))
+    y ~ bernoulli(logit = a[item] * theta[person, dimn[item]] - b[item], observed = TRUE)
+  })
+  g_mirt <- jaba.ir::jaba_graph(m_mirt, list(
+    y = y_bin, person = person, item = item, dimn = f_map, N = N, J = J, zero = c(0, 0)
+  ))
+  f_vi <- jaba.ir::fit(g_mirt, iwvi(K = 12L, batch = 0L, steps = 250L, S = 150L, seed = 105L))
+  expect_true(is.finite(f_vi$log_lik))
+  expect_true(abs(unname(coef(f_vi)["R[1,2]"])) < 1.0)
+})

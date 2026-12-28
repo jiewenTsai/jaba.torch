@@ -1,36 +1,30 @@
 Package: jaba.torch
-Title: Latent Variable Model Engine on R 'torch'
-Version: 0.8.1
+Title: Persistent PyTorch 3-Layer GLLVAM Inference Backend for 'jaba'
+Version: 1.0.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
-Description: Unified R torch hierarchical latent-variable modeling engine built
-    on jaba.ir and lumos. Supports unit-level adaptive Gauss-Hermite quadrature,
-    shifted-Halton quasi-Monte Carlo (4D+), IWVI, row-by-row fixed-node outer
-    Hessian, shared-effect Laplace (psi layer), two-stage Cut inference with
-    corrected standard errors, and preconditioned batched MALA / ChEES-HMC
-    outer sampling.
-License: GPL (>= 3)
-Encoding: UTF-8
+Description: Provides three-layer collapsed variational and quadrature-Laplace
+    Bayes ('cvb'), Gaussian variational ('gva'), and importance-weighted
+    variational ('iwvi') inference over certified GLLVAM graphs from 'jaba.ir'.
+    Runs a fork-safe persistent Python PyTorch subprocess worker via 'processx'
+    with binary Fortran-order IPC and zero C++ LibTorch ABI coupling.
 Depends:
     R (>= 4.4.0)
 Imports:
-    generics,
-    jaba.ir (>= 0.7.0),
-    torch,
-    lumos (>= 0.9.1),
+    jaba.ir (>= 0.8.1),
+    jsonlite,
+    processx (>= 3.8.0),
     stats,
+    tools,
     utils
 Suggests:
-    loo,
-    Matrix,
-    mgcv,
-    partykit,
-    posterior,
-    strucchange,
+    jaba,
+    jaba.rtmb,
+    parallel,
     testthat (>= 3.0.0)
-Remotes:
-    jiewenTsai/jaba.ir,
-    jiewenTsai/lumos
+SystemRequirements: Python (>= 3.9) with PyTorch, NumPy, and SciPy
+License: GPL (>= 3)
+URL: https://github.com/jiewenTsai/jaba.torch
+BugReports: https://github.com/jiewenTsai/jaba.torch/issues
+Encoding: UTF-8
 Config/testthat/edition: 3
-Config/testthat/parallel: false
 Roxygen: list(markdown = TRUE)
-Config/roxygen2/version: 8.1.0
