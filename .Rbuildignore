@@ -14,3 +14,5 @@
 ^inst/python/jaba_py/tests
 ^.*\.Rproj$
 ^\.Rproj\.user$
+^LICENSE\.md$
+^README\.md$
