@@ -1,16 +1,12 @@
 """
-EGM-Hardened Persistent NDJSON Subprocess Worker (+ --once CLI mode) for jaba.torch v1.0.0.
+EGM-Hardened Persistent Python PyTorch Subprocess Worker for pyjaba / jaba.torch.
 
-Safety guarantees:
-  1. Duplicates OS fd 1 into a private protocol channel and redirects fd 1 -> fd 2 BEFORE importing
-     PyTorch/OpenMP/BLAS so native C/C++ stdout chatter can NEVER corrupt NDJSON framing.
-  2. Installs Linux PR_SET_PDEATHSIG(SIGTERM) so forked mclapply/SimDesign children exiting via
-     C `_exit()` NEVER leave orphan Python workers behind.
-  3. Caps PyTorch intra-op and interop threads immediately after import.
-  4. Writes dense float64 outputs (`draws`, `vcov`, `unit_mean`, `unit_sd`) to a lossless little-endian
-     Fortran-order `result.bin` and strictly sanitizes all JSON metadata with `allow_nan=False`.
-  5. Echoes monotonic request `id`, frees tensors & runs `gc.collect()` in `finally:`, clears
-     exception tracebacks, and reports worker RSS (MB) for periodic recycling.
+Protections:
+  1. OS-level fd-1 isolation BEFORE importing torch/numpy (thanks to PEP 562 lazy __init__.py).
+  2. Linux PR_SET_PDEATHSIG(SIGTERM) to guarantee zero orphan workers after R fork() / _exit().
+  3. Current RSS monitoring via /proc/self/statm on Linux (not monotonic ru_maxrss).
+  4. Strict JSON (`allow_nan=False`), binary `result.bin`, and Schema v1.0 version handshake.
+  5. Dynamic solver dispatch through `SOLVER_REGISTRY` (adding new solvers requires zero worker edits).
 """
 
 from __future__ import annotations
@@ -28,92 +24,98 @@ import traceback
 import warnings
 from typing import Any, Dict, Optional
 
-# 1. Isolate OS fd 1 BEFORE importing numpy/scipy/torch (native C/OpenMP writes go to stderr!)
+# 1. OS-LEVEL FD-1 ISOLATION BEFORE ANY C-EXTENSION / TORCH IMPORT
 _PROTO_FD = os.dup(1)
 os.dup2(2, 1)
 _PROTO_OUT = os.fdopen(_PROTO_FD, "w", encoding="utf-8", buffering=1)
 
-# 2. Ensure parent death kills worker on Linux even across C _exit() from parallel::mclapply
-if platform.system() == "Linux":
+
+def _enable_linux_pdeathsig() -> None:
+    if platform.system() != "Linux":
+        return
     try:
-        _libc = ctypes.CDLL("libc.so.6")
-        _PR_SET_PDEATHSIG = 1
-        _libc.prctl(_PR_SET_PDEATHSIG, int(signal.SIGTERM))
+        libc = ctypes.CDLL("libc.so.6")
+        PR_SET_PDEATHSIG = 1
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
     except Exception:
         pass
 
-warnings.filterwarnings("default")
-_orig_showwarning = warnings.showwarning
 
+_enable_linux_pdeathsig()
 
-def _stderr_showwarning(message, category, filename, lineno, file=None, line=None):
-    _orig_showwarning(message, category, filename, lineno, file=sys.stderr, line=line)
-
-
-warnings.showwarning = _stderr_showwarning
-
+# 2. Safe to import heavy numerical stack now (fd-1 is already isolated)
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-# 3. Apply thread caps immediately after torch import (before any tensor/BLAS op)
-_init_thr = max(1, int(os.environ.get("TORCH_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "1"))))
-torch.set_num_threads(_init_thr)
 try:
     torch.set_num_interop_threads(1)
 except RuntimeError:
     pass
 
-from .engine import GLLVAMPyTorchEngine, load_data_bin  # noqa: E402
-
-
-def _sanitize_json(obj: Any) -> Any:
-    """Recursively convert NaN/Inf floats to None so strict RFC-8259 allow_nan=False never fails."""
-    if isinstance(obj, float):
-        return obj if math.isfinite(obj) else None
-    if isinstance(obj, (np.floating,)):
-        v = float(obj)
-        return v if math.isfinite(v) else None
-    if isinstance(obj, (np.integer,)):
-        return int(obj)
-    if isinstance(obj, np.ndarray):
-        return _sanitize_json(obj.tolist())
-    if isinstance(obj, dict):
-        return {str(k): _sanitize_json(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [_sanitize_json(x) for x in obj]
-    return obj
-
-
-def _get_rss_mb() -> float:
-    try:
-        import resource
-        rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        # Linux reports KiB, macOS reports bytes
-        return rss / (1024.0 * 1024.0) if platform.system() == "Darwin" else rss / 1024.0
-    except Exception:
-        return 0.0
+from . import SCHEMA_VERSION, __version__ as PYJABA_VERSION  # noqa: E402
+from .engine import GLLVAMPyTorchEngine, SOLVER_REGISTRY, load_data_bin  # noqa: E402
 
 
 def _send(obj: Dict[str, Any]) -> None:
-    _PROTO_OUT.write(json.dumps(_sanitize_json(obj), allow_nan=False) + "\n")
+    line = json.dumps(_sanitize_json_value(obj), allow_nan=False)
+    _PROTO_OUT.write(line + "\n")
     _PROTO_OUT.flush()
 
 
+def _opt(args: Dict[str, Any], key: str, default: Any) -> Any:
+    val = args.get(key)
+    return default if val is None else val
+
+
+def _get_rss_mb() -> Optional[float]:
+    """Return current resident set size in MB (Linux /proc/self/statm; fallback resource)."""
+    try:
+        if platform.system() == "Linux" and os.path.exists("/proc/self/statm"):
+            with open("/proc/self/statm", "r", encoding="utf-8") as fp:
+                parts = fp.read().strip().split()
+            if len(parts) >= 2:
+                rss_pages = int(parts[1])
+                page_size = os.sysconf("SC_PAGE_SIZE")
+                return round((rss_pages * page_size) / (1024.0 * 1024.0), 2)
+        import resource
+
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if platform.system() == "Darwin":
+            return round(rss / (1024.0 * 1024.0), 2)
+        return round(rss / 1024.0, 2)
+    except Exception:
+        return None
+
+
+def _sanitize_json_value(v: Any) -> Any:
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (np.floating,)):
+        fv = float(v)
+        return fv if math.isfinite(fv) else None
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, dict):
+        return {k: _sanitize_json_value(val) for k, val in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_sanitize_json_value(val) for val in v]
+    return v
+
+
 def _write_result_bin(bin_path: str, arrays: Dict[str, Optional[np.ndarray]]) -> Dict[str, Any]:
-    """Write float64 arrays in little-endian Fortran column-major order for fast zero-copy R readBin()."""
     manifest: Dict[str, Any] = {}
     offset = 0
-    with open(bin_path, "wb") as f:
+    with open(bin_path, "wb") as bf:
         for name, arr in arrays.items():
             if arr is None:
                 continue
-            a = np.asarray(arr, dtype=np.dtype("<f8"))
-            raw = a.ravel(order="F").tobytes()
-            f.write(raw)
+            a = np.asarray(arr, dtype="<f8")
+            raw = a.tobytes(order="F")
+            bf.write(raw)
             manifest[name] = {
                 "dtype": "float64",
                 "order": "F",
-                "shape": [int(s) for s in a.shape],
+                "shape": list(a.shape),
                 "offset": offset,
                 "nbytes": len(raw),
             }
@@ -121,88 +123,80 @@ def _write_result_bin(bin_path: str, arrays: Dict[str, Optional[np.ndarray]]) ->
     return manifest
 
 
-def run_fit_request(req: Dict[str, Any]) -> Dict[str, Any]:
-    eng = None
-    res = None
-    try:
-        with open(req["spec"], "r", encoding="utf-8") as f:
-            spec = json.load(f)
-        raw_data = load_data_bin(req["data"], spec.get("data_manifest", {}))
+def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
+    spec_path = req["spec"]
+    data_path = req["data"]
+    out_json_path = req["out"]
+    out_bin_path = req.get("out_bin") or (os.path.splitext(out_json_path)[0] + ".bin")
+    method = str(req.get("method", "cvb"))
+    args = req.get("args", {}) or {}
 
-        method = str(req.get("method", "cvb"))
-        args = req.get("args") or {}
-        n_gh = int(args["points"]) if args.get("points") is not None else 11
-        threads = int(args["threads"]) if args.get("threads") is not None else _init_thr
-        device = str(args.get("device") or "cpu")
+    with open(spec_path, "r", encoding="utf-8") as sf:
+        spec = json.load(sf)
+    raw_data = load_data_bin(data_path, spec.get("data_manifest", {}))
 
-        eng = GLLVAMPyTorchEngine(spec, raw_data, n_gh=n_gh, threads=threads, device=device)
-        res = eng.fit(
-            method=method,
-            outer_method=str(args.get("outer_method") or "auto"),
-            outer_gh=int(args["outer_gh"]) if args.get("outer_gh") is not None else 5,
-            S_draws=int(args["S"]) if args.get("S") is not None else 1000,
-            M_psis=int(args["M"]) if args.get("M") is not None else 800,
-            k_stop=float(args["k_stop"]) if args.get("k_stop") is not None else 0.7,
-            K=int(args["K"]) if args.get("K") is not None else 16,
-            batch=int(args["batch"]) if args.get("batch") is not None else 500,
-            steps=int(args["steps"]) if args.get("steps") is not None else 600,
-            lr=float(args["lr"]) if args.get("lr") is not None else 0.04,
-            seed=int(args["seed"]) if args.get("seed") is not None else 1,
-        )
+    threads = int(_opt(args, "threads", default_threads))
+    if threads > 0:
+        torch.set_num_threads(threads)
 
-        out_json = req["out"]
-        out_bin = req.get("out_bin")
-        if out_bin:
-            res_manifest = _write_result_bin(
-                out_bin,
-                {
-                    "estimate": res.estimate,
-                    "sd": res.sd,
-                    "vcov": res.vcov,
-                    "draws": res.draws,
-                    "unit_mean": res.unit_mean,
-                    "unit_sd": res.unit_sd,
-                },
-            )
-            payload = {
-                "par_names": res.par_names,
-                "log_evidence": res.log_evidence,
-                "converged": res.converged,
-                "result_manifest": res_manifest,
-                "diagnostics": res.diagnostics,
-            }
-        else:
-            payload = {
-                "par_names": res.par_names,
-                "estimate": res.estimate.tolist(),
-                "sd": res.sd.tolist(),
-                "vcov": res.vcov.tolist(),
-                "draws": res.draws.tolist(),
-                "log_evidence": res.log_evidence,
-                "converged": res.converged,
-                "unit_mean": res.unit_mean.tolist() if res.unit_mean is not None else [],
-                "unit_sd": res.unit_sd.tolist() if res.unit_sd is not None else [],
-                "diagnostics": res.diagnostics,
-            }
+    device = str(_opt(args, "device", "cpu"))
+    n_gh = int(_opt(args, "points", 11))
 
-        with open(out_json, "w", encoding="utf-8") as f:
-            json.dump(_sanitize_json(payload), f, allow_nan=False)
+    eng = GLLVAMPyTorchEngine(spec, raw_data, n_gh=n_gh, threads=threads, device=device)
 
-        return {
-            "ok": True,
-            "id": req.get("id"),
-            "fit_sec": res.diagnostics.get("fit_sec"),
-            "rss_mb": _get_rss_mb(),
-        }
-    finally:
-        del eng, res
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+    fit_kwargs: Dict[str, Any] = {
+        "outer_method": str(_opt(args, "outer_method", "auto")),
+        "outer_gh": int(_opt(args, "outer_gh", 5)),
+        "S_draws": int(_opt(args, "S", 1000)),
+        "M_psis": int(_opt(args, "M", 800)),
+        "k_stop": float(_opt(args, "k_stop", 0.7)),
+        "K": int(_opt(args, "K", 16)),
+        "batch": int(_opt(args, "batch", 500)),
+        "steps": int(_opt(args, "steps", 600)),
+        "lr": float(_opt(args, "lr", 0.04)),
+        "seed": int(_opt(args, "seed", 1)),
+    }
+    res = eng.fit(method=method, **fit_kwargs)
+
+    arrays_to_pack: Dict[str, Optional[np.ndarray]] = {
+        "estimate": np.asarray(res.estimate, dtype=np.float64),
+        "sd": np.asarray(res.sd, dtype=np.float64),
+        "vcov": np.asarray(res.vcov, dtype=np.float64),
+        "draws": np.asarray(res.draws, dtype=np.float64),
+        "unit_mean": None if res.unit_mean is None else np.asarray(res.unit_mean, dtype=np.float64),
+        "unit_sd": None if res.unit_sd is None else np.asarray(res.unit_sd, dtype=np.float64),
+    }
+    res_manifest = _write_result_bin(out_bin_path, arrays_to_pack)
+
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "pyjaba_version": PYJABA_VERSION,
+        "par_names": list(res.par_names),
+        "log_evidence": float(res.log_evidence) if math.isfinite(res.log_evidence) else None,
+        "converged": bool(res.converged),
+        "diagnostics": _sanitize_json_value(res.diagnostics),
+        "result_bin": os.path.basename(out_bin_path),
+        "result_manifest": res_manifest,
+    }
+    with open(out_json_path, "w", encoding="utf-8") as of:
+        json.dump(payload, of, allow_nan=False)
+
+    return {
+        "id": req.get("id"),
+        "ok": True,
+        "out": out_json_path,
+        "out_bin": out_bin_path,
+        "log_evidence": payload["log_evidence"],
+        "converged": payload["converged"],
+        "fit_sec": payload["diagnostics"].get("fit_sec"),
+        "rss_mb": _get_rss_mb(),
+    }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="jaba.torch persistent PyTorch NDJSON worker (or --once CLI)")
+    env_thr = max(1, int(os.environ.get("TORCH_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "1"))))
+    parser = argparse.ArgumentParser(description="pyjaba persistent PyTorch worker")
+    parser.add_argument("--threads", type=int, default=env_thr, help="Intra-op CPU threads (default from env or 1)")
     parser.add_argument("--once", action="store_true", help="Run a single fit request and exit")
     parser.add_argument("--spec")
     parser.add_argument("--data")
@@ -217,23 +211,31 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=1)
     cli_args = parser.parse_args()
 
+    default_threads = max(1, int(cli_args.threads))
+    torch.set_num_threads(default_threads)
+    warnings.filterwarnings("ignore", category=UserWarning)
+
     if cli_args.once:
-        reply = run_fit_request({
-            "id": 1,
-            "spec": cli_args.spec,
-            "data": cli_args.data,
-            "out": cli_args.out,
-            "out_bin": cli_args.out_bin,
-            "method": cli_args.method,
-            "args": {
-                "points": cli_args.points,
-                "outer_method": cli_args.outer_method,
-                "outer_gh": cli_args.outer_gh,
-                "S": cli_args.draws,
-                "M": cli_args.m_psis,
-                "seed": cli_args.seed,
+        reply = _handle_fit(
+            {
+                "id": 1,
+                "spec": cli_args.spec,
+                "data": cli_args.data,
+                "out": cli_args.out,
+                "out_bin": cli_args.out_bin,
+                "method": cli_args.method,
+                "args": {
+                    "points": cli_args.points,
+                    "outer_method": cli_args.outer_method,
+                    "outer_gh": cli_args.outer_gh,
+                    "S": cli_args.draws,
+                    "M": cli_args.m_psis,
+                    "seed": cli_args.seed,
+                    "threads": default_threads,
+                },
             },
-        })
+            default_threads=default_threads,
+        )
         _send(reply)
         return
 
@@ -241,11 +243,15 @@ def main() -> None:
         "ok": True,
         "status": "ready",
         "pid": os.getpid(),
+        "pyjaba_version": PYJABA_VERSION,
+        "schema_version": SCHEMA_VERSION,
+        "module_path": os.path.dirname(os.path.abspath(__file__)),
+        "solvers": sorted(SOLVER_REGISTRY.keys()),
         "torch_version": torch.__version__,
         "numpy_version": np.__version__,
         "cuda_available": bool(torch.cuda.is_available()),
-        "python": sys.executable,
-        "threads": _init_thr,
+        "threads": default_threads,
+        "rss_mb": _get_rss_mb(),
     })
 
     for raw_line in sys.stdin:
@@ -256,22 +262,36 @@ def main() -> None:
         try:
             req = json.loads(line)
             req_id = req.get("id")
-            cmd = req.get("cmd")
+            cmd = req.get("cmd", "")
             if cmd == "ping":
-                _send({"ok": True, "id": req_id, "status": "alive", "pid": os.getpid(), "rss_mb": _get_rss_mb()})
+                _send({
+                    "id": req_id,
+                    "ok": True,
+                    "pong": True,
+                    "pid": os.getpid(),
+                    "pyjaba_version": PYJABA_VERSION,
+                    "schema_version": SCHEMA_VERSION,
+                    "rss_mb": _get_rss_mb(),
+                })
             elif cmd == "shutdown":
-                _send({"ok": True, "id": req_id, "status": "bye"})
+                _send({"id": req_id, "ok": True, "bye": True})
                 break
             elif cmd == "fit":
-                _send(run_fit_request(req))
+                reply = _handle_fit(req, default_threads=default_threads)
+                _send(reply)
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
             else:
-                _send({"ok": False, "id": req_id, "error": f"Unknown worker command: {cmd}"})
-        except BaseException as exc:
-            tb = traceback.format_exc(limit=8)
-            exc.__traceback__ = None
-            _send({"ok": False, "id": req_id, "error": str(exc), "traceback": tb})
-            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                break
+                _send({"id": req_id, "ok": False, "error": f"Unknown worker command: '{cmd}'"})
+        except Exception as exc:
+            _send({
+                "id": req_id,
+                "ok": False,
+                "error": str(exc),
+                "traceback": traceback.format_exc(limit=8),
+            })
+            gc.collect()
 
 
 if __name__ == "__main__":

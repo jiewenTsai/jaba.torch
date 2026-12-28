@@ -7,5 +7,10 @@
 \.dylib$
 \.dll$
 ^\.venv$
+^\.pytest_cache$
+\.egg-info$
+^build$
+^dist$
+^inst/python/jaba_py/tests
 ^.*\.Rproj$
 ^\.Rproj\.user$

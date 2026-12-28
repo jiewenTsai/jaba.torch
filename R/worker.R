@@ -91,13 +91,29 @@ jaba_py_sitrep <- function(python = NULL) {
   py <- jaba_py_python(python)
   avail <- jaba_py_available(py)
   ver <- NULL
+  pyjaba_info <- NULL
   if (avail) {
+    py_pkg_root <- system.file("python", package = "jaba.torch")
+    old_pp <- Sys.getenv("PYTHONPATH", unset = "")
+    new_pp <- if (nzchar(py_pkg_root)) {
+      if (nzchar(old_pp)) paste(py_pkg_root, old_pp, sep = .Platform$path.sep) else py_pkg_root
+    } else old_pp
     out <- processx::run(
       py,
-      args = c("-c", "import torch, numpy, scipy, json; print(json.dumps({'torch': torch.__version__, 'numpy': numpy.__version__, 'scipy': scipy.__version__, 'cuda': torch.cuda.is_available()}))"),
+      args = c(
+        "-c",
+        paste(
+          "import torch, numpy, scipy, json;",
+          "d = {'torch': torch.__version__, 'numpy': numpy.__version__, 'scipy': scipy.__version__, 'cuda': torch.cuda.is_available()};",
+          "import jaba_py;",
+          "d['pyjaba_version'] = getattr(jaba_py, '__version__', None);",
+          "d['schema_version'] = getattr(jaba_py, 'SCHEMA_VERSION', None);",
+          "print(json.dumps(d))"
+        )
+      ),
       error_on_status = FALSE,
       timeout = 15,
-      env = c("current", PYTHONDONTWRITEBYTECODE = "1", OMP_NUM_THREADS = "1")
+      env = c("current", PYTHONPATH = new_pp, PYTHONSAFEPATH = "", PYTHONDONTWRITEBYTECODE = "1", OMP_NUM_THREADS = "1")
     )
     if (identical(out$status, 0L)) ver <- tryCatch(jsonlite::fromJSON(trimws(out$stdout)), error = function(e) NULL)
   }
@@ -106,6 +122,8 @@ jaba_py_sitrep <- function(python = NULL) {
     python = py,
     available = avail,
     versions = ver,
+    pyjaba_version = if (!is.null(ver)) ver$pyjaba_version else NULL,
+    schema_version = if (!is.null(ver)) ver$schema_version else NULL,
     workers = jaba_py_status()
   )
   cat(sprintf("jaba.torch %s (persistent PyTorch worker backend)\n", info$package_version))
@@ -114,6 +132,10 @@ jaba_py_sitrep <- function(python = NULL) {
   if (!is.null(ver)) {
     cat(sprintf("  Packages:  torch %s, numpy %s, scipy %s (CUDA: %s)\n",
                 ver$torch, ver$numpy, ver$scipy, ver$cuda))
+    if (!is.null(ver$pyjaba_version) || !is.null(ver$schema_version)) {
+      cat(sprintf("  Engine:    pyjaba %s (schema_version %s)\n",
+                  ver$pyjaba_version %||% "<unknown>", ver$schema_version %||% "<unknown>"))
+    }
   }
   cat(sprintf("  Workers:   %d active in PID %d\n", nrow(info$workers), Sys.getpid()))
   invisible(info)
@@ -276,6 +298,7 @@ jaba_py_start <- function(threads = 1L, python = NULL,
   worker_env <- c(
     "current",
     PYTHONPATH = new_pp,
+    PYTHONSAFEPATH = "",
     PYTHONUNBUFFERED = "1",
     PYTHONIOENCODING = "utf-8",
     PYTHONDONTWRITEBYTECODE = "1",
@@ -320,6 +343,15 @@ jaba_py_start <- function(threads = 1L, python = NULL,
   if (!isTRUE(ready$ok) || !identical(ready$status, "ready")) {
     worker_kill_entry(key, entry, graceful = FALSE)
     stop("jaba.torch: Python worker did not return a valid ready banner", call. = FALSE)
+  }
+  schema_ver <- as.character(ready$schema_version %||% "1.0")
+  schema_major <- suppressWarnings(as.integer(strsplit(schema_ver, ".", fixed = TRUE)[[1L]][1L]))
+  if (is.na(schema_major) || !identical(schema_major, 1L)) {
+    worker_kill_entry(key, entry, graceful = FALSE)
+    stop(sprintf(
+      "jaba.torch: incompatible Python worker schema_version '%s' (expected 1.x)",
+      schema_ver
+    ), call. = FALSE)
   }
   entry$ready_info <- ready
   assign(key, entry, envir = .worker_pool)

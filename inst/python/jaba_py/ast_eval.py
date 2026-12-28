@@ -1,14 +1,112 @@
-"""Generic PyTorch float64 JSON-AST evaluator with strict 1-based->0-based index bounds checks."""
+"""
+Generic PyTorch float64 JSON-AST evaluator with strict 1-based->0-based bounds checks
+and OP_REGISTRY / @register_op extensibility.
+"""
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
 
 _SQRT2 = math.sqrt(2.0)
+
+OP_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
+
+
+def register_op(*names: str):
+    """Register a custom AST function operator: fn(*ev_args) -> Tensor."""
+    def _dec(fn: Callable[..., torch.Tensor]):
+        for nm in names:
+            OP_REGISTRY[nm] = fn
+        return fn
+    return _dec
+
+
+@register_op("exp")
+def _op_exp(x): return torch.exp(x)
+
+@register_op("log")
+def _op_log(x): return torch.log(x)
+
+@register_op("sqrt")
+def _op_sqrt(x): return torch.sqrt(x)
+
+@register_op("abs")
+def _op_abs(x): return torch.abs(x)
+
+@register_op("plogis", "ilogit", "expit", "inv_logit")
+def _op_plogis(x): return torch.sigmoid(x)
+
+@register_op("qlogis", "logit")
+def _op_qlogis(x):
+    p = torch.clamp(x, 1e-12, 1.0 - 1e-12)
+    return torch.log(p) - torch.log1p(-p)
+
+@register_op("pnorm", "phi", "iprobit")
+def _op_pnorm(x): return 0.5 * (1.0 + torch.erf(x / _SQRT2))
+
+@register_op("probit")
+def _op_probit(x):
+    p = torch.clamp(x, 1e-12, 1.0 - 1e-12)
+    return _SQRT2 * torch.erfinv(2.0 * p - 1.0)
+
+@register_op("cloglog")
+def _op_cloglog(x):
+    p = torch.clamp(x, 1e-12, 1.0 - 1e-12)
+    return torch.log(-torch.log1p(-p))
+
+@register_op("icloglog")
+def _op_icloglog(x): return -torch.expm1(-torch.exp(torch.clamp(x, -30.0, 30.0)))
+
+@register_op("softplus")
+def _op_softplus(x): return F.softplus(x)
+
+@register_op("log1p")
+def _op_log1p(x): return torch.log1p(x)
+
+@register_op("expm1")
+def _op_expm1(x): return torch.expm1(x)
+
+@register_op("sin")
+def _op_sin(x): return torch.sin(x)
+
+@register_op("cos")
+def _op_cos(x): return torch.cos(x)
+
+@register_op("tanh")
+def _op_tanh(x): return torch.tanh(x)
+
+@register_op("atanh")
+def _op_atanh(x): return torch.atanh(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
+
+@register_op("lgamma")
+def _op_lgamma(x): return torch.lgamma(x)
+
+@register_op("gamma")
+def _op_gamma(x): return torch.exp(torch.lgamma(x))
+
+@register_op("mean")
+def _op_mean(x): return torch.mean(x)
+
+@register_op("c")
+def _op_c(*args): return torch.stack([a.reshape(()) for a in args], dim=0)
+
+@register_op("cbind")
+def _op_cbind(*args):
+    cols = [a.unsqueeze(-1) if a.ndim == 1 else a for a in args]
+    return torch.cat(cols, dim=-1)
+
+@register_op("rowSums")
+def _op_row_sums(x): return torch.sum(x, dim=-1)
+
+@register_op("colSums")
+def _op_col_sums(x): return torch.sum(x, dim=0)
+
+@register_op("t")
+def _op_t(x): return x.transpose(-1, -2) if x.ndim >= 2 else x
 
 
 def _as_tensor(val: Any, device: Optional[torch.device] = None) -> torch.Tensor:
@@ -23,7 +121,6 @@ def _align_binary(
     context: str = "obs",
     n_units: Optional[int] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Align 3D [B, Q, R] with 4D [B, Q, R, K], 1D [K] with 3D [B, Q, R] in obs, and [N] with [C] in unit."""
     if a.ndim == 4 and b.ndim == 3:
         return a, b.unsqueeze(-1)
     if a.ndim == 3 and b.ndim == 4:
@@ -43,7 +140,6 @@ def _align_binary(
 
 
 def _to_0based_index(idx_val: Any, dim_size: int, device: Optional[torch.device] = None) -> torch.Tensor:
-    """Convert 1-based R indices to 0-based PyTorch long indices with strict bounds validation."""
     t = _as_tensor(idx_val, device=device)
     if t.dtype in (torch.int32, torch.int64, torch.int16, torch.int8):
         idx = (t - 1).to(torch.long)
@@ -73,7 +169,7 @@ def eval_ast(
     r_max: int = 1,
     device: Optional[torch.device] = None,
 ) -> torch.Tensor:
-    """Recursively evaluate a serialized R AST node into a PyTorch Tensor."""
+    """Recursively evaluate a serialized JSON AST node into a PyTorch float64 Tensor."""
     kind = node["kind"]
     if kind == "const":
         return torch.tensor(float(node["val"]), dtype=torch.float64, device=device)
@@ -90,7 +186,6 @@ def eval_ast(
     if kind == "index":
         target_node = node["target"]
         idx_nodes = node["idx"]
-        # Fast path: Layer 1 latent indexed by primary/outcome plate: theta[person], eta[person, k], alpha[person, ]
         if (
             l1_tensors is not None
             and target_node["kind"] == "var"
@@ -100,10 +195,8 @@ def eval_ast(
             base_l1 = l1_tensors[target_node["name"]]
             if len(idx_nodes) == 1:
                 return base_l1
-            # Second axis is slice_all (e.g. alpha[person, ] -> [B, Q, 1, K])
             if idx_nodes[1]["kind"] == "slice_all":
                 return base_l1.unsqueeze(2) if base_l1.ndim == 3 else base_l1
-            # Multi-column Layer 1: base_l1 has shape [B, Q, C_k] -> select column axis 2
             col_ix = eval_ast(
                 idx_nodes[1], env, context=context, plate_var=plate_var,
                 l1_tensors=l1_tensors, n_units=n_units, r_max=r_max, device=device,
@@ -120,7 +213,6 @@ def eval_ast(
             target_node, env, context="param", plate_var=plate_var,
             l1_tensors=l1_tensors, n_units=n_units, r_max=r_max, device=device,
         )
-        # Guard 0D scalar accidentally indexed with [1] (e.g. J == 1)
         if target_t.ndim == 0 and len(idx_nodes) == 1:
             iv = eval_ast(
                 idx_nodes[0], env, context=context, plate_var=plate_var,
@@ -187,62 +279,12 @@ def eval_ast(
         if fn in ("^", "pow"):
             a0, a1 = _align_binary(ev_args[0], ev_args[1], context=context, n_units=n_units)
             return torch.pow(a0, a1)
-        if fn == "exp":
-            return torch.exp(ev_args[0])
-        if fn == "log":
-            return torch.log(ev_args[0])
-        if fn == "sqrt":
-            return torch.sqrt(ev_args[0])
-        if fn == "abs":
-            return torch.abs(ev_args[0])
-        if fn in ("plogis", "ilogit", "expit"):
-            return torch.sigmoid(ev_args[0])
-        if fn in ("qlogis", "logit"):
-            p = torch.clamp(ev_args[0], 1e-12, 1.0 - 1e-12)
-            return torch.log(p) - torch.log1p(-p)
-        if fn in ("pnorm", "phi", "iprobit"):
-            return 0.5 * (1.0 + torch.erf(ev_args[0] / _SQRT2))
-        if fn == "probit":
-            p = torch.clamp(ev_args[0], 1e-12, 1.0 - 1e-12)
-            return _SQRT2 * torch.erfinv(2.0 * p - 1.0)
-        if fn == "cloglog":
-            p = torch.clamp(ev_args[0], 1e-12, 1.0 - 1e-12)
-            return torch.log(-torch.log1p(-p))
-        if fn == "icloglog":
-            return -torch.expm1(-torch.exp(torch.clamp(ev_args[0], -30.0, 30.0)))
-        if fn == "softplus":
-            return F.softplus(ev_args[0])
-        if fn == "log1p":
-            return torch.log1p(ev_args[0])
-        if fn == "expm1":
-            return torch.expm1(ev_args[0])
-        if fn == "sin":
-            return torch.sin(ev_args[0])
-        if fn == "cos":
-            return torch.cos(ev_args[0])
-        if fn == "tanh":
-            return torch.tanh(ev_args[0])
-        if fn == "atanh":
-            return torch.atanh(torch.clamp(ev_args[0], -1.0 + 1e-12, 1.0 - 1e-12))
-        if fn == "lgamma":
-            return torch.lgamma(ev_args[0])
-        if fn == "gamma":
-            return torch.exp(torch.lgamma(ev_args[0]))
-        if fn == "mean":
-            return torch.mean(ev_args[0])
         if fn == "sum":
             return torch.sum(ev_args[0], dim=-1) if (context == "obs" and ev_args[0].ndim >= 4) else torch.sum(ev_args[0])
         if fn == "prod":
-            # In obs context with 4D [B, Q, R, K] (e.g. prod(alpha[person, ]^Q[item, ])), reduce over K!
             return torch.prod(ev_args[0], dim=-1) if (context == "obs" and ev_args[0].ndim >= 4) else torch.prod(ev_args[0])
-        if fn == ":":
-            lo = int(round(float(ev_args[0].item())))
-            hi = int(round(float(ev_args[1].item())))
-            step = 1 if hi >= lo else -1
-            return torch.arange(lo, hi + step, step, dtype=torch.long, device=device)
-        if fn == "c":
-            parts = [_as_tensor(x, device=device).reshape(-1) for x in ev_args]
-            return torch.cat(parts, dim=0)
-        raise ValueError(f"eval_ast: unsupported function '{fn}'")
+        if fn in OP_REGISTRY:
+            return OP_REGISTRY[fn](*ev_args)
+        raise ValueError(f"eval_ast: unsupported function '{fn}'. Registered ops: {sorted(OP_REGISTRY)}")
 
     raise ValueError(f"eval_ast: unknown AST node kind '{kind}'")
