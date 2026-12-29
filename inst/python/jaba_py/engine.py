@@ -1181,6 +1181,27 @@ class GLLVAMPyTorchEngine:
                             "weight": w_p,
                             "cache": self._prepare_double_reverse(p_u, u_t),
                         })
+                elif ov["dist"] in ("categorical", "cat"):
+                    if eta_t.requires_grad:
+                        eta_s = torch.where(pk["mask"].unsqueeze(-1), eta_t, torch.zeros_like(eta_t))
+                        w_base = (r_b * pk["mask"].to(torch.float64)).unsqueeze(-1).detach()
+                        if ov["link"] == "logit":
+                            p_det = torch.softmax(eta_s.detach(), dim=-1)
+                            head_terms.append({
+                                "kind": "softmax_ggn",
+                                "tensor": eta_t,
+                                "probs": p_det,
+                                "weight": w_base,
+                                "cache": self._prepare_double_reverse(eta_t, u_t),
+                            })
+                        else:
+                            p_det = torch.clamp(eta_s.detach(), min=1e-12)
+                            head_terms.append({
+                                "kind": "diag",
+                                "tensor": eta_t,
+                                "weight": (w_base / p_det).detach(),
+                                "cache": self._prepare_double_reverse(eta_t, u_t),
+                            })
                 else:
                     active_keys: List[str] = []
                     heads_u: List[torch.Tensor] = []
@@ -1242,6 +1263,15 @@ class GLLVAMPyTorchEngine:
                 if ht["kind"] == "diag":
                     jv = self._double_reverse_jvp(ht["tensor"], u_t, v, g_u_cache=ht["cache"])
                     wj = (ht["weight"] * jv).detach()
+                    pb = torch.autograd.grad((wj * ht["tensor"]).sum(), u_t, retain_graph=True, allow_unused=True)[0]
+                    if pb is not None:
+                        out_v = out_v + pb
+                elif ht["kind"] == "softmax_ggn":
+                    jv = self._double_reverse_jvp(ht["tensor"], u_t, v, g_u_cache=ht["cache"])
+                    p_det = ht["probs"]
+                    # Exact multinomial Fisher-GGN matvec: (diag(p) - p p^T) jv
+                    dot_p = (p_det * jv).sum(dim=-1, keepdim=True)
+                    wj = (ht["weight"] * (p_det * jv - p_det * dot_p)).detach()
                     pb = torch.autograd.grad((wj * ht["tensor"]).sum(), u_t, retain_graph=True, allow_unused=True)[0]
                     if pb is not None:
                         out_v = out_v + pb

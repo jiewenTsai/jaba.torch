@@ -132,6 +132,9 @@ def _gpd_pareto_k(tail_vals: np.ndarray) -> Tuple[float, np.ndarray]:
 def psis_smooth_log_weights(log_w: np.ndarray) -> Tuple[np.ndarray, float, float]:
     lw = np.asarray(log_w, dtype=np.float64)
     M = len(lw)
+    if M == 0 or np.any(np.isnan(lw)) or np.any(np.isposinf(lw)) or not np.any(np.isfinite(lw)):
+        w_bad = np.full(M, np.nan, dtype=np.float64)
+        return w_bad, float("inf"), float("nan")
     mx = float(np.max(lw))
     lw_shift = lw - mx
     S_tail = min(int(math.ceil(min(0.2 * M, 3.0 * math.sqrt(M)))), M - 1)
@@ -313,6 +316,8 @@ def biject_block(
             dtype=np.float64,
         )
         free_mask = np.isnan(fix_np)
+        if ord_ax is not None and int(free_mask.sum()) > 0:
+            raise ValueError("Partial fix() combined with ordered_axis is not supported")
         if bij not in ("identity", "log", "positive", "logit", "unit_interval", "interval"):
             raise ValueError(f"fix() is not supported with structured bijector '{bij}'")
         bij_fn = BIJECTOR_REGISTRY[bij]
@@ -330,8 +335,24 @@ def biject_block(
 
     if ord_ax is not None:
         raw_mat = reshape_fortran(unc, shp)
-        nat_ord, lj = ordered_transform(raw_mat, int(ord_ax))
-        return nat_ord, lj, None, None
+        if bij == "identity":
+            nat_ord, lj = ordered_transform(raw_mat, int(ord_ax))
+            return nat_ord, lj, None, None
+        if bij in ("log", "positive"):
+            ax_py = int(ord_ax) - 1
+            if raw_mat.ndim == 0 or raw_mat.shape[ax_py] <= 1:
+                return torch.exp(raw_mat), raw_mat.sum(), None, None
+            sl_first = [slice(None)] * raw_mat.ndim
+            sl_first[ax_py] = slice(0, 1)
+            sl_rest = [slice(None)] * raw_mat.ndim
+            sl_rest[ax_py] = slice(1, None)
+            first_raw = raw_mat[tuple(sl_first)]
+            rest_raw = raw_mat[tuple(sl_rest)]
+            parts = torch.cat([torch.exp(first_raw), torch.exp(rest_raw)], dim=ax_py)
+            nat_ord = torch.cumsum(parts, dim=ax_py)
+            lj = raw_mat.sum()
+            return nat_ord, lj, None, None
+        raise ValueError(f"ordered_axis is not supported with bijector '{bij}'")
 
     if bij not in BIJECTOR_REGISTRY:
         raise ValueError(f"Unsupported bijector '{bij}'. Registered: {sorted(BIJECTOR_REGISTRY)}")
@@ -686,7 +707,9 @@ def _out_cat(y, eta, valid_mask, link, extra):
         torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64)).long() - 1,
         0, K_m1,
     )
-    return torch.gather(log_probs, dim=-1, index=y_idx.expand(log_probs.shape[:-1]).unsqueeze(-1)).squeeze(-1)
+    prefix = torch.broadcast_shapes(y_idx.shape, log_probs.shape[:-1])
+    lp_b = log_probs.expand(*prefix, log_probs.shape[-1])
+    return torch.gather(lp_b, dim=-1, index=y_idx.expand(prefix).unsqueeze(-1)).squeeze(-1)
 
 
 @register_outcome("binomial", "binom")

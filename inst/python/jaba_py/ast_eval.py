@@ -192,6 +192,11 @@ def eval_ast(
             and target_node["name"] in l1_tensors
             and idx_nodes[0]["kind"] == "var"
         ):
+            if plate_var is not None and idx_nodes[0]["name"] != plate_var:
+                raise ValueError(
+                    f"eval_ast: Layer 1 latent '{target_node['name']}' indexed by "
+                    f"'{idx_nodes[0]['name']}' does not match outcome unit plate '{plate_var}'"
+                )
             base_l1 = l1_tensors[target_node["name"]]
             if len(idx_nodes) == 1:
                 return base_l1

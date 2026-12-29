@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 SCHEMA_VERSION = "1.0"
 
 _LAZY_EXPORTS = {
@@ -19,6 +19,10 @@ _LAZY_EXPORTS = {
     "validate_spec": (".engine", "validate_spec"),
     "SOLVER_REGISTRY": (".engine", "SOLVER_REGISTRY"),
     "register_solver": (".engine", "register_solver"),
+    "solver": (".plugin", "solver"),
+    "variational_objective": (".plugin", "variational_objective"),
+    "VariationalProblem": (".plugin", "VariationalProblem"),
+    "VariationalContext": (".plugin", "VariationalContext"),
     "PRIOR_REGISTRY": (".ops", "PRIOR_REGISTRY"),
     "register_prior": (".ops", "register_prior"),
     "OUTCOME_REGISTRY": (".ops", "OUTCOME_REGISTRY"),

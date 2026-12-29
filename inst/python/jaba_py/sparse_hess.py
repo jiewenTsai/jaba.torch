@@ -137,7 +137,10 @@ def rcm_cholesky(
     Hp = H_sym[np.ix_(perm, perm)]
 
     jitter = 0.0
-    for _ in range(8):
+    max_jitter = max(float(min_eig) * 1e3, 1e-3)
+    for _ in range(5):
+        if jitter > max_jitter:
+            break
         try:
             A = Hp if jitter == 0.0 else (Hp + jitter * np.eye(q, dtype=np.float64))
             L_perm = linalg.cholesky(A, lower=True)
