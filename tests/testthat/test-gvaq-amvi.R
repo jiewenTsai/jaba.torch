@@ -81,14 +81,47 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_gt(cor(coef(f_ext), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_ext))))))
 
-  # User-friendly plugin workflow: template + register_torch_solver + list_torch_solvers
+  # User-friendly plugin workflow: zero-underscore template + register_torch_solver + list_torch_solvers
   tpl_path <- tempfile(fileext = ".py")
   on.exit(unlink(tpl_path), add = TRUE)
   use_torch_solver_template(tpl_path, name = "tpl_gvaq")
-  tpl_fn <- register_torch_solver("tpl_gvaq", file = tpl_path, gh_points = 11L, maxiter = 100L)
+  tpl_src <- paste(readLines(tpl_path), collapse = "\n")
+  expect_false(grepl("eng\\._", tpl_src))
+
+  tpl_fn <- register_torch_solver("tpl_gvaq", file = tpl_path, gh_points = 11L)
   expect_true("tpl_gvaq" %in% list_torch_solvers())
   f_tpl <- jaba.ir::fit(g, tpl_fn(S = 150L, seed = 910L))
   expect_true(f_tpl$converged)
+  expect_gte(f_tpl$diagnostics$maxiter_used, 400L)
   expect_gt(cor(coef(f_tpl), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_tpl))))))
+
+  # Adaptive gvaq() default maxiter + hit_maxiter warning on tiny cap
+  f_auto <- jaba.ir::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
+  expect_true(f_auto$converged)
+  expect_gte(f_auto$diagnostics$maxiter_used, 400L)
+  expect_warning(
+    jaba.ir::fit(g, gvaq(points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
+    "reached maxiter = 1"
+  )
+
+  # Typo in plugin argument triggers a clear warning
+  expect_warning(
+    jaba.ir::fit(g, tpl_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
+    "Unknown argument\\(s\\) ignored by solver 'tpl_gvaq'.*gh_point_typo"
+  )
+
+  # Runtime error inside plugin surfaces Python file/line traceback automatically
+  bad_plugin <- tempfile(fileext = ".py")
+  on.exit(unlink(bad_plugin), add = TRUE)
+  writeLines(c(
+    "from jaba_py.plugin import solver",
+    "@solver('broken_demo')",
+    "def solve_broken(eng, **_):",
+    "    raise ValueError('intentional plugin failure')"
+  ), bad_plugin)
+  expect_error(
+    jaba.ir::fit(g, torch_solver("broken_demo", file = bad_plugin)),
+    "Traceback.*intentional plugin failure"
+  )
 })

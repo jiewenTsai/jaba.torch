@@ -441,7 +441,8 @@ worker_send_request <- function(req, threads = 1L, python = NULL,
   if (!isTRUE(reply$ok)) {
     msg <- reply$error %||% "unknown Python worker error"
     tb <- reply$traceback %||% ""
-    if (isTRUE(getOption("jaba.torch.verbose", FALSE)) && nzchar(tb)) {
+    show_tb <- isTRUE(getOption("jaba.torch.verbose", FALSE)) || !is.null(req$solver_file)
+    if (show_tb && nzchar(tb)) {
       msg <- paste0(msg, "\n", tb)
     }
     stop(sprintf("jaba.torch Python engine error: %s", msg), call. = FALSE)

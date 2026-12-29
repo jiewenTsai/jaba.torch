@@ -29,6 +29,7 @@ from .engine import (
     FitResult,
     GLLVAMPyTorchEngine,
     SOLVER_REGISTRY,
+    _adaptive_gvaq_maxiter,
     _compute_schur_vcov,
     _phi_dim,
     _unit_elbo_1d_gh,
@@ -40,6 +41,63 @@ from .ops import gh_grid_nd
 
 # Clean public alias for decorator registration
 solver = register_solver
+
+
+def init_params(eng: GLLVAMPyTorchEngine) -> Tuple[np.ndarray, np.ndarray]:
+    """Return smart unconstrained initial vectors (u0, h0) for Layer 2 & Layer 3."""
+    return eng._smart_init()
+
+
+def unpack_params(
+    eng: GLLVAMPyTorchEngine,
+    psi_or_u: torch.Tensor,
+    h_t: Optional[torch.Tensor] = None,
+) -> Tuple[Dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
+    """
+    Map unconstrained parameters into natural-scale tensors plus log-priors:
+        param_env, log_prior_u, log_prior_h = unpack_params(eng, psi_t)
+    or:
+        param_env, log_prior_u, log_prior_h = unpack_params(eng, u_t, h_t)
+    """
+    if h_t is None:
+        u_t = psi_or_u[: eng.q_u]
+        h_v = psi_or_u[eng.q_u :]
+    else:
+        u_t = psi_or_u
+        h_v = h_t
+    return eng._unpack_env(u_t, h_v)
+
+
+def unit_log_joint(
+    eng: GLLVAMPyTorchEngine,
+    z: torch.Tensor,
+    param_env: Dict[str, torch.Tensor],
+    unit_idx: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Evaluate per-unit log p(y_i | theta_i(z), u) + log N(z; 0, I) on whitened z [B, S, d_theta]."""
+    return eng._unit_log_joint_cont(z, param_env, unit_idx=unit_idx)
+
+
+def layer1_cov_cholesky(
+    eng: GLLVAMPyTorchEngine,
+    param_env: Dict[str, torch.Tensor],
+) -> torch.Tensor:
+    """Return lower-triangular Cholesky factor L_R [d_theta, d_theta] of Layer 1 covariance (or I)."""
+    if eng.l1_cont and eng.l1_cont[0].get("cov_ast") is not None:
+        cov = eval_ast(eng.l1_cont[0]["cov_ast"], param_env, context="param", device=eng.device)
+        eye = torch.eye(eng.d_theta, dtype=torch.float64, device=eng.device)
+        return torch.linalg.cholesky(0.5 * (cov + cov.T) + 1e-9 * eye)
+    return torch.eye(eng.d_theta, dtype=torch.float64, device=eng.device)
+
+
+def adaptive_maxiter(
+    eng: GLLVAMPyTorchEngine,
+    full_cov: Optional[bool] = None,
+) -> int:
+    """Recommended L-BFGS-B maxiter scaling smoothly with joint (psi, phi) problem size."""
+    fc = (1 < eng.d_theta <= 8) if full_cov is None else bool(full_cov)
+    n_vars = eng.q_u + eng.dim_h + eng.n_units * _phi_dim(eng.d_theta, fc)
+    return _adaptive_gvaq_maxiter(n_vars)
 
 
 def gh_1d(points: int = 15, device: Any = "cpu") -> Tuple[torch.Tensor, torch.Tensor]:
@@ -229,15 +287,20 @@ __all__ = [
     "FitResult",
     "GLLVAMPyTorchEngine",
     "SOLVER_REGISTRY",
+    "adaptive_maxiter",
     "elbo_1d_gh",
     "gh_1d",
+    "init_params",
     "kl_neg_gaussian",
+    "layer1_cov_cholesky",
     "linear_predictor_moments",
     "pack_fit_result",
     "phi_dim",
     "register_solver",
     "schur_vcov",
     "solver",
+    "unit_log_joint",
     "unit_scores",
+    "unpack_params",
     "unpack_variational",
 ]

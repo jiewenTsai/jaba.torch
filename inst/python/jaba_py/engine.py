@@ -2624,11 +2624,16 @@ def solve_iwvi(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
     return _solve_vi_core(eng, method="iwvi", **kwargs)
 
 
+def _adaptive_gvaq_maxiter(n_vars: int) -> int:
+    """Adaptive L-BFGS-B iteration cap scaling smoothly with joint (psi, phi) dimension."""
+    return int(max(400, min(2000, round(250.0 + 40.0 * math.sqrt(max(1, int(n_vars)) / 100.0)))))
+
+
 @register_solver("gvaq")
 def solve_gvaq(
     eng: GLLVAMPyTorchEngine,
     gh_points: int = 15,
-    maxiter: int = 300,
+    maxiter: Optional[int] = None,
     S_draws: int = 1000,
     seed: int = 1,
     cov: str = "auto",
@@ -2651,6 +2656,8 @@ def solve_gvaq(
     full_cov = (cov == "full") or (cov == "auto" and 1 < eng.d_theta <= 8)
     r_phi = _phi_dim(eng.d_theta, full_cov)
     p_psi = eng.q_u + eng.dim_h
+    n_vars = p_psi + eng.n_units * r_phi
+    eff_maxiter = _adaptive_gvaq_maxiter(n_vars) if (maxiter is None or int(maxiter) <= 0) else int(maxiter)
 
     x_1d, lw_1d = gh_grid_nd(1, max(5, int(gh_points)))
     gh_x = torch.as_tensor(x_1d[:, 0], dtype=torch.float64, device=eng.device)
@@ -2680,7 +2687,7 @@ def solve_gvaq(
 
     res = optimize.minimize(
         fg_lbfgs, x0, method="L-BFGS-B", jac=True,
-        options={"maxiter": int(maxiter), "ftol": 1e-11, "gtol": 1e-5, "maxcor": 20},
+        options={"maxiter": eff_maxiter, "ftol": 1e-11, "gtol": 1e-5, "maxcor": 20},
     )
     psi_hat = res.x[:p_psi].copy()
     phi_hat = res.x[p_psi:].reshape(eng.n_units, r_phi).copy()
@@ -2720,6 +2727,9 @@ def solve_gvaq(
         torch.tensor(h_hat, dtype=torch.float64, device=eng.device),
     )
 
+    conv_ok = bool(np.isfinite(final_elbo) and (res.success or max_grad < 1e-2))
+    hit_maxiter = bool((not conv_ok) and int(res.nit) >= eff_maxiter)
+
     return FitResult(
         par_names=eng.par_names,
         estimate=est,
@@ -2727,7 +2737,7 @@ def solve_gvaq(
         vcov=vc,
         draws=draws_nat,
         log_evidence=final_elbo,
-        converged=bool(np.isfinite(final_elbo) and (res.success or max_grad < 1e-2)),
+        converged=conv_ok,
         unit_mean=unit_mean,
         unit_sd=unit_sd,
         diagnostics={
@@ -2740,6 +2750,8 @@ def solve_gvaq(
             "dim_h": eng.dim_h,
             "gh_points": int(gh_points),
             "nit": int(res.nit),
+            "maxiter_used": int(eff_maxiter),
+            "hit_maxiter": hit_maxiter,
             "max_grad": max_grad,
             "cov_type": "full" if full_cov else "diag",
             "outer_method": "gvaq",

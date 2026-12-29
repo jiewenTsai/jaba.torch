@@ -164,7 +164,7 @@ iwvi <- function(K = 16L, batch = 500L, steps = 800L, lr = 0.04, S = 1000L,
 
 #' @rdname jaba_torch_methods
 #' @export
-gvaq <- function(points = 15L, maxiter = 300L, S = 1000L,
+gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("gvaq", ...)
@@ -176,7 +176,7 @@ gvaq <- function(points = 15L, maxiter = 300L, S = 1000L,
     integral = NULL,
     args = list(
       gh_points = as.integer(points),
-      maxiter = as.integer(maxiter),
+      maxiter = if (is.null(maxiter)) NULL else as.integer(maxiter),
       S = as.integer(S),
       cov = cov,
       se = se,
@@ -423,26 +423,28 @@ use_torch_solver_template <- function(path, name = "my_solver", overwrite = FALS
     "import torch",
     "from scipy import optimize",
     "from jaba_py.plugin import (",
-    "    solver, gh_1d, phi_dim, unpack_variational,",
+    "    solver, adaptive_maxiter, init_params, unpack_params,",
+    "    gh_1d, phi_dim, unpack_variational,",
     "    elbo_1d_gh, schur_vcov, unit_scores, pack_fit_result,",
     ")",
     "",
     sprintf('@solver("%s")', name),
-    sprintf("def solve_%s(eng, gh_points=15, maxiter=200, S_draws=1000, seed=1, **_):", gsub("[^A-Za-z0-9_]", "_", name)),
+    sprintf("def solve_%s(eng, gh_points=15, maxiter=None, S_draws=1000, seed=1, **_):", gsub("[^A-Za-z0-9_]", "_", name)),
     "    t0 = time.perf_counter()",
     "    rng = np.random.default_rng(int(seed))",
     "    full_cov = 1 < eng.d_theta <= 8",
     "    r_phi = phi_dim(eng.d_theta, full_cov)",
     "    p_psi = eng.q_u + eng.dim_h",
+    "    eff_maxiter = adaptive_maxiter(eng, full_cov) if maxiter is None else int(maxiter)",
     "    gh_x, gh_w = gh_1d(gh_points, eng.device)",
     "",
     "    def neg_elbo(psi_t, phi_t):",
-    "        p_e, lp_u, lp_h = eng._unpack_env(psi_t[:eng.q_u], psi_t[eng.q_u:])",
+    "        p_e, lp_u, lp_h = unpack_params(eng, psi_t)",
     "        mu, lsd, L = unpack_variational(phi_t, eng.d_theta, full_cov)",
     "        u_elbo = elbo_1d_gh(eng, mu, lsd, L, p_e, gh_x, gh_w)",
     "        return -(torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u + lp_h)",
     "",
-    "    u0, h0 = eng._smart_init()",
+    "    u0, h0 = init_params(eng)",
     "    phi0 = np.zeros((eng.n_units, r_phi))",
     "    phi0[:, eng.d_theta : 2 * eng.d_theta] = -0.35",
     "    x0 = np.concatenate([u0, h0, phi0.reshape(-1)])",
@@ -454,7 +456,7 @@ use_torch_solver_template <- function(path, name = "my_solver", overwrite = FALS
     "        gp, gph = torch.autograd.grad(loss, (pt, ph))",
     "        return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])",
     "",
-    "    res = optimize.minimize(fg, x0, method='L-BFGS-B', jac=True, options={'maxiter': int(maxiter), 'gtol': 1e-5})",
+    "    res = optimize.minimize(fg, x0, method='L-BFGS-B', jac=True, options={'maxiter': eff_maxiter, 'gtol': 1e-5})",
     "    psi_hat = res.x[:p_psi].copy()",
     "    phi_hat = res.x[p_psi:].reshape(eng.n_units, r_phi).copy()",
     "    draws_u, draws_h, se_meta = schur_vcov(eng, neg_elbo, psi_hat, phi_hat, S_draws, rng)",
@@ -464,7 +466,7 @@ use_torch_solver_template <- function(path, name = "my_solver", overwrite = FALS
     "    return pack_fit_result(",
     "        eng, psi_hat, log_evidence=-float(res.fun), converged=bool(res.success),",
     "        draws_u=draws_u, draws_h=draws_h, unit_mean=u_m, unit_sd=u_s,",
-    sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, **se_meta},", name),
+    sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'maxiter_used': eff_maxiter, **se_meta},", name),
     "    )"
   )
   writeLines(lines, path, useBytes = TRUE)
@@ -534,7 +536,24 @@ torch_fit_graph_core <- function(method, g) {
   reply <- worker_send_request(req, threads = a$threads %||% 1L, python = a$python)
   ipc_sec <- proc.time()[["elapsed"]] - t_ipc0
 
+  if (length(reply$warnings) > 0L) {
+    for (w in as.character(unlist(reply$warnings, use.names = FALSE))) {
+      warning(w, call. = FALSE)
+    }
+  }
+
   res <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
+  if (isTRUE(res$diagnostics$hit_maxiter)) {
+    warning(
+      sprintf(
+        "%s() reached maxiter = %d without full convergence (max_grad = %.2e); consider increasing `maxiter`",
+        req_method,
+        as.integer(res$diagnostics$maxiter_used %||% NA_integer_),
+        as.numeric(res$diagnostics$max_grad %||% NA_real_)
+      ),
+      call. = FALSE
+    )
+  }
   arrays <- read_result_bin(out_bin, res$result_manifest)
   par_names <- as.character(res$par_names %||% character(0))
   p <- length(par_names)

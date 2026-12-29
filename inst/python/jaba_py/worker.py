@@ -15,6 +15,7 @@ import argparse
 import ctypes
 import gc
 import importlib.util
+import inspect
 import json
 import math
 import os
@@ -187,7 +188,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "se": str(_opt(args, "se", "auto")),
         "polish": int(_opt(args, "polish", 40)),
         "gh_points": int(_opt(args, "gh_points", _opt(args, "points", 15))),
-        "maxiter": int(_opt(args, "maxiter", 300)),
+        "maxiter": None if args.get("maxiter") is None else int(args["maxiter"]),
         "hidden": int(_opt(args, "hidden", 64)),
     }
     # Forward any custom solver-specific kwargs seamlessly
@@ -195,6 +196,24 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     for k_ext, v_ext in args.items():
         if k_ext not in fit_kwargs and k_ext not in reserved and v_ext is not None:
             fit_kwargs[k_ext] = v_ext
+
+    # Warn on unknown user-supplied kwargs for custom plugins whose ** catch-all ignores them
+    worker_warnings = []
+    fn_target = SOLVER_REGISTRY.get(method)
+    if fn_target is not None and (solver_file is not None or method not in ("cvb", "gva", "iwvi", "gvaq", "amvi")):
+        sig = inspect.signature(fn_target)
+        params = sig.parameters
+        var_kw = next((p for p in params.values() if p.kind == inspect.Parameter.VAR_KEYWORD), None)
+        if var_kw is None or var_kw.name in ("_", "_unused"):
+            plumbing = {"threads", "device", "python", "solver_file", "solver_name", "S", "S_draws", "M", "M_psis", "seed"}
+            accepted = set(params.keys()) - {"eng", var_kw.name if var_kw is not None else ""}
+            unknown = [k for k, v in args.items() if v is not None and k not in accepted and k not in plumbing]
+            if unknown:
+                acc_str = ", ".join(sorted(accepted)) if accepted else "(none)"
+                worker_warnings.append(
+                    f"Unknown argument(s) ignored by solver '{method}': {', '.join(unknown)} (accepted: {acc_str})"
+                )
+
     res = eng.fit(method=method, **fit_kwargs)
 
     arrays_to_pack: Dict[str, Optional[np.ndarray]] = {
@@ -229,6 +248,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "converged": payload["converged"],
         "fit_sec": payload["diagnostics"].get("fit_sec"),
         "rss_mb": _get_rss_mb(),
+        "warnings": worker_warnings,
     }
 
 
