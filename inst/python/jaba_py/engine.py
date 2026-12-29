@@ -263,13 +263,9 @@ class GLLVAMPyTorchEngine:
                 has_any_obs |= (counts_u > 0)
                 r_max = max(1, int(np.max(counts_u))) if self.n_units > 0 else 1
                 order = np.argsort(p_col, kind="mergesort")
-                pos_in_unit = np.empty(n_ov, dtype=np.int64)
                 starts = np.zeros(self.n_units + 1, dtype=np.int64)
                 np.cumsum(counts_u, out=starts[1:])
-                for u_i in range(self.n_units):
-                    c_i = counts_u[u_i]
-                    if c_i > 0:
-                        pos_in_unit[starts[u_i] : starts[u_i + 1]] = np.arange(c_i)
+                pos_in_unit = np.arange(n_ov, dtype=np.int64) - np.repeat(starts[:-1], counts_u)
                 u_sorted = p_col[order]
                 mask_np = np.zeros((self.n_units, r_max), dtype=np.float64)
                 mask_np[u_sorted, pos_in_unit] = 1.0
@@ -310,6 +306,7 @@ class GLLVAMPyTorchEngine:
                 }
 
         self.has_obs_unit = torch.as_tensor(has_any_obs[: self.n_units], dtype=torch.bool, device=self.device)
+        self._max_r_ov = max((int(pk["r_max"]) for pk in self.outcome_packs.values()), default=1)
 
         if 1 <= self.d_theta <= 3:
             Z_np, lw_np = gh_grid_nd(self.d_theta, self.n_gh)
@@ -580,9 +577,11 @@ class GLLVAMPyTorchEngine:
         disc_spec: Optional[Dict[str, Any]] = None,
         disc_c_idx: Optional[int] = None,
         disc_A_t: Optional[torch.Tensor] = None,
+        unit_idx: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        n_b = int(unit_idx.numel()) if unit_idx is not None else self.n_units
         z = (
-            torch.zeros((self.n_units, self.d_theta), dtype=torch.float64, device=self.device)
+            torch.zeros((n_b, self.d_theta), dtype=torch.float64, device=self.device)
             if z_init is None
             else z_init.detach().clone()
         )
@@ -592,7 +591,7 @@ class GLLVAMPyTorchEngine:
             for _ in range(newton_steps):
                 z_v = z.requires_grad_(True)
                 lj = self._unit_log_joint_cont(
-                    z_v.unsqueeze(1), param_env_det,
+                    z_v.unsqueeze(1), param_env_det, unit_idx=unit_idx,
                     disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
                 ).squeeze(1)
                 g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
@@ -606,7 +605,7 @@ class GLLVAMPyTorchEngine:
             if not converged_early or h2_last is None:
                 z_v = z.requires_grad_(True)
                 lj = self._unit_log_joint_cont(
-                    z_v.unsqueeze(1), param_env_det,
+                    z_v.unsqueeze(1), param_env_det, unit_idx=unit_idx,
                     disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
                 ).squeeze(1)
                 g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
@@ -620,7 +619,7 @@ class GLLVAMPyTorchEngine:
         for _ in range(newton_steps):
             z_v = z.requires_grad_(True)
             lj = self._unit_log_joint_cont(
-                z_v.unsqueeze(1), param_env_det,
+                z_v.unsqueeze(1), param_env_det, unit_idx=unit_idx,
                 disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
             ).squeeze(1)
             g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
@@ -643,7 +642,7 @@ class GLLVAMPyTorchEngine:
         if not converged_early or H_last is None:
             z_v = z.requires_grad_(True)
             lj = self._unit_log_joint_cont(
-                z_v.unsqueeze(1), param_env_det,
+                z_v.unsqueeze(1), param_env_det, unit_idx=unit_idx,
                 disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
             ).squeeze(1)
             g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
@@ -679,6 +678,63 @@ class GLLVAMPyTorchEngine:
         if self.d_theta > 0 and self.C_classes == 1:
             if self.Z_t is None:
                 raise RuntimeError(f"cvb() quadrature Layer 1 requires d_theta <= 3 (got {self.d_theta}); use gva() or iwvi().")
+            q_tot = int(self.Z_t.shape[0])
+            # Automatic unit chunking prevents multi-GB peaks on 3D quadrature (Q = 729..1331) or large N
+            if self.n_units * q_tot * self._max_r_ov > 1_500_000 and self.n_units > 64:
+                chunk_n = max(32, int(1_500_000 // max(1, q_tot * self._max_r_ov)))
+                targets = ([u_t] if self.q_u > 0 else []) + ([h_t] if self.dim_h > 0 else [])
+                gu_acc = np.zeros(self.q_u, dtype=np.float64)
+                gh_acc = np.zeros(self.dim_h, dtype=np.float64)
+                neg_prior = -(lp_u + lp_h)
+                total_nll_val = float(neg_prior.item())
+                if need_grad and targets:
+                    gp0 = torch.autograd.grad(neg_prior, targets, allow_unused=True)
+                    gi = 0
+                    if self.q_u > 0:
+                        if gp0[gi] is not None:
+                            gu_acc += gp0[gi].detach().cpu().numpy()
+                        gi += 1
+                    if self.dim_h > 0 and gp0[gi] is not None:
+                        gh_acc += gp0[gi].detach().cpu().numpy()
+                p_det = {k: v.detach() for k, v in param_env.items()}
+                del param_env, lp_u, lp_h, neg_prior
+                z_out_chunks: List[torch.Tensor] = []
+                for i0 in range(0, self.n_units, chunk_n):
+                    i1 = min(self.n_units, i0 + chunk_n)
+                    idx = torch.arange(i0, i1, dtype=torch.long, device=self.device)
+                    z_init_c = z_cache[i0:i1] if isinstance(z_cache, torch.Tensor) else None
+                    z_hat_c, S_z_c = self._solve_unit_modes(
+                        p_det, z_init=z_init_c, newton_steps=newton_steps, unit_idx=idx
+                    )
+                    z_out_chunks.append(z_hat_c)
+                    log_det_S_c = torch.log(torch.diagonal(S_z_c, dim1=1, dim2=2)).sum(dim=1)
+                    z_grid_c = z_hat_c.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z_c, self.Z_t)
+                    if need_grad:
+                        u_c = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(self.q_u > 0)
+                        h_c = torch.as_tensor(h, dtype=torch.float64, device=self.device).clone().requires_grad_(self.dim_h > 0)
+                        p_env_c, _, _ = self._unpack_env(u_c, h_c)
+                        lj_c = self._unit_log_joint_cont(z_grid_c, p_env_c, unit_idx=idx)
+                        mll_c = torch.logsumexp(lj_c + self.lw_adj_t.unsqueeze(0) + log_det_S_c.unsqueeze(1), dim=1)
+                        nll_c = -torch.where(self.has_obs_unit[idx], mll_c, torch.zeros_like(mll_c)).sum()
+                        total_nll_val += float(nll_c.item())
+                        t_c = ([u_c] if self.q_u > 0 else []) + ([h_c] if self.dim_h > 0 else [])
+                        if t_c:
+                            gc = torch.autograd.grad(nll_c, t_c, allow_unused=True)
+                            gi = 0
+                            if self.q_u > 0:
+                                if gc[gi] is not None:
+                                    gu_acc += gc[gi].detach().cpu().numpy()
+                                gi += 1
+                            if self.dim_h > 0 and gc[gi] is not None:
+                                gh_acc += gc[gi].detach().cpu().numpy()
+                    else:
+                        with torch.no_grad():
+                            lj_c = self._unit_log_joint_cont(z_grid_c, p_det, unit_idx=idx)
+                            mll_c = torch.logsumexp(lj_c + self.lw_adj_t.unsqueeze(0) + log_det_S_c.unsqueeze(1), dim=1)
+                            nll_c = -torch.where(self.has_obs_unit[idx], mll_c, torch.zeros_like(mll_c)).sum()
+                            total_nll_val += float(nll_c.item())
+                return total_nll_val, gu_acc, gh_acc, torch.cat(z_out_chunks, dim=0)
+
             p_det = {k: v.detach() for k, v in param_env.items()}
             z_hat, S_z = self._solve_unit_modes(p_det, z_init=z_cache, newton_steps=newton_steps)
             z_hat_out = z_hat
@@ -2204,22 +2260,16 @@ def _vi_cond_coloring(
     if J_plate < 4 or len(global_indices) > 12:
         return eng.hess_rows, eng.hess_cols, eng.color_groups
 
-    # Verify ALL outcomes share a single explicit plate variable and EVERY occurrence of every
-    # plate-indexed Layer 2 variable in every outcome AST is strictly indexed on axis 0 by that
-    # exact plate symbol (prevents corrupting dense regression blocks like `X %*% beta` or
-    # aliasing equal-sized crossed plates).
-    outcome_plates = {ov.get("plate") for ov in eng.outcomes}
-    if len(outcome_plates) != 1:
-        return eng.hess_rows, eng.hess_cols, eng.color_groups
-    plate_sym = next(iter(outcome_plates))
-    if not plate_sym:
-        return eng.hess_rows, eng.hess_cols, eng.color_groups
-
+    # Verify ALL outcomes share a single explicit item-index variable (present in pk["env"] as a
+    # 3D [N, 1, R_ov] observation index tensor) and EVERY occurrence of every plate-indexed
+    # Layer 2 variable in every outcome AST is strictly indexed on axis 0 by that exact symbol
+    # (prevents corrupting dense regression blocks like `X %*% beta` or aliasing crossed plates).
     plated_u_vars = {
         str(blk["var"]) for blk, _, _, shp in eng.u_slices if len(shp) >= 1 and shp[0] > 1
     }
+    used_item_syms: set = set()
 
-    def _ast_plate_safe(node: Any) -> bool:
+    def _ast_plate_safe(node: Any, valid_idx_syms: set) -> bool:
         if not isinstance(node, dict):
             return True
         k = node.get("kind")
@@ -2232,24 +2282,36 @@ def _vi_cond_coloring(
                 if len(idx_list) == 0:
                     return False
                 ix0 = idx_list[0]
-                if not (isinstance(ix0, dict) and ix0.get("kind") == "var" and ix0.get("name") == plate_sym):
+                if not (isinstance(ix0, dict) and ix0.get("kind") == "var"):
                     return False
-                return all(_ast_plate_safe(ix) for ix in idx_list[1:])
-            return _ast_plate_safe(tgt) and all(_ast_plate_safe(ix) for ix in idx_list)
+                iname = str(ix0.get("name", ""))
+                if iname not in valid_idx_syms:
+                    return False
+                used_item_syms.add(iname)
+                return all(_ast_plate_safe(ix, valid_idx_syms) for ix in idx_list[1:])
+            return _ast_plate_safe(tgt, valid_idx_syms) and all(_ast_plate_safe(ix, valid_idx_syms) for ix in idx_list)
         if k == "call":
-            return all(_ast_plate_safe(a) for a in (node.get("args") or []))
+            return all(_ast_plate_safe(a, valid_idx_syms) for a in (node.get("args") or []))
         return True
 
     for ov in eng.outcomes:
         pk = eng.outcome_packs[ov["name"]]
         if pk["r_max"] > J_plate:
             return eng.hess_rows, eng.hess_cols, eng.color_groups
-        if not _ast_plate_safe(ov.get("eta_ast")):
+        valid_idx_syms = {
+            kn for kn, kv in pk["env"].items()
+            if isinstance(kv, torch.Tensor) and kv.ndim == 3 and kv.shape[0] == eng.n_units
+            and kv.shape[2] == pk["r_max"] and kv.dtype in (torch.long, torch.int32, torch.int64)
+            and kn != ov.get("plate")
+        }
+        if not _ast_plate_safe(ov.get("eta_ast"), valid_idx_syms):
             return eng.hess_rows, eng.hess_cols, eng.color_groups
         extra_d = ov.get("extra_asts") if isinstance(ov.get("extra_asts"), dict) else {}
         for east in extra_d.values():
-            if not _ast_plate_safe(east):
+            if not _ast_plate_safe(east, valid_idx_syms):
                 return eng.hess_rows, eng.hess_cols, eng.color_groups
+    if len(used_item_syms) != 1:
+        return eng.hess_rows, eng.hess_cols, eng.color_groups
 
     rows_l: List[int] = []
     cols_l: List[int] = []
@@ -2278,6 +2340,9 @@ def _phi_dim(d_theta: int, full_cov: bool) -> int:
     return 2 * d_theta
 
 
+_TRIL_IDX_CACHE: Dict[Tuple[int, torch.device], torch.Tensor] = {}
+
+
 def _unpack_phi(
     phi_t: torch.Tensor,
     d_theta: int,
@@ -2291,7 +2356,11 @@ def _unpack_phi(
     L_z = torch.diag_embed(sd_z)
     if full_cov and d_theta > 1:
         tril_vals = phi_t[:, 2 * d_theta :]
-        tril_idx = torch.tril_indices(d_theta, d_theta, offset=-1, device=phi_t.device)
+        ckey = (d_theta, phi_t.device)
+        tril_idx = _TRIL_IDX_CACHE.get(ckey)
+        if tril_idx is None:
+            tril_idx = torch.tril_indices(d_theta, d_theta, offset=-1, device=phi_t.device)
+            _TRIL_IDX_CACHE[ckey] = tril_idx
         L_off = torch.zeros((B, d_theta, d_theta), dtype=phi_t.dtype, device=phi_t.device)
         L_off[:, tril_idx[0], tril_idx[1]] = tril_vals
         L_z = L_z + L_off
@@ -2396,6 +2465,115 @@ def _vi_unit_scores(
         return np.column_stack(means), np.column_stack(sds)
 
 
+def _detect_item_sliced_schur(
+    eng: GLLVAMPyTorchEngine,
+) -> Optional[Tuple[Dict[str, Any], Dict[str, Any], int, List[List[int]], List[int]]]:
+    """
+    Certify whether exact item-sliced Schur SE is mathematically valid:
+    single rectangular outcome with canonical 1..J item columns and strictly item-local
+    Layer 2 blocks (no cross-item coupling, no fix(), no ordered on axis 1).
+    Returns (ov, pk, J_plate, item_psi_idx, global_psi_idx) or None.
+    """
+    if len(eng.outcomes) != 1 or len(eng.u_slices) == 0:
+        return None
+    ov = eng.outcomes[0]
+    pk = eng.outcome_packs[ov["name"]]
+    J_plate = int(pk["r_max"])
+    if J_plate < 4:
+        return None
+
+    plated_u_vars = set()
+    item_psi_idx: List[List[int]] = [[] for _ in range(J_plate)]
+    global_psi_idx: List[int] = list(range(eng.q_u, eng.q_u + eng.dim_h))
+
+    for blk, a_s, b_s, shp in eng.u_slices:
+        dist = str(blk.get("dist", ""))
+        ord_ax = blk.get("ordered_axis")
+        fix_raw = blk.get("fix_vals")
+        if len(shp) >= 1 and shp[0] == J_plate:
+            if dist not in _INDEP_PRIORS or fix_raw is not None or (ord_ax is not None and int(ord_ax) == 1):
+                return None
+            plated_u_vars.add(str(blk["var"]))
+            for loc in range(b_s - a_s):
+                coords = np.unravel_index(loc, shp, order="F")
+                item_psi_idx[int(coords[0])].append(a_s + loc)
+        else:
+            global_psi_idx.extend(range(a_s, b_s))
+
+    if not plated_u_vars:
+        return None
+
+    # Verify AST plate safety AND single canonical item index column
+    valid_idx_syms = {
+        kn for kn, kv in pk["env"].items()
+        if isinstance(kv, torch.Tensor) and kv.ndim == 3 and kv.shape[0] == eng.n_units
+        and kv.shape[2] == J_plate and kv.dtype in (torch.long, torch.int32, torch.int64)
+        and kn != ov.get("plate")
+    }
+    used_syms: set = set()
+
+    def _ast_ok(node: Any) -> bool:
+        if not isinstance(node, dict):
+            return True
+        k = node.get("kind")
+        if k == "var":
+            return str(node.get("name", "")) not in plated_u_vars
+        if k == "index":
+            tgt = node.get("target")
+            idx_list = node.get("idx") or []
+            if isinstance(tgt, dict) and tgt.get("kind") == "var" and str(tgt.get("name", "")) in plated_u_vars:
+                if len(idx_list) == 0:
+                    return False
+                ix0 = idx_list[0]
+                if not (isinstance(ix0, dict) and ix0.get("kind") == "var"):
+                    return False
+                iname = str(ix0.get("name", ""))
+                if iname not in valid_idx_syms:
+                    return False
+                used_syms.add(iname)
+                return all(_ast_ok(ix) for ix in idx_list[1:])
+            return _ast_ok(tgt) and all(_ast_ok(ix) for ix in idx_list)
+        if k == "call":
+            return all(_ast_ok(a) for a in (node.get("args") or []))
+        return True
+
+    if not _ast_ok(ov.get("eta_ast")):
+        return None
+    for east in (ov.get("extra_asts") or {}).values():
+        if not _ast_ok(east):
+            return None
+    if len(used_syms) != 1:
+        return None
+
+    # Verify canonical column alignment: every observed entry in column j is item j + 1
+    item_sym = next(iter(used_syms))
+    item_t = pk["env"][item_sym][:, 0, :]  # [N, J]
+    mask_t = pk["mask"][:, 0, :]           # [N, J]
+    expected_cols = torch.arange(1, J_plate + 1, dtype=item_t.dtype, device=item_t.device).unsqueeze(0)
+    if not bool(((item_t == expected_cols) | (~mask_t)).all().item()):
+        return None
+
+    # Verify no Layer 1 prior references any item-plated variable
+    def _ast_has_plated(node: Any) -> bool:
+        if not isinstance(node, dict):
+            return False
+        k = node.get("kind")
+        if k == "var":
+            return str(node.get("name", "")) in plated_u_vars
+        if k == "index":
+            return _ast_has_plated(node.get("target")) or any(_ast_has_plated(ix) for ix in (node.get("idx") or []))
+        if k == "call":
+            return any(_ast_has_plated(a) for a in (node.get("args") or []))
+        return False
+
+    for sc in eng.l1_cont:
+        for ak in ("mean_ast", "sd_ast", "cov_ast", "corr_ast"):
+            if _ast_has_plated(sc.get(ak)):
+                return None
+
+    return ov, pk, J_plate, item_psi_idx, global_psi_idx
+
+
 def _compute_schur_vcov(
     eng: GLLVAMPyTorchEngine,
     neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
@@ -2403,12 +2581,21 @@ def _compute_schur_vcov(
     phi_hat: np.ndarray,
     S_draws: int,
     rng: np.random.Generator,
+    unit_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor, torch.Tensor], torch.Tensor]] = None,
+    gh_x: Optional[torch.Tensor] = None,
+    gh_w: Optional[torch.Tensor] = None,
+    full_cov: Optional[bool] = None,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """
     Exact block-diagonal Schur-complement (LRVB / profile) Hessian over outer parameters
     psi = (u, h) after profiling out per-unit variational parameters phi_i = (mu_i, vech(L_i)):
         H_schur = H_{psi,psi} - sum_{i=1}^N H_{psi,phi_i} H_{phi_i,phi_i}^{-1} H_{phi_i,psi}.
-    Uses exact second-order PyTorch AD with batched per-unit H_{phi_i,phi_i} inversion.
+
+    Automatically selects the fastest exact path:
+      1. Item-sliced + unit-chunked + BLAS GEMM (3x-6x faster, capped RAM) on certified
+         rectangular item-plated 1D-GH models (IRT/GRM/MGRM).
+      2. Generic unit-chunked + BLAS GEMM (capped RAM at arbitrary N) when `unit_obj_fn` is given.
+      3. Monolithic + BLAS GEMM fallback for legacy custom Tier-2 `neg_obj_fn(psi, phi)`.
     """
     t0 = time.perf_counter()
     p = len(psi_hat)
@@ -2416,41 +2603,214 @@ def _compute_schur_vcov(
     if p == 0:
         return np.zeros((S_draws, 0)), np.zeros((S_draws, 0)), {"se_method": "schur", "se_sec": 0.0}
 
-    psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
-    phi_t = torch.tensor(phi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
+    def _gemm_schur_accum(B_c: torch.Tensor, H_pp_inv_c: torch.Tensor) -> torch.Tensor:
+        # B_c: [p, B, r], H_pp_inv_c: [B, r, r] -> exact [p, p] via BLAS GEMM
+        B_flat = B_c.permute(1, 0, 2)  # [B, p, r]
+        W_b = torch.bmm(B_flat, H_pp_inv_c)  # [B, p, r]
+        B_n = B_flat.shape[0]
+        W_2d = W_b.permute(0, 2, 1).reshape(B_n * r, p)
+        B_2d = B_flat.permute(0, 2, 1).reshape(B_n * r, p)
+        return W_2d.T @ B_2d
 
-    nll = neg_obj_fn(psi_t, phi_t)
-    g_psi, g_phi = torch.autograd.grad(nll, (psi_t, phi_t), create_graph=True)
+    def _prior_hess_psi(psi_t: torch.Tensor) -> torch.Tensor:
+        H_pr = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
+        _, lp_u0, lp_h0 = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+        g_pr = torch.autograd.grad(-(lp_u0 + lp_h0), psi_t, create_graph=True, allow_unused=True)[0]
+        if g_pr is not None:
+            for m in range(p):
+                rp = torch.autograd.grad(g_pr[m], psi_t, retain_graph=(m < p - 1), allow_unused=True)[0]
+                if rp is not None:
+                    H_pr[m] = rp.detach()
+        return H_pr
 
-    # 1. Batched per-unit H_{phi_i, phi_i}: [N, r, r] in r backward passes
-    H_pp = torch.zeros((N, r, r), dtype=torch.float64, device=eng.device)
-    for k in range(r):
-        gk = torch.autograd.grad(g_phi[:, k].sum(), phi_t, retain_graph=True, allow_unused=True)[0]
-        if gk is not None:
-            H_pp[:, :, k] = gk.detach()
-    H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
-    # Batched PD clamp + inverse on [N, r, r]
-    ev_p, evec_p = torch.linalg.eigh(H_pp)
-    ev_inv = 1.0 / torch.clamp(ev_p, min=1e-4)
-    H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, ev_inv, evec_p)
+    item_plan = (
+        _detect_item_sliced_schur(eng)
+        if (gh_x is not None and gh_w is not None and full_cov is not None)
+        else None
+    )
 
-    # 2. Exact H_{psi,psi} [p, p] and H_{psi,phi} [p, N, r] via reverse-over-reverse AD
-    H_psi_psi = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
-    B_mat = torch.zeros((p, N, r), dtype=torch.float64, device=eng.device)
-    for m in range(p):
-        is_last = (m == p - 1)
-        row_psi, row_phi = torch.autograd.grad(
-            g_psi[m], (psi_t, phi_t), retain_graph=(not is_last), allow_unused=True
+    min_eig_phi = float("inf")
+    if item_plan is not None:
+        ov, pk, J_plate, item_psi_idx, global_psi_idx = item_plan
+        q_gh = int(gh_x.numel())
+        # Cap B_mat_c <= 32 MB and full-chunk outcome tensor <= 1.5M elements
+        chunk_n = max(
+            256,
+            min(
+                N,
+                int(4_000_000 // max(1, p * r)),
+                int(1_500_000 // max(1, q_gh * J_plate)),
+            ),
         )
-        if row_psi is not None:
-            H_psi_psi[m] = row_psi.detach()
-        if row_phi is not None:
-            B_mat[m] = row_phi.detach()
+        psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
+        H_psi_total = _prior_hess_psi(psi_t)
+        S_corr_total = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
+        gh_x_v = gh_x.view(1, -1, 1)
+        gh_w_v = gh_w.view(1, -1, 1)
 
-    # 3. Schur complement: H_schur = H_psi_psi - B^T H_pp^{-1} B
-    W_mat = torch.einsum("pni,nij->pnj", B_mat, H_pp_inv)
-    S_corr = torch.einsum("pni,qni->pq", W_mat, B_mat)
-    H_schur = (0.5 * ((H_psi_psi - S_corr) + (H_psi_psi - S_corr).T)).cpu().numpy()
+        for i0 in range(0, N, chunk_n):
+            i1 = min(N, i0 + chunk_n)
+            B_c = i1 - i0
+            idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+            phi_c = torch.tensor(phi_hat[i0:i1], dtype=torch.float64, device=eng.device, requires_grad=True)
+            p_e, _, _ = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+            mu_e, lsd_e, L_e = _unpack_phi(phi_c, eng.d_theta, bool(full_cov))
+            u_elbo = _unit_elbo_1d_gh(eng, mu_e, lsd_e, L_e, p_e, gh_x, gh_w, unit_idx=idx)
+            nll_c = -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
+            g_psi_c, g_phi_c = torch.autograd.grad(nll_c, (psi_t, phi_c), create_graph=True)
+
+            H_pp = torch.zeros((B_c, r, r), dtype=torch.float64, device=eng.device)
+            for k in range(r):
+                gk = torch.autograd.grad(g_phi_c[:, k].sum(), phi_c, retain_graph=True, allow_unused=True)[0]
+                if gk is not None:
+                    H_pp[:, :, k] = gk.detach()
+            H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
+            ev_p, evec_p = torch.linalg.eigh(H_pp)
+            min_eig_phi = min(min_eig_phi, float(ev_p.min().item()))
+            H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
+
+            B_mat_c = torch.zeros((p, B_c, r), dtype=torch.float64, device=eng.device)
+            for ki, m in enumerate(global_psi_idx):
+                rp, rph = torch.autograd.grad(
+                    g_psi_c[m], (psi_t, phi_c), retain_graph=(ki + 1 < len(global_psi_idx)), allow_unused=True
+                )
+                if rp is not None:
+                    H_psi_total[m] += rp.detach()
+                if rph is not None:
+                    B_mat_c[m] = rph.detach()
+            del g_psi_c, g_phi_c, nll_c, u_elbo, p_e, mu_e, lsd_e, L_e
+
+            # Item-sliced exact 2nd derivatives (1/J graph size per item!)
+            p_e2, _, _ = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+            mu_e2, _, L_e2 = _unpack_phi(phi_c, eng.d_theta, bool(full_cov))
+            z_col = mu_e2.unsqueeze(1) + L_e2.transpose(1, 2)
+            z_basis = torch.cat([mu_e2.unsqueeze(1), z_col], dim=1)
+            l1_tensors = eng._build_l1_cont_tensors(z_basis, p_e2, unit_idx=idx)
+            obs_m = eng.has_obs_unit[idx]
+            extra_asts = ov.get("extra_asts") if isinstance(ov.get("extra_asts"), dict) else {}
+
+            for j in range(J_plate):
+                m_list = item_psi_idx[j]
+                if not m_list:
+                    continue
+                sub_j: Dict[str, torch.Tensor] = {}
+                for k_env, v_env in pk["env"].items():
+                    if isinstance(v_env, torch.Tensor) and v_env.ndim >= 3 and v_env.shape[0] == N:
+                        sub_j[k_env] = v_env[i0:i1, :, j : j + 1]
+                    else:
+                        sub_j[k_env] = v_env
+                for pname, pval in p_e2.items():
+                    if pname not in pk["env"]:
+                        sub_j[pname] = pval
+                vmask_j = pk["mask"][i0:i1, :, j : j + 1]
+                y_j = sub_j[ov["name"]]
+                eta_b = eval_ast(
+                    ov["eta_ast"], sub_j, context=pk["context"], plate_var=pk["plate"],
+                    l1_tensors=l1_tensors, n_units=B_c, r_max=1, device=eng.device,
+                )
+                eta_m = eta_b[:, 0:1, :]
+                eta_sd = torch.sqrt(((eta_b[:, 1:, :] - eta_m) ** 2).sum(dim=1, keepdim=True) + 1e-16)
+                eta_gh = eta_m + eta_sd * gh_x_v
+                extra_j = {
+                    ek: eval_ast(
+                        east, sub_j, context=pk["context"], plate_var=pk["plate"],
+                        l1_tensors=l1_tensors, n_units=B_c, r_max=1, device=eng.device,
+                    )
+                    for ek, east in extra_asts.items()
+                }
+                ll_j = (outcome_loglik_safe(y_j, eta_gh, vmask_j, ov["dist"], ov["link"], extra_j) * gh_w_v).sum(dim=(1, 2))
+                nll_j = -torch.where(obs_m, ll_j, torch.zeros_like(ll_j)).sum()
+                g_j = torch.autograd.grad(nll_j, psi_t, create_graph=True, retain_graph=True)[0]
+                for m in m_list:
+                    rp, rph = torch.autograd.grad(g_j[m], (psi_t, phi_c), retain_graph=True, allow_unused=True)
+                    if rp is not None:
+                        H_psi_total[m] += rp.detach()
+                    if rph is not None:
+                        B_mat_c[m] = rph.detach()
+                del g_j, nll_j, ll_j, eta_gh, eta_b, extra_j
+
+            S_corr_total += _gemm_schur_accum(B_mat_c, H_pp_inv)
+            del B_mat_c, H_pp, H_pp_inv, l1_tensors, p_e2
+
+        H_schur = (0.5 * ((H_psi_total - S_corr_total) + (H_psi_total - S_corr_total).T)).cpu().numpy()
+
+    elif unit_obj_fn is not None and (N * p * r > 4_000_000 or N * 15 * eng._max_r_ov > 1_500_000):
+        chunk_n = max(
+            128,
+            min(
+                N,
+                int(4_000_000 // max(1, p * r)),
+                int(1_500_000 // max(1, 15 * eng._max_r_ov)),
+            ),
+        )
+        psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
+        H_psi_total = _prior_hess_psi(psi_t)
+        S_corr_total = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
+
+        for i0 in range(0, N, chunk_n):
+            i1 = min(N, i0 + chunk_n)
+            B_c = i1 - i0
+            idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+            phi_c = torch.tensor(phi_hat[i0:i1], dtype=torch.float64, device=eng.device, requires_grad=True)
+            nll_c = unit_obj_fn(psi_t, phi_c, idx)
+            g_psi_c, g_phi_c = torch.autograd.grad(nll_c, (psi_t, phi_c), create_graph=True)
+
+            H_pp = torch.zeros((B_c, r, r), dtype=torch.float64, device=eng.device)
+            for k in range(r):
+                gk = torch.autograd.grad(g_phi_c[:, k].sum(), phi_c, retain_graph=True, allow_unused=True)[0]
+                if gk is not None:
+                    H_pp[:, :, k] = gk.detach()
+            H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
+            ev_p, evec_p = torch.linalg.eigh(H_pp)
+            min_eig_phi = min(min_eig_phi, float(ev_p.min().item()))
+            H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
+
+            B_mat_c = torch.zeros((p, B_c, r), dtype=torch.float64, device=eng.device)
+            for m in range(p):
+                rp, rph = torch.autograd.grad(
+                    g_psi_c[m], (psi_t, phi_c), retain_graph=(m < p - 1), allow_unused=True
+                )
+                if rp is not None:
+                    H_psi_total[m] += rp.detach()
+                if rph is not None:
+                    B_mat_c[m] = rph.detach()
+
+            S_corr_total += _gemm_schur_accum(B_mat_c, H_pp_inv)
+            del B_mat_c, H_pp, H_pp_inv, g_psi_c, g_phi_c, nll_c
+
+        H_schur = (0.5 * ((H_psi_total - S_corr_total) + (H_psi_total - S_corr_total).T)).cpu().numpy()
+
+    else:
+        psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
+        phi_t = torch.tensor(phi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
+
+        nll = neg_obj_fn(psi_t, phi_t)
+        g_psi, g_phi = torch.autograd.grad(nll, (psi_t, phi_t), create_graph=True)
+
+        H_pp = torch.zeros((N, r, r), dtype=torch.float64, device=eng.device)
+        for k in range(r):
+            gk = torch.autograd.grad(g_phi[:, k].sum(), phi_t, retain_graph=True, allow_unused=True)[0]
+            if gk is not None:
+                H_pp[:, :, k] = gk.detach()
+        H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
+        ev_p, evec_p = torch.linalg.eigh(H_pp)
+        min_eig_phi = float(ev_p.min().item())
+        H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
+
+        H_psi_psi = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
+        B_mat = torch.zeros((p, N, r), dtype=torch.float64, device=eng.device)
+        for m in range(p):
+            is_last = (m == p - 1)
+            row_psi, row_phi = torch.autograd.grad(
+                g_psi[m], (psi_t, phi_t), retain_graph=(not is_last), allow_unused=True
+            )
+            if row_psi is not None:
+                H_psi_psi[m] = row_psi.detach()
+            if row_phi is not None:
+                B_mat[m] = row_phi.detach()
+
+        S_corr = _gemm_schur_accum(B_mat, H_pp_inv)
+        H_schur = (0.5 * ((H_psi_psi - S_corr) + (H_psi_psi - S_corr).T)).cpu().numpy()
 
     L_perm, perm, _, damp = rcm_cholesky(H_schur, return_info=True)
     draws_psi = sample_from_rcm_cholesky(L_perm, perm, psi_hat, S_draws, rng)
@@ -2460,7 +2820,8 @@ def _compute_schur_vcov(
         "se_method": "schur",
         "se_sec": time.perf_counter() - t0,
         "schur_damping": float(damp),
-        "schur_min_eig_phi": float(ev_p.min().item()),
+        "schur_min_eig_phi": float(min_eig_phi),
+        "schur_item_sliced": bool(item_plan is not None),
     }
     return draws_u, draws_h, meta
 
@@ -2506,7 +2867,8 @@ def _solve_vi_core(
 
     obs_units = torch.nonzero(eng.has_obs_unit, as_tuple=False).squeeze(-1)
     n_active = int(obs_units.numel())
-    use_mb = (method == "iwvi") and (int(batch) > 0) and (int(batch) < n_active)
+    # Enable minibatching for iwvi() whenever batch < N, and automatically for large-N gva()
+    use_mb = (int(batch) > 0) and (int(batch) < n_active) and (method == "iwvi" or n_active > 2000)
     K_mc = max(2, int(K))
     recent_elbo: List[float] = []
 
@@ -2600,9 +2962,26 @@ def _solve_vi_core(
         final_elbo = float((-neg_crn_obj(psi_det_t, phi_det_t)).item())
         mu_det, lsd_det, L_det = _unpack_phi(phi_det_t, eng.d_theta, full_cov)
 
+    def neg_crn_unit_chunk(psi_t: torch.Tensor, phi_c: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+        u_t = psi_t[: eng.q_u]
+        h_t = psi_t[eng.q_u :]
+        p_e, _, _ = eng._unpack_env(u_t, h_t)
+        mu_e, lsd_e, L_e = _unpack_phi(phi_c, eng.d_theta, full_cov)
+        eps_c = eps_h[idx]
+        z_e = mu_e.unsqueeze(1) + torch.einsum("nij,nkj->nki", L_e, eps_c)
+        lj_e = eng._unit_log_joint_cont(z_e, p_e, unit_idx=idx)
+        if method == "iwvi":
+            lq_e = -0.5 * (eps_c**2).sum(dim=2) - lsd_e.sum(dim=1, keepdim=True) - 0.5 * eng.d_theta * _LOG_2PI
+            u_e = torch.logsumexp(lj_e - lq_e, dim=1) - math.log(float(K_eval))
+        else:
+            u_e = lj_e.mean(dim=1) + 0.5 * eng.d_theta * (1.0 + _LOG_2PI) + lsd_e.sum(dim=1)
+        return -torch.where(eng.has_obs_unit[idx], u_e, torch.zeros_like(u_e)).sum()
+
     se_meta: Dict[str, Any] = {}
     if use_schur and p_psi > 0:
-        draws_u, draws_h, se_meta = _compute_schur_vcov(eng, neg_crn_obj, psi_hat, phi_hat, S_draws, rng)
+        draws_u, draws_h, se_meta = _compute_schur_vcov(
+            eng, neg_crn_obj, psi_hat, phi_hat, S_draws, rng, unit_obj_fn=neg_crn_unit_chunk
+        )
         n_col_used = eng.n_colors
     else:
         z_h_fixed = mu_det.unsqueeze(1) + torch.einsum("nij,nkj->nki", L_det, eps_h)
@@ -2721,6 +3100,73 @@ def _adaptive_gvaq_maxiter(n_vars: int) -> int:
     return int(max(400, min(2000, round(250.0 + 40.0 * math.sqrt(max(1, int(n_vars)) / 100.0)))))
 
 
+def _eval_gvaq_fg(
+    eng: GLLVAMPyTorchEngine,
+    x_vec: np.ndarray,
+    p_psi: int,
+    r_phi: int,
+    full_cov: bool,
+    gh_x: torch.Tensor,
+    gh_w: torch.Tensor,
+    need_grad: bool = True,
+) -> Tuple[float, Optional[np.ndarray]]:
+    """
+    Exact 1D-GH negative ELBO (and gradient) with automatic unit chunking whenever
+    N * Q_gh * R_max > 1.5M so peak RAM stays flat at large N (e.g., N >= 10,000).
+    """
+    q_gh = int(gh_x.numel())
+    psi_np = x_vec[:p_psi]
+    phi_np = x_vec[p_psi:].reshape(eng.n_units, r_phi)
+    elem_budget = 1_500_000
+    if eng.n_units * q_gh * eng._max_r_ov <= elem_budget or eng.n_units <= 256:
+        psi_v = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+        phi_v = torch.tensor(phi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+        u_t = psi_v[: eng.q_u]
+        h_t = psi_v[eng.q_u :]
+        p_e, lp_u_e, lp_h_e = eng._unpack_env(u_t, h_t)
+        mu_e, lsd_e, L_e = _unpack_phi(phi_v, eng.d_theta, full_cov)
+        u_elbo = _unit_elbo_1d_gh(eng, mu_e, lsd_e, L_e, p_e, gh_x, gh_w)
+        loss = -(torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u_e + lp_h_e)
+        if not need_grad:
+            return float(loss.item()), None
+        gp, gph = torch.autograd.grad(loss, (psi_v, phi_v))
+        return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])
+
+    chunk_n = max(256, int(elem_budget // max(1, q_gh * eng._max_r_ov)))
+    g_psi_acc = np.zeros(p_psi, dtype=np.float64)
+    g_phi_acc = np.zeros((eng.n_units, r_phi), dtype=np.float64)
+
+    psi_p = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+    _, lp_u0, lp_h0 = eng._unpack_env(psi_p[: eng.q_u], psi_p[eng.q_u :])
+    neg_pr = -(lp_u0 + lp_h0)
+    total_loss = float(neg_pr.item())
+    if need_grad and p_psi > 0:
+        gp0 = torch.autograd.grad(neg_pr, psi_p, allow_unused=True)[0]
+        if gp0 is not None:
+            g_psi_acc += gp0.detach().cpu().numpy()
+
+    for i0 in range(0, eng.n_units, chunk_n):
+        i1 = min(eng.n_units, i0 + chunk_n)
+        idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+        psi_c = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+        phi_c = torch.tensor(phi_np[i0:i1], dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+        p_e, _, _ = eng._unpack_env(psi_c[: eng.q_u], psi_c[eng.q_u :])
+        mu_e, lsd_e, L_e = _unpack_phi(phi_c, eng.d_theta, full_cov)
+        u_elbo = _unit_elbo_1d_gh(eng, mu_e, lsd_e, L_e, p_e, gh_x, gh_w, unit_idx=idx)
+        loss_c = -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
+        total_loss += float(loss_c.item())
+        if need_grad:
+            gp_c, gph_c = torch.autograd.grad(loss_c, (psi_c, phi_c), allow_unused=True)
+            if gp_c is not None:
+                g_psi_acc += gp_c.detach().cpu().numpy()
+            if gph_c is not None:
+                g_phi_acc[i0:i1] = gph_c.detach().cpu().numpy()
+
+    if not need_grad:
+        return total_loss, None
+    return total_loss, np.concatenate([g_psi_acc, g_phi_acc.reshape(-1)])
+
+
 @register_solver("gvaq")
 def solve_gvaq(
     eng: GLLVAMPyTorchEngine,
@@ -2764,18 +3210,22 @@ def solve_gvaq(
         tot = torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u_e + lp_h_e
         return -tot
 
+    def neg_gvaq_unit_chunk(psi_t: torch.Tensor, phi_c: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+        u_t = psi_t[: eng.q_u]
+        h_t = psi_t[eng.q_u :]
+        p_e, _, _ = eng._unpack_env(u_t, h_t)
+        mu_e, lsd_e, L_e = _unpack_phi(phi_c, eng.d_theta, full_cov)
+        u_elbo = _unit_elbo_1d_gh(eng, mu_e, lsd_e, L_e, p_e, gh_x, gh_w, unit_idx=idx)
+        return -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
+
     u_init, h_init = eng._smart_init()
     phi_init = np.zeros((eng.n_units, r_phi), dtype=np.float64)
     phi_init[:, eng.d_theta : 2 * eng.d_theta] = -0.35
     x0 = np.concatenate([u_init, h_init, phi_init.reshape(-1)])
 
     def fg_lbfgs(x_vec: np.ndarray):
-        psi_v = torch.tensor(x_vec[:p_psi], dtype=torch.float64, device=eng.device, requires_grad=True)
-        phi_v = torch.tensor(x_vec[p_psi:].reshape(eng.n_units, r_phi), dtype=torch.float64, device=eng.device, requires_grad=True)
-        loss = neg_gvaq_elbo(psi_v, phi_v)
-        gp, gph = torch.autograd.grad(loss, (psi_v, phi_v))
-        g_all = np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])
-        return float(loss.item()), g_all
+        val, g_all = _eval_gvaq_fg(eng, x_vec, p_psi, r_phi, full_cov, gh_x, gh_w, need_grad=True)
+        return val, g_all
 
     res = optimize.minimize(
         fg_lbfgs, x0, method="L-BFGS-B", jac=True,
@@ -2798,7 +3248,10 @@ def solve_gvaq(
         draws_h = np.zeros((S_draws, 0), dtype=np.float64)
         se_meta = {"se_method": "none"}
     elif se_eff == "schur":
-        draws_u, draws_h, se_meta = _compute_schur_vcov(eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng)
+        draws_u, draws_h, se_meta = _compute_schur_vcov(
+            eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
+            unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
+        )
     else:
         # Fallback fast diagonal/conditional Hessian
         psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
@@ -2986,25 +3439,25 @@ def solve_amvi(
         tot = torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u_e + lp_h_e
         return -tot
 
-    # Evaluate pre-polish amortized ELBO
+    def neg_gvaq_unit_chunk(psi_t: torch.Tensor, phi_c: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+        u_t = psi_t[: eng.q_u]
+        h_t = psi_t[eng.q_u :]
+        p_e, _, _ = eng._unpack_env(u_t, h_t)
+        mu_e, lsd_e, L_e = _unpack_phi(phi_c, eng.d_theta, full_cov)
+        u_elbo = _unit_elbo_1d_gh(eng, mu_e, lsd_e, L_e, p_e, gh_x, gh_w, unit_idx=idx)
+        return -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
+
+    # Evaluate pre-polish amortized ELBO (chunked cleanly for large N)
+    x_start = np.concatenate([psi_hat, phi_hat.reshape(-1)])
     with torch.no_grad():
-        elbo_amortized = float(
-            (-neg_gvaq_elbo(
-                torch.tensor(psi_hat, dtype=torch.float64, device=eng.device),
-                torch.tensor(phi_hat, dtype=torch.float64, device=eng.device),
-            )).item()
-        )
+        loss_am, _ = _eval_gvaq_fg(eng, x_start, p_psi, r_phi, full_cov, gh_x, gh_w, need_grad=False)
+        elbo_amortized = -float(loss_am)
 
     # Optional semi-amortized L-BFGS polish closes the amortization gap & ensures grad_phi = 0 for Schur SE
     if int(polish) > 0:
-        x_start = np.concatenate([psi_hat, phi_hat.reshape(-1)])
-
         def fg_pol(x_vec: np.ndarray):
-            psi_v = torch.tensor(x_vec[:p_psi], dtype=torch.float64, device=eng.device, requires_grad=True)
-            phi_v = torch.tensor(x_vec[p_psi:].reshape(eng.n_units, r_phi), dtype=torch.float64, device=eng.device, requires_grad=True)
-            loss = neg_gvaq_elbo(psi_v, phi_v)
-            gp, gph = torch.autograd.grad(loss, (psi_v, phi_v))
-            return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])
+            val, g_all = _eval_gvaq_fg(eng, x_vec, p_psi, r_phi, full_cov, gh_x, gh_w, need_grad=True)
+            return val, g_all
 
         r_pol = optimize.minimize(
             fg_pol, x_start, method="L-BFGS-B", jac=True,
@@ -3018,7 +3471,10 @@ def solve_amvi(
     h_hat = psi_hat[eng.q_u :]
     with torch.no_grad():
         phi_det = torch.tensor(phi_hat, dtype=torch.float64, device=eng.device)
-        final_elbo = float((-neg_gvaq_elbo(torch.tensor(psi_hat, dtype=torch.float64, device=eng.device), phi_det)).item())
+        loss_fin, _ = _eval_gvaq_fg(
+            eng, np.concatenate([psi_hat, phi_hat.reshape(-1)]), p_psi, r_phi, full_cov, gh_x, gh_w, need_grad=False
+        )
+        final_elbo = -float(loss_fin)
         mu_det, _, L_det = _unpack_phi(phi_det, eng.d_theta, full_cov)
 
     se_eff = "schur" if str(se).lower() in ("auto", "schur") else str(se).lower()
@@ -3027,7 +3483,10 @@ def solve_amvi(
         draws_h = np.zeros((S_draws, 0), dtype=np.float64)
         se_meta = {"se_method": "none"}
     elif se_eff == "schur":
-        draws_u, draws_h, se_meta = _compute_schur_vcov(eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng)
+        draws_u, draws_h, se_meta = _compute_schur_vcov(
+            eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
+            unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
+        )
     else:
         psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
         nll = neg_gvaq_elbo(psi_t, phi_det)
