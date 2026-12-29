@@ -20,6 +20,7 @@ Example
 from __future__ import annotations
 
 import inspect
+import math
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -28,6 +29,7 @@ from scipy import optimize
 import torch
 
 from .ast_eval import eval_ast
+from .ops import _LOG_2PI, gh_grid_nd
 from .engine import (
     FitResult,
     GLLVAMPyTorchEngine,
@@ -41,7 +43,6 @@ from .engine import (
     _vi_unit_scores,
     register_solver,
 )
-from .ops import gh_grid_nd
 
 # Clean public alias for decorator registration
 solver = register_solver
@@ -321,10 +322,14 @@ class VariationalContext:
         self.log_prior = self.log_prior_u + self.log_prior_h
         self.mu, self.log_sd, self.L = unpack_variational(phi_t, eng.d_theta, self.full_cov)
         self.kl_neg = kl_neg_gaussian(self.mu, self.log_sd, self.L)
+        self.entropy = 0.5 * float(eng.d_theta) * (1.0 + _LOG_2PI) + self.log_sd.sum(dim=1)
         self.has_obs = eng.has_obs_unit[unit_idx] if unit_idx is not None else eng.has_obs_unit
 
-    def sample_z(self, K: int = 16) -> torch.Tensor:
-        """Draw reparameterized whitened samples z ~ q(z) of shape [B, K, d_theta]."""
+    def sample_z(self, K: int = 16, return_log_q: bool = False):
+        """
+        Draw reparameterized whitened samples z ~ q(z) of shape [B, K, d_theta].
+        Set `return_log_q=True` to receive `(z, log_q)` where `log_q` has shape [B, K] (for IWAE).
+        """
         K_i = max(1, int(K))
         shape = (self.n_units, K_i, self.d_theta)
         if self._crn_cache is not None:
@@ -335,11 +340,20 @@ class VariationalContext:
                 self._crn_cache[key] = eps
         else:
             eps = torch.randn(shape, generator=self._gen, dtype=torch.float64, device=self.device)
-        return self.mu.unsqueeze(1) + torch.einsum("bij,bkj->bki", self.L, eps)
+        z = self.mu.unsqueeze(1) + torch.einsum("bij,bkj->bki", self.L, eps)
+        if not return_log_q:
+            return z
+        log_q = -0.5 * (eps ** 2).sum(dim=2) - self.log_sd.sum(dim=1, keepdim=True) - 0.5 * float(self.d_theta) * _LOG_2PI
+        return z, log_q
 
     def log_joint(self, z: torch.Tensor) -> torch.Tensor:
-        """Evaluate log p(y_i | theta_i(z), u) + log N(z; 0, I) of shape [B, S]."""
+        """Evaluate log p(y_i | theta_i(z), u) + log N(z; 0, I) of shape [B, S]. Pair with `+ ctx.entropy`."""
         return unit_log_joint(self.eng, z, self.params, unit_idx=self.unit_idx)
+
+    def log_lik(self, z: torch.Tensor) -> torch.Tensor:
+        """Evaluate observation log-likelihood log p(y_i | theta_i(z), u) of shape [B, S]. Pair with `+ ctx.kl_neg`."""
+        log_pz = -0.5 * (z ** 2).sum(dim=2) - 0.5 * float(self.d_theta) * _LOG_2PI
+        return self.log_joint(z) - log_pz
 
     def elbo_1d_gh(self, points: int = 15) -> torch.Tensor:
         """Exact deterministic 1D Gauss-Hermite Gaussian ELBO per unit (shape [B])."""

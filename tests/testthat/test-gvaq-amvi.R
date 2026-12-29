@@ -117,11 +117,12 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "@variational_objective('mini_mc_elbo', se='schur')",
     "def mini_mc(ctx, K=12):",
     "    z = ctx.sample_z(K)",
-    "    return ctx.log_joint(z).mean(dim=1) + ctx.kl_neg"
+    "    return ctx.log_lik(z).mean(dim=1) + ctx.kl_neg"
   )
   f_mc <- jaba.ir::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, S = 100L, seed = 910L))
   expect_true(f_mc$converged)
   expect_gt(cor(coef(f_mc), b_t), 0.85)
+  expect_true(all(is.finite(sqrt(diag(vcov(f_mc))))))
 
   # Adaptive gvaq() default maxiter + hit_maxiter warning on tiny cap
   f_auto <- jaba.ir::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
