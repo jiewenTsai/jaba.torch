@@ -31,8 +31,10 @@ from .ops import (
     biject_block,
     compiled_kernels,
     ensure_torch_2x,
+    finite_diff_hessian,
     flatten_fortran_np,
     gh_grid_nd,
+    integrate_layer3_outer,
     log_prior_block,
     maybe_compile,
     outcome_loglik_safe,
@@ -2331,22 +2333,7 @@ def solve_cvb(
             return float(r_loc.fun)
 
         f0_prof = neg_profile_h(h_hat)
-        H_h = np.zeros((eng.dim_h, eng.dim_h), dtype=np.float64)
-        eps_h = 5e-3
-        for i in range(eng.dim_h):
-            ei = np.zeros(eng.dim_h)
-            ei[i] = eps_h
-            fp = neg_profile_h(h_hat + ei)
-            fm = neg_profile_h(h_hat - ei)
-            H_h[i, i] = max((fp - 2.0 * f0_prof + fm) / (eps_h**2), 0.25)
-            for j in range(i + 1, eng.dim_h):
-                ej = np.zeros(eng.dim_h)
-                ej[j] = eps_h
-                fpp = neg_profile_h(h_hat + ei + ej)
-                fpm = neg_profile_h(h_hat + ei - ej)
-                fmp = neg_profile_h(h_hat - ei + ej)
-                fmm = neg_profile_h(h_hat - ei - ej)
-                H_h[i, j] = H_h[j, i] = (fpp - fpm - fmp + fmm) / (4.0 * eps_h**2)
+        H_h = finite_diff_hessian(h_hat, f0_prof, neg_profile_h, eps=5e-3, min_diag=0.25)
     else:
         def neg_marginal_h_opt(h_vec: np.ndarray) -> float:
             lp, u_s, _, _, _, _ = solve_layer2(
@@ -2372,112 +2359,39 @@ def solve_cvb(
             )
             return -lp
 
-        H_h = np.zeros((eng.dim_h, eng.dim_h), dtype=np.float64)
-        eps_h = 3e-3
-        for i in range(eng.dim_h):
-            ei = np.zeros(eng.dim_h)
-            ei[i] = eps_h
-            fp = neg_marginal_h_fixed(h_hat + ei)
-            fm = neg_marginal_h_fixed(h_hat - ei)
-            H_h[i, i] = max((fp - 2.0 * f0 + fm) / (eps_h**2), 0.25)
-            for j in range(i + 1, eng.dim_h):
-                ej = np.zeros(eng.dim_h)
-                ej[j] = eps_h
-                fpp = neg_marginal_h_fixed(h_hat + ei + ej)
-                fpm = neg_marginal_h_fixed(h_hat + ei - ej)
-                fmp = neg_marginal_h_fixed(h_hat - ei + ej)
-                fmm = neg_marginal_h_fixed(h_hat - ei - ej)
-                H_h[i, j] = H_h[j, i] = (fpp - fpm - fmp + fmm) / (4.0 * eps_h**2)
-    eigvals, eigvecs = np.linalg.eigh(0.5 * (H_h + H_h.T))
-    H_h_pd = eigvecs @ np.diag(np.maximum(eigvals, 0.25)) @ eigvecs.T
-    V_h = np.linalg.inv(H_h_pd)
-    S_h = linalg.cholesky(0.5 * (V_h + V_h.T), lower=True)
-    log_det_S = float(np.sum(np.log(np.diag(S_h))))
+        H_h = finite_diff_hessian(h_hat, f0, neg_marginal_h_fixed, eps=3e-3, min_diag=0.25)
 
-    use_method = outer_method if outer_method != "auto" else ("aghq" if eng.dim_h <= 3 else "psis")
-    pareto_k = None
-    if use_method == "aghq":
-        n_pt = outer_gh if eng.dim_h <= 2 else min(outer_gh, 3)
-        Z_h, lw_h = gh_grid_nd(eng.dim_h, n_pt)
-        H_nodes = h_hat[None, :] + Z_h @ S_h.T
-        M = H_nodes.shape[0]
-        log_posts = np.zeros(M)
-        u_stars = np.zeros((M, eng.q_u))
-        L_perm_list, perm_list = [], []
-        for m in range(M):
-            lp_m, u_m, L_m, p_m, _, ok_m = solve_layer2(H_nodes[m], u_hat_mode, gtol=1e-6, maxiter=120)
-            if not ok_m:
-                inner_failures[0] += 1
-            log_posts[m] = lp_m
-            u_stars[m] = u_m
-            L_perm_list.append(L_m)
-            perm_list.append(p_m)
-        log_phi_h = -0.5 * np.sum(Z_h**2, axis=1) - 0.5 * eng.dim_h * _LOG_2PI
-        log_unnorm = log_posts + log_det_S + lw_h - log_phi_h
-        mx = float(np.max(log_unnorm))
-        log_ev = mx + float(np.log(np.sum(np.exp(log_unnorm - mx))))
-        weights = np.exp(log_unnorm - log_ev)
-    else:
-        df_t = 6.0
-        scale_mult = np.ones(eng.dim_h, dtype=np.float64)
-        for k_ax in range(eng.dim_h):
-            e_ax = np.zeros(eng.dim_h)
-            e_ax[k_ax] = 2.5
-            lp_p, _, _, _, _, _ = solve_layer2(h_hat + S_h @ e_ax, u_hat_mode, gtol=1e-6, maxiter=100)
-            lp_m, _, _, _, _, _ = solve_layer2(h_hat - S_h @ e_ax, u_hat_mode, gtol=1e-6, maxiter=100)
-            if max(lp_p - lp0, lp_m - lp0) > -2.0:
-                scale_mult[k_ax] = 1.25
-        S_prop = S_h * scale_mult[None, :]
-        log_det_Sprop = float(np.sum(np.log(np.diag(S_prop))))
+    def _eval_outer_node(h_vec: np.ndarray, maxit: int):
+        lp_m, u_m, L_m, p_m, _, ok_m = solve_layer2(h_vec, u_hat_mode, gtol=1e-6, maxiter=maxit)
+        return lp_m, u_m, (L_m, p_m), ok_m
 
-        half_M = max(32, int(M_psis) // 2)
-        M_norm = half_M // 2
-        M_t = half_M - M_norm
-        w_mix_norm = float(M_norm) / float(half_M)
-        w_mix_t = float(M_t) / float(half_M)
-        z_norm_half = rng.standard_normal((M_norm, eng.dim_h))
-        z_t_raw = rng.standard_normal((M_t, eng.dim_h))
-        chi_t = rng.chisquare(df_t, size=(M_t, 1))
-        z_t_half = z_t_raw / np.sqrt(chi_t / df_t)
-        Z_half = np.vstack([z_norm_half, z_t_half])
-        Z_all = np.vstack([Z_half, -Z_half])
-        M = Z_all.shape[0]
+    def _sample_outer_node(fac_m: Any, u_m: np.ndarray, n_rows: int, rgen: np.random.Generator) -> np.ndarray:
+        L_m, p_m = fac_m
+        return sample_from_rcm_cholesky(L_m, p_m, u_m, n_rows, rgen)
 
-        r2 = np.sum(Z_all**2, axis=1)
-        lp_n = -0.5 * r2 - 0.5 * eng.dim_h * _LOG_2PI
-        lp_t = (
-            math.lgamma(0.5 * (df_t + eng.dim_h)) - math.lgamma(0.5 * df_t)
-            - 0.5 * eng.dim_h * math.log(df_t * math.pi)
-            - 0.5 * (df_t + eng.dim_h) * np.log1p(r2 / df_t)
-        )
-        log_q_h = np.logaddexp(math.log(w_mix_norm) + lp_n, math.log(w_mix_t) + lp_t) - log_det_Sprop
-
-        H_nodes = h_hat[None, :] + Z_all @ S_prop.T
-        log_posts = np.zeros(M)
-        u_stars = np.zeros((M, eng.q_u))
-        L_perm_list, perm_list = [], []
-        for m in range(M):
-            lp_m, u_m, L_m, p_m, _, ok_m = solve_layer2(H_nodes[m], u_hat_mode, gtol=1e-6, maxiter=100)
-            if not ok_m:
-                inner_failures[0] += 1
-            log_posts[m] = lp_m
-            u_stars[m] = u_m
-            L_perm_list.append(L_m)
-            perm_list.append(p_m)
-        log_ratios = log_posts - log_q_h
-        weights, pareto_k, log_ev = psis_smooth_log_weights(log_ratios)
-        if pareto_k is not None and pareto_k > float(k_stop):
-            raise RuntimeError(
-                f"PSIS Pareto k_hat = {pareto_k:.3f} exceeds hard stop k_stop = {k_stop:.2f}. "
-                "Fallback: run fit(g, jaba.rcpp::gibbs())."
-            )
-
-    idx_s = rng.choice(M, size=S_draws, replace=True, p=weights)
-    draws_h = H_nodes[idx_s]
-    draws_u = np.zeros((S_draws, eng.q_u), dtype=np.float64)
-    for m in np.unique(idx_s):
-        rows = np.where(idx_s == m)[0]
-        draws_u[rows] = sample_from_rcm_cholesky(L_perm_list[m], perm_list[m], u_stars[m], len(rows), rng)
+    outer_res = integrate_layer3_outer(
+        h_hat=h_hat,
+        H_h=H_h,
+        lp0=lp0,
+        q_u=eng.q_u,
+        eval_node=_eval_outer_node,
+        sample_node=_sample_outer_node,
+        outer_method=outer_method,
+        outer_gh=outer_gh,
+        M_psis=M_psis,
+        k_stop=k_stop,
+        S_draws=S_draws,
+        rng=rng,
+        check_heavy_tails=True,
+        k_stop_hint="Fallback: run fit(g, jaba.rcpp::gibbs()).",
+    )
+    draws_u = outer_res["draws_u"]
+    draws_h = outer_res["draws_h"]
+    log_ev = outer_res["log_evidence"]
+    use_method = outer_res["outer_method"]
+    M = outer_res["outer_nodes"]
+    pareto_k = outer_res["pareto_k_h"]
+    inner_failures[0] += outer_res["inner_failures"]
 
     draws_nat = eng._to_natural_batch(draws_u, draws_h)
     est = draws_nat.mean(axis=0)

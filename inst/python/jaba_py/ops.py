@@ -14,6 +14,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+from scipy import linalg as _sp_linalg
 import torch
 import torch.nn.functional as F
 
@@ -927,3 +928,165 @@ def outcome_loglik_safe(
                 _COMPILE_RUNTIME_OK = False
     ll = OUTCOME_REGISTRY[dist](y, eta, valid_mask, link, extra)
     return ll * valid_mask.to(torch.float64)
+
+
+# ---------------------------------------------------------------------------
+# Shared Layer 3 Outer Integration Primitives (AGHQ + Antithetic Vehtari PSIS)
+# Used by both `GLLVAMPyTorchEngine` (DSL) and `pyjaba.Model` (native nn.Module).
+# ---------------------------------------------------------------------------
+
+def finite_diff_hessian(
+    x0: np.ndarray,
+    f0: float,
+    fn: Callable[[np.ndarray], float],
+    eps: float = 3e-3,
+    min_diag: float = 0.25,
+) -> np.ndarray:
+    """Symmetric central finite-difference Hessian for low-dimensional outer hyperparameter mode."""
+    d = int(len(x0))
+    H = np.zeros((d, d), dtype=np.float64)
+    h_step = float(eps)
+    for i in range(d):
+        ei = np.zeros(d, dtype=np.float64)
+        ei[i] = h_step
+        fp = float(fn(x0 + ei))
+        fm = float(fn(x0 - ei))
+        H[i, i] = max((fp - 2.0 * float(f0) + fm) / (h_step ** 2), float(min_diag))
+        for j in range(i + 1, d):
+            ej = np.zeros(d, dtype=np.float64)
+            ej[j] = h_step
+            fpp = float(fn(x0 + ei + ej))
+            fpm = float(fn(x0 + ei - ej))
+            fmp = float(fn(x0 - ei + ej))
+            fmm = float(fn(x0 - ei - ej))
+            H[i, j] = H[j, i] = (fpp - fpm - fmp + fmm) / (4.0 * h_step ** 2)
+    return H
+
+
+def integrate_layer3_outer(
+    h_hat: np.ndarray,
+    H_h: np.ndarray,
+    lp0: float,
+    q_u: int,
+    eval_node: Callable[[np.ndarray, int], Tuple[float, np.ndarray, Any, bool]],
+    sample_node: Callable[[Any, np.ndarray, int, np.random.Generator], np.ndarray],
+    *,
+    outer_method: str = "auto",
+    outer_gh: int = 5,
+    M_psis: int = 800,
+    k_stop: float = 0.7,
+    S_draws: int = 1000,
+    rng: np.random.Generator,
+    check_heavy_tails: bool = True,
+    k_stop_hint: str = "",
+) -> Dict[str, Any]:
+    """
+    Shared Layer 3 outer hyperparameter integration and joint posterior resampling.
+
+    Supports product adaptive Gauss-Hermite quadrature (`aghq`, default for `dim_h <= 3`)
+    and antithetic Normal + Student-t(df=6) Vehtari PSIS importance sampling (`psis`,
+    default for `dim_h > 3`) with optional heavy-tail axis scale inflation.
+
+    `eval_node(h_vec, maxiter)` must return `(log_post_h, u_star, factor_obj, ok_flag)`.
+    `sample_node(factor_obj, u_star, n_rows, rng)` must return `[n_rows, q_u]` draws.
+    """
+    dim_h = int(len(h_hat))
+    eigvals, eigvecs = np.linalg.eigh(0.5 * (H_h + H_h.T))
+    H_h_pd = eigvecs @ np.diag(np.maximum(eigvals, 0.25)) @ eigvecs.T
+    V_h = np.linalg.inv(H_h_pd)
+    S_h = _sp_linalg.cholesky(0.5 * (V_h + V_h.T), lower=True)
+    log_det_S = float(np.sum(np.log(np.diag(S_h))))
+
+    use_method = outer_method if outer_method != "auto" else ("aghq" if dim_h <= 3 else "psis")
+    pareto_k: Optional[float] = None
+    inner_failures = 0
+
+    if use_method == "aghq":
+        n_pt = int(outer_gh) if dim_h <= 2 else min(int(outer_gh), 3)
+        Z_h, lw_h = gh_grid_nd(dim_h, n_pt)
+        H_nodes = h_hat[None, :] + Z_h @ S_h.T
+        M = int(H_nodes.shape[0])
+        log_posts = np.zeros(M, dtype=np.float64)
+        u_stars = np.zeros((M, int(q_u)), dtype=np.float64)
+        factors: List[Any] = []
+        for m in range(M):
+            lp_m, u_m, fac_m, ok_m = eval_node(H_nodes[m], 120)
+            if not ok_m:
+                inner_failures += 1
+            log_posts[m] = lp_m
+            u_stars[m] = u_m
+            factors.append(fac_m)
+        log_phi_h = -0.5 * np.sum(Z_h ** 2, axis=1) - 0.5 * dim_h * _LOG_2PI
+        log_unnorm = log_posts + log_det_S + lw_h - log_phi_h
+        mx = float(np.max(log_unnorm))
+        log_ev = mx + float(np.log(np.sum(np.exp(log_unnorm - mx))))
+        weights = np.exp(log_unnorm - log_ev)
+    else:
+        df_t = 6.0
+        scale_mult = np.ones(dim_h, dtype=np.float64)
+        if check_heavy_tails:
+            for k_ax in range(dim_h):
+                e_ax = np.zeros(dim_h, dtype=np.float64)
+                e_ax[k_ax] = 2.5
+                lp_p, _, _, _ = eval_node(h_hat + S_h @ e_ax, 100)
+                lp_m, _, _, _ = eval_node(h_hat - S_h @ e_ax, 100)
+                if max(lp_p - lp0, lp_m - lp0) > -2.0:
+                    scale_mult[k_ax] = 1.25
+        S_prop = S_h * scale_mult[None, :]
+        log_det_Sprop = float(np.sum(np.log(np.diag(S_prop))))
+
+        half_M = max(32, int(M_psis) // 2)
+        M_norm = half_M // 2
+        M_t = half_M - M_norm
+        w_mix_norm = float(M_norm) / float(half_M)
+        w_mix_t = float(M_t) / float(half_M)
+        z_norm_half = rng.standard_normal((M_norm, dim_h))
+        z_t_raw = rng.standard_normal((M_t, dim_h))
+        chi_t = rng.chisquare(df_t, size=(M_t, 1))
+        Z_half = np.vstack([z_norm_half, z_t_raw / np.sqrt(chi_t / df_t)])
+        Z_all = np.vstack([Z_half, -Z_half])
+        M = int(Z_all.shape[0])
+
+        r2 = np.sum(Z_all ** 2, axis=1)
+        lp_n = -0.5 * r2 - 0.5 * dim_h * _LOG_2PI
+        lp_t = (
+            math.lgamma(0.5 * (df_t + dim_h)) - math.lgamma(0.5 * df_t)
+            - 0.5 * dim_h * math.log(df_t * math.pi)
+            - 0.5 * (df_t + dim_h) * np.log1p(r2 / df_t)
+        )
+        log_q_h = np.logaddexp(math.log(w_mix_norm) + lp_n, math.log(w_mix_t) + lp_t) - log_det_Sprop
+
+        H_nodes = h_hat[None, :] + Z_all @ S_prop.T
+        log_posts = np.zeros(M, dtype=np.float64)
+        u_stars = np.zeros((M, int(q_u)), dtype=np.float64)
+        factors = []
+        for m in range(M):
+            lp_m, u_m, fac_m, ok_m = eval_node(H_nodes[m], 100)
+            if not ok_m:
+                inner_failures += 1
+            log_posts[m] = lp_m
+            u_stars[m] = u_m
+            factors.append(fac_m)
+        weights, pareto_k, log_ev = psis_smooth_log_weights(log_posts - log_q_h)
+        if pareto_k is not None and pareto_k > float(k_stop):
+            suffix = f" {k_stop_hint}" if k_stop_hint else ""
+            raise RuntimeError(
+                f"PSIS Pareto k_hat = {pareto_k:.3f} exceeds hard stop k_stop = {k_stop:.2f}.{suffix}"
+            )
+
+    idx_s = rng.choice(M, size=int(S_draws), replace=True, p=weights)
+    draws_h = H_nodes[idx_s]
+    draws_u = np.zeros((int(S_draws), int(q_u)), dtype=np.float64)
+    for m in np.unique(idx_s):
+        rows_m = np.where(idx_s == m)[0]
+        draws_u[rows_m] = sample_node(factors[m], u_stars[m], len(rows_m), rng)
+
+    return {
+        "draws_u": draws_u,
+        "draws_h": draws_h,
+        "log_evidence": float(log_ev),
+        "outer_method": use_method,
+        "outer_nodes": int(M),
+        "pareto_k_h": pareto_k,
+        "inner_failures": int(inner_failures),
+    }
