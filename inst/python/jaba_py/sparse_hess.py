@@ -119,12 +119,54 @@ def eval_colored_hessian(
     return 0.5 * (H + H.T)
 
 
+class BandedCholeskyFactor:
+    """Memory-efficient O(q * bw) lower-banded Cholesky factor for sparse RCM matrices."""
+
+    def __init__(self, cb: np.ndarray, bw: int, q: int):
+        self.cb = cb  # SciPy lower-banded shape (bw + 1, q): cb[i - j, j] = L[i, j]
+        self.bw = int(bw)
+        self.q = int(q)
+        self.shape = (self.q, self.q)
+        self.dtype = np.float64
+
+    def to_dense(self) -> np.ndarray:
+        L = np.zeros((self.q, self.q), dtype=np.float64)
+        for k in range(self.bw + 1):
+            if k == 0:
+                np.fill_diagonal(L, self.cb[0])
+            else:
+                idx = np.arange(self.q - k)
+                L[idx + k, idx] = self.cb[k, : self.q - k]
+        return L
+
+    def __array__(self, dtype=None):
+        arr = self.to_dense()
+        return arr if dtype is None else arr.astype(dtype)
+
+
+def _pack_lower_banded(Hp: np.ndarray, bw: int) -> np.ndarray:
+    q = Hp.shape[0]
+    ab = np.zeros((bw + 1, q), dtype=np.float64)
+    for k in range(bw + 1):
+        if k == 0:
+            ab[0, :] = np.diag(Hp)
+        else:
+            idx = np.arange(q - k)
+            ab[k, : q - k] = Hp[idx + k, idx]
+    return ab
+
+
 def rcm_cholesky(
     H: np.ndarray,
     min_eig: float = 1e-6,
     return_info: bool = False,
-) -> Union[Tuple[np.ndarray, np.ndarray, float], Tuple[np.ndarray, np.ndarray, float, float]]:
-    """Single-pass Reverse Cuthill-McKee permutation + Cholesky of H[perm, perm]."""
+) -> Union[Tuple[Any, np.ndarray, float], Tuple[Any, np.ndarray, float, float]]:
+    """
+    Single-pass Reverse Cuthill-McKee permutation + Cholesky of H[perm, perm].
+    Automatically uses O(q * bw^2) SciPy banded Cholesky when q > 128 and RCM
+    half-bandwidth bw <= q // 3, falling back to dense Cholesky / eigenvalue
+    clamping otherwise.
+    """
     q = H.shape[0]
     if q == 0:
         if return_info:
@@ -135,6 +177,30 @@ def rcm_cholesky(
     nz = sparse.csr_matrix(np.abs(H_sym) > 1e-12)
     perm = reverse_cuthill_mckee(nz, symmetric_mode=True).astype(np.int64)
     Hp = H_sym[np.ix_(perm, perm)]
+
+    # Fast banded Cholesky path for large sparse psychometric Hessians (e.g. J >= 100 items)
+    if q > 128:
+        nz_p = sparse.coo_matrix(np.abs(Hp) > 1e-12)
+        bw = int(np.max(nz_p.row - nz_p.col)) if nz_p.nnz > 0 else 0
+        if 0 <= bw <= q // 3:
+            ab0 = _pack_lower_banded(Hp, bw)
+            jitter = 0.0
+            max_jitter = max(float(min_eig) * 1e3, 1e-3)
+            for _ in range(5):
+                if jitter > max_jitter:
+                    break
+                try:
+                    ab = ab0 if jitter == 0.0 else ab0.copy()
+                    if jitter > 0.0:
+                        ab[0, :] += jitter
+                    cb = linalg.cholesky_banded(ab, lower=True)
+                    logdet = 2.0 * float(np.sum(np.log(cb[0, :])))
+                    fac = BandedCholeskyFactor(cb, bw, q)
+                    if return_info:
+                        return fac, perm, logdet, float(jitter)
+                    return fac, perm, logdet
+                except linalg.LinAlgError:
+                    jitter = min_eig if jitter == 0.0 else jitter * 10.0
 
     jitter = 0.0
     max_jitter = max(float(min_eig) * 1e3, 1e-3)
@@ -163,18 +229,57 @@ def rcm_cholesky(
 
 
 def sample_from_rcm_cholesky(
-    L_perm: np.ndarray,
+    L_perm: Any,
     perm: np.ndarray,
     mean: np.ndarray,
     n_draws: int,
     rng: np.random.Generator,
 ) -> np.ndarray:
-    """Draw [n_draws, q] from N(mean, H^{-1}) directly via triangular solve."""
+    """Draw [n_draws, q] from N(mean, H^{-1}) directly via triangular or banded solve."""
     q = len(mean)
     if q == 0:
         return np.zeros((n_draws, 0), dtype=np.float64)
     eps = rng.standard_normal((q, n_draws))
-    delta_perm = linalg.solve_triangular(L_perm.T, eps, lower=False)
+    if isinstance(L_perm, BandedCholeskyFactor):
+        bw = L_perm.bw
+        cb = L_perm.cb
+        ub = np.zeros((bw + 1, q), dtype=np.float64)
+        for k in range(bw + 1):
+            if k == 0:
+                ub[bw, :] = cb[0, :]
+            else:
+                ub[bw - k, k:] = cb[k, : q - k]
+        delta_perm = linalg.solve_banded((0, bw), ub, eps)
+    else:
+        delta_perm = linalg.solve_triangular(L_perm.T, eps, lower=False)
     delta = np.empty_like(delta_perm)
     delta[perm, :] = delta_perm
     return mean[None, :] + delta.T
+
+
+def louis_auto_gamma(
+    H_comp: np.ndarray,
+    I_miss: np.ndarray,
+    H_prior: np.ndarray,
+) -> Tuple[float, float, str]:
+    """
+    Shared Louis (1982) missing-information attenuation solver:
+    gamma* = min(1, (1 - 1e-6) / lambda_max(A^{-1/2} I_miss A^{-1/2})) with A = H_comp,
+    or A = H_comp + H_prior when H_comp is (near) singular.
+    Returns (gamma, lambda_max, whitening_basis).
+    """
+    A = 0.5 * (H_comp + H_comp.T)
+    whiten = "H_comp"
+    ev = np.linalg.eigvalsh(A)
+    if ev.size == 0:
+        return 1.0, 0.0, whiten
+    if ev[0] <= 1e-8 * max(float(ev[-1]), 1e-300):
+        A = 0.5 * ((H_comp + H_prior) + (H_comp + H_prior).T)
+        whiten = "H_comp+H_prior"
+    evA, VA = np.linalg.eigh(A)
+    evA = np.maximum(evA, 1e-12 * max(float(evA[-1]), 1e-300))
+    Wh = VA / np.sqrt(evA)[None, :]
+    M = Wh.T @ I_miss @ Wh
+    lam = float(np.linalg.eigvalsh(0.5 * (M + M.T))[-1])
+    gamma = 1.0 if lam <= 0.0 else float(min(1.0, (1.0 - 1e-6) / lam))
+    return gamma, lam, whiten

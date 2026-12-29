@@ -29,6 +29,7 @@ CORE_FILES=(
   "engine.py"
   "ops.py"
   "plugin.py"
+  "solvers_vi.py"
   "sparse_hess.py"
   "worker.py"
 )
