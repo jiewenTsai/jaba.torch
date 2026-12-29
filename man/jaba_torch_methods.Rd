@@ -17,6 +17,7 @@ cvb(
   curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
   louis_gamma = NULL,
   fisher_mc_draws = 32L,
+  sparse_curvature = c("auto", "on", "off"),
   align = FALSE,
   compile = "auto",
   threads = 1L,
@@ -110,6 +111,7 @@ amvi(
 \item{curvature}{Layer 2 curvature matrix for \code{cvb()}: \code{"auto"}, \code{"hessian"}, \code{"ggn"}, \code{"louis_ggn"}, or \code{"fisher_mc"}.}
 \item{louis_gamma}{Optional explicit damping factor in \code{(0, 1]} for \code{curvature = "louis_ggn"}.}
 \item{fisher_mc_draws}{Integer number of simulated replicate datasets for \code{curvature = "fisher_mc"} (default \code{32L}).}
+\item{sparse_curvature}{Sparse CSC curvature assembly mode for \code{cvb()}: \code{"auto"} (activates for sparse graphs with \code{q_u > 128}), \code{"on"} (force sparse CSC + banded RCM Cholesky), or \code{"off"} (dense).}
 \item{K}{Importance / Monte Carlo samples per unit for \code{iwvi()} (\code{K = 1L} = GVA) and \code{gva()}.}
 \item{rule}{Layer 1 integration rule for \code{iwvi()}: \code{"mc"} (reparameterized Monte Carlo) or \code{"gh"} (deterministic Gauss-Hermite quadrature).}
 \item{batch}{Minibatch unit count for \code{iwvi(rule = "mc")} or \code{amvi()}.}

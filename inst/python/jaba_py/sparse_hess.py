@@ -157,33 +157,35 @@ def _pack_lower_banded(Hp: np.ndarray, bw: int) -> np.ndarray:
 
 
 def rcm_cholesky(
-    H: np.ndarray,
+    H: Any,
     min_eig: float = 1e-6,
     return_info: bool = False,
 ) -> Union[Tuple[Any, np.ndarray, float], Tuple[Any, np.ndarray, float, float]]:
     """
     Single-pass Reverse Cuthill-McKee permutation + Cholesky of H[perm, perm].
-    Automatically uses O(q * bw^2) SciPy banded Cholesky when q > 128 and RCM
-    half-bandwidth bw <= q // 3, falling back to dense Cholesky / eigenvalue
-    clamping otherwise.
+    Accepts either a dense `np.ndarray` or a `scipy.sparse.spmatrix`.
+    Uses O(q * bw^2) SciPy banded Cholesky directly from sparse CSC (zero dense
+    q x q allocation!) when H is sparse (or dense with q > 128) and bw <= q // 3,
+    falling back to dense Cholesky / eigenvalue clamping otherwise.
     """
-    q = H.shape[0]
+    q = int(H.shape[0])
     if q == 0:
         if return_info:
             return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0, 0.0
         return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0
 
-    H_sym = 0.5 * (H + H.T)
-    nz = sparse.csr_matrix(np.abs(H_sym) > 1e-12)
-    perm = reverse_cuthill_mckee(nz, symmetric_mode=True).astype(np.int64)
-    Hp = H_sym[np.ix_(perm, perm)]
-
-    # Fast banded Cholesky path for large sparse psychometric Hessians (e.g. J >= 100 items)
-    if q > 128:
-        nz_p = sparse.coo_matrix(np.abs(Hp) > 1e-12)
-        bw = int(np.max(nz_p.row - nz_p.col)) if nz_p.nnz > 0 else 0
-        if 0 <= bw <= q // 3:
-            ab0 = _pack_lower_banded(Hp, bw)
+    is_sp = sparse.issparse(H)
+    if is_sp:
+        H_sym_sp = (0.5 * (H + H.T)).tocsc()
+        H_sym_sp.eliminate_zeros()
+        perm = reverse_cuthill_mckee(H_sym_sp, symmetric_mode=True).astype(np.int64)
+        Hp_sp = H_sym_sp[perm, :][:, perm].tocsc()
+        Hp_lo = sparse.tril(Hp_sp, format="coo")
+        bw = int(np.max(Hp_lo.row - Hp_lo.col)) if Hp_lo.nnz > 0 else 0
+        if 0 <= bw <= max(64, q // 3):
+            ab0 = np.zeros((bw + 1, q), dtype=np.float64)
+            if Hp_lo.nnz > 0:
+                ab0[Hp_lo.row - Hp_lo.col, Hp_lo.col] = Hp_lo.data
             jitter = 0.0
             max_jitter = max(float(min_eig) * 1e3, 1e-3)
             for _ in range(5):
@@ -201,6 +203,36 @@ def rcm_cholesky(
                     return fac, perm, logdet
                 except linalg.LinAlgError:
                     jitter = min_eig if jitter == 0.0 else jitter * 10.0
+        Hp = Hp_sp.toarray()
+    else:
+        H_sym = 0.5 * (H + H.T)
+        nz = sparse.csr_matrix(np.abs(H_sym) > 1e-12)
+        perm = reverse_cuthill_mckee(nz, symmetric_mode=True).astype(np.int64)
+        Hp = H_sym[np.ix_(perm, perm)]
+
+        # Fast banded Cholesky path for large sparse psychometric Hessians (e.g. J >= 100 items)
+        if q > 128:
+            nz_p = sparse.coo_matrix(np.abs(Hp) > 1e-12)
+            bw = int(np.max(nz_p.row - nz_p.col)) if nz_p.nnz > 0 else 0
+            if 0 <= bw <= q // 3:
+                ab0 = _pack_lower_banded(Hp, bw)
+                jitter = 0.0
+                max_jitter = max(float(min_eig) * 1e3, 1e-3)
+                for _ in range(5):
+                    if jitter > max_jitter:
+                        break
+                    try:
+                        ab = ab0 if jitter == 0.0 else ab0.copy()
+                        if jitter > 0.0:
+                            ab[0, :] += jitter
+                        cb = linalg.cholesky_banded(ab, lower=True)
+                        logdet = 2.0 * float(np.sum(np.log(cb[0, :])))
+                        fac = BandedCholeskyFactor(cb, bw, q)
+                        if return_info:
+                            return fac, perm, logdet, float(jitter)
+                        return fac, perm, logdet
+                    except linalg.LinAlgError:
+                        jitter = min_eig if jitter == 0.0 else jitter * 10.0
 
     jitter = 0.0
     max_jitter = max(float(min_eig) * 1e3, 1e-3)
@@ -255,6 +287,29 @@ def sample_from_rcm_cholesky(
     delta = np.empty_like(delta_perm)
     delta[perm, :] = delta_perm
     return mean[None, :] + delta.T
+
+
+def quad_form_from_rcm_cholesky(
+    L_perm: Any,
+    perm: np.ndarray,
+    J_2d: np.ndarray,
+) -> np.ndarray:
+    """
+    Compute epistemic predictive variances `v_k = J_k H^{-1} J_k^T = ||L^{-1} P J_k^T||_2^2`
+    directly from a dense or banded RCM Cholesky factor (zero dense q x q inversion).
+    """
+    J_arr = np.asarray(J_2d, dtype=np.float64)
+    if J_arr.ndim != 2:
+        raise ValueError(f"J_2d must be 2D [M, q], got shape {J_arr.shape}.")
+    M, q = J_arr.shape
+    if M == 0 or q == 0:
+        return np.zeros(M, dtype=np.float64)
+    rhs = np.ascontiguousarray(J_arr[:, perm].T)  # [q, M]
+    if isinstance(L_perm, BandedCholeskyFactor):
+        sol = linalg.solve_banded((L_perm.bw, 0), L_perm.cb, rhs)
+    else:
+        sol = linalg.solve_triangular(L_perm, rhs, lower=True)
+    return np.sum(sol * sol, axis=0)
 
 
 def louis_auto_gamma(

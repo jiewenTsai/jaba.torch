@@ -1,6 +1,7 @@
 # Exports for jaba.torch v1.0.0 (persistent PyTorch worker, zero lumos / R torch dependency)
 
 export(cvb)
+export(predict_linearized)
 export(iwvi)
 export(gvaq)
 export(gva)

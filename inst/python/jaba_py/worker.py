@@ -146,6 +146,58 @@ def _load_external_solver_file(solver_file: str) -> None:
     _LOADED_SOLVER_FILES[abs_path] = mtime
 
 
+_FIT_CACHE: Dict[str, Any] = {}
+_FIT_COUNTER: int = 0
+
+
+def _cache_laplace_fit(eng: Any, res: Any) -> Optional[str]:
+    global _FIT_COUNTER
+    if getattr(res, "_laplace_state", None) is None:
+        return None
+    _FIT_COUNTER += 1
+    fid = f"fit_{os.getpid()}_{_FIT_COUNTER}"
+    if len(_FIT_CACHE) >= 8:
+        _FIT_CACHE.pop(next(iter(_FIT_CACHE)))
+    _FIT_CACHE[fid] = (eng, res)
+    return fid
+
+
+def _handle_predict_linearized(req: Dict[str, Any]) -> Dict[str, Any]:
+    fid = req.get("fit_id")
+    if not fid or fid not in _FIT_CACHE:
+        raise RuntimeError(
+            f"predict_linearized: fit_id '{fid}' is not cached in the active worker "
+            "(the worker may have been restarted or >8 newer fits were run). Refit with cvb() first."
+        )
+    eng, res = _FIT_CACHE[fid]
+    outcome = req.get("outcome")
+    theta = req.get("theta")
+    level = float(req.get("level", 0.95))
+    out_json_path = req["out"]
+    out_bin_path = req.get("out_bin") or (out_json_path + ".bin")
+
+    pred = eng.predict_linearized(res, outcome=outcome, theta=theta, level=level)
+    arrays_to_pack = {k: np.asarray(v, dtype=np.float64) for k, v in pred.items()}
+    res_manifest = _write_result_bin(out_bin_path, arrays_to_pack)
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "pyjaba_version": PYJABA_VERSION,
+        "keys": list(arrays_to_pack.keys()),
+        "result_bin": os.path.basename(out_bin_path),
+        "result_manifest": res_manifest,
+    }
+    with open(out_json_path, "w", encoding="utf-8") as of:
+        json.dump(payload, of, allow_nan=False)
+    return {
+        "id": req.get("id"),
+        "ok": True,
+        "out": out_json_path,
+        "out_bin": out_bin_path,
+        "keys": list(arrays_to_pack.keys()),
+        "rss_mb": _get_rss_mb(),
+    }
+
+
 def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     spec_path = req["spec"]
     data_path = req["data"]
@@ -249,6 +301,9 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
                 )
 
     res = eng.fit(method=method, **fit_kwargs)
+    fit_id = _cache_laplace_fit(eng, res)
+    if fit_id is not None:
+        res.diagnostics["fit_id"] = fit_id
 
     arrays_to_pack: Dict[str, Optional[np.ndarray]] = {
         "estimate": np.asarray(res.estimate, dtype=np.float64),
@@ -376,6 +431,10 @@ def main() -> None:
                 gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
+            elif cmd == "predict_linearized":
+                reply = _handle_predict_linearized(req)
+                _send(reply)
+                gc.collect()
             else:
                 _send({"id": req_id, "ok": False, "error": f"Unknown worker command: '{cmd}'"})
         except Exception as exc:

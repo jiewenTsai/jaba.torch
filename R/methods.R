@@ -63,11 +63,13 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
                 outer_gh = 5L, S = 1000L, M = 800L, k_stop = 0.7,
                 curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
                 louis_gamma = NULL, fisher_mc_draws = 32L,
+                sparse_curvature = c("auto", "on", "off"),
                 align = FALSE, compile = "auto",
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
   curvature <- match.arg(curvature)
+  sparse_curvature <- match.arg(sparse_curvature)
   compile <- .normalize_compile_arg(compile)
   jaba.graph::graph_method(
     name = "cvb",
@@ -83,6 +85,7 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
       curvature = curvature,
       louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
       fisher_mc_draws = as.integer(fisher_mc_draws),
+      sparse_curvature = sparse_curvature,
       align = isTRUE(align),
       compile = compile,
       threads = as.integer(threads),
@@ -721,11 +724,77 @@ torch_fit_graph_core <- function(method, g) {
       convergence = if (isTRUE(res$converged)) 0L else 1L,
       diagnostics = c(
         res$diagnostics,
-        list(export_sec = export_sec, ipc_sec = ipc_sec, rss_mb = reply$rss_mb, alignment = align_info)
+        list(
+          export_sec = export_sec,
+          ipc_sec = ipc_sec,
+          rss_mb = reply$rss_mb,
+          alignment = align_info,
+          worker_threads = as.integer(a$threads %||% 1L),
+          worker_python = a$python
+        )
       )
     ),
     class = "jaba_torch_fit"
   )
+}
+
+#' Linearized Laplace / GGN predictive distribution for a `cvb()` fit
+#'
+#' Computes deterministic function-space predictive means, epistemic standard
+#' deviations, credible intervals, and MacKay probit-approximated probabilities
+#' (`bernoulli(logit)` / `bernoulli_3pl` / `bernoulli_4pl`) or analytical probit /
+#' Gaussian predictive SDs using the fit's dense or banded RCM Cholesky factor.
+#'
+#' @param fit A `jaba_graph_fit` or `jaba_torch_fit` object produced by `cvb()`.
+#' @param outcome Optional character name of the outcome variable (defaults to the first outcome).
+#' @param theta Optional numeric vector or matrix of latent ability values at which to evaluate
+#'   predictions (defaults to the fitted posterior unit means `unit_scores$mean`).
+#' @param level Credible interval probability level in `(0, 1)` (default `0.95`).
+#' @return A named list of numeric arrays containing `eta_mean`, `eta_sd`, `eta_lower`,
+#'   `eta_upper`, and (when applicable) `prob_mean`, `prob_lower`, `prob_upper`, or `y_sd`.
+#' @export
+predict_linearized <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
+  raw <- if (inherits(fit, "jaba_torch_fit")) {
+    fit
+  } else if (is.list(fit) && inherits(fit$raw, "jaba_torch_fit")) {
+    fit$raw
+  } else {
+    stop("predict_linearized(): `fit` must be a `cvb()` fit returned by jaba.torch.", call. = FALSE)
+  }
+  fid <- raw$diagnostics$fit_id
+  if (is.null(fid) || !nzchar(as.character(fid))) {
+    stop("predict_linearized(): this fit has no cached Laplace state (use cvb()).", call. = FALSE)
+  }
+  td <- tempfile("jaba_pl_")
+  dir.create(td, recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(td, recursive = TRUE, force = TRUE), add = TRUE)
+  out_json <- file.path(td, "pred.json")
+  out_bin <- file.path(td, "pred.bin")
+
+  th_arg <- if (is.null(theta)) {
+    NULL
+  } else if (is.matrix(theta)) {
+    lapply(seq_len(nrow(theta)), function(i) as.numeric(theta[i, ]))
+  } else {
+    as.numeric(theta)
+  }
+
+  req <- list(
+    cmd = "predict_linearized",
+    fit_id = as.character(fid),
+    outcome = if (is.null(outcome)) NULL else as.character(outcome)[1L],
+    theta = th_arg,
+    level = as.numeric(level)[1L],
+    out = normalizePath(out_json, winslash = "/", mustWork = FALSE),
+    out_bin = normalizePath(out_bin, winslash = "/", mustWork = FALSE)
+  )
+  worker_send_request(
+    req,
+    threads = raw$diagnostics$worker_threads %||% 1L,
+    python = raw$diagnostics$worker_python
+  )
+  meta <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
+  read_result_bin(out_bin, meta$result_manifest)
 }
 
 fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)

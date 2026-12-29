@@ -157,3 +157,37 @@ test_that("PyTorch 2.x compile = TRUE matches eager mode to machine precision in
   expect_equal(as.numeric(logLik(f_off)), as.numeric(logLik(f_on)), tolerance = 1e-5)
   expect_lt(max(abs(coef(f_off) - coef(f_on))), 1e-4)
 })
+
+test_that("Sparse Louis-GGN and predict_linearized() work end-to-end in jaba.torch", {
+  skip_if_no_jaba_py()
+  set.seed(906)
+  N <- 100L; J <- 6L
+  th <- rnorm(N)
+  a_t <- seq(0.8, 1.3, length.out = J)
+  b_t <- seq(-1.0, 1.0, length.out = J)
+  Y <- matrix(rbinom(N * J, 1L, plogis(outer(th, a_t, "*") - matrix(b_t, N, J, byrow = TRUE))), N, J)
+  d <- jaba.graph::jaba_data(Y, quiet = TRUE)
+  m <- jaba.graph::jaba_model({
+    a     ~ lognormal(0, 0.5, dim = J)
+    b     ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y     ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
+  })
+  g <- jaba.graph::jaba_graph(m, d)
+  f_dense  <- jaba.graph::fit(g, cvb(points = 9L, curvature = "louis_ggn", sparse_curvature = "off", S = 150L, seed = 1L))
+  f_sparse <- jaba.graph::fit(g, cvb(points = 9L, curvature = "louis_ggn", sparse_curvature = "on",  S = 150L, seed = 1L))
+  expect_true(f_sparse$converged)
+  expect_true(isTRUE(f_sparse$diagnostics$sparse_curvature))
+  expect_true(isTRUE(f_sparse$diagnostics$banded_cholesky))
+  expect_equal(as.numeric(logLik(f_dense)), as.numeric(logLik(f_sparse)), tolerance = 1e-8)
+
+  p_in <- predict_linearized(f_sparse)
+  expect_equal(dim(p_in$eta_mean), c(N, J))
+  expect_equal(dim(p_in$prob_mean), c(N, J))
+  expect_true(all(p_in$eta_sd > 0))
+  expect_true(all(p_in$prob_lower <= p_in$prob_mean & p_in$prob_mean <= p_in$prob_upper))
+
+  p_grid <- predict_linearized(f_sparse, theta = seq(-2, 2, length.out = 9L), level = 0.90)
+  expect_equal(dim(p_grid$prob_mean), c(9L, J))
+  expect_true(all(apply(p_grid$prob_mean, 2L, diff) > 0))
+})
