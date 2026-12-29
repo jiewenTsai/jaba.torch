@@ -1880,7 +1880,28 @@ def solve_cvb(
     # outer quadrature/PSIS nodes with the exact requested curvature.
     outer_prop_curv = "louis_ggn" if str(curvature).lower() == "fisher_mc" else None
 
-    if eng.n_colors > 24 and eng.q_u > 0 and eng.d_theta > 0:
+    def _ast_uses_any(node: Any, names_set: set) -> bool:
+        if not isinstance(node, dict):
+            return False
+        k = node.get("kind")
+        if k == "var":
+            return str(node.get("name", "")) in names_set
+        if k == "index":
+            if _ast_uses_any(node.get("target"), names_set):
+                return True
+            return any(_ast_uses_any(ix, names_set) for ix in (node.get("idx") or []))
+        if k == "call":
+            return any(_ast_uses_any(a, names_set) for a in (node.get("args") or []))
+        return False
+
+    h_var_names = {str(blk["var"]) for blk in eng.l3_blocks}
+    h_in_l2_prior = any(
+        _ast_uses_any(arg_ast, h_var_names)
+        for blk in eng.l2_blocks
+        for arg_ast in (blk.get("arg_asts") or [])
+    )
+
+    if eng.n_colors > 24 and eng.q_u > 0 and eng.d_theta > 0 and not h_in_l2_prior:
         # Fast joint analytic L-BFGS-B over (u, h) avoids repeated expensive dense Hessians
         # during the outer mode search (Quick Win 3: rescues large-J cvb()).
         z_joint = [z_anchor[0]]
@@ -2153,11 +2174,52 @@ def _vi_cond_coloring(
     if J_plate < 4 or len(global_indices) > 12:
         return eng.hess_rows, eng.hess_cols, eng.color_groups
 
-    # Verify every outcome plate matches J_plate (no cross-item sums in eta)
+    # Verify ALL outcomes share a single explicit plate variable and EVERY occurrence of every
+    # plate-indexed Layer 2 variable in every outcome AST is strictly indexed on axis 0 by that
+    # exact plate symbol (prevents corrupting dense regression blocks like `X %*% beta` or
+    # aliasing equal-sized crossed plates).
+    outcome_plates = {ov.get("plate") for ov in eng.outcomes}
+    if len(outcome_plates) != 1:
+        return eng.hess_rows, eng.hess_cols, eng.color_groups
+    plate_sym = next(iter(outcome_plates))
+    if not plate_sym:
+        return eng.hess_rows, eng.hess_cols, eng.color_groups
+
+    plated_u_vars = {
+        str(blk["var"]) for blk, _, _, shp in eng.u_slices if len(shp) >= 1 and shp[0] > 1
+    }
+
+    def _ast_plate_safe(node: Any) -> bool:
+        if not isinstance(node, dict):
+            return True
+        k = node.get("kind")
+        if k == "var":
+            return str(node.get("name", "")) not in plated_u_vars
+        if k == "index":
+            tgt = node.get("target")
+            idx_list = node.get("idx") or []
+            if isinstance(tgt, dict) and tgt.get("kind") == "var" and str(tgt.get("name", "")) in plated_u_vars:
+                if len(idx_list) == 0:
+                    return False
+                ix0 = idx_list[0]
+                if not (isinstance(ix0, dict) and ix0.get("kind") == "var" and ix0.get("name") == plate_sym):
+                    return False
+                return all(_ast_plate_safe(ix) for ix in idx_list[1:])
+            return _ast_plate_safe(tgt) and all(_ast_plate_safe(ix) for ix in idx_list)
+        if k == "call":
+            return all(_ast_plate_safe(a) for a in (node.get("args") or []))
+        return True
+
     for ov in eng.outcomes:
         pk = eng.outcome_packs[ov["name"]]
         if pk["r_max"] > J_plate:
             return eng.hess_rows, eng.hess_cols, eng.color_groups
+        if not _ast_plate_safe(ov.get("eta_ast")):
+            return eng.hess_rows, eng.hess_cols, eng.color_groups
+        extra_d = ov.get("extra_asts") if isinstance(ov.get("extra_asts"), dict) else {}
+        for east in extra_d.values():
+            if not _ast_plate_safe(east):
+                return eng.hess_rows, eng.hess_cols, eng.color_groups
 
     rows_l: List[int] = []
     cols_l: List[int] = []
@@ -2700,7 +2762,12 @@ def solve_gvaq(
         phi_det = torch.tensor(phi_hat, dtype=torch.float64, device=eng.device)
         mu_det, _, L_det = _unpack_phi(phi_det, eng.d_theta, full_cov)
 
-    if se == "schur" and p_psi > 0:
+    se_eff = "schur" if str(se).lower() in ("auto", "schur") else str(se).lower()
+    if p_psi == 0:
+        draws_u = np.zeros((S_draws, 0), dtype=np.float64)
+        draws_h = np.zeros((S_draws, 0), dtype=np.float64)
+        se_meta = {"se_method": "none"}
+    elif se_eff == "schur":
         draws_u, draws_h, se_meta = _compute_schur_vcov(eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng)
     else:
         # Fallback fast diagonal/conditional Hessian
@@ -2924,7 +2991,12 @@ def solve_amvi(
         final_elbo = float((-neg_gvaq_elbo(torch.tensor(psi_hat, dtype=torch.float64, device=eng.device), phi_det)).item())
         mu_det, _, L_det = _unpack_phi(phi_det, eng.d_theta, full_cov)
 
-    if se == "schur" and p_psi > 0:
+    se_eff = "schur" if str(se).lower() in ("auto", "schur") else str(se).lower()
+    if p_psi == 0:
+        draws_u = np.zeros((S_draws, 0), dtype=np.float64)
+        draws_h = np.zeros((S_draws, 0), dtype=np.float64)
+        se_meta = {"se_method": "none"}
+    elif se_eff == "schur":
         draws_u, draws_h, se_meta = _compute_schur_vcov(eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng)
     else:
         psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)

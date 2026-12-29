@@ -553,7 +553,7 @@ def variational_objective(
         @variational_objective("my_mc_elbo", se="schur")
         def my_elbo(ctx, K=16):
             z = ctx.sample_z(K)
-            return ctx.log_joint(z).mean(dim=1) + ctx.kl_neg
+            return ctx.log_lik(z).mean(dim=1) + ctx.kl_neg
     """
     default_se = str(se)
     default_use_prior = bool(use_prior)
