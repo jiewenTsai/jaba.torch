@@ -29,11 +29,15 @@ from .ast_eval import eval_ast
 from .ops import (
     _LOG_2PI,
     biject_block,
+    compiled_kernels,
+    ensure_torch_2x,
     flatten_fortran_np,
     gh_grid_nd,
     log_prior_block,
+    maybe_compile,
     outcome_loglik_safe,
     psis_smooth_log_weights,
+    resolve_compile_flag,
     resolve_device,
 )
 from .sparse_hess import (
@@ -176,6 +180,7 @@ class GLLVAMPyTorchEngine:
         threads: int = 1,
         device: str = "cpu",
     ):
+        ensure_torch_2x()
         if threads is not None and int(threads) > 0:
             torch.set_num_threads(int(threads))
         t0 = time.perf_counter()
@@ -589,6 +594,24 @@ class GLLVAMPyTorchEngine:
         return ll_total + lp_z
 
     def _solve_unit_modes(
+        self,
+        param_env_det: Dict[str, torch.Tensor],
+        z_init: Optional[torch.Tensor] = None,
+        newton_steps: int = 6,
+        disc_state: Optional[Dict[str, torch.Tensor]] = None,
+        disc_spec: Optional[Dict[str, Any]] = None,
+        disc_c_idx: Optional[int] = None,
+        disc_A_t: Optional[torch.Tensor] = None,
+        unit_idx: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        with compiled_kernels(False):
+            return self._solve_unit_modes_impl(
+                param_env_det, z_init=z_init, newton_steps=newton_steps,
+                disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx,
+                disc_A_t=disc_A_t, unit_idx=unit_idx,
+            )
+
+    def _solve_unit_modes_impl(
         self,
         param_env_det: Dict[str, torch.Tensor],
         z_init: Optional[torch.Tensor] = None,
@@ -1729,6 +1752,23 @@ class GLLVAMPyTorchEngine:
         fisher_mc_draws: int = 32,
         seed: int = 1,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
+        """Dispatch Layer 2 curvature estimation in eager mode (double-backward safe)."""
+        with compiled_kernels(False):
+            return self._curvature_u_impl(
+                u, h, z_cache=z_cache, curvature=curvature,
+                louis_gamma=louis_gamma, fisher_mc_draws=fisher_mc_draws, seed=seed,
+            )
+
+    def _curvature_u_impl(
+        self,
+        u: np.ndarray,
+        h: np.ndarray,
+        z_cache: Any = None,
+        curvature: str = "auto",
+        louis_gamma: Optional[float] = None,
+        fisher_mc_draws: int = 32,
+        seed: int = 1,
+    ) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Dispatch Layer 2 curvature estimation: auto/hessian/ggn/louis_ggn/fisher_mc."""
         curv_req = str(curvature).lower()
         valid = ("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")
@@ -1868,7 +1908,17 @@ class GLLVAMPyTorchEngine:
             raise ValueError(
                 f"Unknown solver '{method}'. Registered solvers: {sorted(SOLVER_REGISTRY)}."
             )
-        return SOLVER_REGISTRY[method](self, **kwargs)
+        compile_opt = kwargs.get("compile", "auto")
+        n_obs_tot = int(sum(int(ov.get("n_obs", 0)) for ov in self.outcomes))
+        steps_hint = int(kwargs.get("steps", 0) or kwargs.get("maxiter", 0) or 0)
+        use_compile = resolve_compile_flag(compile_opt, n_obs=n_obs_tot, steps=steps_hint, device=self.device)
+        kwargs_call = dict(kwargs)
+        kwargs_call["_use_compile"] = use_compile
+        with compiled_kernels(use_compile):
+            res = SOLVER_REGISTRY[method](self, **kwargs_call)
+        res.diagnostics["torch_version"] = str(torch.__version__)
+        res.diagnostics["torch_compile"] = bool(use_compile)
+        return res
 
 
 @register_solver("cvb")
@@ -2693,6 +2743,25 @@ def _detect_item_sliced_schur(
 
 
 def _compute_schur_vcov(
+    eng: GLLVAMPyTorchEngine,
+    neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+    psi_hat: np.ndarray,
+    phi_hat: np.ndarray,
+    S_draws: int,
+    rng: np.random.Generator,
+    unit_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor, torch.Tensor], torch.Tensor]] = None,
+    gh_x: Optional[torch.Tensor] = None,
+    gh_w: Optional[torch.Tensor] = None,
+    full_cov: Optional[bool] = None,
+) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+    with compiled_kernels(False):
+        return _compute_schur_vcov_impl(
+            eng, neg_obj_fn, psi_hat, phi_hat, S_draws, rng,
+            unit_obj_fn=unit_obj_fn, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
+        )
+
+
+def _compute_schur_vcov_impl(
     eng: GLLVAMPyTorchEngine,
     neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
     psi_hat: np.ndarray,
@@ -3872,10 +3941,11 @@ def solve_gvaq(
         draws_h = np.zeros((S_draws, 0), dtype=np.float64)
         se_meta = {"se_method": "none"}
     elif se_eff == "schur":
-        draws_u, draws_h, se_meta = _compute_schur_vcov(
-            eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
-            unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
-        )
+        with compiled_kernels(False):
+            draws_u, draws_h, se_meta = _compute_schur_vcov(
+                eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
+                unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
+            )
     else:
         # Fallback fast diagonal/conditional Hessian
         psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
@@ -4038,6 +4108,8 @@ def solve_amvi(
         encoder[-1].bias[eng.d_theta : 2 * eng.d_theta] = -0.35
 
     n_enc_params = sum(int(p.numel()) for p in encoder.parameters())
+    use_compile_enc = bool(_.get("_use_compile", False))
+    encoder_fwd, _ = maybe_compile(encoder, enabled=use_compile_enc, dynamic=True)
 
     u_init, h_init = eng._smart_init()
     u_param = torch.tensor(u_init, dtype=torch.float64, device=eng.device, requires_grad=(eng.q_u > 0))
@@ -4058,11 +4130,11 @@ def solve_amvi(
             perm_b = torch.randperm(n_active, generator=gen, device=eng.device)[: int(batch)]
             b_idx = obs_units[perm_b]
             scale_n = float(n_active) / float(len(b_idx))
-            phi_b = encoder(X_feat[b_idx])
+            phi_b = encoder_fwd(X_feat[b_idx])
         else:
             b_idx = obs_units if n_active < eng.n_units else None
             scale_n = 1.0
-            phi_b = encoder(X_feat[b_idx] if b_idx is not None else X_feat)
+            phi_b = encoder_fwd(X_feat[b_idx] if b_idx is not None else X_feat)
         mu_b, lsd_b, L_b = _unpack_phi(phi_b, eng.d_theta, full_cov)
         u_elbo = _unit_elbo_1d_gh(eng, mu_b, lsd_b, L_b, p_e, gh_x, gh_w, unit_idx=b_idx)
         elbo = u_elbo.sum() * scale_n + lp_u + lp_h
@@ -4129,10 +4201,11 @@ def solve_amvi(
         draws_h = np.zeros((S_draws, 0), dtype=np.float64)
         se_meta = {"se_method": "none"}
     elif se_eff == "schur":
-        draws_u, draws_h, se_meta = _compute_schur_vcov(
-            eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
-            unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
-        )
+        with compiled_kernels(False):
+            draws_u, draws_h, se_meta = _compute_schur_vcov(
+                eng, neg_gvaq_elbo, psi_hat, phi_hat, S_draws, rng,
+                unit_obj_fn=neg_gvaq_unit_chunk, gh_x=gh_x, gh_w=gh_w, full_cov=full_cov,
+            )
     else:
         psi_t = torch.tensor(psi_hat, dtype=torch.float64, device=eng.device, requires_grad=True)
         nll = neg_gvaq_elbo(psi_t, phi_det)

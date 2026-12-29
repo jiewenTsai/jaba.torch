@@ -135,3 +135,25 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
   expect_true(f_cosh$converged)
   expect_equal(as.numeric(logLik(f_cvb)), as.numeric(logLik(f_cosh)), tolerance = 1e-4)
 })
+
+test_that("PyTorch 2.x compile = TRUE matches eager mode to machine precision in jaba.torch", {
+  skip_if_no_jaba_py()
+  set.seed(905)
+  N <- 80L; J <- 5L
+  th <- rnorm(N); b_t <- seq(-0.8, 0.8, length.out = J)
+  Y <- matrix(rbinom(N * J, 1L, plogis(outer(th, b_t, "-"))), N, J)
+  d <- jaba.graph::jaba_data(Y, quiet = TRUE)
+  m <- jaba.graph::jaba_model({
+    b     ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y     ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  })
+  g <- jaba.graph::jaba_graph(m, d)
+  f_off <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 1L, compile = FALSE))
+  f_on  <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 1L, compile = TRUE))
+  expect_true(f_on$converged)
+  expect_true(isTRUE(f_on$diagnostics$torch_compile))
+  expect_false(isTRUE(f_off$diagnostics$torch_compile))
+  expect_equal(as.numeric(logLik(f_off)), as.numeric(logLik(f_on)), tolerance = 1e-5)
+  expect_lt(max(abs(coef(f_off) - coef(f_on))), 1e-4)
+})

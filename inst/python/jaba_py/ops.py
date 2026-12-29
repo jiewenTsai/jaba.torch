@@ -9,6 +9,7 @@ Stateless mathematical primitives & extension registries for pyjaba (float64 PyT
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -16,8 +17,105 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+MIN_TORCH_VERSION: Tuple[int, int] = (2, 0)
 _LOG_2PI = math.log(2.0 * math.pi)
 _SQRT_2 = math.sqrt(2.0)
+
+_USE_COMPILED_KERNELS: bool = False
+_COMPILED_OUTCOME_CACHE: Dict[Tuple[str, str], Callable[..., torch.Tensor]] = {}
+_COMPILED_FN_CACHE: Dict[Tuple[int, bool, str], Any] = {}
+_COMPILE_RUNTIME_OK: Optional[bool] = None
+
+
+def torch_version_tuple() -> Tuple[int, int]:
+    """Return (major, minor) tuple for the installed PyTorch runtime."""
+    base = str(torch.__version__).split("+", 1)[0].split("a", 1)[0].split("b", 1)[0].split("rc", 1)[0]
+    parts = base.split(".")
+    return (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+
+
+def ensure_torch_2x() -> None:
+    """Enforce PyTorch >= 2.0 requirement."""
+    ver = torch_version_tuple()
+    if ver < MIN_TORCH_VERSION:
+        raise RuntimeError(
+            f"pyjaba requires PyTorch >= {MIN_TORCH_VERSION[0]}.{MIN_TORCH_VERSION[1]} "
+            f"(found {torch.__version__}). Please upgrade with: pip install 'torch>=2.1'"
+        )
+
+
+def torch_compile_available() -> bool:
+    """Return True if PyTorch 2.x torch.compile() is present and not disabled by runtime failure."""
+    if _COMPILE_RUNTIME_OK is False:
+        return False
+    return torch_version_tuple() >= (2, 0) and hasattr(torch, "compile")
+
+
+def resolve_compile_flag(
+    compile_opt: Any,
+    n_obs: int = 0,
+    steps: int = 0,
+    device: Optional[torch.device] = None,
+) -> bool:
+    """
+    Resolve compile='auto' | 'on' | 'off' | bool into a boolean.
+    'auto' activates torch.compile on CUDA or large-scale workloads (n_obs >= 50,000 and steps >= 150)
+    so small sub-second CPU fits avoid one-time TorchInductor warmup overhead.
+    """
+    if not torch_compile_available():
+        return False
+    if isinstance(compile_opt, bool):
+        return compile_opt
+    mode = str(compile_opt or "auto").strip().lower()
+    if mode in ("on", "true", "1", "yes"):
+        return True
+    if mode in ("off", "false", "0", "no"):
+        return False
+    if mode == "auto":
+        is_cuda = (device is not None) and (str(device).startswith("cuda"))
+        return bool(is_cuda or (int(n_obs) >= 50_000 and int(steps) >= 150))
+    raise ValueError(f"Unsupported compile option '{compile_opt}' (use 'auto', 'off', 'on', True, or False).")
+
+
+def maybe_compile(
+    obj: Any,
+    enabled: bool = False,
+    dynamic: bool = True,
+    mode: str = "default",
+) -> Tuple[Any, bool]:
+    """
+    Wrap a callable or nn.Module with PyTorch 2.x torch.compile() when `enabled=True`.
+    Caches non-Module callables across calls in persistent workers and falls back cleanly
+    to eager execution if TorchInductor is unavailable on the host.
+    """
+    global _COMPILE_RUNTIME_OK
+    if not enabled or not torch_compile_available():
+        return obj, False
+    is_mod = isinstance(obj, torch.nn.Module)
+    key = (id(obj), bool(dynamic), str(mode))
+    if not is_mod and key in _COMPILED_FN_CACHE:
+        return _COMPILED_FN_CACHE[key], True
+    try:
+        compiled = torch.compile(obj, dynamic=dynamic, mode=mode)
+        if not is_mod:
+            _COMPILED_FN_CACHE[key] = compiled
+        _COMPILE_RUNTIME_OK = True
+        return compiled, True
+    except Exception:
+        _COMPILE_RUNTIME_OK = False
+        return obj, False
+
+
+@contextmanager
+def compiled_kernels(enabled: bool):
+    """Enable TorchInductor-compiled inner outcome kernels for first-order optimization loops."""
+    global _USE_COMPILED_KERNELS
+    prev = _USE_COMPILED_KERNELS
+    _USE_COMPILED_KERNELS = bool(enabled and torch_compile_available())
+    try:
+        yield _USE_COMPILED_KERNELS
+    finally:
+        _USE_COMPILED_KERNELS = prev
 
 BIJECTOR_REGISTRY: Dict[str, Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]] = {}
 PRIOR_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
@@ -773,6 +871,28 @@ def _out_student_t(y, eta, valid_mask, link, extra):
     )
 
 
+def _compiled_bernoulli_logit(y: torch.Tensor, eta: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
+    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    return (y_f * eta_s - F.softplus(eta_s)) * valid_mask.to(torch.float64)
+
+
+def _compiled_normal_identity(
+    y: torch.Tensor, eta: torch.Tensor, sd: torch.Tensor, valid_mask: torch.Tensor
+) -> torch.Tensor:
+    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
+    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    sd_s = torch.clamp(torch.where(valid_mask, sd, torch.ones_like(eta_s)), min=1e-12)
+    z = (y_f - eta_s) / sd_s
+    return (-0.5 * _LOG_2PI - torch.log(sd_s) - 0.5 * z * z) * valid_mask.to(torch.float64)
+
+
+def _compiled_poisson_log(y: torch.Tensor, eta: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
+    eta_s = torch.clamp(torch.where(valid_mask, eta, torch.zeros_like(eta)), min=-30.0, max=30.0)
+    return (y_f * eta_s - torch.exp(eta_s) - torch.lgamma(y_f + 1.0)) * valid_mask.to(torch.float64)
+
+
 def outcome_loglik_safe(
     y: torch.Tensor,
     eta: torch.Tensor,
@@ -781,7 +901,29 @@ def outcome_loglik_safe(
     link: str,
     extra: Dict[str, torch.Tensor],
 ) -> torch.Tensor:
+    global _COMPILE_RUNTIME_OK
     if dist not in OUTCOME_REGISTRY:
         raise ValueError(f"Unsupported outcome distribution '{dist}'. Registered: {sorted(OUTCOME_REGISTRY)}")
+    if _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False and not torch.is_grad_enabled() or (
+        _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False
+    ):
+        ckey = (dist, link)
+        if ckey in (("bernoulli", "logit"), ("bern", "logit"), ("normal", "identity"), ("poisson", "log"), ("pois", "log")):
+            try:
+                fn_c = _COMPILED_OUTCOME_CACHE.get(ckey)
+                if fn_c is None:
+                    base_fn = (
+                        _compiled_bernoulli_logit
+                        if ckey[0] in ("bernoulli", "bern")
+                        else (_compiled_normal_identity if ckey[0] == "normal" else _compiled_poisson_log)
+                    )
+                    fn_c = torch.compile(base_fn, dynamic=True)
+                    _COMPILED_OUTCOME_CACHE[ckey] = fn_c
+                vm_b = valid_mask.to(torch.bool)
+                if ckey[0] == "normal":
+                    return fn_c(y, eta, extra["sd"], vm_b)
+                return fn_c(y, eta, vm_b)
+            except Exception:
+                _COMPILE_RUNTIME_OK = False
     ll = OUTCOME_REGISTRY[dist](y, eta, valid_mask, link, extra)
     return ll * valid_mask.to(torch.float64)

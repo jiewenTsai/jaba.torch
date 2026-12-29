@@ -50,17 +50,25 @@
 #' @name jaba_torch_methods
 NULL
 
+.normalize_compile_arg <- function(compile) {
+  if (is.logical(compile) && length(compile) == 1L && !is.na(compile)) {
+    return(if (isTRUE(compile)) "on" else "off")
+  }
+  match.arg(as.character(compile)[1L], c("auto", "off", "on"))
+}
+
 #' @rdname jaba_torch_methods
 #' @export
 cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
                 outer_gh = 5L, S = 1000L, M = 800L, k_stop = 0.7,
                 curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
                 louis_gamma = NULL, fisher_mc_draws = 32L,
-                align = FALSE,
+                align = FALSE, compile = "auto",
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
   curvature <- match.arg(curvature)
+  compile <- .normalize_compile_arg(compile)
   jaba.graph::graph_method(
     name = "cvb",
     objective = NULL,
@@ -76,6 +84,7 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
       louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
       fisher_mc_draws = as.integer(fisher_mc_draws),
       align = isTRUE(align),
+      compile = compile,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -100,13 +109,14 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
 iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
                  optimizer = c("auto", "adam", "lbfgs"), steps = 800L, lr = 0.04, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
-                 polish = 40L, amortized = FALSE, hidden = 64L, align = FALSE,
+                 polish = 40L, amortized = FALSE, hidden = 64L, align = FALSE, compile = "auto",
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("iwvi", ...)
   rule <- match.arg(rule)
   optimizer <- match.arg(optimizer)
   cov <- match.arg(cov)
   se <- match.arg(se)
+  compile <- .normalize_compile_arg(compile)
   K_int <- as.integer(K)
   amort <- isTRUE(amortized)
   jaba.graph::graph_method(
@@ -128,6 +138,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
       amortized = amort,
       hidden = as.integer(hidden),
       align = isTRUE(align),
+      compile = compile,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -151,11 +162,12 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
 #' @export
 gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
-                polish = 40L, align = FALSE,
+                polish = 40L, align = FALSE, compile = "auto",
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("gva", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
+  compile <- .normalize_compile_arg(compile)
   jaba.graph::graph_method(
     name = "gva",
     objective = NULL,
@@ -169,6 +181,7 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
       se = se,
       polish = as.integer(polish),
       align = isTRUE(align),
+      compile = compile,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -192,11 +205,12 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
 #' @export
 gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
-                 align = FALSE,
+                 align = FALSE, compile = "auto",
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("gvaq", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
+  compile <- .normalize_compile_arg(compile)
   jaba.graph::graph_method(
     name = "gvaq",
     objective = NULL,
@@ -208,6 +222,7 @@ gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
       cov = cov,
       se = se,
       align = isTRUE(align),
+      compile = compile,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -232,11 +247,12 @@ gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
 amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
                  lr = 0.02, polish = 30L, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
-                 align = FALSE,
+                 align = FALSE, compile = "auto",
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("amvi", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
+  compile <- .normalize_compile_arg(compile)
   jaba.graph::graph_method(
     name = "amvi",
     objective = NULL,
@@ -252,6 +268,7 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
       cov = cov,
       se = se,
       align = isTRUE(align),
+      compile = compile,
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),

@@ -240,7 +240,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
                     fit_kwargs[k_ext] = v_ext
 
         if fn_target is not None and check_unknown:
-            plumbing = transport_keys | {"seed"} | mapped_aliases
+            plumbing = transport_keys | {"seed", "compile"} | mapped_aliases
             unknown = [k for k, v in args.items() if v is not None and k not in accepted and k not in plumbing]
             if unknown:
                 acc_str = ", ".join(sorted(accepted)) if accepted else "(none)"

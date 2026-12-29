@@ -20,7 +20,7 @@ Suggests:
     jaba.rcpp,
     parallel,
     testthat (>= 3.0.0)
-SystemRequirements: Python (>= 3.9) with PyTorch, NumPy, and SciPy
+SystemRequirements: Python (>= 3.10) with PyTorch (>= 2.1), NumPy, and SciPy
 License: GPL (>= 3)
 URL: https://github.com/jiewenTsai/jaba.torch
 BugReports: https://github.com/jiewenTsai/jaba.torch/issues

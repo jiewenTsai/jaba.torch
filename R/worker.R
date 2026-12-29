@@ -72,7 +72,14 @@ jaba_py_available <- function(python = NULL) {
   res <- tryCatch(
     processx::run(
       py,
-      args = c("-c", "import torch, numpy, scipy; print(torch.__version__)"),
+      args = c(
+        "-c",
+        paste(
+          "import sys, torch, numpy, scipy;",
+          "ver = tuple(int(x) for x in torch.__version__.split('+')[0].split('a')[0].split('b')[0].split('rc')[0].split('.')[:2]);",
+          "sys.exit(0 if ver >= (2, 0) else 2)"
+        )
+      ),
       error_on_status = FALSE,
       timeout = 15,
       env = c("current", PYTHONDONTWRITEBYTECODE = "1", OMP_NUM_THREADS = "1")
@@ -104,7 +111,7 @@ jaba_py_sitrep <- function(python = NULL) {
         "-c",
         paste(
           "import torch, numpy, scipy, json;",
-          "d = {'torch': torch.__version__, 'numpy': numpy.__version__, 'scipy': scipy.__version__, 'cuda': torch.cuda.is_available()};",
+          "d = {'torch': torch.__version__, 'numpy': numpy.__version__, 'scipy': scipy.__version__, 'cuda': torch.cuda.is_available(), 'compile': hasattr(torch, 'compile'), 'torch_func': hasattr(torch, 'func')};",
           "import jaba_py;",
           "d['pyjaba_version'] = getattr(jaba_py, '__version__', None);",
           "d['schema_version'] = getattr(jaba_py, 'SCHEMA_VERSION', None);",
@@ -130,8 +137,8 @@ jaba_py_sitrep <- function(python = NULL) {
   cat(sprintf("  Python:    %s\n", if (nzchar(py)) py else "<not found>"))
   cat(sprintf("  Available: %s\n", avail))
   if (!is.null(ver)) {
-    cat(sprintf("  Packages:  torch %s, numpy %s, scipy %s (CUDA: %s)\n",
-                ver$torch, ver$numpy, ver$scipy, ver$cuda))
+    cat(sprintf("  Packages:  torch %s, numpy %s, scipy %s (CUDA: %s, torch.compile: %s)\n",
+                ver$torch, ver$numpy, ver$scipy, ver$cuda, isTRUE(ver$compile)))
     if (!is.null(ver$pyjaba_version) || !is.null(ver$schema_version)) {
       cat(sprintf("  Engine:    pyjaba %s (schema_version %s)\n",
                   ver$pyjaba_version %||% "<unknown>", ver$schema_version %||% "<unknown>"))
@@ -177,7 +184,7 @@ install_jaba_py <- function(envdir = file.path(tools::R_user_dir("jaba.torch", "
       if (!is.null(python) && nzchar(python)) v_args <- c(v_args, "--python", python)
       processx::run(uv_bin, args = v_args, echo = TRUE)
     }
-    t_args <- c("pip", "install", "--python", py_in_venv, "torch")
+    t_args <- c("pip", "install", "--python", py_in_venv, "torch>=2.1")
     if (!is.null(torch_index_url)) t_args <- c(t_args, "--index-url", torch_index_url)
     processx::run(uv_bin, args = t_args, echo = TRUE)
     processx::run(uv_bin, args = c("pip", "install", "--python", py_in_venv, "numpy", "scipy", extra_packages), echo = TRUE)
@@ -188,7 +195,7 @@ install_jaba_py <- function(envdir = file.path(tools::R_user_dir("jaba.torch", "
     if (!file.exists(py_in_venv)) {
       processx::run(base_py, args = c("-m", "venv", envdir), echo = TRUE)
     }
-    t_args <- c("-m", "pip", "install", "torch")
+    t_args <- c("-m", "pip", "install", "torch>=2.1")
     if (!is.null(torch_index_url)) t_args <- c(t_args, "--index-url", torch_index_url)
     processx::run(py_in_venv, args = t_args, echo = TRUE)
     processx::run(py_in_venv, args = c("-m", "pip", "install", "numpy", "scipy", extra_packages), echo = TRUE)

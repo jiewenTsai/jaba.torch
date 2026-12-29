@@ -18,6 +18,7 @@ cvb(
   louis_gamma = NULL,
   fisher_mc_draws = 32L,
   align = FALSE,
+  compile = "auto",
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -40,6 +41,7 @@ iwvi(
   amortized = FALSE,
   hidden = 64L,
   align = FALSE,
+  compile = "auto",
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -54,6 +56,7 @@ gvaq(
   cov = c("auto", "full", "diag"),
   se = c("schur", "naive"),
   align = FALSE,
+  compile = "auto",
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -70,6 +73,7 @@ gva(
   se = c("auto", "schur", "cond"),
   polish = 40L,
   align = FALSE,
+  compile = "auto",
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -88,6 +92,7 @@ amvi(
   cov = c("auto", "full", "diag"),
   se = c("schur", "naive"),
   align = FALSE,
+  compile = "auto",
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -115,6 +120,7 @@ amvi(
 \item{hidden}{Hidden layer width for the amortized recognition network (\code{amvi()} or \code{iwvi(amortized = TRUE)}).}
 \item{amortized}{Logical; when \code{TRUE}, \code{iwvi()} trains an amortized PyTorch MLP recognition network (equivalent to \code{amvi()}).}
 \item{align}{Logical; when \code{TRUE}, applies \code{\link[jaba.graph]{align_draws}} to resolve sign-flipping, label-switching, or orthogonal rotational symmetries.}
+\item{compile}{PyTorch 2.x \code{torch.compile()} mode: \code{"auto"} (default; enables Inductor kernel fusion on CUDA or large-scale fits), \code{"on"} / \code{TRUE} (force compile; cached across repeated calls in the persistent worker), or \code{"off"} / \code{FALSE} (eager mode).}
 \item{cov}{Variational covariance structure for per-unit latents: \code{"auto"}, \code{"full"}, or \code{"diag"}.}
 \item{se}{Parameter covariance / SE method: \code{"auto"} (LRVB Schur for ELBO, QMC/Sobol marginal Hessian for \code{iwvi(K > 1, rule = "mc")}), \code{"schur"}, \code{"qmc"}, \code{"cond"}, or \code{"naive"}.}
 \item{polish}{Fixed-CRN L-BFGS-B polish iterations prior to Schur-complement SE computation.}
