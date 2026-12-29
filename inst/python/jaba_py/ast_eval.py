@@ -77,6 +77,35 @@ def _op_sin(x): return torch.sin(x)
 @register_op("cos")
 def _op_cos(x): return torch.cos(x)
 
+@register_op("tan")
+def _op_tan(x): return torch.tan(x)
+
+@register_op("asin")
+def _op_asin(x): return torch.asin(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
+
+@register_op("acos")
+def _op_acos(x): return torch.acos(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
+
+@register_op("atan")
+def _op_atan(x): return torch.atan(x)
+
+@register_op("sinh")
+def _op_sinh(x): return torch.sinh(x)
+
+@register_op("cosh")
+def _op_cosh(x): return torch.cosh(x)
+
+@register_op("log_cosh")
+def _op_log_cosh(x):
+    ax = torch.abs(x)
+    return ax + F.softplus(-2.0 * ax) - math.log(2.0)
+
+@register_op("asinh")
+def _op_asinh(x): return torch.asinh(x)
+
+@register_op("acosh")
+def _op_acosh(x): return torch.acosh(torch.clamp(x, min=1.0 + 1e-12))
+
 @register_op("tanh")
 def _op_tanh(x): return torch.tanh(x)
 
@@ -108,6 +137,58 @@ def _op_col_sums(x): return torch.sum(x, dim=0)
 
 @register_op("t")
 def _op_t(x): return x.transpose(-1, -2) if x.ndim >= 2 else x
+
+
+@register_op("inprod")
+def _op_inprod(a, b):
+    return (a * b).sum(dim=-1)
+
+
+@register_op("softplus")
+def _op_softplus(x):
+    return F.softplus(x)
+
+
+def _nn_align_hidden(
+    x: torch.Tensor,
+    w1: torch.Tensor,
+    b1: torch.Tensor,
+    w2: torch.Tensor,
+):
+    w1_b, b1_b, w2_b = torch.broadcast_tensors(w1, b1, w2)
+    if w1_b.ndim == 1:
+        x_a = x.unsqueeze(-1)
+    elif x.ndim == w1_b.ndim - 1:
+        x_a = x.unsqueeze(-1)
+    else:
+        x_a = x
+    return x_a, w1_b, b1_b, w2_b
+
+
+@register_op("nn_monotone")
+def _op_nn_monotone(x, w1, b1, w2, b2=None):
+    """Strictly monotone 1-hidden-layer neural map: sum_h softplus(w2_h) * tanh(softplus(w1_h) * x + b1_h) (+ b2)."""
+    x_a, w1_a, b1_a, w2_a = _nn_align_hidden(x, w1, b1, w2)
+    h = torch.tanh(F.softplus(w1_a) * x_a + b1_a)
+    out = (F.softplus(w2_a) * h).sum(dim=-1)
+    if b2 is not None:
+        if b2.ndim == 1 and out.ndim == 3 and b2.shape[0] == out.shape[-1]:
+            b2 = b2.view(1, 1, -1)
+        out = out + b2
+    return out
+
+
+@register_op("nn_mlp")
+def _op_nn_mlp(x, w1, b1, w2, b2=None):
+    """Smooth 1-hidden-layer neural map: sum_h w2_h * tanh(w1_h * x + b1_h) (+ b2)."""
+    x_a, w1_a, b1_a, w2_a = _nn_align_hidden(x, w1, b1, w2)
+    h = torch.tanh(w1_a * x_a + b1_a)
+    out = (w2_a * h).sum(dim=-1)
+    if b2 is not None:
+        if b2.ndim == 1 and out.ndim == 3 and b2.shape[0] == out.shape[-1]:
+            b2 = b2.view(1, 1, -1)
+        out = out + b2
+    return out
 
 
 def _as_tensor(val: Any, device: Optional[torch.device] = None) -> torch.Tensor:
@@ -254,6 +335,13 @@ def eval_ast(
     if kind == "call":
         fn = node["fn"]
         args = node["args"]
+        if fn == "log" and len(args) == 1 and isinstance(args[0], dict) and args[0].get("kind") == "call" and args[0].get("fn") == "cosh" and len(args[0].get("args", [])) == 1:
+            inner_x = eval_ast(
+                args[0]["args"][0], env, context=context, plate_var=plate_var,
+                l1_tensors=l1_tensors, n_units=n_units, r_max=r_max, device=device,
+            )
+            return _op_log_cosh(inner_x)
+
         if fn == "%*%":
             lhs_try = eval_ast(
                 args[0], env, context=context, plate_var=plate_var,

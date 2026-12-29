@@ -56,6 +56,7 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
                 outer_gh = 5L, S = 1000L, M = 800L, k_stop = 0.7,
                 curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
                 louis_gamma = NULL, fisher_mc_draws = 32L,
+                align = FALSE,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
@@ -74,6 +75,7 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
       curvature = curvature,
       louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
       fisher_mc_draws = as.integer(fisher_mc_draws),
+      align = isTRUE(align),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -97,8 +99,8 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
 #' @export
 iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
                  optimizer = c("auto", "adam", "lbfgs"), steps = 800L, lr = 0.04, S = 1000L,
-                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
-                 polish = 40L,
+                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
+                 polish = 40L, amortized = FALSE, hidden = 64L, align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("iwvi", ...)
   rule <- match.arg(rule)
@@ -106,6 +108,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
   cov <- match.arg(cov)
   se <- match.arg(se)
   K_int <- as.integer(K)
+  amort <- isTRUE(amortized)
   jaba.ir::graph_method(
     name = "iwvi",
     objective = NULL,
@@ -122,6 +125,9 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
       cov = cov,
       se = se,
       polish = as.integer(polish),
+      amortized = amort,
+      hidden = as.integer(hidden),
+      align = isTRUE(align),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -132,7 +138,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
       supports_actions = "integrate_out",
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
-      max_d_theta = if (identical(rule, "gh") && K_int > 1L) 3L else Inf,
+      max_d_theta = if (!amort && identical(rule, "gh") && K_int > 1L) 3L else Inf,
       max_C = 1L,
       max_dim_h = 15L,
       supports_fix_integrated = TRUE,
@@ -145,7 +151,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
 #' @export
 gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
-                polish = 40L,
+                polish = 40L, align = FALSE,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("gva", ...)
   cov <- match.arg(cov)
@@ -162,6 +168,7 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
       cov = cov,
       se = se,
       polish = as.integer(polish),
+      align = isTRUE(align),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -185,6 +192,7 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
 #' @export
 gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
+                 align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("gvaq", ...)
   cov <- match.arg(cov)
@@ -199,6 +207,7 @@ gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
       S = as.integer(S),
       cov = cov,
       se = se,
+      align = isTRUE(align),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -223,6 +232,7 @@ gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
 amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
                  lr = 0.02, polish = 30L, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
+                 align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.ir::graph_method_dots("amvi", ...)
   cov <- match.arg(cov)
@@ -241,6 +251,7 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
       S = as.integer(S),
       cov = cov,
       se = se,
+      align = isTRUE(align),
       threads = as.integer(threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
@@ -579,7 +590,7 @@ torch_fit_graph_core <- function(method, g) {
   out_bin <- file.path(work_dir, "result.bin")
   req_method <- if (identical(mname, "torch_solver")) as.character(a$solver_name) else mname
   solver_file <- if (identical(mname, "torch_solver")) a$solver_file else NULL
-  py_args <- Filter(Negate(is.null), a[setdiff(names(a), c("python", "solver_name", "solver_file"))])
+  py_args <- Filter(Negate(is.null), a[setdiff(names(a), c("python", "solver_name", "solver_file", "align"))])
   py_args$seed <- resolved_seed
 
   req <- list(
@@ -604,6 +615,13 @@ torch_fit_graph_core <- function(method, g) {
   }
 
   res <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
+  if (isTRUE(res$diagnostics$affine_fallback)) {
+    message(sprintf(
+      "%s(): non-affine predictor eta(theta) detected; automatically used exact %s instead of 1D-GH collapse.",
+      as.character(res$diagnostics$requested_method %||% req_method),
+      as.character(res$diagnostics$objective %||% res$diagnostics$method %||% "fallback")
+    ))
+  }
   if (isTRUE(res$diagnostics$hit_maxiter)) {
     warning(
       sprintf(
@@ -635,6 +653,22 @@ torch_fit_graph_core <- function(method, g) {
     if (!is.matrix(D)) D <- matrix(as.numeric(D), ncol = p)
     colnames(D) <- par_names
     D
+  }
+
+  align_info <- NULL
+  if (isTRUE(a$align) && p > 0L && nrow(draws) > 1L) {
+    al <- tryCatch(jaba.ir::align_draws(g, draws, chains = 1L), error = function(e) NULL)
+    if (is.matrix(al)) {
+      al_attr <- attr(al, "alignment")
+      attr(al, "alignment") <- NULL
+      draws <- al
+      est <- stats::setNames(colMeans(draws), par_names)
+      vc <- stats::cov(draws)
+      if (!is.matrix(vc)) vc <- matrix(as.numeric(vc), nrow = p, ncol = p)
+      rownames(vc) <- colnames(vc) <- par_names
+      sd_v <- stats::setNames(sqrt(pmax(diag(vc), 0)), par_names)
+      align_info <- c(list(applied = TRUE), if (is.list(al_attr)) al_attr else list())
+    }
   }
 
   unit_scores <- NULL
@@ -670,7 +704,7 @@ torch_fit_graph_core <- function(method, g) {
       convergence = if (isTRUE(res$converged)) 0L else 1L,
       diagnostics = c(
         res$diagnostics,
-        list(export_sec = export_sec, ipc_sec = ipc_sec, rss_mb = reply$rss_mb)
+        list(export_sec = export_sec, ipc_sec = ipc_sec, rss_mb = reply$rss_mb, alignment = align_info)
       )
     ),
     class = "jaba_torch_fit"

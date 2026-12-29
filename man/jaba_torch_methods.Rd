@@ -17,6 +17,7 @@ cvb(
   curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
   louis_gamma = NULL,
   fisher_mc_draws = 32L,
+  align = FALSE,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -34,8 +35,11 @@ iwvi(
   lr = 0.04,
   S = 1000L,
   cov = c("auto", "full", "diag"),
-  se = c("auto", "schur", "cond"),
+  se = c("auto", "schur", "cond", "qmc"),
   polish = 40L,
+  amortized = FALSE,
+  hidden = 64L,
+  align = FALSE,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -49,6 +53,7 @@ gvaq(
   S = 1000L,
   cov = c("auto", "full", "diag"),
   se = c("schur", "naive"),
+  align = FALSE,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -64,6 +69,7 @@ gva(
   cov = c("auto", "full", "diag"),
   se = c("auto", "schur", "cond"),
   polish = 40L,
+  align = FALSE,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -81,6 +87,7 @@ amvi(
   S = 1000L,
   cov = c("auto", "full", "diag"),
   se = c("schur", "naive"),
+  align = FALSE,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -105,9 +112,11 @@ amvi(
 \item{steps}{Optimization iterations (Adam steps or L-BFGS-B iterations).}
 \item{lr}{Initial Adam learning rate.}
 \item{maxiter}{Optional L-BFGS-B iteration cap for \code{gvaq()} (\code{NULL} uses adaptive cap).}
-\item{hidden}{Hidden layer width for the \code{amvi()} recognition network.}
+\item{hidden}{Hidden layer width for the amortized recognition network (\code{amvi()} or \code{iwvi(amortized = TRUE)}).}
+\item{amortized}{Logical; when \code{TRUE}, \code{iwvi()} trains an amortized PyTorch MLP recognition network (equivalent to \code{amvi()}).}
+\item{align}{Logical; when \code{TRUE}, applies \code{\link[jaba.ir]{align_draws}} to resolve sign-flipping, label-switching, or orthogonal rotational symmetries.}
 \item{cov}{Variational covariance structure for per-unit latents: \code{"auto"}, \code{"full"}, or \code{"diag"}.}
-\item{se}{Parameter covariance / SE method: \code{"auto"}, \code{"schur"} (LRVB Schur complement), \code{"cond"}, or \code{"naive"}.}
+\item{se}{Parameter covariance / SE method: \code{"auto"} (LRVB Schur for ELBO, QMC/Sobol marginal Hessian for \code{iwvi(K > 1, rule = "mc")}), \code{"schur"}, \code{"qmc"}, \code{"cond"}, or \code{"naive"}.}
 \item{polish}{Fixed-CRN L-BFGS-B polish iterations prior to Schur-complement SE computation.}
 \item{threads}{CPU thread cap for the persistent Python worker (default \code{1L}).}
 \item{device}{Compute device: \code{"cpu"} or \code{"cuda"}.}

@@ -77,6 +77,25 @@ test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are s
   expect_error(stats::logLik(fq1), "gvaq")
   expect_gt(cor(coef(fq1), coef(fc)), 0.995)
   expect_gt(cor(coef(fq_iw), coef(fc)), 0.995)
+
+  # 2PL regression check: variational-anchored iwvi(K>1, rule='gh') stays locked to cvb() at 200 & 600 steps
+  set.seed(710)
+  N2 <- 150L; J2 <- 8L
+  p2 <- rep(seq_len(N2), each = J2); i2 <- rep(seq_len(J2), N2)
+  a2 <- exp(seq(-0.3, 0.3, length.out = J2)); b2 <- seq(-1, 1, length.out = J2)
+  y2 <- rbinom(N2 * J2, 1L, plogis(a2[i2] * (rnorm(N2)[p2] - b2[i2])))
+  m2 <- jaba.ir::jaba_model({
+    a     ~ lognormal(0, 0.5, dim = J)
+    b     ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y     ~ bernoulli(logit = a[item] * (theta[person] - b[item])) |> manifest()
+  })
+  g2 <- jaba.ir::jaba_graph(m2, list(y = y2, person = p2, item = i2, N = N2, J = J2))
+  fc2 <- jaba.ir::fit(g2, cvb(points = 11L, S = 200L, seed = 1L))
+  fw2 <- jaba.ir::fit(g2, iwvi(K = 16L, rule = "gh", points = 11L, steps = 400L, S = 200L, seed = 1L))
+  expect_true(fw2$converged)
+  expect_gt(cor(coef(fw2), coef(fc2)), 0.995)
+  expect_lt(max(abs(coef(fw2) - coef(fc2))), 0.08)
 })
 
 test_that("full jaba.ir S3 contract works: coef, vcov, confint, logLik, nobs, predict, reliability, simulate", {

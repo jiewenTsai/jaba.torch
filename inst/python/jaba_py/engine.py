@@ -104,6 +104,22 @@ def load_data_bin(bin_path: str, manifest: Dict[str, Any]) -> Dict[str, np.ndarr
     return out
 
 
+def _ast_contains_fn(node: Any, names: Tuple[str, ...]) -> bool:
+    """Return True if a serialized JSON AST tree contains a call to any function in `names`."""
+    if not isinstance(node, dict):
+        return False
+    if node.get("kind") == "call" and node.get("fn") in names:
+        return True
+    for key in ("args", "idx"):
+        seq = node.get(key)
+        if isinstance(seq, list) and any(_ast_contains_fn(c, names) for c in seq):
+            return True
+    tgt = node.get("target")
+    if isinstance(tgt, dict) and _ast_contains_fn(tgt, names):
+        return True
+    return False
+
+
 @dataclass
 class FitResult:
     par_names: List[str]
@@ -235,6 +251,10 @@ class GLLVAMPyTorchEngine:
 
         # Pack each outcome independently into [N, 1, R_ov] (supports differing lengths across outcomes)
         self.outcome_packs: Dict[str, Dict[str, Any]] = {}
+        self._has_neural_ops: bool = any(
+            _ast_contains_fn(ov.get("eta_ast"), ("nn_monotone", "nn_mlp", "log_cosh", "cosh", "cos"))
+            for ov in self.outcomes
+        )
         has_any_obs = np.zeros(max(1, self.n_units), dtype=bool)
         is_direct_1d = (self.d_theta == 0 and self.C_classes == 1)
 
@@ -1722,7 +1742,7 @@ class GLLVAMPyTorchEngine:
                 "fallback_to_fisher_mc": False,
             }
 
-        curv_eff = "hessian" if curv_req == "auto" else curv_req
+        curv_eff = ("louis_ggn" if self._has_neural_ops else "hessian") if curv_req == "auto" else curv_req
         if curv_eff == "hessian":
             H = self._hessian_u(u, h, z_cache)
             return H, {
@@ -1878,7 +1898,11 @@ def solve_cvb(
     z_anchor = [z_zero]
     last_curv_meta: List[Dict[str, Any]] = [{
         "curvature_requested": str(curvature).lower(),
-        "curvature_used": "hessian" if str(curvature).lower() == "auto" else str(curvature).lower(),
+        "curvature_used": (
+            ("louis_ggn" if eng._has_neural_ops else "hessian")
+            if str(curvature).lower() == "auto"
+            else str(curvature).lower()
+        ),
         "damping_added": 0.0,
         "fallback_to_fisher_mc": False,
     }]
@@ -2364,6 +2388,101 @@ def _unpack_phi(
         L_off[:, tril_idx[0], tril_idx[1]] = tril_vals
         L_z = L_z + L_off
     return mu_z, lsd_z, L_z
+
+
+def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine, tol: float = 1e-5) -> bool:
+    """
+    Numerically certify whether every outcome predictor eta_ij(theta_i) is affine
+    in continuous Layer 1 whitened latents z_i (required for exact 1D-GH collapse).
+    Detects quadratic unfolding terms, neural MLPs, splines, and theta_1 * theta_2
+    interactions via second finite differences on a small probe batch.
+    """
+    d = eng.d_theta
+    if d <= 0:
+        return True
+    with torch.no_grad():
+        obs_units = torch.nonzero(eng.has_obs_unit, as_tuple=False).squeeze(-1)
+        if int(obs_units.numel()) == 0:
+            return True
+        b_idx = obs_units[: min(16, int(obs_units.numel()))]
+        B = int(b_idx.numel())
+        u_init, h_init = eng._smart_init()
+        # Deterministic slight offset avoids accidental zero weights (e.g. w = 0)
+        rng_p = np.random.default_rng(1729)
+        u_p = torch.tensor(u_init + rng_p.normal(0.0, 0.15, size=u_init.shape), dtype=torch.float64, device=eng.device)
+        h_p = torch.tensor(h_init + rng_p.normal(0.0, 0.05, size=h_init.shape), dtype=torch.float64, device=eng.device)
+        param_env, _, _ = eng._unpack_env(u_p, h_p)
+
+        mu_0 = torch.full((B, 1, d), 0.25, dtype=torch.float64, device=eng.device)
+        pts = [mu_0]
+        delta = 0.65
+        for k in range(d):
+            e_k = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
+            e_k[:, :, k] = delta
+            pts.append(mu_0 + e_k)
+            pts.append(mu_0 - e_k)
+        has_cross = d >= 2
+        if has_cross:
+            e_01 = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
+            e_01[:, :, 0] = delta
+            e_01[:, :, 1] = delta
+            pts.append(mu_0 + e_01)
+
+        z_probe = torch.cat(pts, dim=1)  # [B, 1 + 2*d (+1), d]
+        l1_tensors = eng._build_l1_cont_tensors(z_probe, param_env, unit_idx=b_idx)
+
+        for ov in eng.outcomes:
+            pk = eng.outcome_packs[ov["name"]]
+            ov_env = dict(pk["env"])
+            for pname in param_env:
+                if pname not in pk["env"]:
+                    ov_env[pname] = param_env[pname]
+            sub_obs = {
+                k: (v[b_idx] if isinstance(v, torch.Tensor) and v.ndim >= 3 and v.shape[0] == eng.n_units else v)
+                for k, v in ov_env.items()
+            }
+            vmask = pk["mask"][b_idx].to(torch.bool)
+            eta = eval_ast(
+                ov["eta_ast"], sub_obs, context=pk["context"], plate_var=pk["plate"],
+                l1_tensors=l1_tensors, n_units=B, r_max=pk["r_max"], device=eng.device,
+            )  # [B, P, R_ov]
+            if eta.ndim == 2:
+                eta = eta.unsqueeze(1)
+            if eta.shape[1] == 1:
+                continue
+            eta_0 = eta[:, 0, :]
+            scale = torch.clamp(eta.abs().max(), min=1.0).item()
+            for k in range(d):
+                eta_p = eta[:, 1 + 2 * k, :]
+                eta_m = eta[:, 2 + 2 * k, :]
+                sec = (eta_p + eta_m - 2.0 * eta_0).abs()
+                sec = torch.where(vmask.squeeze(1), sec, torch.zeros_like(sec))
+                if float(sec.max().item()) > tol * scale:
+                    return False
+            if has_cross:
+                eta_01 = eta[:, 1 + 2 * d, :]
+                eta_1 = eta[:, 1, :]
+                eta_2 = eta[:, 3, :]
+                cross = (eta_01 - eta_1 - eta_2 + eta_0).abs()
+                cross = torch.where(vmask.squeeze(1), cross, torch.zeros_like(cross))
+                if float(cross.max().item()) > tol * scale:
+                    return False
+    return True
+
+
+def _sobol_normal_particles(
+    K_qmc: int,
+    d: int,
+    seed: int,
+    device: torch.device,
+) -> torch.Tensor:
+    """Antithetic scrambled Sobol quasi-Monte-Carlo N(0, I_d) draws [K_qmc, d]."""
+    half = max(2, int(K_qmc) // 2)
+    eng_sob = torch.quasirandom.SobolEngine(dimension=int(d), scramble=True, seed=int(seed) + 104729)
+    u = eng_sob.draw(half).to(dtype=torch.float64, device=device)
+    u = torch.clamp(u, 1e-6, 1.0 - 1e-6)
+    z_half = torch.special.ndtri(u)
+    return torch.cat([z_half, -z_half], dim=0)
 
 
 def _unit_elbo_1d_gh(
@@ -2983,6 +3102,114 @@ def _solve_vi_core(
             eng, neg_crn_obj, psi_hat, phi_hat, S_draws, rng, unit_obj_fn=neg_crn_unit_chunk
         )
         n_col_used = eng.n_colors
+    elif use_iw_bound and str(se).lower() in ("auto", "marginal", "qmc"):
+        # High-precision QMC/Sobol importance-weighted marginal Hessian SE (with frozen proposal q*)
+        K_qmc = max(64, 4 * K_mc)
+        if K_qmc % 2 == 1:
+            K_qmc += 1
+        eps_qmc = _sobol_normal_particles(K_qmc, eng.d_theta, int(seed), eng.device)  # [K_qmc, d]
+        log_phi_qmc = -0.5 * (eps_qmc ** 2).sum(dim=1) - 0.5 * eng.d_theta * _LOG_2PI  # [K_qmc]
+        log_K_qmc = math.log(float(K_qmc))
+        elem_budget = 1_500_000
+        chunk_n = max(128, int(elem_budget // max(1, K_qmc * eng._max_r_ov)))
+        use_chunks_qmc = (eng.n_units * K_qmc * eng._max_r_ov > elem_budget) and (eng.n_units > 128)
+
+        def _eval_qmc_is_val_grad(psi_np: np.ndarray, need_grad: bool = True) -> Tuple[float, Optional[np.ndarray]]:
+            if not use_chunks_qmc:
+                psi_t = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+                p_e, lp_u_e, lp_h_e = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+                z_e = mu_det.unsqueeze(1) + torch.einsum("nij,kj->nki", L_det, eps_qmc)
+                lj_e = eng._unit_log_joint_cont(z_e, p_e)
+                lq_e = log_phi_qmc.unsqueeze(0) - lsd_det.sum(dim=1, keepdim=True)
+                u_e = torch.logsumexp(lj_e - lq_e, dim=1) - log_K_qmc
+                neg = -(torch.where(eng.has_obs_unit, u_e, torch.zeros_like(u_e)).sum() + lp_u_e + lp_h_e)
+                if not need_grad:
+                    return float(neg.item()), None
+                if not bool(torch.isfinite(neg).item()):
+                    return 1e30, np.zeros_like(psi_np)
+                g = torch.autograd.grad(neg, psi_t, allow_unused=True)[0]
+                g_np = np.zeros_like(psi_np) if g is None else g.detach().cpu().numpy().astype(np.float64, copy=False)
+                if not np.all(np.isfinite(g_np)):
+                    return 1e30, np.zeros_like(psi_np)
+                return float(neg.item()), g_np
+
+            g_acc = np.zeros(p_psi, dtype=np.float64)
+            psi_p = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+            _, lp_u0, lp_h0 = eng._unpack_env(psi_p[: eng.q_u], psi_p[eng.q_u :])
+            neg_pr = -(lp_u0 + lp_h0)
+            tot = float(neg_pr.item())
+            if need_grad and p_psi > 0:
+                gp0 = torch.autograd.grad(neg_pr, psi_p, allow_unused=True)[0]
+                if gp0 is not None:
+                    g_acc += gp0.detach().cpu().numpy()
+            for i0 in range(0, eng.n_units, chunk_n):
+                i1 = min(eng.n_units, i0 + chunk_n)
+                idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+                psi_c = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+                p_e, _, _ = eng._unpack_env(psi_c[: eng.q_u], psi_c[eng.q_u :])
+                z_e = mu_det[i0:i1].unsqueeze(1) + torch.einsum("nij,kj->nki", L_det[i0:i1], eps_qmc)
+                lj_e = eng._unit_log_joint_cont(z_e, p_e, unit_idx=idx)
+                lq_e = log_phi_qmc.unsqueeze(0) - lsd_det[i0:i1].sum(dim=1, keepdim=True)
+                u_e = torch.logsumexp(lj_e - lq_e, dim=1) - log_K_qmc
+                loss_c = -torch.where(eng.has_obs_unit[idx], u_e, torch.zeros_like(u_e)).sum()
+                tot += float(loss_c.item())
+                if need_grad and p_psi > 0:
+                    gc = torch.autograd.grad(loss_c, psi_c, allow_unused=True)[0]
+                    if gc is not None:
+                        g_acc += gc.detach().cpu().numpy()
+            if not need_grad:
+                return tot, None
+            if not (np.isfinite(tot) and np.all(np.isfinite(g_acc))):
+                return 1e30, np.zeros_like(psi_np)
+            return tot, g_acc
+
+        # Frozen-proposal L-BFGS-B outer polish on psi=(u, h) removes Adam jitter without particle collapse
+        if p_psi > 0 and int(polish) > 0:
+            r_qmc = optimize.minimize(
+                lambda pv: _eval_qmc_is_val_grad(pv, need_grad=True),
+                psi_hat, method="L-BFGS-B", jac=True,
+                options={"maxiter": min(40, int(polish)), "ftol": 1e-10, "gtol": 1e-5},
+            )
+            if np.all(np.isfinite(r_qmc.x)):
+                psi_hat = r_qmc.x.copy()
+                u_hat = psi_hat[: eng.q_u]
+                h_hat = psi_hat[eng.q_u :]
+                final_elbo = -float(r_qmc.fun)
+
+        c_rows, c_cols, c_groups = eng.hess_rows, eng.hess_cols, eng.color_groups
+        n_col_used = len(c_groups)
+        se_meta = {"se_method": "qmc_marginal_hess", "K_qmc": int(K_qmc), "n_colors_cond": n_col_used}
+
+        if eng.q_u > 0:
+            def grad_u_qmc(u_vec: np.ndarray) -> np.ndarray:
+                pv = np.concatenate([u_vec, h_hat])
+                _, g_all = _eval_qmc_is_val_grad(pv, need_grad=True)
+                return np.zeros(eng.q_u) if g_all is None else g_all[: eng.q_u]
+
+            H_u = eval_colored_hessian(grad_u_qmc, u_hat, c_rows, c_cols, c_groups)
+            L_perm, perm, _ = rcm_cholesky(H_u)
+            draws_u = sample_from_rcm_cholesky(L_perm, perm, u_hat, S_draws, rng)
+        else:
+            draws_u = np.zeros((S_draws, 0), dtype=np.float64)
+
+        if eng.dim_h > 0:
+            def grad_h_qmc(h_vec: np.ndarray) -> np.ndarray:
+                pv = np.concatenate([u_hat, h_vec])
+                _, g_all = _eval_qmc_is_val_grad(pv, need_grad=True)
+                return np.zeros(eng.dim_h) if g_all is None else g_all[eng.q_u :]
+
+            g0_h = grad_h_qmc(h_hat)
+            H_h = np.zeros((eng.dim_h, eng.dim_h), dtype=np.float64)
+            eps_fd = 1e-4
+            for i in range(eng.dim_h):
+                dh = np.zeros(eng.dim_h)
+                dh[i] = eps_fd
+                H_h[:, i] = (grad_h_qmc(h_hat + dh) - g0_h) / eps_fd
+            H_h = 0.5 * (H_h + H_h.T)
+            Lh_perm, ph_perm, _ = rcm_cholesky(H_h)
+            draws_h = sample_from_rcm_cholesky(Lh_perm, ph_perm, h_hat, S_draws, rng)
+        else:
+            draws_h = np.zeros((S_draws, 0), dtype=np.float64)
     else:
         z_h_fixed = mu_det.unsqueeze(1) + torch.einsum("nij,nkj->nki", L_det, eps_h)
         lq_h_fixed = -0.5 * (eps_h**2).sum(dim=2) - lsd_det.sum(dim=1, keepdim=True) - 0.5 * eng.d_theta * _LOG_2PI
@@ -3097,9 +3324,22 @@ def _solve_iwvi_gh(
     maxiter: Optional[int] = None,
     S_draws: int = 1000,
     seed: int = 1,
+    cov: str = "auto",
     **_: Any,
 ) -> FitResult:
-    """Deterministic importance-weighted Gauss-Hermite VI (Variational AGHQ, d_theta <= 3)."""
+    """
+    Variational-Anchored Importance-Weighted Gauss-Hermite VI (d_theta <= 3).
+
+    Two-stage design that eliminates finite-quadrature gaming:
+      1. Stage 1 (Jensen-protected proposal anchor): maximizes the exact product-GH
+         variational ELBO E_q[log p(y, z | u, h)] + H(q) jointly over (u, h, mu_i, L_i)
+         with full-Cholesky q(z_i). Because expectation sits outside log, Jensen's
+         inequality holds strictly and (mu_i, L_i) cannot game quadrature weights.
+      2. Stage 2 (Detached GH importance-weighted refinement): freezes/anchors the
+         Gaussian proposal q(z_i) and maximizes the Q^d-point importance-weighted
+         marginal log-posterior log sum_q w_q p(y_i, z_iq | u, h) / q(z_iq) over
+         (u, h) ONLY, with up to 2 outer posterior-moment re-anchorings.
+    """
     if eng.d_theta <= 0:
         raise ValueError("iwvi(rule='gh') requires continuous Layer 1 latents (d_theta > 0); use cvb().")
     if eng.C_classes > 1:
@@ -3110,72 +3350,232 @@ def _solve_iwvi_gh(
     t0 = time.perf_counter()
     S_draws = max(2, int(S_draws))
     rng = np.random.default_rng(int(seed))
+    d = eng.d_theta
+    full_cov = (cov == "full") or (cov == "auto" and 1 < d <= 3)
+    r_phi = _phi_dim(d, full_cov)
+    p_psi = eng.q_u + eng.dim_h
+
     n_gh_q = int(points if points is not None else (gh_points if gh_points is not None else eng.n_gh))
-    Z_np, lw_np = gh_grid_nd(eng.d_theta, n_gh_q)
+    Z_np, lw_np = gh_grid_nd(d, max(5, n_gh_q))
     Z_gh_t = torch.as_tensor(Z_np, dtype=torch.float64, device=eng.device)
     lw_raw = torch.as_tensor(lw_np, dtype=torch.float64, device=eng.device)
     lw_gh_t = lw_raw - torch.logsumexp(lw_raw, dim=0)
-    log_phi_gh_t = -0.5 * (Z_gh_t ** 2).sum(dim=1) - 0.5 * eng.d_theta * _LOG_2PI
+    w_gh_t = torch.exp(lw_gh_t)
+    log_phi_gh_t = -0.5 * (Z_gh_t ** 2).sum(dim=1) - 0.5 * d * _LOG_2PI
+    q_tot = int(Z_gh_t.shape[0])
+    elem_budget = 1_500_000
+    chunk_n = max(128, int(elem_budget // max(1, q_tot * eng._max_r_ov)))
+    use_chunks = (eng.n_units * q_tot * eng._max_r_ov > elem_budget) and (eng.n_units > 128)
+    ent_const = 0.5 * float(d) * (1.0 + _LOG_2PI)
 
+    # --- Stage 1: Jensen-protected product-GH ELBO anchor over (psi, phi) ---
     u_init, h_init = eng._smart_init()
-    n_mu = eng.n_units * eng.d_theta
-    x0 = np.concatenate([
-        u_init.astype(np.float64),
-        h_init.astype(np.float64),
-        np.zeros(n_mu, dtype=np.float64),
-        np.full(n_mu, -0.3, dtype=np.float64),
-    ])
-    bounds = [(None, None)] * (eng.q_u + eng.dim_h + n_mu) + [(-5.0, 2.5)] * n_mu
-    eff_maxiter = int(maxiter) if (maxiter is not None and int(maxiter) > 0) else max(50, int(steps))
+    phi_init = np.zeros((eng.n_units, r_phi), dtype=np.float64)
+    phi_init[:, d : 2 * d] = -0.35
+    x0 = np.concatenate([u_init.astype(np.float64), h_init.astype(np.float64), phi_init.reshape(-1)])
+    stage1_maxiter = int(maxiter) if (maxiter is not None and int(maxiter) > 0) else max(80, min(400, int(steps)))
 
-    def _fg(x_vec: np.ndarray) -> Tuple[float, np.ndarray]:
-        xt = torch.tensor(x_vec, dtype=torch.float64, device=eng.device, requires_grad=True)
-        off = 0
-        ut = xt[off : off + eng.q_u]; off += eng.q_u
-        ht = xt[off : off + eng.dim_h]; off += eng.dim_h
-        mt = xt[off : off + n_mu].view(eng.n_units, eng.d_theta); off += n_mu
-        lsdt = xt[off : off + n_mu].view(eng.n_units, eng.d_theta)
-        sdt = torch.exp(lsdt)
-        p_e, lp_u_e, lp_h_e = eng._unpack_env(ut, ht)
-        z_s = mt.unsqueeze(1) + sdt.unsqueeze(1) * Z_gh_t.unsqueeze(0)
-        lj = eng._unit_log_joint_cont(z_s, p_e)
-        log_q = log_phi_gh_t.unsqueeze(0) - lsdt.sum(dim=1, keepdim=True)
-        u_val = torch.logsumexp(lw_gh_t.unsqueeze(0) + lj - log_q, dim=1)
-        neg = -(torch.where(eng.has_obs_unit, u_val, torch.zeros_like(u_val)).sum() + lp_u_e + lp_h_e)
-        if not bool(torch.isfinite(neg).item()):
-            return 1e30, np.zeros_like(x_vec)
-        g = torch.autograd.grad(neg, xt, allow_unused=True)[0]
-        g_np = np.zeros_like(x_vec) if g is None else g.detach().cpu().numpy().astype(np.float64, copy=False)
-        if not np.all(np.isfinite(g_np)):
-            return 1e30, np.zeros_like(x_vec)
-        return float(neg.item()), g_np
+    def _fg_elbo(x_vec: np.ndarray) -> Tuple[float, np.ndarray]:
+        psi_np = x_vec[:p_psi]
+        phi_np = x_vec[p_psi:].reshape(eng.n_units, r_phi)
+        if not use_chunks:
+            psi_v = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=True)
+            phi_v = torch.tensor(phi_np, dtype=torch.float64, device=eng.device, requires_grad=True)
+            p_e, lp_u_e, lp_h_e = eng._unpack_env(psi_v[: eng.q_u], psi_v[eng.q_u :])
+            mu_e, lsd_e, L_e = _unpack_phi(phi_v, d, full_cov)
+            z_s = mu_e.unsqueeze(1) + torch.einsum("nij,qj->nqi", L_e, Z_gh_t)
+            lj = eng._unit_log_joint_cont(z_s, p_e)
+            u_elbo = (w_gh_t.unsqueeze(0) * lj).sum(dim=1) + ent_const + lsd_e.sum(dim=1)
+            neg = -(torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u_e + lp_h_e)
+            if not bool(torch.isfinite(neg).item()):
+                return 1e30, np.zeros_like(x_vec)
+            gp, gph = torch.autograd.grad(neg, (psi_v, phi_v), allow_unused=True)
+            gp_np = np.zeros(p_psi, dtype=np.float64) if gp is None else gp.detach().cpu().numpy()
+            gph_np = np.zeros_like(phi_np) if gph is None else gph.detach().cpu().numpy()
+            g_all = np.concatenate([gp_np, gph_np.reshape(-1)])
+            if not np.all(np.isfinite(g_all)):
+                return 1e30, np.zeros_like(x_vec)
+            return float(neg.item()), g_all
 
-    res_opt = optimize.minimize(
-        _fg, x0, method="L-BFGS-B", jac=True, bounds=bounds,
-        options={"maxiter": eff_maxiter, "ftol": 1e-10, "gtol": 1e-5},
+        g_psi_acc = np.zeros(p_psi, dtype=np.float64)
+        g_phi_acc = np.zeros((eng.n_units, r_phi), dtype=np.float64)
+        psi_p = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=True)
+        _, lp_u0, lp_h0 = eng._unpack_env(psi_p[: eng.q_u], psi_p[eng.q_u :])
+        neg_pr = -(lp_u0 + lp_h0)
+        tot = float(neg_pr.item())
+        if p_psi > 0:
+            gp0 = torch.autograd.grad(neg_pr, psi_p, allow_unused=True)[0]
+            if gp0 is not None:
+                g_psi_acc += gp0.detach().cpu().numpy()
+        for i0 in range(0, eng.n_units, chunk_n):
+            i1 = min(eng.n_units, i0 + chunk_n)
+            idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+            psi_c = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=True)
+            phi_c = torch.tensor(phi_np[i0:i1], dtype=torch.float64, device=eng.device, requires_grad=True)
+            p_e, _, _ = eng._unpack_env(psi_c[: eng.q_u], psi_c[eng.q_u :])
+            mu_e, lsd_e, L_e = _unpack_phi(phi_c, d, full_cov)
+            z_s = mu_e.unsqueeze(1) + torch.einsum("nij,qj->nqi", L_e, Z_gh_t)
+            lj = eng._unit_log_joint_cont(z_s, p_e, unit_idx=idx)
+            u_elbo = (w_gh_t.unsqueeze(0) * lj).sum(dim=1) + ent_const + lsd_e.sum(dim=1)
+            loss_c = -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
+            tot += float(loss_c.item())
+            gp_c, gph_c = torch.autograd.grad(loss_c, (psi_c, phi_c), allow_unused=True)
+            if gp_c is not None:
+                g_psi_acc += gp_c.detach().cpu().numpy()
+            if gph_c is not None:
+                g_phi_acc[i0:i1] = gph_c.detach().cpu().numpy()
+        g_all = np.concatenate([g_psi_acc, g_phi_acc.reshape(-1)])
+        if not (np.isfinite(tot) and np.all(np.isfinite(g_all))):
+            return 1e30, np.zeros_like(x_vec)
+        return tot, g_all
+
+    res_stage1 = optimize.minimize(
+        _fg_elbo, x0, method="L-BFGS-B", jac=True,
+        options={"maxiter": stage1_maxiter, "ftol": 1e-10, "gtol": 1e-4, "maxcor": 20},
     )
-    x_hat = res_opt.x
-    off = 0
-    u_hat = x_hat[off : off + eng.q_u].copy(); off += eng.q_u
-    h_hat = x_hat[off : off + eng.dim_h].copy(); off += eng.dim_h
-    mu_det = torch.tensor(x_hat[off : off + n_mu].reshape(eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device); off += n_mu
-    lsd_det = torch.tensor(np.clip(x_hat[off : off + n_mu].reshape(eng.n_units, eng.d_theta), -5.0, 2.5), dtype=torch.float64, device=eng.device)
-    sd_det = torch.exp(lsd_det)
-    final_elbo = float(-res_opt.fun)
-    z_fixed = mu_det.unsqueeze(1) + sd_det.unsqueeze(1) * Z_gh_t.unsqueeze(0)
-    log_q_fixed = log_phi_gh_t.unsqueeze(0) - lsd_det.sum(dim=1, keepdim=True)
+    psi_hat = res_stage1.x[:p_psi].copy()
+    phi_stage1 = torch.tensor(
+        res_stage1.x[p_psi:].reshape(eng.n_units, r_phi), dtype=torch.float64, device=eng.device
+    )
+    with torch.no_grad():
+        mu_anc, lsd_anc, L_anc = _unpack_phi(phi_stage1, d, full_cov)
+        mu_anc = mu_anc.detach()
+        lsd_anc = lsd_anc.detach()
+        L_anc = L_anc.detach()
 
+    # --- Stage 2: Detached GH Importance-Weighted marginal optimization over psi = (u, h) ---
+    def _eval_is_gh_val_grad(
+        psi_np: np.ndarray,
+        mu_a: torch.Tensor,
+        lsd_a: torch.Tensor,
+        L_a: torch.Tensor,
+        need_grad: bool = True,
+    ) -> Tuple[float, Optional[np.ndarray]]:
+        if not use_chunks:
+            psi_t = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+            p_e, lp_u_e, lp_h_e = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+            z_s = mu_a.unsqueeze(1) + torch.einsum("nij,qj->nqi", L_a, Z_gh_t)
+            lj = eng._unit_log_joint_cont(z_s, p_e)
+            log_q = log_phi_gh_t.unsqueeze(0) - lsd_a.sum(dim=1, keepdim=True)
+            u_is = torch.logsumexp(lw_gh_t.unsqueeze(0) + lj - log_q, dim=1)
+            neg = -(torch.where(eng.has_obs_unit, u_is, torch.zeros_like(u_is)).sum() + lp_u_e + lp_h_e)
+            if not need_grad:
+                return float(neg.item()), None
+            if not bool(torch.isfinite(neg).item()):
+                return 1e30, np.zeros_like(psi_np)
+            g = torch.autograd.grad(neg, psi_t, allow_unused=True)[0]
+            g_np = np.zeros_like(psi_np) if g is None else g.detach().cpu().numpy().astype(np.float64, copy=False)
+            if not np.all(np.isfinite(g_np)):
+                return 1e30, np.zeros_like(psi_np)
+            return float(neg.item()), g_np
+
+        g_acc = np.zeros(p_psi, dtype=np.float64)
+        psi_p = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+        _, lp_u0, lp_h0 = eng._unpack_env(psi_p[: eng.q_u], psi_p[eng.q_u :])
+        neg_pr = -(lp_u0 + lp_h0)
+        tot = float(neg_pr.item())
+        if need_grad and p_psi > 0:
+            gp0 = torch.autograd.grad(neg_pr, psi_p, allow_unused=True)[0]
+            if gp0 is not None:
+                g_acc += gp0.detach().cpu().numpy()
+        for i0 in range(0, eng.n_units, chunk_n):
+            i1 = min(eng.n_units, i0 + chunk_n)
+            idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device)
+            psi_c = torch.tensor(psi_np, dtype=torch.float64, device=eng.device, requires_grad=need_grad)
+            p_e, _, _ = eng._unpack_env(psi_c[: eng.q_u], psi_c[eng.q_u :])
+            z_s = mu_a[i0:i1].unsqueeze(1) + torch.einsum("nij,qj->nqi", L_a[i0:i1], Z_gh_t)
+            lj = eng._unit_log_joint_cont(z_s, p_e, unit_idx=idx)
+            log_q = log_phi_gh_t.unsqueeze(0) - lsd_a[i0:i1].sum(dim=1, keepdim=True)
+            u_is = torch.logsumexp(lw_gh_t.unsqueeze(0) + lj - log_q, dim=1)
+            loss_c = -torch.where(eng.has_obs_unit[idx], u_is, torch.zeros_like(u_is)).sum()
+            tot += float(loss_c.item())
+            if need_grad and p_psi > 0:
+                gc = torch.autograd.grad(loss_c, psi_c, allow_unused=True)[0]
+                if gc is not None:
+                    g_acc += gc.detach().cpu().numpy()
+        if not need_grad:
+            return tot, None
+        if not (np.isfinite(tot) and np.all(np.isfinite(g_acc))):
+            return 1e30, np.zeros_like(psi_np)
+        return tot, g_acc
+
+    def _reanchor_from_gh(
+        psi_np: np.ndarray,
+        mu_a: torch.Tensor,
+        lsd_a: torch.Tensor,
+        L_a: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Re-center and re-scale proposal (mu, L) to exact GH importance-weighted moments."""
+        with torch.no_grad():
+            psi_t = torch.tensor(psi_np, dtype=torch.float64, device=eng.device)
+            p_e, _, _ = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
+            mu_out = mu_a.clone()
+            L_out = L_a.clone()
+            lsd_out = lsd_a.clone()
+            eye_d = torch.eye(d, dtype=torch.float64, device=eng.device).unsqueeze(0)
+            step_c = chunk_n if use_chunks else eng.n_units
+            for i0 in range(0, eng.n_units, step_c):
+                i1 = min(eng.n_units, i0 + step_c)
+                idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device) if use_chunks else None
+                z_s = mu_a[i0:i1].unsqueeze(1) + torch.einsum("nij,qj->nqi", L_a[i0:i1], Z_gh_t)
+                lj = eng._unit_log_joint_cont(z_s, p_e, unit_idx=idx)
+                log_q = log_phi_gh_t.unsqueeze(0) - lsd_a[i0:i1].sum(dim=1, keepdim=True)
+                w_p = torch.softmax(lw_gh_t.unsqueeze(0) + lj - log_q, dim=1)
+                m_c = torch.einsum("nq,nqd->nd", w_p, z_s)
+                diff = z_s - m_c.unsqueeze(1)
+                if full_cov:
+                    cov_c = torch.einsum("nq,nqi,nqj->nij", w_p, diff, diff) + 1e-4 * eye_d
+                    cov_c = 0.5 * (cov_c + cov_c.transpose(1, 2))
+                    try:
+                        L_c = torch.linalg.cholesky(cov_c)
+                    except RuntimeError:
+                        sd_c = torch.sqrt(torch.diagonal(cov_c, dim1=1, dim2=2).clamp(min=2.5e-3, max=9.0))
+                        L_c = torch.diag_embed(sd_c)
+                    diag_c = torch.diagonal(L_c, dim1=1, dim2=2).clamp(min=0.05, max=3.0)
+                    lsd_c = torch.log(diag_c)
+                else:
+                    var_c = torch.einsum("nq,nqd->nd", w_p, diff ** 2).clamp(min=2.5e-3, max=9.0)
+                    sd_c = torch.sqrt(var_c)
+                    L_c = torch.diag_embed(sd_c)
+                    lsd_c = torch.log(sd_c)
+                mask_u = eng.has_obs_unit[i0:i1]
+                mu_out[i0:i1] = torch.where(mask_u.unsqueeze(1), m_c, mu_a[i0:i1])
+                L_out[i0:i1] = torch.where(mask_u.view(-1, 1, 1), L_c, L_a[i0:i1])
+                lsd_out[i0:i1] = torch.where(mask_u.unsqueeze(1), lsd_c, lsd_a[i0:i1])
+            return mu_out, lsd_out, L_out
+
+    n_reanchor = 0
+    stage2_nit = 0
+    res_opt = res_stage1
+    if p_psi > 0:
+        for pass_idx in range(3):
+            psi_prev = psi_hat.copy()
+            res_opt = optimize.minimize(
+                lambda pv: _eval_is_gh_val_grad(pv, mu_anc, lsd_anc, L_anc, need_grad=True),
+                psi_hat, method="L-BFGS-B", jac=True,
+                options={"maxiter": max(60, min(200, int(steps))), "ftol": 1e-11, "gtol": 1e-5, "maxcor": 20},
+            )
+            psi_hat = res_opt.x.copy()
+            stage2_nit += int(getattr(res_opt, "nit", 0))
+            if pass_idx < 2 and float(np.max(np.abs(psi_hat - psi_prev))) > 1e-3:
+                mu_anc, lsd_anc, L_anc = _reanchor_from_gh(psi_hat, mu_anc, lsd_anc, L_anc)
+                n_reanchor += 1
+            else:
+                break
+        final_elbo = -float(res_opt.fun)
+    else:
+        val0, _ = _eval_is_gh_val_grad(psi_hat, mu_anc, lsd_anc, L_anc, need_grad=False)
+        final_elbo = -float(val0)
+
+    u_hat = psi_hat[: eng.q_u].copy()
+    h_hat = psi_hat[eng.q_u :].copy()
+
+    # --- Stage 3: Exact marginal Hessian w.r.t. (u, h) on anchored GH importance integral ---
     if eng.q_u > 0:
-        h_det_t = torch.tensor(h_hat, dtype=torch.float64, device=eng.device)
-
         def grad_u_gh(u_vec: np.ndarray) -> np.ndarray:
-            ut = torch.as_tensor(u_vec, dtype=torch.float64, device=eng.device).clone().requires_grad_(True)
-            p_e, lp_u_e, lp_h_e = eng._unpack_env(ut, h_det_t)
-            lj_e = eng._unit_log_joint_cont(z_fixed, p_e)
-            u_e = torch.logsumexp(lw_gh_t.unsqueeze(0) + lj_e - log_q_fixed, dim=1)
-            obj_e = torch.where(eng.has_obs_unit, u_e, torch.zeros_like(u_e)).sum() + lp_u_e + lp_h_e
-            g = torch.autograd.grad(-obj_e, ut, allow_unused=True)[0]
-            return np.zeros(eng.q_u) if g is None else g.detach().cpu().numpy()
+            pv = np.concatenate([u_vec, h_hat])
+            _, g_all = _eval_is_gh_val_grad(pv, mu_anc, lsd_anc, L_anc, need_grad=True)
+            return np.zeros(eng.q_u) if g_all is None else g_all[: eng.q_u]
 
         H_u = eval_colored_hessian(grad_u_gh, u_hat, eng.hess_rows, eng.hess_cols, eng.color_groups)
         L_perm, perm, _ = rcm_cholesky(H_u)
@@ -3184,16 +3584,10 @@ def _solve_iwvi_gh(
         draws_u = np.zeros((S_draws, 0), dtype=np.float64)
 
     if eng.dim_h > 0:
-        u_det_t = torch.tensor(u_hat, dtype=torch.float64, device=eng.device)
-
         def grad_h_gh(h_vec: np.ndarray) -> np.ndarray:
-            ht = torch.as_tensor(h_vec, dtype=torch.float64, device=eng.device).clone().requires_grad_(True)
-            p_e, lp_u_e, lp_h_e = eng._unpack_env(u_det_t, ht)
-            lj_e = eng._unit_log_joint_cont(z_fixed, p_e)
-            u_e = torch.logsumexp(lw_gh_t.unsqueeze(0) + lj_e - log_q_fixed, dim=1)
-            obj_e = torch.where(eng.has_obs_unit, u_e, torch.zeros_like(u_e)).sum() + lp_u_e + lp_h_e
-            g = torch.autograd.grad(-obj_e, ht, allow_unused=True)[0]
-            return np.zeros(eng.dim_h) if g is None else g.detach().cpu().numpy()
+            pv = np.concatenate([u_hat, h_vec])
+            _, g_all = _eval_is_gh_val_grad(pv, mu_anc, lsd_anc, L_anc, need_grad=True)
+            return np.zeros(eng.dim_h) if g_all is None else g_all[eng.q_u :]
 
         g0_h = grad_h_gh(h_hat)
         H_h = np.zeros((eng.dim_h, eng.dim_h), dtype=np.float64)
@@ -3213,13 +3607,39 @@ def _solve_iwvi_gh(
     vc = np.cov(draws_nat, rowvar=False) if draws_nat.shape[1] > 0 else np.zeros((0, 0))
     if draws_nat.shape[1] == 1:
         vc = np.array([[float(vc)]])
-    L_diag = torch.diag_embed(sd_det)
-    unit_mean, unit_sd = _vi_unit_scores(
-        eng, mu_det, L_diag,
-        torch.tensor(u_hat, dtype=torch.float64, device=eng.device),
-        torch.tensor(h_hat, dtype=torch.float64, device=eng.device),
-    )
-    conv_ok = bool(res_opt.success or (np.isfinite(final_elbo) and np.max(np.abs(res_opt.jac)) < 1e-2))
+
+    # Exact importance-weighted GH unit EAP / PSD in natural latent space
+    with torch.no_grad():
+        u_det_t = torch.tensor(u_hat, dtype=torch.float64, device=eng.device)
+        h_det_t = torch.tensor(h_hat, dtype=torch.float64, device=eng.device)
+        p_e, _, _ = eng._unpack_env(u_det_t, h_det_t)
+        um_chunks: List[np.ndarray] = []
+        us_chunks: List[np.ndarray] = []
+        step_c = chunk_n if use_chunks else eng.n_units
+        for i0 in range(0, eng.n_units, step_c):
+            i1 = min(eng.n_units, i0 + step_c)
+            idx = torch.arange(i0, i1, dtype=torch.long, device=eng.device) if use_chunks else None
+            z_s = mu_anc[i0:i1].unsqueeze(1) + torch.einsum("nij,qj->nqi", L_anc[i0:i1], Z_gh_t)
+            lj = eng._unit_log_joint_cont(z_s, p_e, unit_idx=idx)
+            log_q = log_phi_gh_t.unsqueeze(0) - lsd_anc[i0:i1].sum(dim=1, keepdim=True)
+            w_p = torch.softmax(lw_gh_t.unsqueeze(0) + lj - log_q, dim=1)
+            l1_t = eng._build_l1_cont_tensors(z_s, p_e, unit_idx=idx)
+            th_list = []
+            for p_meta in eng.l1_cont:
+                tk = l1_t[p_meta["var"]]
+                if tk.ndim == 2:
+                    tk = tk.unsqueeze(-1)
+                th_list.append(tk)
+            th_all = torch.cat(th_list, dim=-1)
+            eap_c = torch.einsum("nq,nqk->nk", w_p, th_all)
+            var_c = torch.einsum("nq,nqk->nk", w_p, (th_all - eap_c.unsqueeze(1)) ** 2).clamp(min=0.0)
+            um_chunks.append(eap_c.cpu().numpy())
+            us_chunks.append(torch.sqrt(var_c).cpu().numpy())
+        unit_mean = np.vstack(um_chunks)
+        unit_sd = np.vstack(us_chunks)
+
+    max_grad = float(np.max(np.abs(res_opt.jac))) if getattr(res_opt, "jac", None) is not None else 0.0
+    conv_ok = bool(np.isfinite(final_elbo) and (getattr(res_opt, "success", True) or max_grad < 1e-2))
 
     return FitResult(
         par_names=eng.par_names,
@@ -3244,10 +3664,13 @@ def _solve_iwvi_gh(
             "q_u": eng.q_u,
             "dim_h": eng.dim_h,
             "n_colors": eng.n_colors,
-            "cov_type": "diag",
+            "cov_type": "full" if full_cov else "diag",
             "outer_method": "iwvi",
             "pareto_k_h": None,
-            "steps": int(getattr(res_opt, "nit", 0)),
+            "steps": int(stage2_nit),
+            "stage1_nit": int(getattr(res_stage1, "nit", 0)),
+            "n_reanchor": int(n_reanchor),
+            "se_method": "marginal_gh_hess",
         },
     )
 
@@ -3259,6 +3682,11 @@ def solve_gva(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
 
 @register_solver("iwvi")
 def solve_iwvi(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
+    if bool(kwargs.get("amortized", False)):
+        akw = dict(kwargs)
+        if akw.get("points") is not None and akw.get("gh_points") is None:
+            akw["gh_points"] = int(akw["points"])
+        return solve_amvi(eng, **akw)
     rule = str(kwargs.get("rule", "mc") or "mc").lower()
     if rule not in ("mc", "gh"):
         raise ValueError(f"Unsupported VI integration rule '{rule}' (use 'mc' or 'gh').")
@@ -3365,6 +3793,24 @@ def solve_gvaq(
         raise ValueError("gvaq() requires continuous Layer 1 latents (d_theta > 0); use cvb().")
     if eng.C_classes > 1:
         raise ValueError(f"gvaq() does not support discrete Layer 1 latents (C_classes = {eng.C_classes}); use cvb().")
+
+    # Guard against nonlinear eta(theta) (e.g. unfolding models, neural IRT): 1D-GH collapse requires affinity
+    if not _is_eta_affine_in_theta(eng):
+        if eng.d_theta <= 3:
+            res_fb = _solve_iwvi_gh(
+                eng, points=int(gh_points), maxiter=maxiter, S_draws=S_draws, seed=seed, cov=cov
+            )
+            res_fb.diagnostics["affine_fallback"] = True
+            res_fb.diagnostics["requested_method"] = "gvaq"
+            res_fb.diagnostics["fallback_reason"] = "non_affine_eta_in_theta"
+            return res_fb
+        res_fb = _solve_vi_core(
+            eng, method="gva", K=16, steps=600, S_draws=S_draws, seed=seed, cov=cov, se=se
+        )
+        res_fb.diagnostics["affine_fallback"] = True
+        res_fb.diagnostics["requested_method"] = "gvaq"
+        res_fb.diagnostics["fallback_reason"] = "non_affine_eta_in_theta"
+        return res_fb
 
     t0 = time.perf_counter()
     S_draws = max(2, int(S_draws))
@@ -3549,6 +3995,25 @@ def solve_amvi(
     full_cov = (cov == "full") or (cov == "auto" and 1 < eng.d_theta <= 8)
     r_phi = _phi_dim(eng.d_theta, full_cov)
     p_psi = eng.q_u + eng.dim_h
+
+    eta_is_affine = _is_eta_affine_in_theta(eng)
+    if not eta_is_affine:
+        # Non-affine eta(theta) (e.g. unfolding / neural IRT): fall back to exact product-GH (d<=3) or MC-ELBO
+        if eng.d_theta <= 3:
+            res_fb = _solve_iwvi_gh(
+                eng, points=int(gh_points), steps=max(100, int(steps)), S_draws=S_draws, seed=seed, cov=cov
+            )
+            res_fb.diagnostics["affine_fallback"] = True
+            res_fb.diagnostics["requested_method"] = "amvi"
+            res_fb.diagnostics["fallback_reason"] = "non_affine_eta_in_theta"
+            return res_fb
+        res_fb = _solve_vi_core(
+            eng, method="iwvi", K=16, batch=batch, steps=steps, lr=lr, S_draws=S_draws, seed=seed, cov=cov, se=se
+        )
+        res_fb.diagnostics["affine_fallback"] = True
+        res_fb.diagnostics["requested_method"] = "amvi"
+        res_fb.diagnostics["fallback_reason"] = "non_affine_eta_in_theta"
+        return res_fb
 
     x_1d, lw_1d = gh_grid_nd(1, max(5, int(gh_points)))
     gh_x = torch.as_tensor(x_1d[:, 0], dtype=torch.float64, device=eng.device)
