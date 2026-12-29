@@ -9,7 +9,7 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
 ## Key Features
 
 - **Three Inference Methods over Certified GLLVAM Graphs**
-  - `cvb()`: Primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator — Adaptive Gauss-Hermite Quadrature (**AGHQ**) or exact discrete enumeration in Layer 1, Curtis-Powell-Reid **Distance-2 colored sparse Hessian** + single-pass **RCM Cholesky** Laplace in Layer 2, and product **AGHQ** ($\dim(h) \le 3$) or antithetic **Vehtari et al. (2024) PSIS** ($\dim(h) \le 15$) with Pareto-$\hat{k}$ diagnostics in Layer 3.
+  - `cvb()`: Primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator — Adaptive Gauss-Hermite Quadrature (**AGHQ**) or exact discrete enumeration in Layer 1, Curtis-Powell-Reid **Distance-2 colored sparse curvature** (`curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")`, with `louis_gamma` and `fisher_mc_draws`) + single-pass **RCM Cholesky** Laplace in Layer 2, and product **AGHQ** ($\dim(h) \le 3$) or antithetic **Vehtari et al. (2024) PSIS** ($\dim(h) \le 15$) with Pareto-$\hat{k}$ diagnostics in Layer 3.
   - `gva()`: Reparameterized Monte Carlo Gaussian Variational Approximation (scales linearly to high-dimensional $d_\theta > 3$).
   - `iwvi()`: Importance-Weighted Variational Inference / IWAE (supports minibatching and $d_\theta > 3$).
 - **Production-Hardened Persistent Python Worker**
@@ -65,12 +65,13 @@ dat    <- list(y = y, person = person, item = item, N = N, J = J)
 m <- jaba_model({
   a     ~ lognormal(0, 0.5, dim = J)
   b     ~ normal(0, 2, dim = J)
-  theta ~ normal(0, 1, dim = N)
-  y     ~ bernoulli(logit = a[item] * theta[person] - b[item], observed = TRUE)
+  theta ~ normal(0, 1, dim = N) |> latent()
+  eta   <- a[item] * (theta[person] - b[item])
+  y     ~ bernoulli(logit = eta) |> manifest()
 })
 
-g <- jaba_graph(m, dat) |> integrate_out(theta)
-f <- fit(g, cvb(points = 11L, S = 1000L, seed = 42L))
+g <- jaba_graph(m, dat)
+f <- fit(g, cvb(points = 11L, S = 1000L, curvature = "auto", seed = 42L))
 
 summary(f)
 logLik(f)
