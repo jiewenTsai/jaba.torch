@@ -42,6 +42,7 @@ if [[ "${CHECK_ONLY}" -eq 1 ]]; then
       DRIFT=1
     fi
   done
+  diff -rq "${PYJABA_ROOT}/examples/plugins" "${JABA_TORCH_ROOT}/inst/plugins" -x __pycache__ >&2 || DRIFT=1
   if [[ -f "${MANIFEST}" ]]; then
     (cd "${DEST_DIR}" && sha256sum -c "$(basename "${MANIFEST}")" --quiet) || {
       echo "CHECKSUM MISMATCH against ${MANIFEST}" >&2
@@ -55,6 +56,8 @@ if [[ "${CHECK_ONLY}" -eq 1 ]]; then
   exit 0
 fi
 
+mkdir -p "${JABA_TORCH_ROOT}/inst/plugins"
+cp "${PYJABA_ROOT}"/examples/plugins/*.py "${JABA_TORCH_ROOT}/inst/plugins/"
 for f in "${CORE_FILES[@]}"; do
   cp "${SRC_DIR}/${f}" "${DEST_DIR}/${f}"
 done

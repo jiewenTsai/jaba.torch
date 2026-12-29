@@ -25,6 +25,16 @@ if TYPE_CHECKING:
     from .engine import FitResult, GLLVAMPyTorchEngine
 
 
+def require_joint_mode(method: str, unknown_scale_vars: List[str]) -> None:
+    """These solvers maximise over (u, h) jointly; that needs a bounded joint density."""
+    if unknown_scale_vars:
+        v = unknown_scale_vars[0]
+        raise ValueError(
+            f"{method}(): the prior of `{v}` has an unknown scale, so the joint density of `{v}` and its scale is "
+            f"unbounded and has no mode. `{v}` must be integrated out: use cvb() (d_theta <= 3) or jaba.rcpp::gibbs()."
+        )
+
+
 def _resolve_pretrain_dtype(pretrain_dtype: Any, device: torch.device) -> torch.dtype:
     """Resolve VI pretraining dtype ('auto' -> float32 on CUDA/MPS, float64 on CPU)."""
     if isinstance(pretrain_dtype, torch.dtype):
@@ -241,14 +251,13 @@ def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine, tol: float = 1e-5) -> bool
             e_k[:, :, k] = delta
             pts.append(mu_0 + e_k)
             pts.append(mu_0 - e_k)
-        has_cross = d >= 2
-        if has_cross:
-            e_01 = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
-            e_01[:, :, 0] = delta
-            e_01[:, :, 1] = delta
-            pts.append(mu_0 + e_01)
+        pairs = [(i, j) for i in range(d) for j in range(i + 1, d)]
+        for i, j in pairs:
+            e_ij = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
+            e_ij[:, :, [i, j]] = delta
+            pts.append(mu_0 + e_ij)
 
-        z_probe = torch.cat(pts, dim=1)  # [B, 1 + 2*d (+1), d]
+        z_probe = torch.cat(pts, dim=1)  # [B, 1 + 2*d + d*(d-1)/2, d]
         l1_tensors = eng._build_l1_cont_tensors(z_probe, param_env, unit_idx=b_idx)
 
         for ov in eng.outcomes:
@@ -276,11 +285,8 @@ def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine, tol: float = 1e-5) -> bool
                 sec = torch.where(vmask.squeeze(1), sec, torch.zeros_like(sec))
                 if float(sec.max().item()) > tol * scale:
                     return False
-            if has_cross:
-                eta_01 = eta[:, 1 + 2 * d, :]
-                eta_1 = eta[:, 1, :]
-                eta_2 = eta[:, 3, :]
-                cross = (eta_01 - eta_1 - eta_2 + eta_0).abs()
+            for m, (i, j) in enumerate(pairs):
+                cross = (eta[:, 1 + 2 * d + m, :] - eta[:, 1 + 2 * i, :] - eta[:, 1 + 2 * j, :] + eta_0).abs()
                 cross = torch.where(vmask.squeeze(1), cross, torch.zeros_like(cross))
                 if float(cross.max().item()) > tol * scale:
                     return False
@@ -773,6 +779,7 @@ def _solve_vi_core(
     pretrain_dtype: str = "auto",
     **_: Any,
 ) -> FitResult:
+    require_joint_mode(method, eng.unknown_scale_vars)
     if eng.d_theta <= 0:
         raise ValueError(f"{method}() requires continuous Layer 1 latents (d_theta > 0); use cvb().")
     if eng.C_classes > 1:
@@ -1164,6 +1171,7 @@ def _solve_iwvi_gh(
          marginal log-posterior log sum_q w_q p(y_i, z_iq | u, h) / q(z_iq) over
          (u, h) ONLY, with up to 2 outer posterior-moment re-anchorings.
     """
+    require_joint_mode("iwvi", eng.unknown_scale_vars)
     if eng.d_theta <= 0:
         raise ValueError("iwvi(rule='gh') requires continuous Layer 1 latents (d_theta > 0); use cvb().")
     if eng.C_classes > 1:
@@ -1499,10 +1507,6 @@ def _solve_iwvi_gh(
     )
 
 
-def solve_gva(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
-    return _solve_vi_core(eng, method="gva", **kwargs)
-
-
 def solve_iwvi(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
     if bool(kwargs.get("amortized", False)):
         akw = dict(kwargs)
@@ -1641,7 +1645,8 @@ def _solve_det_gh_vi(
     pretraining + optional semi-amortized L-BFGS-B polish), sharing affine fallback,
     Schur/LRVB & chunked naive SE, unit scoring, and FitResult assembly.
     """
-    req_name = "amvi" if amortized else "gvaq"
+    req_name = "iwvi"
+    require_joint_mode(req_name, eng.unknown_scale_vars)
     if eng.d_theta <= 0:
         raise ValueError(f"{req_name}() requires continuous Layer 1 latents (d_theta > 0); use cvb().")
     if eng.C_classes > 1:
@@ -1814,6 +1819,10 @@ def _solve_det_gh_vi(
             final_elbo = -float(loss_fin)
         conv_ok = bool(np.isfinite(final_elbo))
         extra_diag = {
+            "rule": "gh",
+            "objective": "gvaq",
+            "optimizer": "adam+lbfgs",
+            "amortized": True,
             "hidden": int(h_dim),
             "encoder_params": int(n_enc_params),
             "free_vi_params": int(eng.n_units * r_phi),

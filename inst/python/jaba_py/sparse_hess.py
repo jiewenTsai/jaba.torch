@@ -289,6 +289,21 @@ def sample_from_rcm_cholesky(
     return mean[None, :] + delta.T
 
 
+def half_logdet(L_perm: Any) -> float:
+    """log|H| / 2 from the dense or banded Cholesky factor of H."""
+    return float(np.sum(np.log(L_perm.cb[0] if isinstance(L_perm, BandedCholeskyFactor) else np.diag(L_perm))))
+
+
+def solve_from_rcm_cholesky(L_perm: Any, perm: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+    """H^{-1} rhs from the dense or banded RCM Cholesky factor of H."""
+    out = np.empty(len(rhs), dtype=np.float64)
+    if isinstance(L_perm, BandedCholeskyFactor):
+        out[perm] = linalg.cho_solve_banded((L_perm.cb, True), rhs[perm])
+    else:
+        out[perm] = linalg.cho_solve((L_perm, True), rhs[perm])
+    return out
+
+
 def quad_form_from_rcm_cholesky(
     L_perm: Any,
     perm: np.ndarray,

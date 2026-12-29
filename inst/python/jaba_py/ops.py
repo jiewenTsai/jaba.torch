@@ -184,6 +184,16 @@ def gh_grid_nd(d: int, n: int) -> Tuple[np.ndarray, np.ndarray]:
     return Z, log_w
 
 
+def _lagrange_weights(z: np.ndarray, n: int) -> np.ndarray:
+    """[S, n^d] weights interpolating node values of `gh_grid_nd(d, n)` at z [S, d] (held flat outside the grid)."""
+    x = gh_rule_standard_normal(n)[0]
+    out = np.ones((z.shape[0], 1), dtype=np.float64)
+    for zk in np.clip(z, x[0], x[-1]).T:
+        basis = np.stack([np.prod([np.ones_like(zk), *((zk - x[m]) / (x[j] - x[m]) for m in range(n) if m != j)], axis=0) for j in range(n)], axis=1)
+        out = (out[:, :, None] * basis[:, None, :]).reshape(z.shape[0], -1)
+    return out
+
+
 # --- Vehtari et al. (2024) PSIS & GPD Pareto-k ---
 
 def _gpd_pareto_k(tail_vals: np.ndarray) -> Tuple[float, np.ndarray]:
@@ -554,6 +564,8 @@ def _prior_inv_wishart(x, nat, log_jac, args, aux_chol):
     nu, Psi = args[0], args[1]
     L = aux_chol if aux_chol is not None else torch.linalg.cholesky(nat)
     D = L.shape[0]
+    if Psi.ndim == 0:
+        Psi = Psi * torch.eye(D, dtype=torch.float64, device=dev)
     logdet_Phi = 2.0 * torch.log(torch.diagonal(L)).sum()
     Linv_Psi = torch.linalg.solve_triangular(L, Psi, upper=False)
     Phi_inv_Psi = torch.linalg.solve_triangular(L.T, Linv_Psi, upper=True)
@@ -932,7 +944,6 @@ def outcome_loglik_safe(
 
 # ---------------------------------------------------------------------------
 # Shared Layer 3 Outer Integration Primitives (AGHQ + Antithetic Vehtari PSIS)
-# Used by both `GLLVAMPyTorchEngine` (DSL) and `pyjaba.Model` (native nn.Module).
 # ---------------------------------------------------------------------------
 
 def finite_diff_hessian(
@@ -1002,7 +1013,7 @@ def integrate_layer3_outer(
     inner_failures = 0
 
     if use_method == "aghq":
-        n_pt = int(outer_gh) if dim_h <= 2 else min(int(outer_gh), 3)
+        n_pt = int(outer_gh)
         Z_h, lw_h = gh_grid_nd(dim_h, n_pt)
         H_nodes = h_hat[None, :] + Z_h @ S_h.T
         M = int(H_nodes.shape[0])
@@ -1074,12 +1085,26 @@ def integrate_layer3_outer(
                 f"PSIS Pareto k_hat = {pareto_k:.3f} exceeds hard stop k_stop = {k_stop:.2f}.{suffix}"
             )
 
-    idx_s = rng.choice(M, size=int(S_draws), replace=True, p=weights)
-    draws_h = H_nodes[idx_s]
-    draws_u = np.zeros((int(S_draws), int(q_u)), dtype=np.float64)
+    S = int(S_draws)
+    if use_method == "aghq":
+        # p(h | y) = N(z; 0, I) exp(r(z)): the rule already evaluated r at its nodes, so
+        # draw z from the normal and reweight by the interpolated r (nodes are not draws).
+        r_nodes = log_posts - log_phi_h
+        z_all = rng.standard_normal((20 * S, dim_h))
+        r_all = np.clip(_lagrange_weights(z_all, n_pt) @ r_nodes, r_nodes.min(), r_nodes.max())
+        p_z = np.exp(r_all - r_all.max())
+        z_s = z_all[rng.choice(len(z_all), size=S, replace=True, p=p_z / p_z.sum())]
+        draws_h = h_hat[None, :] + z_s @ S_h.T
+        u_means = _lagrange_weights(z_s, n_pt) @ u_stars
+        idx_s = np.argmin(((z_s[:, None, :] - Z_h[None, :, :]) ** 2).sum(axis=2), axis=1)
+    else:
+        idx_s = rng.choice(M, size=S, replace=True, p=weights)
+        draws_h = H_nodes[idx_s]
+        u_means = u_stars[idx_s]
+    draws_u = np.zeros((S, int(q_u)), dtype=np.float64)
     for m in np.unique(idx_s):
         rows_m = np.where(idx_s == m)[0]
-        draws_u[rows_m] = sample_node(factors[m], u_stars[m], len(rows_m), rng)
+        draws_u[rows_m] = u_means[rows_m] + sample_node(factors[m], np.zeros(int(q_u)), len(rows_m), rng)
 
     return {
         "draws_u": draws_u,

@@ -1,6 +1,6 @@
-# Tests for gvaq() (1D-GH + full Cholesky + Schur SE) and amvi() (MLP encoder + 1D-GH + Schur SE)
+# iwvi() with one point and quadrature (1D-GH + full Cholesky + Schur SE), with free or amortized q (MLP encoder); plugins
 
-test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schur SEs", {
+test_that("iwvi(K = 1, rule = 'gh') and iwvi(amortized = TRUE) recover 2D correlated MGRM cleanly with finite Schur SEs", {
   skip_if_not(jaba.torch::jaba_py_available())
   set.seed(909)
   N <- 120L; J <- 8L; K <- 2L; R1 <- 2L
@@ -27,8 +27,8 @@ test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schu
   )
   g <- jaba.graph::jaba_graph(m, dat)
 
-  fg <- jaba.graph::fit(g, gvaq(points = 15L, maxiter = 150L, S = 200L, seed = 909L))
-  fa <- jaba.graph::fit(g, amvi(points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
+  fg <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 15L, S = 200L, seed = 909L))
+  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
 
   expect_true(fg$converged)
   expect_true(fa$converged)
@@ -36,7 +36,7 @@ test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schu
   expect_equal(fa$diagnostics$se_method, "schur")
   expect_true(all(is.finite(sqrt(diag(vcov(fg))))))
   expect_true(all(is.finite(sqrt(diag(vcov(fa))))))
-  # gvaq and amvi should converge to essentially the same ELBO and parameters
+  # free and amortized q should converge to essentially the same ELBO and parameters
   expect_lt(abs(fg$log_lik - fa$log_lik), 2.0)
   a_nm <- sprintf("a[%d]", seq_len(J))
   expect_gt(cor(coef(fg)[a_nm], coef(fa)[a_nm]), 0.99)
@@ -125,12 +125,12 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_gt(cor(coef(f_mc), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_mc)))) & sqrt(diag(vcov(f_mc))) > 0))
 
-  # Adaptive gvaq() default maxiter + hit_maxiter warning on tiny cap
-  f_auto <- jaba.graph::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
+  # Adaptive default maxiter of the 1D-GH solver + hit_maxiter warning on tiny cap
+  f_auto <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, S = 100L, seed = 910L))
   expect_true(f_auto$converged)
   expect_gte(f_auto$diagnostics$maxiter_used, 400L)
   expect_warning(
-    jaba.graph::fit(g, gvaq(points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
+    jaba.graph::fit(g, torch_solver("iwvi", K = 1L, rule = "gh", points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
     "reached maxiter = 1"
   )
 
@@ -153,4 +153,25 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     jaba.graph::fit(g, torch_solver("broken_demo", file = bad_plugin)),
     "Traceback.*intentional plugin failure"
   )
+})
+
+test_that("the teaching plugins run from R and agree with iwvi()", {
+  skip_if_not(jaba.torch::jaba_py_available())
+  set.seed(7)
+  N <- 150L; J <- 5L
+  d <- jaba.graph::jaba_data(matrix(rbinom(N * J, 1L, plogis(outer(rnorm(N), seq(-1, 1, length.out = J), "-"))), N, J))
+  g <- jaba.graph::jaba_graph(jaba.graph::jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
+  }), d)
+  plugin <- function(name) register_torch_solver(name, file = system.file("plugins", paste0(name, ".py"), package = "jaba.torch"))
+  ref <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 15L, S = 500L, seed = 1L))
+  f <- jaba.graph::fit(g, plugin("gvaq")(points = 15L, S = 500L, seed = 1L))
+  expect_equal(f$log_lik, ref$log_lik, tolerance = 1e-6)
+  expect_equal(jaba.graph::fit(g, plugin("gva")(K = 64L, S = 200L, seed = 1L))$log_lik, ref$log_lik, tolerance = 0.01)
+  am <- jaba.graph::fit(g, plugin("amvi")(steps = 150L, hidden = 32L, polish = 200L, S = 200L, seed = 1L))
+  expect_equal(am$log_lik, ref$log_lik, tolerance = 1e-4)
+  expect_true(all(is.finite(am$unit_scores$sd)))
 })

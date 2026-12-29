@@ -37,7 +37,7 @@ test_that("custom plugin receives M directly and keeps its own default maxiter",
   expect_equal(as.integer(f$diagnostics$got_M), 42L)
 })
 
-test_that("predict(type = 'theta') works on 2D latents and torch_solver('gvaq') uses schur SE", {
+test_that("predict(type = 'theta') works on 2D latents and torch_solver('iwvi') uses schur SE", {
   skip_if_not(jaba.torch::jaba_py_available())
 
   set.seed(42)
@@ -60,8 +60,8 @@ test_that("predict(type = 'theta') works on 2D latents and torch_solver('gvaq') 
   })
   g <- jaba.graph::jaba_graph(m, d_list) |> jaba.graph::integrate_out(theta)
 
-  # Calling built-in gvaq via torch_solver("gvaq") must resolve se = "auto" -> "schur"
-  f <- jaba.graph::fit(g, jaba.torch::torch_solver("gvaq", gh_points = 7L, maxiter = 80L, S = 40L, seed = 1L))
+  # Calling built-in iwvi via torch_solver("iwvi") must resolve se = "auto" -> "schur"
+  f <- jaba.graph::fit(g, jaba.torch::torch_solver("iwvi", K = 1L, rule = "gh", points = 7L, S = 40L, seed = 1L))
   expect_identical(f$diagnostics$se_method, "schur")
 
   # Multi-column predict(type = "theta") must return a 2*N row data.frame, not crash
@@ -95,7 +95,7 @@ test_that("_vi_cond_coloring does not miscolor dense unindexed regression block 
   })
   g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
-  f <- jaba.graph::fit(g, jaba.torch::gva(K = 8L, steps = 60L, se = "cond", S = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::iwvi(K = 1L, steps = 60L, se = "cond", S = 40L, seed = 1L))
   # Must NOT collapse beta into 1 color (n_colors must be P = 15, not 1)
   expect_equal(as.integer(f$diagnostics$n_colors), P)
 })

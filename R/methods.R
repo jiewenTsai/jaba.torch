@@ -1,21 +1,23 @@
-# Method constructors (`cvb()`, `iwvi()`, plus thin aliases `gvaq()`, `gva()`)
+# Method constructors (`cvb()`, `iwvi()`)
 # and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
 # Each constructor calls jaba.graph::graph_method() directly at top level so method$call is captured accurately.
 
 #' PyTorch-based GLLVAM inference methods for `fit()`
 #'
 #' Construct method specifications for [jaba.graph::fit()] over a [jaba.graph::jaba_graph()]:
-#' - `cvb()`: primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator
-#'   (adaptive Gauss-Hermite quadrature or discrete enumeration in Layer 1, Distance-2 colored
-#'   sparse Hessian / Louis-GGN / Fisher MC + RCM Cholesky in Layer 2, product AGHQ or Vehtari
-#'   PSIS in Layer 3).
+#' - `cvb()`: collapsed variational Bayes in three layers. The latent variables of the units are integrated out
+#'   (adaptive Gauss-Hermite quadrature, or a sum over classes). The shared parameters then get a normal
+#'   approximation, centred where its expected gradient is zero (the mode when these steps do not converge, see
+#'   `mean_corrected` in the diagnostics), with the curvature there. The hyperparameters are integrated on a grid
+#'   or by Pareto-smoothed importance sampling. It is not the CVB algorithm for topic models.
 #' - `iwvi()`: unified Importance-Weighted Variational Inference (Domke & Sheldon 2018;
 #'   non-amortized / auto-decoding). Supports `rule = "mc"` (scales to `d_theta > 3`,
 #'   minibatchable; `K = 1L` recovers MC-GVA ELBO) and `rule = "gh"` (deterministic
 #'   Gauss-Hermite quadrature for `d_theta <= 3`; `K = 1L` gives deterministic GVAQ,
 #'   `K > 1L` gives deterministic importance-weighted GH-VI).
-#' - `gvaq()` / `gva()`: thin aliases (`gvaq()` calls `iwvi(K = 1L, rule = "gh")`;
-#'   `gva()` runs multi-sample MC-ELBO).
+#'
+#' To add a method of your own, see [register_torch_solver()] and the three commented plugins in
+#' `system.file("plugins", package = "jaba.torch")`.
 #'
 #' @param points Quadrature points per continuous Layer 1 dimension (default `11L`).
 #' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
@@ -24,14 +26,14 @@
 #' @param S Number of posterior draws (default `1000L`).
 #' @param M Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
 #' @param k_stop Vehtari Pareto-k hard stop for PSIS (default `0.7`).
-#' @param K Importance / Monte Carlo samples per unit for `iwvi()` (`K = 1L` = GVA) and `gva()`.
+#' @param K Importance / Monte Carlo samples per unit for `iwvi()` (`K = 1L` = GVA).
 #' @param rule Layer 1 integration rule for `iwvi()`: `"mc"` (default, reparameterized Monte Carlo
 #'   scaling to any `d_theta`) or `"gh"` (deterministic Gauss-Hermite quadrature for `d_theta <= 3`).
 #' @param batch Minibatch unit count for `iwvi(rule = "mc")` (`0L` disables minibatching).
-#' @param steps Maximum optimization iterations (`L-BFGS-B` iterations for `rule = "gh"` / `gvaq()`,
-#'   Adam steps for `rule = "mc"` / `gva()`).
-#' @param lr Initial Adam learning rate for `iwvi()`, `gva()`, or `gvaq(optimizer = "adam")`.
-#' @param optimizer Optimizer for `iwvi()` / `gvaq()`: `"auto"` (`"lbfgs"` for `rule = "gh"`,
+#' @param steps Maximum optimization iterations (`L-BFGS-B` iterations for `rule = "gh"`,
+#'   Adam steps for `rule = "mc"`).
+#' @param lr Initial Adam learning rate for `iwvi()`.
+#' @param optimizer Optimizer for `iwvi()`: `"auto"` (`"lbfgs"` for `rule = "gh"`,
 #'   `"adam"` for `rule = "mc"`), `"lbfgs"`, or `"adam"`.
 #' @param threads CPU threads for the persistent Python worker (default `1L`, fork/simulation-safe).
 #' @param device Compute device: `"cpu"` (default) or `"cuda"`.
@@ -161,136 +163,6 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
   )
 }
 
-#' @rdname jaba_torch_methods
-#' @export
-gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
-                cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
-                polish = 40L, align = FALSE, compile = "auto",
-                threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.graph::graph_method_dots("gva", ...)
-  cov <- match.arg(cov)
-  se <- match.arg(se)
-  compile <- .normalize_compile_arg(compile)
-  jaba.graph::graph_method(
-    name = "gva",
-    objective = NULL,
-    integral = NULL,
-    args = list(
-      K = as.integer(K),
-      steps = as.integer(steps),
-      lr = as.numeric(lr),
-      S = as.integer(S),
-      cov = cov,
-      se = se,
-      polish = as.integer(polish),
-      align = isTRUE(align),
-      compile = compile,
-      threads = as.integer(threads),
-      device = as.character(device),
-      seed = if (is.null(seed)) NULL else as.integer(seed),
-      python = python
-    ),
-    capabilities = list(
-      mode = "vi",
-      supports_actions = "integrate_out",
-      supports_crossed_mixed = TRUE,
-      requires_gllvam = TRUE,
-      max_d_theta = Inf,
-      max_C = 1L,
-      max_dim_h = 15L,
-      supports_fix_integrated = TRUE,
-      has_marginal_lik = FALSE
-    )
-  )
-}
-
-#' @rdname jaba_torch_methods
-#' @export
-gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
-                 cov = c("auto", "full", "diag"), se = c("schur", "naive"),
-                 align = FALSE, compile = "auto",
-                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.graph::graph_method_dots("gvaq", ...)
-  cov <- match.arg(cov)
-  se <- match.arg(se)
-  compile <- .normalize_compile_arg(compile)
-  jaba.graph::graph_method(
-    name = "gvaq",
-    objective = NULL,
-    integral = NULL,
-    args = list(
-      gh_points = as.integer(points),
-      maxiter = if (is.null(maxiter)) NULL else as.integer(maxiter),
-      S = as.integer(S),
-      cov = cov,
-      se = se,
-      align = isTRUE(align),
-      compile = compile,
-      threads = as.integer(threads),
-      device = as.character(device),
-      seed = if (is.null(seed)) NULL else as.integer(seed),
-      python = python
-    ),
-    capabilities = list(
-      mode = "vi",
-      supports_actions = "integrate_out",
-      supports_crossed_mixed = TRUE,
-      requires_gllvam = TRUE,
-      max_d_theta = Inf,
-      max_C = 1L,
-      max_dim_h = 15L,
-      supports_fix_integrated = TRUE,
-      has_marginal_lik = FALSE
-    )
-  )
-}
-
-#' @rdname jaba_torch_methods
-#' @export
-amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
-                 lr = 0.02, polish = 30L, S = 1000L,
-                 cov = c("auto", "full", "diag"), se = c("schur", "naive"),
-                 align = FALSE, compile = "auto",
-                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.graph::graph_method_dots("amvi", ...)
-  cov <- match.arg(cov)
-  se <- match.arg(se)
-  compile <- .normalize_compile_arg(compile)
-  jaba.graph::graph_method(
-    name = "amvi",
-    objective = NULL,
-    integral = NULL,
-    args = list(
-      gh_points = as.integer(points),
-      hidden = as.integer(hidden),
-      steps = as.integer(steps),
-      batch = as.integer(batch),
-      lr = as.numeric(lr),
-      polish = as.integer(polish),
-      S = as.integer(S),
-      cov = cov,
-      se = se,
-      align = isTRUE(align),
-      compile = compile,
-      threads = as.integer(threads),
-      device = as.character(device),
-      seed = if (is.null(seed)) NULL else as.integer(seed),
-      python = python
-    ),
-    capabilities = list(
-      mode = "vi",
-      supports_actions = "integrate_out",
-      supports_crossed_mixed = TRUE,
-      requires_gllvam = TRUE,
-      max_d_theta = Inf,
-      max_C = 1L,
-      max_dim_h = 15L,
-      supports_fix_integrated = TRUE,
-      has_marginal_lik = FALSE
-    )
-  )
-}
-
 .solver_registry <- new.env(parent = emptyenv())
 
 .resolve_solver_file <- function(name, file = NULL, code = NULL) {
@@ -322,7 +194,7 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
 #' Load and call custom Python/PyTorch inference algorithms (registered via
 #' `@jaba_py.plugin.solver(name)`) directly on any certified `jaba.graph` GLLVAM graph:
 #' - `register_torch_solver()`: register a `.py` plugin file (or inline `code`) once and
-#'   receive a reusable R method constructor that works identically to `gvaq()` / `cvb()`.
+#'   receive a reusable R method constructor that works like `cvb()`.
 #' - `torch_solver()`: construct a `jaba_method` for a built-in or external plugin solver.
 #' - `list_torch_solvers()`: list all built-in, loaded, and R-registered solver names.
 #' - `use_torch_solver_template()`: write a clean, runnable plugin `.py` starter file.
@@ -450,7 +322,7 @@ register_torch_solver <- function(name, file = NULL, code = NULL, ...,
 #' @rdname jaba_torch_plugins
 #' @export
 list_torch_solvers <- function(python = NULL) {
-  built_in <- c("amvi", "cvb", "gva", "gvaq", "iwvi")
+  built_in <- c("cvb", "iwvi")
   r_reg <- ls(envir = .solver_registry, all.names = FALSE)
   worker_solvers <- character(0)
   if (jaba_py_available(python)) {
@@ -587,7 +459,7 @@ read_result_bin <- function(bin_path, manifest) {
   out
 }
 
-# Core runner shared by cvb(), gva(), and iwvi()
+# Core runner shared by cvb() and iwvi()
 torch_fit_graph_core <- function(method, g) {
   view <- jaba.graph::graph_gllvam_view(g)
   jaba.graph::graph_gllvam_validate(view, method)
@@ -738,12 +610,15 @@ torch_fit_graph_core <- function(method, g) {
   )
 }
 
-#' Linearized Laplace / GGN predictive distribution for a `cvb()` fit
+#' Response curves with intervals from a `cvb()` fit
 #'
-#' Computes deterministic function-space predictive means, epistemic standard
-#' deviations, credible intervals, and MacKay probit-approximated probabilities
-#' (`bernoulli(logit)` / `bernoulli_3pl` / `bernoulli_4pl`) or analytical probit /
-#' Gaussian predictive SDs using the fit's dense or banded RCM Cholesky factor.
+#' Gives the linear predictor at chosen values of the latent variables, with its standard deviation and interval, and the
+#' probability for a binary outcome. The interval comes from the delta method: the curve is treated as linear in the
+#' parameters around the estimate. The hyperparameters are held at their mode.
+#'
+#' For the usual item response models the draws of the fit serve as well. Use this function for a neural predictor
+#' (`nn_monotone()`, `nn_mlp()`): there, curves computed from draws of the weights are far too wide. In 6 simulated data sets
+#' they were 2.3 times as wide as those of a long HMC run, and the curves of this function 1.1 to 1.2 times.
 #'
 #' @param fit A `jaba_graph_fit` or `jaba_torch_fit` object produced by `cvb()`.
 #' @param outcome Optional character name of the outcome variable (defaults to the first outcome).
@@ -753,17 +628,17 @@ torch_fit_graph_core <- function(method, g) {
 #' @return A named list of numeric arrays containing `eta_mean`, `eta_sd`, `eta_lower`,
 #'   `eta_upper`, and (when applicable) `prob_mean`, `prob_lower`, `prob_upper`, or `y_sd`.
 #' @export
-predict_linearized <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
+predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
   raw <- if (inherits(fit, "jaba_torch_fit")) {
     fit
   } else if (is.list(fit) && inherits(fit$raw, "jaba_torch_fit")) {
     fit$raw
   } else {
-    stop("predict_linearized(): `fit` must be a `cvb()` fit returned by jaba.torch.", call. = FALSE)
+    stop("predict_curve(): `fit` must be a `cvb()` fit returned by jaba.torch.", call. = FALSE)
   }
   fid <- raw$diagnostics$fit_id
   if (is.null(fid) || !nzchar(as.character(fid))) {
-    stop("predict_linearized(): this fit has no cached Laplace state (use cvb()).", call. = FALSE)
+    stop("predict_curve(): this fit has no cached Laplace state (use cvb()).", call. = FALSE)
   }
   td <- tempfile("jaba_pl_")
   dir.create(td, recursive = TRUE, showWarnings = FALSE)
@@ -780,7 +655,7 @@ predict_linearized <- function(fit, outcome = NULL, theta = NULL, level = 0.95) 
   }
 
   req <- list(
-    cmd = "predict_linearized",
+    cmd = "predict_curve",
     fit_id = as.character(fid),
     outcome = if (is.null(outcome)) NULL else as.character(outcome)[1L],
     theta = th_arg,
@@ -799,7 +674,4 @@ predict_linearized <- function(fit, outcome = NULL, theta = NULL, level = 0.95) 
 
 fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_gva  <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_gvaq <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_amvi <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_torch_solver <- function(method, g) torch_fit_graph_core(method, g)

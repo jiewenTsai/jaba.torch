@@ -162,11 +162,11 @@ def _cache_laplace_fit(eng: Any, res: Any) -> Optional[str]:
     return fid
 
 
-def _handle_predict_linearized(req: Dict[str, Any]) -> Dict[str, Any]:
+def _handle_predict_curve(req: Dict[str, Any]) -> Dict[str, Any]:
     fid = req.get("fit_id")
     if not fid or fid not in _FIT_CACHE:
         raise RuntimeError(
-            f"predict_linearized: fit_id '{fid}' is not cached in the active worker "
+            f"predict_curve: fit_id '{fid}' is not cached in the active worker "
             "(the worker may have been restarted or >8 newer fits were run). Refit with cvb() first."
         )
     eng, res = _FIT_CACHE[fid]
@@ -176,7 +176,7 @@ def _handle_predict_linearized(req: Dict[str, Any]) -> Dict[str, Any]:
     out_json_path = req["out"]
     out_bin_path = req.get("out_bin") or (out_json_path + ".bin")
 
-    pred = eng.predict_linearized(res, outcome=outcome, theta=theta, level=level)
+    pred = eng.predict_curve(res, outcome=outcome, theta=theta, level=level)
     arrays_to_pack = {k: np.asarray(v, dtype=np.float64) for k, v in pred.items()}
     res_manifest = _write_result_bin(out_bin_path, arrays_to_pack)
     payload = {
@@ -222,7 +222,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
 
     eng = GLLVAMPyTorchEngine(spec, raw_data, n_gh=n_gh, threads=threads, device=device)
 
-    _BUILTIN_METHODS = ("cvb", "gva", "iwvi", "gvaq", "amvi")
+    _BUILTIN_METHODS = ("cvb", "iwvi")
     is_custom_solver = (solver_file is not None) or (method not in _BUILTIN_METHODS)
     fn_target = SOLVER_REGISTRY.get(method)
     worker_warnings = []
@@ -431,8 +431,8 @@ def main() -> None:
                 gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
-            elif cmd == "predict_linearized":
-                reply = _handle_predict_linearized(req)
+            elif cmd == "predict_curve":
+                reply = _handle_predict_curve(req)
                 _send(reply)
                 gc.collect()
             else:

@@ -12,9 +12,11 @@ Example
         elbo_1d_gh, schur_vcov, unit_scores, pack_fit_result,
     )
 
-    @solver("my_gvaq")
-    def solve_my_gvaq(eng, points=15, maxiter=200, S_draws=1000, seed=1, **_):
+    @solver("my_solver")
+    def solve_mine(eng, points=15, maxiter=200, S_draws=1000, seed=1, **_):
         ...
+
+Three complete plugins, from one line to a neural encoder: examples/plugins/.
 """
 
 from __future__ import annotations
@@ -38,11 +40,13 @@ from .engine import (
     _build_encoder_features,
     _compute_schur_vcov,
     _phi_dim,
+    _is_eta_affine_in_theta,
     _unit_elbo_1d_gh,
     _unpack_phi,
     _vi_unit_scores,
     register_solver,
 )
+from .solvers_vi import require_joint_mode
 
 # Clean public alias for decorator registration
 solver = register_solver
@@ -357,6 +361,8 @@ class VariationalContext:
 
     def elbo_1d_gh(self, points: int = 15) -> torch.Tensor:
         """Exact deterministic 1D Gauss-Hermite Gaussian ELBO per unit (shape [B])."""
+        if not self._gh_cache and not _is_eta_affine_in_theta(self.eng):
+            raise ValueError("elbo_1d_gh() needs a predictor that is linear in the latents; use sample_z() and log_joint().")
         pts = max(3, int(points))
         pair = self._gh_cache.get(pts)
         if pair is None:
@@ -399,6 +405,7 @@ class VariationalProblem:
             raise ValueError("VariationalProblem requires continuous Layer 1 latents (d_theta > 0).")
         if eng.C_classes > 1:
             raise ValueError(f"VariationalProblem requires continuous Layer 1 latents (C_classes={eng.C_classes}).")
+        require_joint_mode("VariationalProblem", eng.unknown_scale_vars)
         self.eng = eng
         self.device = eng.device
         self.n_units = eng.n_units

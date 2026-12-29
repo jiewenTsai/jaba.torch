@@ -1,11 +1,8 @@
 # Exports for jaba.torch v1.0.0 (persistent PyTorch worker, zero lumos / R torch dependency)
 
 export(cvb)
-export(predict_linearized)
+export(predict_curve)
 export(iwvi)
-export(gvaq)
-export(gva)
-export(amvi)
 export(torch_solver)
 export(register_torch_solver)
 export(list_torch_solvers)
@@ -20,9 +17,6 @@ export(install_jaba_py)
 
 S3method(jaba.graph::fit_graph, jaba_method_cvb)
 S3method(jaba.graph::fit_graph, jaba_method_iwvi)
-S3method(jaba.graph::fit_graph, jaba_method_gva)
-S3method(jaba.graph::fit_graph, jaba_method_gvaq)
-S3method(jaba.graph::fit_graph, jaba_method_amvi)
 S3method(jaba.graph::fit_graph, jaba_method_torch_solver)
 
 S3method(jaba.graph::fit_scores, jaba_torch_fit)

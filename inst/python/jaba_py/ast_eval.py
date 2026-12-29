@@ -277,6 +277,9 @@ def compile_ast_fn(
     """
     kind = node["kind"]
 
+    if kind == "native":  # an opaque Python function; `args` lists its parents in the graph
+        return node["fn"]
+
     if kind == "const":
         val_f = float(node["val"])
         ckey = (val_f, device)
@@ -536,6 +539,8 @@ def eval_ast(
 ) -> torch.Tensor:
     """Recursively evaluate a serialized JSON AST node into a PyTorch float64 Tensor."""
     kind = node["kind"]
+    if kind == "native":
+        return node["fn"](env, l1_tensors, n_units)
     if kind == "const":
         val_f = float(node["val"])
         ckey = (val_f, device)

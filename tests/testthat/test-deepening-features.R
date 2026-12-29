@@ -31,7 +31,7 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() 
   expect_gt(cor(f$unit_scores$mean[, 1], th), 0.70)
 })
 
-test_that("A1: non-affine neural predictor triggers automatic gvaq() fallback with message", {
+test_that("A1: non-affine neural predictor triggers the iwvi(K = 1, rule = 'gh') fallback with message", {
   skip_if_no_jaba_py()
   set.seed(902)
   N <- 100L; J <- 5L; H <- 2L
@@ -50,7 +50,7 @@ test_that("A1: non-affine neural predictor triggers automatic gvaq() fallback wi
   })
   g <- jaba.graph::jaba_graph(m, d)
   expect_message(
-    f <- jaba.graph::fit(g, gvaq(points = 9L, S = 100L, seed = 1L)),
+    f <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 9L, S = 100L, seed = 1L)),
     "non-affine predictor"
   )
   expect_true(f$converged)
@@ -89,7 +89,7 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
 
   fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, points = 11L, hidden = 32L, steps = 150L, batch = 100L, polish = 15L, S = 200L, seed = 1L))
   expect_true(fa$converged)
-  expect_identical(fa$diagnostics$method, "amvi")
+  expect_true(fa$diagnostics$amortized)
   expect_gt(cor(coef(fa), coef(fc)), 0.99)
 })
 
@@ -117,7 +117,7 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
   expect_true(all(is.finite(coef(f_cvb))))
 
   expect_message(
-    f_gvaq <- jaba.graph::fit(g_hcm, gvaq(points = 11L, S = 150L, seed = 1L)),
+    f_gvaq <- jaba.graph::fit(g_hcm, iwvi(K = 1L, rule = "gh", points = 11L, S = 150L, seed = 1L)),
     "non-affine predictor"
   )
   expect_true(f_gvaq$converged)
@@ -158,7 +158,7 @@ test_that("PyTorch 2.x compile = TRUE matches eager mode to machine precision in
   expect_lt(max(abs(coef(f_off) - coef(f_on))), 1e-4)
 })
 
-test_that("Sparse Louis-GGN and predict_linearized() work end-to-end in jaba.torch", {
+test_that("Sparse Louis-GGN and predict_curve() work end-to-end in jaba.torch", {
   skip_if_no_jaba_py()
   set.seed(906)
   N <- 100L; J <- 6L
@@ -181,13 +181,13 @@ test_that("Sparse Louis-GGN and predict_linearized() work end-to-end in jaba.tor
   expect_true(isTRUE(f_sparse$diagnostics$banded_cholesky))
   expect_equal(as.numeric(logLik(f_dense)), as.numeric(logLik(f_sparse)), tolerance = 1e-8)
 
-  p_in <- predict_linearized(f_sparse)
+  p_in <- predict_curve(f_sparse)
   expect_equal(dim(p_in$eta_mean), c(N, J))
   expect_equal(dim(p_in$prob_mean), c(N, J))
   expect_true(all(p_in$eta_sd > 0))
   expect_true(all(p_in$prob_lower <= p_in$prob_mean & p_in$prob_mean <= p_in$prob_upper))
 
-  p_grid <- predict_linearized(f_sparse, theta = seq(-2, 2, length.out = 9L), level = 0.90)
+  p_grid <- predict_curve(f_sparse, theta = seq(-2, 2, length.out = 9L), level = 0.90)
   expect_equal(dim(p_grid$prob_mean), c(9L, J))
   expect_true(all(apply(p_grid$prob_mean, 2L, diff) > 0))
 })
