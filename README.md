@@ -8,10 +8,9 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
 
 ## Key Features
 
-- **Three Inference Methods over Certified GLLVAM Graphs**
-  - `cvb()`: Primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator — Adaptive Gauss-Hermite Quadrature (**AGHQ**) or exact discrete enumeration in Layer 1, Curtis-Powell-Reid **Distance-2 colored sparse curvature** (`curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")`, with `louis_gamma` and `fisher_mc_draws`) + single-pass **RCM Cholesky** Laplace in Layer 2, and product **AGHQ** ($\dim(h) \le 3$) or antithetic **Vehtari et al. (2024) PSIS** ($\dim(h) \le 15$) with Pareto-$\hat{k}$ diagnostics in Layer 3.
-  - `gva()`: Reparameterized Monte Carlo Gaussian Variational Approximation (scales linearly to high-dimensional $d_\theta > 3$).
-  - `iwvi()`: Importance-Weighted Variational Inference / IWAE (supports minibatching and $d_\theta > 3$).
+- **Two Primary Inference Engines over Certified GLLVAM Graphs (plus thin VI aliases)**
+  - `cvb()`: Primary 3-layer Nested Quadrature–Laplace / Collapsed Variational Bayes estimator — Adaptive Gauss-Hermite Quadrature (**AGHQ**) or exact discrete enumeration in Layer 1, Curtis-Powell-Reid **Distance-2 colored sparse curvature** (`curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")`, with `louis_gamma` and `fisher_mc_draws`) + single-pass **RCM Cholesky** Laplace in Layer 2, and product **AGHQ** ($\dim(h) \le 3$) or antithetic **Vehtari et al. (2024) PSIS** ($\dim(h) \le 15$) with Pareto-$\hat{k}$ diagnostics in Layer 3.
+  - `iwvi()`: Unified Importance-Weighted Variational Inference (Domke & Sheldon 2018; non-amortized / auto-decoding) — `rule = "mc"` scales to high-dimensional $d_\theta > 3$ with minibatching (`K = 1L` recovers MC-GVA ELBO); `rule = "gh"` uses deterministic Gauss-Hermite quadrature + L-BFGS-B for $d_\theta \le 3$ (`K = 1L` gives deterministic GVAQ, `K > 1L` gives deterministic importance-weighted GH-VI). Thin aliases `gvaq()` and `gva()` are also exported.
 - **Production-Hardened Persistent Python Worker**
   - Per-PID worker pool (`Sys.getpid()` keyed) safe under `parallel::mclapply()` and `SimDesign` / `future` simulation workflows.
   - OS-level `fd-1` protocol isolation and Linux `PR_SET_PDEATHSIG(SIGTERM)` orphan prevention.

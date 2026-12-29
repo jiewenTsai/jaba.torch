@@ -1,4 +1,5 @@
-# Method constructors (`cvb()`, `gva()`, `iwvi()`) and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
+# Method constructors (`cvb()`, `iwvi()`, plus thin aliases `gvaq()`, `gva()`)
+# and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
 # Each constructor calls jaba.ir::graph_method() directly at top level so method$call is captured accurately.
 
 #' PyTorch-based GLLVAM inference methods for `fit()`
@@ -6,9 +7,15 @@
 #' Construct method specifications for [jaba.ir::fit()] over a [jaba.ir::jaba_graph()]:
 #' - `cvb()`: primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator
 #'   (adaptive Gauss-Hermite quadrature or discrete enumeration in Layer 1, Distance-2 colored
-#'   sparse Hessian + RCM Cholesky in Layer 2, product AGHQ or Vehtari PSIS + Algorithm 1 in Layer 3).
-#' - `gva()`: reparameterized Monte Carlo Gaussian Variational Approximation (scales linearly to `d_theta > 3`).
-#' - `iwvi()`: Importance-Weighted Variational Inference / IWAE (scales to `d_theta > 3`, minibatchable).
+#'   sparse Hessian / Louis-GGN / Fisher MC + RCM Cholesky in Layer 2, product AGHQ or Vehtari
+#'   PSIS in Layer 3).
+#' - `iwvi()`: unified Importance-Weighted Variational Inference (Domke & Sheldon 2018;
+#'   non-amortized / auto-decoding). Supports `rule = "mc"` (scales to `d_theta > 3`,
+#'   minibatchable; `K = 1L` recovers MC-GVA ELBO) and `rule = "gh"` (deterministic
+#'   Gauss-Hermite quadrature for `d_theta <= 3`; `K = 1L` gives deterministic GVAQ,
+#'   `K > 1L` gives deterministic importance-weighted GH-VI).
+#' - `gvaq()` / `gva()`: thin aliases (`gvaq()` calls `iwvi(K = 1L, rule = "gh")`;
+#'   `gva()` runs multi-sample MC-ELBO).
 #'
 #' @param points Quadrature points per continuous Layer 1 dimension (default `11L`).
 #' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
@@ -17,10 +24,15 @@
 #' @param S Number of posterior draws (default `1000L`).
 #' @param M Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
 #' @param k_stop Vehtari Pareto-k hard stop for PSIS (default `0.7`).
-#' @param K Monte Carlo / IWAE sample count per unit for `gva()` and `iwvi()`.
-#' @param batch Minibatch unit count for `iwvi()`.
-#' @param steps Adam optimization steps for `gva()` and `iwvi()`.
-#' @param lr Initial learning rate for `gva()` and `iwvi()`.
+#' @param K Importance / Monte Carlo samples per unit for `iwvi()` (`K = 1L` = GVA) and `gva()`.
+#' @param rule Layer 1 integration rule for `iwvi()`: `"mc"` (default, reparameterized Monte Carlo
+#'   scaling to any `d_theta`) or `"gh"` (deterministic Gauss-Hermite quadrature for `d_theta <= 3`).
+#' @param batch Minibatch unit count for `iwvi(rule = "mc")` (`0L` disables minibatching).
+#' @param steps Maximum optimization iterations (`L-BFGS-B` iterations for `rule = "gh"` / `gvaq()`,
+#'   Adam steps for `rule = "mc"` / `gva()`).
+#' @param lr Initial Adam learning rate for `iwvi()`, `gva()`, or `gvaq(optimizer = "adam")`.
+#' @param optimizer Optimizer for `iwvi()` / `gvaq()`: `"auto"` (`"lbfgs"` for `rule = "gh"`,
+#'   `"adam"` for `rule = "mc"`), `"lbfgs"`, or `"adam"`.
 #' @param threads CPU threads for the persistent Python worker (default `1L`, fork/simulation-safe).
 #' @param device Compute device: `"cpu"` (default) or `"cuda"`.
 #' @param seed Optional integer RNG seed. When `NULL` (default), draws a fresh 31-bit seed from
@@ -83,15 +95,22 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
 
 #' @rdname jaba_torch_methods
 #' @export
-gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
-                threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("gva", ...)
+iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
+                 optimizer = c("auto", "adam", "lbfgs"), steps = 800L, lr = 0.04, S = 1000L,
+                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  jaba.ir::graph_method_dots("iwvi", ...)
+  rule <- match.arg(rule)
+  optimizer <- match.arg(optimizer)
   jaba.ir::graph_method(
-    name = "gva",
+    name = "iwvi",
     objective = NULL,
     integral = NULL,
     args = list(
       K = as.integer(K),
+      rule = rule,
+      points = as.integer(points),
+      batch = as.integer(batch),
+      optimizer = optimizer,
       steps = as.integer(steps),
       lr = as.numeric(lr),
       S = as.integer(S),
@@ -105,7 +124,7 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
       supports_actions = "integrate_out",
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
-      max_d_theta = Inf,
+      max_d_theta = if (identical(rule, "gh")) 3L else Inf,
       max_C = 1L,
       max_dim_h = 15L,
       supports_fix_integrated = TRUE,
@@ -116,16 +135,27 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
 
 #' @rdname jaba_torch_methods
 #' @export
-iwvi <- function(K = 16L, batch = 500L, steps = 800L, lr = 0.04, S = 1000L,
+gvaq <- function(points = 11L, optimizer = c("lbfgs", "adam"), steps = 200L, lr = 0.04, S = 1000L,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("iwvi", ...)
+  optimizer <- match.arg(optimizer)
+  iwvi(
+    K = 1L, rule = "gh", points = points, batch = 0L,
+    optimizer = optimizer, steps = steps, lr = lr, S = S,
+    threads = threads, device = device, seed = seed, python = python, ...
+  )
+}
+
+#' @rdname jaba_torch_methods
+#' @export
+gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
+                threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  jaba.ir::graph_method_dots("gva", ...)
   jaba.ir::graph_method(
-    name = "iwvi",
+    name = "gva",
     objective = NULL,
     integral = NULL,
     args = list(
       K = as.integer(K),
-      batch = as.integer(batch),
       steps = as.integer(steps),
       lr = as.numeric(lr),
       S = as.integer(S),
@@ -272,5 +302,5 @@ torch_fit_graph_core <- function(method, g) {
 }
 
 fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_gva  <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_gva  <- function(method, g) torch_fit_graph_core(method, g)

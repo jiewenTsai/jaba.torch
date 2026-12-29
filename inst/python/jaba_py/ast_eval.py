@@ -251,7 +251,7 @@ def eval_ast(
                 l1_tensors=l1_tensors, n_units=n_units, r_max=r_max, device=device,
             )
             res = torch.matmul(lhs_try, rhs)
-            if context == "obs" and res.ndim == 1 and n_units is not None and res.shape[0] == n_units and r_max == 1:
+            if context == "obs" and res.ndim == 1 and n_units is not None and res.shape[0] == n_units:
                 return res.view(n_units, 1, 1)
             return res
 

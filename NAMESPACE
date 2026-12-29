@@ -1,8 +1,9 @@
 # Exports for jaba.torch v1.0.0 (persistent PyTorch worker, zero lumos / R torch dependency)
 
 export(cvb)
-export(gva)
 export(iwvi)
+export(gvaq)
+export(gva)
 export(jaba_py_python)
 export(jaba_py_available)
 export(jaba_py_start)
@@ -12,8 +13,8 @@ export(jaba_py_sitrep)
 export(install_jaba_py)
 
 S3method(jaba.ir::fit_graph, jaba_method_cvb)
-S3method(jaba.ir::fit_graph, jaba_method_gva)
 S3method(jaba.ir::fit_graph, jaba_method_iwvi)
+S3method(jaba.ir::fit_graph, jaba_method_gva)
 
 S3method(jaba.ir::fit_scores, jaba_torch_fit)
 S3method(jaba.ir::fit_values, jaba_torch_fit)

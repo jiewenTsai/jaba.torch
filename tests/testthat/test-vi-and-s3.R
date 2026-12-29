@@ -31,11 +31,51 @@ test_that("gva() and iwvi() work on 2PL and scale to 4D MIRT (d_theta = 4 > cvb 
 
   # gva() and iwvi() handle d_theta = 4 cleanly!
   fg <- jaba.ir::fit(g4d, gva(K = 8L, steps = 250L, S = 200L, seed = 707L))
-  fi <- jaba.ir::fit(g4d, iwvi(K = 8L, batch = 100L, steps = 250L, S = 200L, seed = 707L))
+  fi <- jaba.ir::fit(g4d, iwvi(K = 8L, rule = "mc", batch = 100L, steps = 250L, S = 200L, seed = 707L))
+  fi_k1 <- jaba.ir::fit(g4d, iwvi(K = 1L, rule = "mc", batch = 0L, steps = 250L, S = 200L, seed = 707L))
   expect_gt(cor(coef(fg), b_t), 0.85)
   expect_gt(cor(coef(fi), b_t), 0.85)
+  expect_gt(cor(coef(fi_k1), b_t), 0.80)
+  expect_identical(fi$diagnostics$objective, "iwvi")
+  expect_identical(fi_k1$diagnostics$objective, "elbo")
   expect_true(all(is.finite(diag(vcov(fg)))))
   expect_true(all(is.finite(diag(vcov(fi)))))
+
+  # iwvi(rule = "gh") and gvaq() refuse d_theta = 4 > 3 cleanly before spawning Python
+  expect_error(jaba.ir::fit(g4d, iwvi(rule = "gh")), "d_theta <= 3")
+  expect_error(jaba.ir::fit(g4d, gvaq()), "d_theta <= 3")
+})
+
+test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are seed-invariant", {
+  skip_if_no_jaba_py()
+  set.seed(709)
+  N <- 100L; J <- 6L
+  p <- rep(seq_len(N), each = J); i <- rep(seq_len(J), N)
+  b_t <- seq(-1, 1, length.out = J)
+  y <- rbinom(N * J, 1L, plogis(rnorm(N)[p] - b_t[i]))
+  m <- jaba.ir::jaba_model({
+    b     ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y     ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  })
+  g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J))
+
+  fc  <- jaba.ir::fit(g, cvb(points = 11L, S = 200L, seed = 1L))
+  fq1 <- jaba.ir::fit(g, gvaq(points = 11L, steps = 200L, S = 200L, seed = 1L))
+  fq2 <- jaba.ir::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 999L))
+  fq_iw <- jaba.ir::fit(g, iwvi(K = 16L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 1L))
+
+  expect_true(fq1$converged)
+  expect_true(fq_iw$converged)
+  expect_identical(fq1$diagnostics$objective, "gvaq")
+  expect_identical(fq2$diagnostics$objective, "gvaq")
+  expect_identical(fq_iw$diagnostics$objective, "iwvi_gh")
+  expect_identical(fq1$diagnostics$optimizer, "lbfgs")
+  expect_equal(fq1$log_lik, fq2$log_lik, tolerance = 1e-6)
+  expect_gte(fq_iw$log_lik, fq1$log_lik - 1e-4)
+  expect_error(stats::logLik(fq1), "iwvi")
+  expect_gt(cor(coef(fq1), coef(fc)), 0.995)
+  expect_gt(cor(coef(fq_iw), coef(fc)), 0.995)
 })
 
 test_that("full jaba.ir S3 contract works: coef, vcov, confint, logLik, nobs, predict, reliability, simulate", {
