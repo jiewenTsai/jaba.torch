@@ -576,8 +576,10 @@ def variational_objective(
             **kwargs: Any,
         ) -> FitResult:
             t0 = time.perf_counter()
-            cov_use = str(kwargs.get("cov", default_cov))
-            se_use = str(kwargs.get("se", default_se))
+            cov_in = kwargs.get("cov")
+            cov_use = default_cov if (cov_in is None or str(cov_in) == "auto") else str(cov_in)
+            se_in = kwargs.get("se")
+            se_use = default_se if (se_in is None or str(se_in) == "auto") else str(se_in)
             prior_use = bool(kwargs.get("use_prior", default_use_prior))
             ridge_use = float(kwargs.get("ridge", default_ridge))
 
