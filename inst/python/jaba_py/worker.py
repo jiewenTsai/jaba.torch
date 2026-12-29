@@ -201,12 +201,18 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     worker_warnings = []
     fn_target = SOLVER_REGISTRY.get(method)
     if fn_target is not None and (solver_file is not None or method not in ("cvb", "gva", "iwvi", "gvaq", "amvi")):
-        sig = inspect.signature(fn_target)
-        params = sig.parameters
-        var_kw = next((p for p in params.values() if p.kind == inspect.Parameter.VAR_KEYWORD), None)
-        if var_kw is None or var_kw.name in ("_", "_unused"):
-            plumbing = {"threads", "device", "python", "solver_file", "solver_name", "S", "S_draws", "M", "M_psis", "seed"}
+        plumbing = {"threads", "device", "python", "solver_file", "solver_name", "S", "S_draws", "M", "M_psis", "seed"}
+        explicit_acc = getattr(fn_target, "_plugin_accepted_args", None)
+        if explicit_acc is not None:
+            accepted = set(explicit_acc)
+            check_unknown = True
+        else:
+            sig = inspect.signature(fn_target)
+            params = sig.parameters
+            var_kw = next((p for p in params.values() if p.kind == inspect.Parameter.VAR_KEYWORD), None)
+            check_unknown = (var_kw is None or var_kw.name in ("_", "_unused"))
             accepted = set(params.keys()) - {"eng", var_kw.name if var_kw is not None else ""}
+        if check_unknown:
             unknown = [k for k, v in args.items() if v is not None and k not in accepted and k not in plumbing]
             if unknown:
                 acc_str = ", ".join(sorted(accepted)) if accepted else "(none)"

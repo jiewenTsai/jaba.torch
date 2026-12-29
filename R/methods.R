@@ -293,6 +293,9 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
 #' @param seed Optional integer RNG seed.
 #' @param python Optional explicit path to a Python executable.
 #' @param path File path where `use_torch_solver_template()` writes the starter `.py` file.
+#' @param kind Template tier for `use_torch_solver_template()`: `"objective"` (Tier 1, 10 lines,
+#'   write only the per-unit variational objective), `"optimizer"` (Tier 2, custom PyTorch Adam loop
+#'   using `VariationalProblem`), or `"neural"` (Tier 2, custom PyTorch MLP amortized encoder).
 #' @param overwrite Logical; overwrite existing file in `use_torch_solver_template()`.
 #' @name jaba_torch_plugins
 #' @export
@@ -411,64 +414,103 @@ list_torch_solvers <- function(python = NULL) {
 
 #' @rdname jaba_torch_plugins
 #' @export
-use_torch_solver_template <- function(path, name = "my_solver", overwrite = FALSE) {
+use_torch_solver_template <- function(path, name = "my_solver",
+                                      kind = c("objective", "optimizer", "neural"),
+                                      overwrite = FALSE) {
+  kind <- match.arg(kind)
   if (file.exists(path) && !isTRUE(overwrite)) {
     stop(sprintf("File already exists: %s (pass overwrite = TRUE to replace)", path), call. = FALSE)
   }
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  lines <- c(
-    sprintf('"""Custom jaba.torch / pyjaba plugin solver: %s"""', name),
-    "import time",
-    "import numpy as np",
-    "import torch",
-    "from scipy import optimize",
-    "from jaba_py.plugin import (",
-    "    solver, adaptive_maxiter, init_params, unpack_params,",
-    "    gh_1d, phi_dim, unpack_variational,",
-    "    elbo_1d_gh, schur_vcov, unit_scores, pack_fit_result,",
-    ")",
-    "",
-    sprintf('@solver("%s")', name),
-    sprintf("def solve_%s(eng, gh_points=15, maxiter=None, S_draws=1000, seed=1, **_):", gsub("[^A-Za-z0-9_]", "_", name)),
-    "    t0 = time.perf_counter()",
-    "    rng = np.random.default_rng(int(seed))",
-    "    full_cov = 1 < eng.d_theta <= 8",
-    "    r_phi = phi_dim(eng.d_theta, full_cov)",
-    "    p_psi = eng.q_u + eng.dim_h",
-    "    eff_maxiter = adaptive_maxiter(eng, full_cov) if maxiter is None else int(maxiter)",
-    "    gh_x, gh_w = gh_1d(gh_points, eng.device)",
-    "",
-    "    def neg_elbo(psi_t, phi_t):",
-    "        p_e, lp_u, lp_h = unpack_params(eng, psi_t)",
-    "        mu, lsd, L = unpack_variational(phi_t, eng.d_theta, full_cov)",
-    "        u_elbo = elbo_1d_gh(eng, mu, lsd, L, p_e, gh_x, gh_w)",
-    "        return -(torch.where(eng.has_obs_unit, u_elbo, torch.zeros_like(u_elbo)).sum() + lp_u + lp_h)",
-    "",
-    "    u0, h0 = init_params(eng)",
-    "    phi0 = np.zeros((eng.n_units, r_phi))",
-    "    phi0[:, eng.d_theta : 2 * eng.d_theta] = -0.35",
-    "    x0 = np.concatenate([u0, h0, phi0.reshape(-1)])",
-    "",
-    "    def fg(x):",
-    "        pt = torch.tensor(x[:p_psi], dtype=torch.float64, device=eng.device, requires_grad=True)",
-    "        ph = torch.tensor(x[p_psi:].reshape(eng.n_units, r_phi), dtype=torch.float64, device=eng.device, requires_grad=True)",
-    "        loss = neg_elbo(pt, ph)",
-    "        gp, gph = torch.autograd.grad(loss, (pt, ph))",
-    "        return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])",
-    "",
-    "    res = optimize.minimize(fg, x0, method='L-BFGS-B', jac=True, options={'maxiter': eff_maxiter, 'gtol': 1e-5})",
-    "    psi_hat = res.x[:p_psi].copy()",
-    "    phi_hat = res.x[p_psi:].reshape(eng.n_units, r_phi).copy()",
-    "    draws_u, draws_h, se_meta = schur_vcov(eng, neg_elbo, psi_hat, phi_hat, S_draws, rng)",
-    "    with torch.no_grad():",
-    "        mu_d, _, L_d = unpack_variational(torch.tensor(phi_hat, device=eng.device), eng.d_theta, full_cov)",
-    "    u_m, u_s = unit_scores(eng, mu_d, L_d, torch.tensor(psi_hat[:eng.q_u], device=eng.device), torch.tensor(psi_hat[eng.q_u:], device=eng.device))",
-    "    return pack_fit_result(",
-    "        eng, psi_hat, log_evidence=-float(res.fun), converged=bool(res.success),",
-    "        draws_u=draws_u, draws_h=draws_h, unit_mean=u_m, unit_sd=u_s,",
-    sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'maxiter_used': eff_maxiter, **se_meta},", name),
-    "    )"
-  )
+  fn_id <- gsub("[^A-Za-z0-9_]", "_", name)
+
+  lines <- if (kind == "objective") {
+    c(
+      sprintf('"""Tier-1 jaba.torch plugin (write only the per-unit objective): %s"""', name),
+      "from jaba_py.plugin import variational_objective",
+      "",
+      sprintf('@variational_objective("%s", se="schur")', name),
+      sprintf("def %s_obj(ctx, gh_points=15):", fn_id),
+      "    # Available on `ctx`:",
+      "    #   ctx.params, ctx.log_prior, ctx.mu, ctx.L, ctx.kl_neg",
+      "    #   ctx.elbo_1d_gh(points), ctx.eta_moments(), ctx.sample_z(K), ctx.log_joint(z)",
+      "    return ctx.elbo_1d_gh(points=gh_points)"
+    )
+  } else if (kind == "optimizer") {
+    c(
+      sprintf('"""Tier-2 jaba.torch plugin (custom PyTorch optimizer loop): %s"""', name),
+      "import time",
+      "import torch",
+      "from jaba_py.plugin import solver, VariationalProblem",
+      "",
+      sprintf('@solver("%s")', name),
+      sprintf("def solve_%s(eng, steps=300, lr=0.03, gh_points=15, S_draws=1000, seed=1, **_):", fn_id),
+      "    t0 = time.perf_counter()",
+      "    prob = VariationalProblem(eng, seed=seed)",
+      "    psi, phi = prob.init_tensors(requires_grad=True)",
+      "    opt = torch.optim.Adam([psi, phi], lr=float(lr))",
+      "",
+      "    def neg_elbo(p, ph):",
+      "        ctx = prob.eval_context(p, ph)",
+      "        return -ctx.sum_observed(ctx.elbo_1d_gh(gh_points))",
+      "",
+      "    last_loss = float('nan')",
+      "    for _ in range(int(steps)):",
+      "        opt.zero_grad()",
+      "        loss = neg_elbo(psi, phi)",
+      "        loss.backward()",
+      "        opt.step()",
+      "        last_loss = float(loss.item())",
+      "",
+      "    return prob.finish(",
+      "        psi, phi, log_evidence=-last_loss, converged=True,",
+      "        se='schur', neg_obj_fn=neg_elbo, S_draws=S_draws,",
+      sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'steps': int(steps)},", name),
+      "    )"
+    )
+  } else {
+    c(
+      sprintf('"""Tier-2 jaba.torch plugin (custom PyTorch neural encoder): %s"""', name),
+      "import time",
+      "import torch",
+      "import torch.nn as nn",
+      "from jaba_py.plugin import solver, VariationalProblem",
+      "",
+      sprintf('@solver("%s")', name),
+      sprintf("def solve_%s(eng, hidden=64, steps=300, lr=0.02, gh_points=15, S_draws=1000, seed=1, **_):", fn_id),
+      "    t0 = time.perf_counter()",
+      "    torch.manual_seed(int(seed))",
+      "    prob = VariationalProblem(eng, seed=seed)",
+      "    X = prob.encoder_features()",
+      "    psi = prob.init_psi(requires_grad=True)",
+      "",
+      "    encoder = nn.Sequential(",
+      "        nn.Linear(X.shape[1], int(hidden), dtype=torch.float64),",
+      "        nn.SiLU(),",
+      "        nn.Linear(int(hidden), prob.r_phi, dtype=torch.float64),",
+      "    ).to(prob.device)",
+      "    opt = torch.optim.Adam([psi, *encoder.parameters()], lr=float(lr))",
+      "",
+      "    def neg_elbo(p, ph):",
+      "        ctx = prob.eval_context(p, ph)",
+      "        return -ctx.sum_observed(ctx.elbo_1d_gh(gh_points))",
+      "",
+      "    last_loss = float('nan')",
+      "    for _ in range(int(steps)):",
+      "        opt.zero_grad()",
+      "        loss = neg_elbo(psi, encoder(X))",
+      "        loss.backward()",
+      "        opt.step()",
+      "        last_loss = float(loss.item())",
+      "",
+      "    phi_hat = encoder(X).detach()",
+      "    return prob.finish(",
+      "        psi, phi_hat, log_evidence=-last_loss, converged=True,",
+      "        se='schur', neg_obj_fn=neg_elbo, S_draws=S_draws,",
+      sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'hidden': int(hidden)},", name),
+      "    )"
+    )
+  }
   writeLines(lines, path, useBytes = TRUE)
   invisible(normalizePath(path, winslash = "/", mustWork = TRUE))
 }

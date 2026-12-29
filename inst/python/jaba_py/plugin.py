@@ -19,9 +19,12 @@ Example
 
 from __future__ import annotations
 
+import inspect
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+from scipy import optimize
 import torch
 
 from .ast_eval import eval_ast
@@ -30,6 +33,7 @@ from .engine import (
     GLLVAMPyTorchEngine,
     SOLVER_REGISTRY,
     _adaptive_gvaq_maxiter,
+    _build_encoder_features,
     _compute_schur_vcov,
     _phi_dim,
     _unit_elbo_1d_gh,
@@ -283,10 +287,332 @@ def pack_fit_result(
     )
 
 
+class VariationalContext:
+    """
+    High-level evaluation context passed to Tier-1 `@variational_objective` functions
+    and returned by `VariationalProblem.eval_context(psi, phi)`.
+
+    Exposes model parameters, unpacked Gaussian q_i(z_i), exact -KL, affine linear-predictor
+    moments, 1D-GH ELBO, and reparameterized z samples without requiring engine internals.
+    """
+
+    def __init__(
+        self,
+        eng: GLLVAMPyTorchEngine,
+        psi_t: torch.Tensor,
+        phi_t: torch.Tensor,
+        full_cov: bool,
+        unit_idx: Optional[torch.Tensor] = None,
+        torch_gen: Optional[torch.Generator] = None,
+        crn_cache: Optional[Dict[Any, torch.Tensor]] = None,
+        gh_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+    ) -> None:
+        self.eng = eng
+        self.device = eng.device
+        self.d_theta = eng.d_theta
+        self.full_cov = bool(full_cov)
+        self.unit_idx = unit_idx
+        self.n_units = int(phi_t.shape[0])
+        self._gen = torch_gen
+        self._crn_cache = crn_cache
+        self._gh_cache = gh_cache if gh_cache is not None else {}
+
+        self.params, self.log_prior_u, self.log_prior_h = unpack_params(eng, psi_t)
+        self.log_prior = self.log_prior_u + self.log_prior_h
+        self.mu, self.log_sd, self.L = unpack_variational(phi_t, eng.d_theta, self.full_cov)
+        self.kl_neg = kl_neg_gaussian(self.mu, self.log_sd, self.L)
+        self.has_obs = eng.has_obs_unit[unit_idx] if unit_idx is not None else eng.has_obs_unit
+
+    def sample_z(self, K: int = 16) -> torch.Tensor:
+        """Draw reparameterized whitened samples z ~ q(z) of shape [B, K, d_theta]."""
+        K_i = max(1, int(K))
+        shape = (self.n_units, K_i, self.d_theta)
+        if self._crn_cache is not None:
+            key = ("eps", shape)
+            eps = self._crn_cache.get(key)
+            if eps is None:
+                eps = torch.randn(shape, generator=self._gen, dtype=torch.float64, device=self.device)
+                self._crn_cache[key] = eps
+        else:
+            eps = torch.randn(shape, generator=self._gen, dtype=torch.float64, device=self.device)
+        return self.mu.unsqueeze(1) + torch.einsum("bij,bkj->bki", self.L, eps)
+
+    def log_joint(self, z: torch.Tensor) -> torch.Tensor:
+        """Evaluate log p(y_i | theta_i(z), u) + log N(z; 0, I) of shape [B, S]."""
+        return unit_log_joint(self.eng, z, self.params, unit_idx=self.unit_idx)
+
+    def elbo_1d_gh(self, points: int = 15) -> torch.Tensor:
+        """Exact deterministic 1D Gauss-Hermite Gaussian ELBO per unit (shape [B])."""
+        pts = max(3, int(points))
+        pair = self._gh_cache.get(pts)
+        if pair is None:
+            pair = gh_1d(pts, device=self.device)
+            self._gh_cache[pts] = pair
+        return elbo_1d_gh(
+            self.eng, self.mu, self.log_sd, self.L, self.params, pair[0], pair[1],
+            unit_idx=self.unit_idx,
+        )
+
+    def eta_moments(self) -> List[Dict[str, Any]]:
+        """Exact Gaussian moments (eta_mean, eta_var, eta_sd, y, mask, extra) per outcome."""
+        return linear_predictor_moments(self.eng, self.mu, self.L, self.params, unit_idx=self.unit_idx)
+
+    def cov_cholesky(self) -> torch.Tensor:
+        """Lower-triangular Cholesky factor L_R [d_theta, d_theta] of Layer 1 covariance."""
+        return layer1_cov_cholesky(self.eng, self.params)
+
+    def sum_observed(self, unit_vals: torch.Tensor, include_prior: bool = True) -> torch.Tensor:
+        """Sum per-unit scalar values over observed units, optionally adding log_prior."""
+        tot = torch.where(self.has_obs, unit_vals, torch.zeros_like(unit_vals)).sum()
+        return tot + self.log_prior if include_prior else tot
+
+
+class VariationalProblem:
+    """
+    Simplified Tier-2 helper for custom optimization loops (Adam, two-stage IW-GVEM)
+    and custom PyTorch neural encoders (amortized VI / flows).
+
+    Eliminates manual phi slicing, autograd L-BFGS glue, unit-score extraction, and FitResult packing.
+    """
+
+    def __init__(
+        self,
+        eng: GLLVAMPyTorchEngine,
+        cov: str = "auto",
+        seed: int = 1,
+    ) -> None:
+        if eng.d_theta <= 0:
+            raise ValueError("VariationalProblem requires continuous Layer 1 latents (d_theta > 0).")
+        if eng.C_classes > 1:
+            raise ValueError(f"VariationalProblem requires continuous Layer 1 latents (C_classes={eng.C_classes}).")
+        self.eng = eng
+        self.device = eng.device
+        self.n_units = eng.n_units
+        self.d_theta = eng.d_theta
+        self.q_u = eng.q_u
+        self.dim_h = eng.dim_h
+        self.p_psi = eng.q_u + eng.dim_h
+        self.full_cov = (cov == "full") or (cov == "auto" and 1 < eng.d_theta <= 8)
+        self.r_phi = phi_dim(eng.d_theta, self.full_cov)
+        self.seed = int(seed)
+        self.rng = np.random.default_rng(self.seed)
+        self.torch_gen = torch.Generator(device=eng.device).manual_seed(self.seed)
+        self._gh_cache: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
+
+    def adaptive_maxiter(self) -> int:
+        return adaptive_maxiter(self.eng, self.full_cov)
+
+    def init_psi(self, requires_grad: bool = True) -> torch.Tensor:
+        u0, h0 = init_params(self.eng)
+        arr = np.concatenate([u0, h0])
+        return torch.tensor(arr, dtype=torch.float64, device=self.device, requires_grad=requires_grad)
+
+    def init_phi(self, requires_grad: bool = True) -> torch.Tensor:
+        phi0 = np.zeros((self.n_units, self.r_phi), dtype=np.float64)
+        phi0[:, self.d_theta : 2 * self.d_theta] = -0.35
+        return torch.tensor(phi0, dtype=torch.float64, device=self.device, requires_grad=requires_grad)
+
+    def init_tensors(self, requires_grad: bool = True) -> Tuple[torch.Tensor, torch.Tensor]:
+        return self.init_psi(requires_grad=requires_grad), self.init_phi(requires_grad=requires_grad)
+
+    def encoder_features(self) -> torch.Tensor:
+        """Standardized per-unit observation feature matrix [N, D_in] for PyTorch nn.Module encoders."""
+        return _build_encoder_features(self.eng)
+
+    def eval_context(
+        self,
+        psi_t: torch.Tensor,
+        phi_t: torch.Tensor,
+        unit_idx: Optional[torch.Tensor] = None,
+        crn_cache: Optional[Dict[Any, torch.Tensor]] = None,
+    ) -> VariationalContext:
+        return VariationalContext(
+            self.eng, psi_t, phi_t, self.full_cov,
+            unit_idx=unit_idx, torch_gen=self.torch_gen,
+            crn_cache=crn_cache, gh_cache=self._gh_cache,
+        )
+
+    def minimize_lbfgs(
+        self,
+        neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+        psi_init: Optional[Any] = None,
+        phi_init: Optional[Any] = None,
+        maxiter: Optional[int] = None,
+        ftol: float = 1e-11,
+        gtol: float = 1e-5,
+        maxcor: int = 20,
+    ) -> Dict[str, Any]:
+        """Run joint SciPy L-BFGS-B over (psi, phi) using PyTorch autograd."""
+        p0 = self.init_psi(requires_grad=False).detach().cpu().numpy() if psi_init is None else (
+            psi_init.detach().cpu().numpy() if isinstance(psi_init, torch.Tensor) else np.asarray(psi_init, dtype=np.float64)
+        )
+        ph0 = self.init_phi(requires_grad=False).detach().cpu().numpy() if phi_init is None else (
+            phi_init.detach().cpu().numpy() if isinstance(phi_init, torch.Tensor) else np.asarray(phi_init, dtype=np.float64)
+        )
+        x0 = np.concatenate([p0.reshape(-1), ph0.reshape(-1)])
+        eff_maxiter = self.adaptive_maxiter() if (maxiter is None or int(maxiter) <= 0) else int(maxiter)
+
+        def fg(x_vec: np.ndarray):
+            pt = torch.tensor(x_vec[: self.p_psi], dtype=torch.float64, device=self.device, requires_grad=True)
+            ph = torch.tensor(
+                x_vec[self.p_psi :].reshape(self.n_units, self.r_phi),
+                dtype=torch.float64, device=self.device, requires_grad=True,
+            )
+            loss = neg_obj_fn(pt, ph)
+            gp, gph = torch.autograd.grad(loss, (pt, ph))
+            return float(loss.item()), np.concatenate([gp.detach().cpu().numpy(), gph.detach().cpu().numpy().reshape(-1)])
+
+        res = optimize.minimize(
+            fg, x0, method="L-BFGS-B", jac=True,
+            options={"maxiter": eff_maxiter, "ftol": float(ftol), "gtol": float(gtol), "maxcor": int(maxcor)},
+        )
+        psi_hat = res.x[: self.p_psi].copy()
+        phi_hat = res.x[self.p_psi :].reshape(self.n_units, self.r_phi).copy()
+        max_grad = float(np.max(np.abs(res.jac))) if res.jac is not None else float("nan")
+        conv_ok = bool(np.isfinite(res.fun) and (res.success or max_grad < 1e-2))
+        return {
+            "psi": psi_hat,
+            "phi": phi_hat,
+            "loss": float(res.fun),
+            "converged": conv_ok,
+            "nit": int(res.nit),
+            "maxiter_used": int(eff_maxiter),
+            "hit_maxiter": bool((not conv_ok) and int(res.nit) >= eff_maxiter),
+            "max_grad": max_grad,
+        }
+
+    def finish(
+        self,
+        psi: Any,
+        phi: Any,
+        log_evidence: float,
+        converged: bool = True,
+        se: str = "schur",
+        neg_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None,
+        S_draws: int = 1000,
+        diagnostics: Optional[Dict[str, Any]] = None,
+    ) -> FitResult:
+        """Compute optional Schur SEs + person scores and return a complete FitResult."""
+        psi_np = psi.detach().cpu().numpy().copy() if isinstance(psi, torch.Tensor) else np.asarray(psi, dtype=np.float64).copy()
+        phi_np = phi.detach().cpu().numpy().copy() if isinstance(phi, torch.Tensor) else np.asarray(phi, dtype=np.float64).copy()
+
+        draws_u, draws_h = None, None
+        se_meta: Dict[str, Any] = {"se_method": "none"}
+        if se == "schur" and neg_obj_fn is not None and self.p_psi > 0:
+            draws_u, draws_h, se_meta = schur_vcov(self.eng, neg_obj_fn, psi_np, phi_np, int(S_draws), self.rng)
+
+        with torch.no_grad():
+            phi_t = torch.tensor(phi_np, dtype=torch.float64, device=self.device)
+            mu_d, _, L_d = unpack_variational(phi_t, self.d_theta, self.full_cov)
+            u_t = torch.tensor(psi_np[: self.q_u], dtype=torch.float64, device=self.device)
+            h_t = torch.tensor(psi_np[self.q_u :], dtype=torch.float64, device=self.device)
+        u_m, u_s = unit_scores(self.eng, mu_d, L_d, u_t, h_t)
+
+        diag_out = {
+            "cov_type": "full" if self.full_cov else "diag",
+            **se_meta,
+            **(diagnostics or {}),
+        }
+        return pack_fit_result(
+            self.eng, psi_np, log_evidence=float(log_evidence), converged=bool(converged),
+            draws_u=draws_u, draws_h=draws_h, S_draws=int(S_draws),
+            unit_mean=u_m, unit_sd=u_s, diagnostics=diag_out,
+        )
+
+
+def variational_objective(
+    name: str,
+    se: str = "schur",
+    use_prior: bool = True,
+    cov: str = "auto",
+    ridge: float = 0.0,
+) -> Callable:
+    """
+    Tier-1 decorator: write ONLY the per-unit variational objective `fn(ctx, ...) -> Tensor[N]`.
+    Automatically handles initialization, full-Cholesky q_i packing, adaptive L-BFGS-B,
+    exact batched Schur-complement SEs, person scores, and FitResult packaging.
+
+    Example
+    -------
+        from jaba_py.plugin import variational_objective
+
+        @variational_objective("my_mc_elbo", se="schur")
+        def my_elbo(ctx, K=16):
+            z = ctx.sample_z(K)
+            return ctx.log_joint(z).mean(dim=1) + ctx.kl_neg
+    """
+    default_se = str(se)
+    default_use_prior = bool(use_prior)
+    default_cov = str(cov)
+    default_ridge = float(ridge)
+
+    def _decorator(fn: Callable) -> Callable:
+        sig = inspect.signature(fn)
+        fn_param_names = [
+            p.name for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        ]
+        user_arg_names = set(fn_param_names[1:]) if fn_param_names else set()
+
+        def _wrapped_solver(
+            eng: GLLVAMPyTorchEngine,
+            maxiter: Optional[int] = None,
+            S_draws: int = 1000,
+            seed: int = 1,
+            **kwargs: Any,
+        ) -> FitResult:
+            t0 = time.perf_counter()
+            cov_use = str(kwargs.get("cov", default_cov))
+            se_use = str(kwargs.get("se", default_se))
+            prior_use = bool(kwargs.get("use_prior", default_use_prior))
+            ridge_use = float(kwargs.get("ridge", default_ridge))
+
+            prob = VariationalProblem(eng, cov=cov_use, seed=int(seed))
+            crn_cache: Dict[Any, torch.Tensor] = {}
+            fn_kwargs = {k: kwargs[k] for k in user_arg_names if k in kwargs}
+
+            def neg_obj(psi_t: torch.Tensor, phi_t: torch.Tensor) -> torch.Tensor:
+                ctx = prob.eval_context(psi_t, phi_t, crn_cache=crn_cache)
+                u_vals = fn(ctx, **fn_kwargs)
+                obj = ctx.sum_observed(u_vals, include_prior=prior_use)
+                if ridge_use > 0.0:
+                    obj = obj - ridge_use * (psi_t ** 2).sum()
+                return -obj
+
+            opt_res = prob.minimize_lbfgs(neg_obj, maxiter=maxiter)
+            return prob.finish(
+                opt_res["psi"], opt_res["phi"],
+                log_evidence=-opt_res["loss"],
+                converged=opt_res["converged"],
+                se=se_use,
+                neg_obj_fn=neg_obj if se_use == "schur" else None,
+                S_draws=int(S_draws),
+                diagnostics={
+                    "method": name,
+                    "fit_sec": time.perf_counter() - t0,
+                    "nit": opt_res["nit"],
+                    "maxiter_used": opt_res["maxiter_used"],
+                    "hit_maxiter": opt_res["hit_maxiter"],
+                    "max_grad": opt_res["max_grad"],
+                    "use_prior": prior_use,
+                },
+            )
+
+        _wrapped_solver._plugin_accepted_args = user_arg_names | {
+            "maxiter", "se", "use_prior", "cov", "ridge", "S_draws", "seed",
+        }
+        register_solver(name)(_wrapped_solver)
+        return fn
+
+    return _decorator
+
+
 __all__ = [
     "FitResult",
     "GLLVAMPyTorchEngine",
     "SOLVER_REGISTRY",
+    "VariationalContext",
+    "VariationalProblem",
     "adaptive_maxiter",
     "elbo_1d_gh",
     "gh_1d",
@@ -303,4 +629,5 @@ __all__ = [
     "unit_scores",
     "unpack_params",
     "unpack_variational",
+    "variational_objective",
 ]

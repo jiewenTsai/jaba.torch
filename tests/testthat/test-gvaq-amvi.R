@@ -81,20 +81,47 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_gt(cor(coef(f_ext), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_ext))))))
 
-  # User-friendly plugin workflow: zero-underscore template + register_torch_solver + list_torch_solvers
-  tpl_path <- tempfile(fileext = ".py")
-  on.exit(unlink(tpl_path), add = TRUE)
-  use_torch_solver_template(tpl_path, name = "tpl_gvaq")
-  tpl_src <- paste(readLines(tpl_path), collapse = "\n")
-  expect_false(grepl("eng\\._", tpl_src))
+  # User-friendly plugin workflow: all 3 template kinds (objective / optimizer / neural)
+  tpl_obj <- tempfile(fileext = ".py")
+  tpl_opt <- tempfile(fileext = ".py")
+  tpl_nn  <- tempfile(fileext = ".py")
+  on.exit(unlink(c(tpl_obj, tpl_opt, tpl_nn)), add = TRUE)
 
-  tpl_fn <- register_torch_solver("tpl_gvaq", file = tpl_path, gh_points = 11L)
-  expect_true("tpl_gvaq" %in% list_torch_solvers())
-  f_tpl <- jaba.ir::fit(g, tpl_fn(S = 150L, seed = 910L))
-  expect_true(f_tpl$converged)
-  expect_gte(f_tpl$diagnostics$maxiter_used, 400L)
-  expect_gt(cor(coef(f_tpl), b_t), 0.85)
-  expect_true(all(is.finite(sqrt(diag(vcov(f_tpl))))))
+  use_torch_solver_template(tpl_obj, name = "tpl_obj", kind = "objective")
+  use_torch_solver_template(tpl_opt, name = "tpl_opt", kind = "optimizer")
+  use_torch_solver_template(tpl_nn,  name = "tpl_nn",  kind = "neural")
+  expect_false(grepl("eng\\._", paste(readLines(tpl_obj), collapse = "\n")))
+  expect_false(grepl("eng\\._", paste(readLines(tpl_opt), collapse = "\n")))
+  expect_false(grepl("eng\\._", paste(readLines(tpl_nn),  collapse = "\n")))
+
+  obj_fn <- register_torch_solver("tpl_obj", file = tpl_obj, gh_points = 11L)
+  opt_fn <- register_torch_solver("tpl_opt", file = tpl_opt, gh_points = 11L, steps = 120L, lr = 0.05)
+  nn_fn  <- register_torch_solver("tpl_nn",  file = tpl_nn,  gh_points = 11L, hidden = 24L, steps = 150L, lr = 0.03)
+  expect_true(all(c("tpl_obj", "tpl_opt", "tpl_nn") %in% list_torch_solvers()))
+
+  f_obj <- jaba.ir::fit(g, obj_fn(S = 150L, seed = 910L))
+  f_opt <- jaba.ir::fit(g, opt_fn(S = 150L, seed = 910L))
+  f_nn  <- jaba.ir::fit(g, nn_fn(S = 150L, seed = 910L))
+  expect_true(f_obj$converged)
+  expect_gte(f_obj$diagnostics$maxiter_used, 400L)
+  expect_gt(cor(coef(f_obj), b_t), 0.85)
+  expect_gt(cor(coef(f_opt), b_t), 0.85)
+  expect_gt(cor(coef(f_nn),  b_t), 0.85)
+  expect_true(all(is.finite(sqrt(diag(vcov(f_obj))))))
+  expect_true(all(is.finite(sqrt(diag(vcov(f_opt))))))
+  expect_true(all(is.finite(sqrt(diag(vcov(f_nn))))))
+
+  # Tier-1 MC ELBO with automatic CRN inside L-BFGS-B (4 lines!)
+  mc_code <- c(
+    "from jaba_py.plugin import variational_objective",
+    "@variational_objective('mini_mc_elbo', se='schur')",
+    "def mini_mc(ctx, K=12):",
+    "    z = ctx.sample_z(K)",
+    "    return ctx.log_joint(z).mean(dim=1) + ctx.kl_neg"
+  )
+  f_mc <- jaba.ir::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, S = 100L, seed = 910L))
+  expect_true(f_mc$converged)
+  expect_gt(cor(coef(f_mc), b_t), 0.85)
 
   # Adaptive gvaq() default maxiter + hit_maxiter warning on tiny cap
   f_auto <- jaba.ir::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
@@ -105,10 +132,10 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "reached maxiter = 1"
   )
 
-  # Typo in plugin argument triggers a clear warning
+  # Typo in plugin argument triggers a clear warning (also works on Tier-1 @variational_objective!)
   expect_warning(
-    jaba.ir::fit(g, tpl_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
-    "Unknown argument\\(s\\) ignored by solver 'tpl_gvaq'.*gh_point_typo"
+    jaba.ir::fit(g, obj_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
+    "Unknown argument\\(s\\) ignored by solver 'tpl_obj'.*gh_point_typo"
   )
 
   # Runtime error inside plugin surfaces Python file/line traceback automatically
