@@ -41,9 +41,10 @@ test_that("gva() and iwvi() work on 2PL and scale to 4D MIRT (d_theta = 4 > cvb 
   expect_true(all(is.finite(diag(vcov(fg)))))
   expect_true(all(is.finite(diag(vcov(fi)))))
 
-  # iwvi(rule = "gh") and gvaq() refuse d_theta = 4 > 3 cleanly before spawning Python
-  expect_error(jaba.ir::fit(g4d, iwvi(rule = "gh")), "d_theta <= 3")
-  expect_error(jaba.ir::fit(g4d, gvaq()), "d_theta <= 3")
+  # iwvi(K > 1, rule = "gh") refuses d_theta = 4 > 3 cleanly; 1D-GH gvaq() scales to d_theta = 4!
+  expect_error(jaba.ir::fit(g4d, iwvi(K = 16L, rule = "gh")), "d_theta <= 3")
+  fq4 <- jaba.ir::fit(g4d, gvaq(points = 11L, maxiter = 150L, S = 200L, seed = 707L))
+  expect_gt(cor(coef(fq4), b_t), 0.85)
 })
 
 test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are seed-invariant", {
@@ -61,7 +62,7 @@ test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are s
   g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J))
 
   fc  <- jaba.ir::fit(g, cvb(points = 11L, S = 200L, seed = 1L))
-  fq1 <- jaba.ir::fit(g, gvaq(points = 11L, steps = 200L, S = 200L, seed = 1L))
+  fq1 <- jaba.ir::fit(g, gvaq(points = 11L, maxiter = 200L, S = 200L, seed = 1L))
   fq2 <- jaba.ir::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 999L))
   fq_iw <- jaba.ir::fit(g, iwvi(K = 16L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 1L))
 
@@ -73,7 +74,7 @@ test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are s
   expect_identical(fq1$diagnostics$optimizer, "lbfgs")
   expect_equal(fq1$log_lik, fq2$log_lik, tolerance = 1e-6)
   expect_gte(fq_iw$log_lik, fq1$log_lik - 1e-4)
-  expect_error(stats::logLik(fq1), "iwvi")
+  expect_error(stats::logLik(fq1), "gvaq")
   expect_gt(cor(coef(fq1), coef(fc)), 0.995)
   expect_gt(cor(coef(fq_iw), coef(fc)), 0.995)
 })

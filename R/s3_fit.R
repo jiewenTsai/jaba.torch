@@ -165,11 +165,11 @@ fit_scores.jaba_torch_fit <- function(f, v) {
   for (sp in f$l1_cont_specs) {
     nc <- as.integer(sp$n_cols %||% 1L)
     if (identical(sp$var, v)) {
-      if (nc == 1L) {
-        return(data.frame(mean = as.numeric(us$mean[, col_at]), sd = as.numeric(us$sd[, col_at])))
-      }
       cols <- seq.int(col_at, col_at + nc - 1L)
-      return(list(mean = us$mean[, cols, drop = FALSE], sd = us$sd[, cols, drop = FALSE]))
+      return(data.frame(
+        mean = as.numeric(us$mean[, cols, drop = FALSE]),
+        sd = as.numeric(us$sd[, cols, drop = FALSE])
+      ))
     }
     col_at <- col_at + nc
   }

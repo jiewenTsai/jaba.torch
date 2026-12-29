@@ -16,3 +16,4 @@
 ^\.Rproj\.user$
 ^LICENSE\.md$
 ^README\.md$
+^inst/python/jaba_py/\.pyjaba_sync\.sha256$

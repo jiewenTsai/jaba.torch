@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import ctypes
 import gc
+import importlib.util
+import inspect
 import json
 import math
 import os
@@ -123,6 +125,27 @@ def _write_result_bin(bin_path: str, arrays: Dict[str, Optional[np.ndarray]]) ->
     return manifest
 
 
+_LOADED_SOLVER_FILES: Dict[str, float] = {}
+
+
+def _load_external_solver_file(solver_file: str) -> None:
+    """Dynamically load (or reload on mtime change) an external Python solver plugin file."""
+    abs_path = os.path.abspath(solver_file)
+    if not os.path.isfile(abs_path):
+        raise FileNotFoundError(f"External solver file not found: {abs_path}")
+    mtime = os.path.getmtime(abs_path)
+    if _LOADED_SOLVER_FILES.get(abs_path) == mtime:
+        return
+    mod_name = f"jaba_py_plugin_{abs(hash((abs_path, mtime)))}"
+    spec = importlib.util.spec_from_file_location(mod_name, abs_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not create module spec for solver file: {abs_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    _LOADED_SOLVER_FILES[abs_path] = mtime
+
+
 def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     spec_path = req["spec"]
     data_path = req["data"]
@@ -130,6 +153,9 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     out_bin_path = req.get("out_bin") or (os.path.splitext(out_json_path)[0] + ".bin")
     method = str(req.get("method", "cvb"))
     args = req.get("args", {}) or {}
+    solver_file = req.get("solver_file") or args.get("solver_file")
+    if solver_file:
+        _load_external_solver_file(str(solver_file))
 
     with open(spec_path, "r", encoding="utf-8") as sf:
         spec = json.load(sf)
@@ -144,24 +170,84 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
 
     eng = GLLVAMPyTorchEngine(spec, raw_data, n_gh=n_gh, threads=threads, device=device)
 
-    fit_kwargs: Dict[str, Any] = {
-        "outer_method": str(_opt(args, "outer_method", "auto")),
-        "outer_gh": int(_opt(args, "outer_gh", 5)),
-        "S_draws": int(_opt(args, "S", 1000)),
-        "M_psis": int(_opt(args, "M", 800)),
-        "k_stop": float(_opt(args, "k_stop", 0.7)),
-        "K": int(_opt(args, "K", 16)),
-        "rule": str(_opt(args, "rule", "mc")),
-        "batch": int(_opt(args, "batch", 500)),
-        "steps": int(_opt(args, "steps", 600)),
-        "lr": float(_opt(args, "lr", 0.04)),
-        "points": None if args.get("points") is None else int(args["points"]),
-        "optimizer": None if args.get("optimizer") is None else str(args["optimizer"]),
-        "seed": int(_opt(args, "seed", 1)),
-        "curvature": str(_opt(args, "curvature", "auto")),
-        "louis_gamma": None if args.get("louis_gamma") is None else float(args.get("louis_gamma")),
-        "fisher_mc_draws": int(_opt(args, "fisher_mc_draws", 32)),
-    }
+    _BUILTIN_METHODS = ("cvb", "gva", "iwvi", "gvaq", "amvi")
+    is_custom_solver = (solver_file is not None) or (method not in _BUILTIN_METHODS)
+    fn_target = SOLVER_REGISTRY.get(method)
+    worker_warnings = []
+
+    if not is_custom_solver:
+        fit_kwargs: Dict[str, Any] = {
+            "outer_method": str(_opt(args, "outer_method", "auto")),
+            "outer_gh": int(_opt(args, "outer_gh", 5)),
+            "S_draws": int(_opt(args, "S", 1000)),
+            "M_psis": int(_opt(args, "M", 800)),
+            "k_stop": float(_opt(args, "k_stop", 0.7)),
+            "K": int(_opt(args, "K", 16)),
+            "rule": str(_opt(args, "rule", "mc")),
+            "batch": int(_opt(args, "batch", 500)),
+            "steps": int(_opt(args, "steps", 600)),
+            "lr": float(_opt(args, "lr", 0.04)),
+            "points": None if args.get("points") is None else int(args["points"]),
+            "optimizer": None if args.get("optimizer") is None else str(args["optimizer"]),
+            "seed": int(_opt(args, "seed", 1)),
+            "curvature": str(_opt(args, "curvature", "auto")),
+            "louis_gamma": None if args.get("louis_gamma") is None else float(args.get("louis_gamma")),
+            "fisher_mc_draws": int(_opt(args, "fisher_mc_draws", 32)),
+            "cov": str(_opt(args, "cov", "auto")),
+            "se": str(_opt(args, "se", "auto")),
+            "polish": int(_opt(args, "polish", 40)),
+            "gh_points": int(_opt(args, "gh_points", _opt(args, "points", 15))),
+            "maxiter": None if args.get("maxiter") is None else int(args["maxiter"]),
+            "hidden": int(_opt(args, "hidden", 64)),
+        }
+        reserved = {"threads", "device", "python", "solver_file", "solver_name", "S", "M"}
+        for k_ext, v_ext in args.items():
+            if k_ext not in fit_kwargs and k_ext not in reserved and v_ext is not None:
+                fit_kwargs[k_ext] = v_ext
+    else:
+        # Custom plugin solver: forward ONLY user-supplied kwargs (do NOT inject built-in defaults
+        # like maxiter=None or swallow custom parameters such as M into M_psis).
+        transport_keys = {"threads", "device", "python", "solver_file", "solver_name"}
+        accepted: set = set()
+        check_unknown = False
+        has_var_kw = True
+        if fn_target is not None:
+            explicit_acc = getattr(fn_target, "_plugin_accepted_args", None)
+            sig = inspect.signature(fn_target)
+            params = sig.parameters
+            var_kw = next((p for p in params.values() if p.kind == inspect.Parameter.VAR_KEYWORD), None)
+            has_var_kw = var_kw is not None
+            if explicit_acc is not None:
+                accepted = set(explicit_acc)
+                check_unknown = True
+            else:
+                check_unknown = (var_kw is None or var_kw.name in ("_", "_unused"))
+                accepted = set(params.keys()) - {"eng", var_kw.name if var_kw is not None else ""}
+
+        fit_kwargs = {}
+        mapped_aliases = set()
+        for k_ext, v_ext in args.items():
+            if k_ext in transport_keys or v_ext is None:
+                continue
+            if k_ext == "S" and ("S" not in accepted) and ("S_draws" in accepted or has_var_kw):
+                fit_kwargs["S_draws"] = int(v_ext)
+                mapped_aliases.add("S")
+            elif k_ext == "seed":
+                if ("seed" in accepted) or has_var_kw:
+                    fit_kwargs["seed"] = int(v_ext)
+            else:
+                if has_var_kw or (k_ext in accepted):
+                    fit_kwargs[k_ext] = v_ext
+
+        if fn_target is not None and check_unknown:
+            plumbing = transport_keys | {"seed"} | mapped_aliases
+            unknown = [k for k, v in args.items() if v is not None and k not in accepted and k not in plumbing]
+            if unknown:
+                acc_str = ", ".join(sorted(accepted)) if accepted else "(none)"
+                worker_warnings.append(
+                    f"Unknown argument(s) ignored by solver '{method}': {', '.join(unknown)} (accepted: {acc_str})"
+                )
+
     res = eng.fit(method=method, **fit_kwargs)
 
     arrays_to_pack: Dict[str, Optional[np.ndarray]] = {
@@ -196,6 +282,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "converged": payload["converged"],
         "fit_sec": payload["diagnostics"].get("fit_sec"),
         "rss_mb": _get_rss_mb(),
+        "warnings": worker_warnings,
     }
 
 
@@ -277,6 +364,7 @@ def main() -> None:
                     "pid": os.getpid(),
                     "pyjaba_version": PYJABA_VERSION,
                     "schema_version": SCHEMA_VERSION,
+                    "solvers": sorted(SOLVER_REGISTRY.keys()),
                     "rss_mb": _get_rss_mb(),
                 })
             elif cmd == "shutdown":

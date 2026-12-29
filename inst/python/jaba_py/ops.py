@@ -132,6 +132,9 @@ def _gpd_pareto_k(tail_vals: np.ndarray) -> Tuple[float, np.ndarray]:
 def psis_smooth_log_weights(log_w: np.ndarray) -> Tuple[np.ndarray, float, float]:
     lw = np.asarray(log_w, dtype=np.float64)
     M = len(lw)
+    if M == 0 or np.any(np.isnan(lw)) or np.any(np.isposinf(lw)) or not np.any(np.isfinite(lw)):
+        w_bad = np.full(M, np.nan, dtype=np.float64)
+        return w_bad, float("inf"), float("nan")
     mx = float(np.max(lw))
     lw_shift = lw - mx
     S_tail = min(int(math.ceil(min(0.2 * M, 3.0 * math.sqrt(M)))), M - 1)
@@ -313,6 +316,8 @@ def biject_block(
             dtype=np.float64,
         )
         free_mask = np.isnan(fix_np)
+        if ord_ax is not None and int(free_mask.sum()) > 0:
+            raise ValueError("Partial fix() combined with ordered_axis is not supported")
         if bij not in ("identity", "log", "positive", "logit", "unit_interval", "interval"):
             raise ValueError(f"fix() is not supported with structured bijector '{bij}'")
         bij_fn = BIJECTOR_REGISTRY[bij]
@@ -330,8 +335,24 @@ def biject_block(
 
     if ord_ax is not None:
         raw_mat = reshape_fortran(unc, shp)
-        nat_ord, lj = ordered_transform(raw_mat, int(ord_ax))
-        return nat_ord, lj, None, None
+        if bij == "identity":
+            nat_ord, lj = ordered_transform(raw_mat, int(ord_ax))
+            return nat_ord, lj, None, None
+        if bij in ("log", "positive"):
+            ax_py = int(ord_ax) - 1
+            if raw_mat.ndim == 0 or raw_mat.shape[ax_py] <= 1:
+                return torch.exp(raw_mat), raw_mat.sum(), None, None
+            sl_first = [slice(None)] * raw_mat.ndim
+            sl_first[ax_py] = slice(0, 1)
+            sl_rest = [slice(None)] * raw_mat.ndim
+            sl_rest[ax_py] = slice(1, None)
+            first_raw = raw_mat[tuple(sl_first)]
+            rest_raw = raw_mat[tuple(sl_rest)]
+            parts = torch.cat([torch.exp(first_raw), torch.exp(rest_raw)], dim=ax_py)
+            nat_ord = torch.cumsum(parts, dim=ax_py)
+            lj = raw_mat.sum()
+            return nat_ord, lj, None, None
+        raise ValueError(f"ordered_axis is not supported with bijector '{bij}'")
 
     if bij not in BIJECTOR_REGISTRY:
         raise ValueError(f"Unsupported bijector '{bij}'. Registered: {sorted(BIJECTOR_REGISTRY)}")
@@ -514,18 +535,27 @@ def ordered_logistic_loglik(y_1based: torch.Tensor, eta: torch.Tensor, cutpoints
     cut = cutpoints
     while cut.ndim < eta.ndim + 1:
         cut = cut.unsqueeze(0)
-    e_b, c_b = torch.broadcast_tensors(eta.unsqueeze(-1), cut)
-    K_m1 = c_b.shape[-1]
-    lp_first = -F.softplus(e_b[..., 0] - c_b[..., 0])
-    lp_last = -F.softplus(c_b[..., -1] - e_b[..., -1])
-    mids = []
-    for k in range(1, K_m1):
-        dk = torch.clamp(c_b[..., k] - c_b[..., k - 1], min=1e-12)
-        log_diff = torch.log(torch.clamp(-torch.expm1(-dk), min=1e-300))
-        mids.append(-F.softplus(e_b[..., k] - c_b[..., k]) - F.softplus(c_b[..., k - 1] - e_b[..., k - 1]) + log_diff)
-    log_probs = torch.stack([lp_first, *mids, lp_last], dim=-1)
-    y_idx = torch.clamp(y_1based.long() - 1, 0, K_m1).expand(log_probs.shape[:-1]).unsqueeze(-1)
-    return torch.gather(log_probs, dim=-1, index=y_idx).squeeze(-1)
+    K_m1 = cut.shape[-1]
+    y_t = y_1based
+    while y_t.ndim < eta.ndim:
+        y_t = y_t.unsqueeze(0)
+    # Gather cutpoints and compute log_diff on the minimal (y, cut) broadcast shape (avoids Q-fold work!)
+    yc_prefix = torch.broadcast_shapes(y_t.shape, cut.shape[:-1])
+    cut_e = cut.expand(*yc_prefix, K_m1)
+    y0 = torch.clamp(y_t.long() - 1, 0, K_m1).expand(yc_prefix)
+    idx_lo = torch.clamp(y0 - 1, 0, K_m1 - 1).unsqueeze(-1)
+    idx_hi = torch.clamp(y0, 0, K_m1 - 1).unsqueeze(-1)
+    c_lo = torch.gather(cut_e, dim=-1, index=idx_lo).squeeze(-1)
+    c_hi = torch.gather(cut_e, dim=-1, index=idx_hi).squeeze(-1)
+    is_first = y0 == 0
+    is_last = y0 == K_m1
+    is_edge = is_first | is_last
+    dk = torch.where(is_edge, torch.ones_like(c_hi), torch.clamp(c_hi - c_lo, min=1e-12))
+    log_diff = torch.log(torch.clamp(-torch.expm1(-dk), min=1e-300))
+    lp_hi = -F.softplus(eta - c_hi)
+    lp_lo = -F.softplus(c_lo - eta)
+    lp_mid = lp_hi + lp_lo + log_diff
+    return torch.where(is_first, lp_hi, torch.where(is_last, lp_lo, lp_mid))
 
 
 def partial_credit_loglik(
@@ -677,7 +707,9 @@ def _out_cat(y, eta, valid_mask, link, extra):
         torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64)).long() - 1,
         0, K_m1,
     )
-    return torch.gather(log_probs, dim=-1, index=y_idx.expand(log_probs.shape[:-1]).unsqueeze(-1)).squeeze(-1)
+    prefix = torch.broadcast_shapes(y_idx.shape, log_probs.shape[:-1])
+    lp_b = log_probs.expand(*prefix, log_probs.shape[-1])
+    return torch.gather(lp_b, dim=-1, index=y_idx.expand(prefix).unsqueeze(-1)).squeeze(-1)
 
 
 @register_outcome("binomial", "binom")

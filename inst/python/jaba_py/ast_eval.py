@@ -14,6 +14,7 @@ import torch.nn.functional as F
 _SQRT2 = math.sqrt(2.0)
 
 OP_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
+_CONST_TENSOR_CACHE: Dict[Tuple[float, Optional[torch.device]], torch.Tensor] = {}
 
 
 def register_op(*names: str):
@@ -172,7 +173,14 @@ def eval_ast(
     """Recursively evaluate a serialized JSON AST node into a PyTorch float64 Tensor."""
     kind = node["kind"]
     if kind == "const":
-        return torch.tensor(float(node["val"]), dtype=torch.float64, device=device)
+        val_f = float(node["val"])
+        ckey = (val_f, device)
+        t_cached = _CONST_TENSOR_CACHE.get(ckey)
+        if t_cached is None:
+            t_cached = torch.tensor(val_f, dtype=torch.float64, device=device)
+            if len(_CONST_TENSOR_CACHE) < 4096:
+                _CONST_TENSOR_CACHE[ckey] = t_cached
+        return t_cached
     if kind == "const_vec":
         return torch.tensor(node["val"], dtype=torch.float64, device=device)
     if kind == "var":
@@ -192,6 +200,11 @@ def eval_ast(
             and target_node["name"] in l1_tensors
             and idx_nodes[0]["kind"] == "var"
         ):
+            if plate_var is not None and idx_nodes[0]["name"] != plate_var:
+                raise ValueError(
+                    f"eval_ast: Layer 1 latent '{target_node['name']}' indexed by "
+                    f"'{idx_nodes[0]['name']}' does not match outcome unit plate '{plate_var}'"
+                )
             base_l1 = l1_tensors[target_node["name"]]
             if len(idx_nodes) == 1:
                 return base_l1

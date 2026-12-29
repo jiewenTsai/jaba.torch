@@ -4,6 +4,7 @@
 \alias{iwvi}
 \alias{gvaq}
 \alias{gva}
+\alias{amvi}
 \title{PyTorch-based GLLVAM inference methods for \code{fit()}}
 \usage{
 cvb(
@@ -32,6 +33,9 @@ iwvi(
   steps = 800L,
   lr = 0.04,
   S = 1000L,
+  cov = c("auto", "full", "diag"),
+  se = c("auto", "schur", "cond"),
+  polish = 40L,
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -40,11 +44,11 @@ iwvi(
 )
 
 gvaq(
-  points = 11L,
-  optimizer = c("lbfgs", "adam"),
-  steps = 200L,
-  lr = 0.04,
+  points = 15L,
+  maxiter = NULL,
   S = 1000L,
+  cov = c("auto", "full", "diag"),
+  se = c("schur", "naive"),
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -57,6 +61,26 @@ gva(
   steps = 600L,
   lr = 0.04,
   S = 1000L,
+  cov = c("auto", "full", "diag"),
+  se = c("auto", "schur", "cond"),
+  polish = 40L,
+  threads = 1L,
+  device = "cpu",
+  seed = NULL,
+  python = NULL,
+  ...
+)
+
+amvi(
+  points = 15L,
+  hidden = 64L,
+  steps = 400L,
+  batch = 256L,
+  lr = 0.02,
+  polish = 30L,
+  S = 1000L,
+  cov = c("auto", "full", "diag"),
+  se = c("schur", "naive"),
   threads = 1L,
   device = "cpu",
   seed = NULL,
@@ -65,21 +89,26 @@ gva(
 )
 }
 \arguments{
-\item{points}{Quadrature points per continuous Layer 1 dimension.}
+\item{points}{Quadrature points per continuous Layer 1 dimension (1D GH points for \code{gvaq()} / \code{amvi()}).}
 \item{outer_method}{Layer 3 integration rule: \code{"auto"}, \code{"aghq"}, or \code{"psis"}.}
 \item{outer_gh}{Quadrature points per Layer 3 dimension when using \code{"aghq"}.}
 \item{S}{Number of posterior draws.}
 \item{M}{Number of antithetic PSIS proposal draws for Layer 3.}
 \item{k_stop}{Vehtari Pareto-k hard stop for PSIS.}
-\item{curvature}{Layer 2 curvature matrix for \code{cvb()}: \code{"auto"} (observed sparse \code{"hessian"}), \code{"hessian"}, \code{"ggn"}, \code{"louis_ggn"}, or \code{"fisher_mc"}.}
+\item{curvature}{Layer 2 curvature matrix for \code{cvb()}: \code{"auto"}, \code{"hessian"}, \code{"ggn"}, \code{"louis_ggn"}, or \code{"fisher_mc"}.}
 \item{louis_gamma}{Optional explicit damping factor in \code{(0, 1]} for \code{curvature = "louis_ggn"}.}
 \item{fisher_mc_draws}{Integer number of simulated replicate datasets for \code{curvature = "fisher_mc"} (default \code{32L}).}
 \item{K}{Importance / Monte Carlo samples per unit for \code{iwvi()} (\code{K = 1L} = GVA) and \code{gva()}.}
-\item{rule}{Layer 1 integration rule for \code{iwvi()}: \code{"mc"} (reparameterized Monte Carlo for any \code{d_theta}) or \code{"gh"} (deterministic Gauss-Hermite quadrature for \code{d_theta <= 3}).}
-\item{batch}{Minibatch unit count for \code{iwvi(rule = "mc")}.}
-\item{steps}{Optimization iterations (\code{L-BFGS-B} iterations for \code{rule = "gh"} / \code{gvaq()}, Adam steps for \code{rule = "mc"} / \code{gva()}).}
-\item{lr}{Initial Adam learning rate for \code{iwvi()}, \code{gva()}, or \code{gvaq(optimizer = "adam")}.}
-\item{optimizer}{Optimizer for \code{iwvi()} / \code{gvaq()}: \code{"auto"} (\code{"lbfgs"} for \code{rule = "gh"}, \code{"adam"} for \code{rule = "mc"}), \code{"lbfgs"}, or \code{"adam"}.}
+\item{rule}{Layer 1 integration rule for \code{iwvi()}: \code{"mc"} (reparameterized Monte Carlo) or \code{"gh"} (deterministic Gauss-Hermite quadrature).}
+\item{batch}{Minibatch unit count for \code{iwvi(rule = "mc")} or \code{amvi()}.}
+\item{optimizer}{Optimizer for \code{iwvi()}: \code{"auto"}, \code{"adam"}, or \code{"lbfgs"}.}
+\item{steps}{Optimization iterations (Adam steps or L-BFGS-B iterations).}
+\item{lr}{Initial Adam learning rate.}
+\item{maxiter}{Optional L-BFGS-B iteration cap for \code{gvaq()} (\code{NULL} uses adaptive cap).}
+\item{hidden}{Hidden layer width for the \code{amvi()} recognition network.}
+\item{cov}{Variational covariance structure for per-unit latents: \code{"auto"}, \code{"full"}, or \code{"diag"}.}
+\item{se}{Parameter covariance / SE method: \code{"auto"}, \code{"schur"} (LRVB Schur complement), \code{"cond"}, or \code{"naive"}.}
+\item{polish}{Fixed-CRN L-BFGS-B polish iterations prior to Schur-complement SE computation.}
 \item{threads}{CPU thread cap for the persistent Python worker (default \code{1L}).}
 \item{device}{Compute device: \code{"cpu"} or \code{"cuda"}.}
 \item{seed}{Optional integer RNG seed; \code{NULL} draws from R's active RNG stream.}
@@ -91,8 +120,8 @@ A \code{jaba_method} object for \code{\link[jaba.ir]{fit}}.
 }
 \description{
 Constructs method specifications for three-layer collapsed variational / quadrature-Laplace
-Bayes (\code{cvb}) and unified Importance-Weighted Variational Inference (\code{iwvi},
-supporting \code{rule = "mc"} for high-dimensional latents and \code{rule = "gh"} for
-deterministic Gauss-Hermite quadrature, with \code{K = 1L} recovering GVA), plus thin
-aliases (\code{gvaq}, \code{gva}) over certified \code{jaba.ir} GLLVAM graphs.
+Bayes (\code{cvb}), unified Importance-Weighted Variational Inference (\code{iwvi}, with
+\code{rule = "mc"} or \code{"gh"} and \code{K = 1L} recovering GVA), deterministic 1D-GH
+GVA with Schur SE (\code{gvaq}), amortized VI (\code{amvi}), and \code{gva()} over
+certified \code{jaba.ir} GLLVAM graphs.
 }
