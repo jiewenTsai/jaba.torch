@@ -4,7 +4,7 @@
 
 Version: 1.0.0. Status: under active development (not yet on CRAN).
 
-`jaba.torch` brings deterministic and semi-deterministic 3-layer Bayesian and latent-variable inference (`cvb()`, `gva()`, `iwvi()`) to any certified [`jaba.ir`](https://github.com/jiewenTsai/jaba.ir) graph—with **zero C++ compilation**, **zero R `torch` dependency**, and **zero `lumos` ABI coupling**. Following a `cmdstanr`-style architecture, it manages a fork-safe persistent Python subprocess worker via `processx` and binary Fortran-order IPC, powered directly by the [`pyjaba`](https://github.com/jiewenTsai/pyjaba) runtime core.
+`jaba.torch` brings deterministic and semi-deterministic 3-layer Bayesian and latent-variable inference (`cvb()`, `gva()`, `iwvi()`) to any certified [`jaba.graph`](https://github.com/jiewenTsai/jaba.graph) graph—with **zero C++ compilation**, **zero R `torch` dependency**, and **zero `lumos` ABI coupling**. Following a `cmdstanr`-style architecture, it manages a fork-safe persistent Python subprocess worker via `processx` and binary Fortran-order IPC, powered directly by the [`pyjaba`](https://github.com/jiewenTsai/pyjaba) runtime core.
 
 ## Key Features
 
@@ -16,7 +16,7 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
   - OS-level `fd-1` protocol isolation and Linux `PR_SET_PDEATHSIG(SIGTERM)` orphan prevention.
   - Automatic thread cap across 7 OpenMP/BLAS/Torch env vars (`threads = 1L` default) and periodic worker recycling (`max_jobs`, `max_rss_mb`) for large Monte Carlo studies.
   - Strict Schema v1.0 handshake and lossless binary `data.bin` / `result.bin` transfer.
-- **Seamless `jaba.ir` Integration**
+- **Seamless `jaba.graph` Integration**
   - Full S3 support on `jaba_torch_fit`: `print()`, `summary()`, `coef()`, `vcov()`, `logLik()`, `predict()`, `simulate()`, `smooth_curve()`, `fit_worlds()`, `fit_values()`, and `fit_scores()`.
   - Bit-exact float64 parity with standalone Python [`pyjaba`](https://github.com/jiewenTsai/pyjaba).
 
@@ -24,7 +24,7 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
 
 ```r
 # install.packages("remotes")
-remotes::install_github("jiewenTsai/jaba.ir")
+remotes::install_github("jiewenTsai/jaba.graph")
 remotes::install_github("jiewenTsai/jaba.torch")
 ```
 
@@ -48,7 +48,7 @@ options(jaba.torch.python = "/path/to/venv/bin/python")
 ## Quick Start
 
 ```r
-library(jaba.ir)
+library(jaba.graph)
 library(jaba.torch)
 
 set.seed(1)
@@ -84,7 +84,7 @@ jaba_py_stop()
 
 | Package | Language | Role |
 |---|---|---|
-| **[jaba.ir](https://github.com/jiewenTsai/jaba.ir)** | R | Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
+| **[jaba.graph](https://github.com/jiewenTsai/jaba.graph)** | R | Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
 | **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (single source of truth for `jaba.torch`). |
 | **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | **This package.** Thin R bridge (`cmdstanr`-style) driving `pyjaba` via a fork-safe persistent worker (`cvb()`, `gva()`, `iwvi()`). |
 | **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Lightweight direct `jaba_graph()` → `RTMB` → `tmbstan` HMC/NUTS backend (`laplace = FALSE/TRUE`) covering both GLLVAM and general models. |

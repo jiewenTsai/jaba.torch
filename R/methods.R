@@ -1,10 +1,10 @@
 # Method constructors (`cvb()`, `iwvi()`, plus thin aliases `gvaq()`, `gva()`)
 # and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
-# Each constructor calls jaba.ir::graph_method() directly at top level so method$call is captured accurately.
+# Each constructor calls jaba.graph::graph_method() directly at top level so method$call is captured accurately.
 
 #' PyTorch-based GLLVAM inference methods for `fit()`
 #'
-#' Construct method specifications for [jaba.ir::fit()] over a [jaba.ir::jaba_graph()]:
+#' Construct method specifications for [jaba.graph::fit()] over a [jaba.graph::jaba_graph()]:
 #' - `cvb()`: primary 3-layer Collapsed Variational / Quadrature-Laplace Bayes estimator
 #'   (adaptive Gauss-Hermite quadrature or discrete enumeration in Layer 1, Distance-2 colored
 #'   sparse Hessian / Louis-GGN / Fisher MC + RCM Cholesky in Layer 2, product AGHQ or Vehtari
@@ -38,7 +38,7 @@
 #' @param seed Optional integer RNG seed. When `NULL` (default), draws a fresh 31-bit seed from
 #'   R's active RNG stream (integrating cleanly with `set.seed()`, `SimDesign`, and `future.seed`).
 #' @param curvature Layer 2 curvature matrix for `cvb()`: `"auto"` (defaults to observed sparse
-#'   `"hessian"` for classical `jaba.ir` graphs), `"hessian"`, `"ggn"`, `"louis_ggn"`
+#'   `"hessian"` for classical `jaba.graph` graphs), `"hessian"`, `"ggn"`, `"louis_ggn"`
 #'   (colored matrix-free Louis-corrected GGN with automatic `"fisher_mc"` fallback if non-PD),
 #'   or `"fisher_mc"` (Monte Carlo expected marginal Fisher).
 #' @param louis_gamma Optional explicit damping factor in `(0, 1]` for `curvature = "louis_ggn"`.
@@ -46,7 +46,7 @@
 #'   (default `32L`).
 #' @param python Optional explicit path to a Python executable.
 #' @param ... Unused; passing `objective` raises an error.
-#' @return A `jaba_method` object for [jaba.ir::fit()].
+#' @return A `jaba_method` object for [jaba.graph::fit()].
 #' @name jaba_torch_methods
 NULL
 
@@ -58,10 +58,10 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
                 louis_gamma = NULL, fisher_mc_draws = 32L,
                 align = FALSE,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("cvb", ...)
+  jaba.graph::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
   curvature <- match.arg(curvature)
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "cvb",
     objective = NULL,
     integral = NULL,
@@ -102,14 +102,14 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
                  cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
                  polish = 40L, amortized = FALSE, hidden = 64L, align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("iwvi", ...)
+  jaba.graph::graph_method_dots("iwvi", ...)
   rule <- match.arg(rule)
   optimizer <- match.arg(optimizer)
   cov <- match.arg(cov)
   se <- match.arg(se)
   K_int <- as.integer(K)
   amort <- isTRUE(amortized)
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "iwvi",
     objective = NULL,
     integral = NULL,
@@ -153,10 +153,10 @@ gva <- function(K = 16L, steps = 600L, lr = 0.04, S = 1000L,
                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond"),
                 polish = 40L, align = FALSE,
                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("gva", ...)
+  jaba.graph::graph_method_dots("gva", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "gva",
     objective = NULL,
     integral = NULL,
@@ -194,10 +194,10 @@ gvaq <- function(points = 15L, maxiter = NULL, S = 1000L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
                  align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("gvaq", ...)
+  jaba.graph::graph_method_dots("gvaq", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "gvaq",
     objective = NULL,
     integral = NULL,
@@ -234,10 +234,10 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
                  cov = c("auto", "full", "diag"), se = c("schur", "naive"),
                  align = FALSE,
                  threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.ir::graph_method_dots("amvi", ...)
+  jaba.graph::graph_method_dots("amvi", ...)
   cov <- match.arg(cov)
   se <- match.arg(se)
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "amvi",
     objective = NULL,
     integral = NULL,
@@ -300,7 +300,7 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
 #' Plugin API for custom PyTorch solvers in `jaba.torch`
 #'
 #' Load and call custom Python/PyTorch inference algorithms (registered via
-#' `@jaba_py.plugin.solver(name)`) directly on any certified `jaba.ir` GLLVAM graph:
+#' `@jaba_py.plugin.solver(name)`) directly on any certified `jaba.graph` GLLVAM graph:
 #' - `register_torch_solver()`: register a `.py` plugin file (or inline `code`) once and
 #'   receive a reusable R method constructor that works identically to `gvaq()` / `cvb()`.
 #' - `torch_solver()`: construct a `jaba_method` for a built-in or external plugin solver.
@@ -313,7 +313,7 @@ amvi <- function(points = 15L, hidden = 64L, steps = 400L, batch = 256L,
 #' @param file Optional path to an external `.py` plugin file.
 #' @param code Optional character vector of inline Python source code (alternative to `file`).
 #' @param ... Default or per-call solver-specific keyword arguments forwarded to Python.
-#' @param mode Inference mode metadata for `jaba.ir`: `"vi"`, `"bayes"`, or `"point"`.
+#' @param mode Inference mode metadata for `jaba.graph`: `"vi"`, `"bayes"`, or `"point"`.
 #' @param max_d_theta Maximum continuous Layer 1 dimension supported by the plugin (default `Inf`).
 #' @param max_C Maximum discrete Layer 1 states supported by the plugin (default `1L`).
 #' @param max_dim_h Maximum Layer 3 hyperparameter dimension supported (default `15L`).
@@ -366,7 +366,7 @@ torch_solver <- function(name, file = NULL, code = NULL, ...,
     seed = if (is.null(seed)) NULL else as.integer(seed),
     python = python
   )
-  jaba.ir::graph_method(
+  jaba.graph::graph_method(
     name = "torch_solver",
     objective = NULL,
     integral = NULL,
@@ -569,8 +569,8 @@ read_result_bin <- function(bin_path, manifest) {
 
 # Core runner shared by cvb(), gva(), and iwvi()
 torch_fit_graph_core <- function(method, g) {
-  view <- jaba.ir::graph_gllvam_view(g)
-  jaba.ir::graph_gllvam_validate(view, method)
+  view <- jaba.graph::graph_gllvam_view(g)
+  jaba.graph::graph_gllvam_validate(view, method)
 
   a <- method$args
   mname <- method$name
@@ -583,7 +583,7 @@ torch_fit_graph_core <- function(method, g) {
   on.exit(unlink(work_dir, recursive = TRUE, force = TRUE), add = TRUE)
 
   t_exp0 <- proc.time()[["elapsed"]]
-  spec_obj <- jaba.ir::graph_gllvam_spec(g, out_dir = work_dir, allow_3pl = TRUE)
+  spec_obj <- jaba.graph::graph_gllvam_spec(g, out_dir = work_dir, allow_3pl = TRUE)
   export_sec <- proc.time()[["elapsed"]] - t_exp0
 
   out_json <- file.path(work_dir, "result.json")
@@ -657,7 +657,7 @@ torch_fit_graph_core <- function(method, g) {
 
   align_info <- NULL
   if (isTRUE(a$align) && p > 0L && nrow(draws) > 1L) {
-    al <- tryCatch(jaba.ir::align_draws(g, draws, chains = 1L), error = function(e) NULL)
+    al <- tryCatch(jaba.graph::align_draws(g, draws, chains = 1L), error = function(e) NULL)
     if (is.matrix(al)) {
       al_attr <- attr(al, "alignment")
       attr(al, "alignment") <- NULL

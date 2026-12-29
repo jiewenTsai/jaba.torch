@@ -12,9 +12,9 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() 
   Y <- matrix(rbinom(N * J, 1L, plogis(eta_true)), nrow = N, ncol = J)
   Y[1, 1] <- NA
 
-  d <- suppressMessages(jaba.ir::jaba_data(Y, response_type = "binary"))
+  d <- suppressMessages(jaba.graph::jaba_data(Y, response_type = "binary"))
   d$H <- H
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     w1    ~ normal(0, 1, dim = c(J, H))
     b1    ~ normal(0, 1.5, dim = c(J, H))
     w2    ~ normal(0, 1, dim = c(J, H))
@@ -23,8 +23,8 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() 
     eta   <- nn_monotone(theta[person], w1[item, ], b1[item, ], w2[item, ], b2[item])
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  g <- jaba.ir::jaba_graph(m, d)
-  f <- jaba.ir::fit(g, cvb(points = 9L, S = 150L, seed = 1L))
+  g <- jaba.graph::jaba_graph(m, d)
+  f <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 1L))
   expect_true(f$converged)
   expect_identical(f$diagnostics$curvature_used, "louis_ggn")
   expect_true(all(is.finite(coef(f))))
@@ -37,9 +37,9 @@ test_that("A1: non-affine neural predictor triggers automatic gvaq() fallback wi
   N <- 100L; J <- 5L; H <- 2L
   th <- rnorm(N); b_t <- seq(-1, 1, length.out = J)
   Y <- matrix(rbinom(N * J, 1L, plogis(1.2 * tanh(outer(th, b_t, "-")))), nrow = N, ncol = J)
-  d <- jaba.ir::jaba_data(Y, quiet = TRUE)
+  d <- jaba.graph::jaba_data(Y, quiet = TRUE)
   d$H <- H
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     w1    ~ normal(0, 1, dim = c(J, H))
     b1    ~ normal(0, 1.5, dim = c(J, H))
     w2    ~ normal(0, 1, dim = c(J, H))
@@ -48,9 +48,9 @@ test_that("A1: non-affine neural predictor triggers automatic gvaq() fallback wi
     eta   <- nn_monotone(theta[person], w1[item, ], b1[item, ], w2[item, ], b2[item])
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  g <- jaba.ir::jaba_graph(m, d)
+  g <- jaba.graph::jaba_graph(m, d)
   expect_message(
-    f <- jaba.ir::fit(g, gvaq(points = 9L, S = 100L, seed = 1L)),
+    f <- jaba.graph::fit(g, gvaq(points = 9L, S = 100L, seed = 1L)),
     "non-affine predictor"
   )
   expect_true(f$converged)
@@ -65,21 +65,21 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
   b_t <- seq(-1, 1, length.out = J)
   th <- rnorm(N)
   Y <- matrix(rbinom(N * J, 1L, plogis(outer(th, b_t, "-") * rep(a_t, each = N))), nrow = N, ncol = J)
-  d <- jaba.ir::jaba_data(Y, quiet = TRUE)
-  m <- jaba.ir::jaba_model({
+  d <- jaba.graph::jaba_data(Y, quiet = TRUE)
+  m <- jaba.graph::jaba_model({
     a     ~ lognormal(0, 0.5, dim = J)
     b     ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()
     eta   <- a[item] * (theta[person] - b[item])
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  g <- jaba.ir::jaba_graph(m, d)
+  g <- jaba.graph::jaba_graph(m, d)
 
-  fc <- jaba.ir::fit(g, cvb(points = 11L, S = 300L, align = TRUE, seed = 1L))
+  fc <- jaba.graph::fit(g, cvb(points = 11L, S = 300L, align = TRUE, seed = 1L))
   expect_true(fc$converged)
   expect_true(isTRUE(fc$diagnostics$alignment$applied))
 
-  fi <- jaba.ir::fit(g, iwvi(K = 16L, rule = "mc", batch = 100L, steps = 350L, polish = 30L, S = 300L, seed = 1L))
+  fi <- jaba.graph::fit(g, iwvi(K = 16L, rule = "mc", batch = 100L, steps = 350L, polish = 30L, S = 300L, seed = 1L))
   expect_true(fi$converged)
   expect_identical(fi$diagnostics$se_method, "qmc_marginal_hess")
   expect_gt(cor(coef(fi), coef(fc)), 0.995)
@@ -87,7 +87,7 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
   expect_gt(se_ratio, 0.90)
   expect_lt(se_ratio, 1.10)
 
-  fa <- jaba.ir::fit(g, iwvi(amortized = TRUE, points = 11L, hidden = 32L, steps = 150L, batch = 100L, polish = 15L, S = 200L, seed = 1L))
+  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, points = 11L, hidden = 32L, steps = 150L, batch = 100L, polish = 15L, S = 200L, seed = 1L))
   expect_true(fa$converged)
   expect_identical(fa$diagnostics$method, "amvi")
   expect_gt(cor(coef(fa), coef(fc)), 0.99)
@@ -102,36 +102,36 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
   rho_t <- rep(1.2, J)
   eta <- outer(rep(1, N), log(cosh(rho_t))) - log(cosh(outer(th, delta_t, "-")))
   Y <- matrix(rbinom(N * J, 1L, plogis(eta)), nrow = N, ncol = J)
-  d <- jaba.ir::jaba_data(Y, quiet = TRUE)
+  d <- jaba.graph::jaba_data(Y, quiet = TRUE)
 
-  m_hcm <- jaba.ir::jaba_model({
+  m_hcm <- jaba.graph::jaba_model({
     delta ~ normal(0, 2, dim = J)
     rho   ~ half_normal(2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()
     eta   <- log_cosh(rho[item]) - log_cosh(theta[person] - delta[item])
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  g_hcm <- jaba.ir::jaba_graph(m_hcm, d)
-  f_cvb <- jaba.ir::fit(g_hcm, cvb(points = 11L, S = 200L, seed = 1L))
+  g_hcm <- jaba.graph::jaba_graph(m_hcm, d)
+  f_cvb <- jaba.graph::fit(g_hcm, cvb(points = 11L, S = 200L, seed = 1L))
   expect_true(f_cvb$converged)
   expect_true(all(is.finite(coef(f_cvb))))
 
   expect_message(
-    f_gvaq <- jaba.ir::fit(g_hcm, gvaq(points = 11L, S = 150L, seed = 1L)),
+    f_gvaq <- jaba.graph::fit(g_hcm, gvaq(points = 11L, S = 150L, seed = 1L)),
     "non-affine predictor"
   )
   expect_true(f_gvaq$converged)
   expect_true(isTRUE(f_gvaq$diagnostics$affine_fallback))
 
   # Also check log(cosh(...)) directly
-  m_hcm2 <- jaba.ir::jaba_model({
+  m_hcm2 <- jaba.graph::jaba_model({
     delta ~ normal(0, 2, dim = J)
     rho   ~ half_normal(2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()
     eta   <- log(cosh(rho[item])) - log(cosh(theta[person] - delta[item]))
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  f_cosh <- jaba.ir::fit(jaba.ir::jaba_graph(m_hcm2, d), cvb(points = 11L, S = 100L, seed = 1L))
+  f_cosh <- jaba.graph::fit(jaba.graph::jaba_graph(m_hcm2, d), cvb(points = 11L, S = 100L, seed = 1L))
   expect_true(f_cosh$converged)
   expect_equal(as.numeric(logLik(f_cvb)), as.numeric(logLik(f_cosh)), tolerance = 1e-4)
 })

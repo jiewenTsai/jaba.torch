@@ -1,5 +1,5 @@
 # S3 methods strictly on underlying class `jaba_torch_fit` (and `summary.jaba_torch_fit`).
-# NEVER registers methods on `jaba_graph_fit` — jaba.ir owns `*.jaba_graph_fit` and calls NextMethod().
+# NEVER registers methods on `jaba_graph_fit` — jaba.graph owns `*.jaba_graph_fit` and calls NextMethod().
 
 #' @export
 print.jaba_torch_fit <- function(x, ...) {
@@ -72,7 +72,7 @@ logLik.jaba_torch_fit <- function(object, ...) {
   # Count only non-integrated parameters for df when graph is attached
   g <- attr(object, "jaba_graph")
   df_val <- if (!is.null(g)) {
-    int_v <- jaba.ir::graph_with(g, "integrate_out")
+    int_v <- jaba.graph::graph_with(g, "integrate_out")
     base_nms <- sub("\\[.*$", "", names(object$estimate))
     sum(!(base_nms %in% int_v))
   } else {
@@ -84,9 +84,9 @@ logLik.jaba_torch_fit <- function(object, ...) {
 #' @export
 smooth_curve.jaba_torch_fit <- function(fit, basis, slope = "slope", w = "w", at = NULL, level = 0.95, ...) {
   if (!is.null(fit$draws) && nrow(fit$draws) >= 20L) {
-    return(jaba.ir::smooth_curve(fit$draws, basis, slope = slope, w = w, at = at, level = level))
+    return(jaba.graph::smooth_curve(fit$draws, basis, slope = slope, w = w, at = at, level = level))
   }
-  jaba.ir::smooth_curve(list(estimate = fit$estimate, vcov = fit$vcov), basis,
+  jaba.graph::smooth_curve(list(estimate = fit$estimate, vcov = fit$vcov), basis,
                         slope = slope, w = w, at = at, level = level)
 }
 

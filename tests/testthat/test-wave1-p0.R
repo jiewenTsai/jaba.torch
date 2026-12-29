@@ -24,15 +24,15 @@ test_that("custom plugin receives M directly and keeps its own default maxiter",
   J <- 4L
   d <- expand.grid(person = seq_len(N), item = seq_len(J))
   d$y <- rbinom(nrow(d), 1L, 0.5)
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     theta ~ normal(0, 1, dim = N)
     b ~ normal(0, 1, dim = J)
     y ~ bernoulli(logit = theta[person] + b[item], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, d) |> jaba.ir::integrate_out(theta)
+  g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
   # Omit maxiter and pass explicit M = 42: must neither crash on int(None) nor swallow M!
-  expect_no_warning(f <- jaba.ir::fit(g, probe_fn(M = 42L, S = 20L, seed = 1L)))
+  expect_no_warning(f <- jaba.graph::fit(g, probe_fn(M = 42L, S = 20L, seed = 1L)))
   expect_equal(as.integer(f$diagnostics$got_maxiter), 123L)
   expect_equal(as.integer(f$diagnostics$got_M), 42L)
 })
@@ -52,16 +52,16 @@ test_that("predict(type = 'theta') works on 2D latents and torch_solver('gvaq') 
   d$y <- rbinom(nrow(d), 1L, plogis(eta))
 
   d_list <- list(person = d$person, item = d$item, y = d$y, N = N, J = J)
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     R ~ lkj_corr(2, dim = 2)
     theta ~ multi_normal(c(0, 0), corr = R, sd = c(1, 1), dim = N)
     b ~ normal(0, 2, dim = J)
     y ~ bernoulli(logit = theta[person, 1] + theta[person, 2] + b[item], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, d_list) |> jaba.ir::integrate_out(theta)
+  g <- jaba.graph::jaba_graph(m, d_list) |> jaba.graph::integrate_out(theta)
 
   # Calling built-in gvaq via torch_solver("gvaq") must resolve se = "auto" -> "schur"
-  f <- jaba.ir::fit(g, jaba.torch::torch_solver("gvaq", gh_points = 7L, maxiter = 80L, S = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::torch_solver("gvaq", gh_points = 7L, maxiter = 80L, S = 40L, seed = 1L))
   expect_identical(f$diagnostics$se_method, "schur")
 
   # Multi-column predict(type = "theta") must return a 2*N row data.frame, not crash
@@ -88,14 +88,14 @@ test_that("_vi_cond_coloring does not miscolor dense unindexed regression block 
   y <- rbinom(N, 1L, plogis(eta))
   d <- list(y = y, X = X, person = seq_len(N))
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     theta ~ normal(0, 0.5, dim = N)
     beta ~ normal(0, 2, dim = P)
     y ~ bernoulli(logit = X %*% beta + theta[person], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, d) |> jaba.ir::integrate_out(theta)
+  g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
-  f <- jaba.ir::fit(g, jaba.torch::gva(K = 8L, steps = 60L, se = "cond", S = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::gva(K = 8L, steps = 60L, se = "cond", S = 40L, seed = 1L))
   # Must NOT collapse beta into 1 color (n_colors must be P = 15, not 1)
   expect_equal(as.integer(f$diagnostics$n_colors), P)
 })

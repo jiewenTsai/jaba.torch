@@ -4,21 +4,20 @@ Version: 1.0.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
 Description: Provides three-layer collapsed variational and quadrature-Laplace
     Bayes ('cvb'), Gaussian variational ('gva'), and importance-weighted
-    variational ('iwvi') inference over certified GLLVAM graphs from 'jaba.ir'.
+    variational ('iwvi') inference over certified GLLVAM graphs from 'jaba.graph'.
     Runs a fork-safe persistent Python PyTorch subprocess worker via 'processx'
     with binary Fortran-order IPC and zero C++ LibTorch ABI coupling.
 Depends:
     R (>= 4.4.0)
 Imports:
-    jaba.ir (>= 0.8.1),
+    jaba.graph (>= 0.8.1),
     jsonlite,
     processx (>= 3.8.0),
     stats,
     tools,
     utils
 Suggests:
-    jaba,
-    jaba.rtmb,
+    jaba.rcpp,
     parallel,
     testthat (>= 3.0.0)
 SystemRequirements: Python (>= 3.9) with PyTorch, NumPy, and SciPy

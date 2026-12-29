@@ -11,7 +11,7 @@ test_that("gva() and iwvi() work on 2PL and scale to 4D MIRT (d_theta = 4 > cvb 
   eta <- ifelse(d_map == 1L, th1[p], ifelse(d_map == 2L, th2[p], ifelse(d_map == 3L, th3[p], th4[p]))) - b_t[i]
   y <- rbinom(N * J, 1L, plogis(eta))
 
-  m4d <- jaba.ir::jaba_model({
+  m4d <- jaba.graph::jaba_model({
     b ~ normal(0, 2, dim = J)
     th1 ~ normal(0, 1, dim = N)
     th2 ~ normal(0, 1, dim = N)
@@ -24,15 +24,15 @@ test_that("gva() and iwvi() work on 2PL and scale to 4D MIRT (d_theta = 4 > cvb 
     w1 = as.numeric(d_map == 1L), w2 = as.numeric(d_map == 2L),
     w3 = as.numeric(d_map == 3L), w4 = as.numeric(d_map == 4L)
   )
-  g4d <- jaba.ir::jaba_graph(m4d, dat4d) |> jaba.ir::integrate_out(th1, th2, th3, th4)
+  g4d <- jaba.graph::jaba_graph(m4d, dat4d) |> jaba.graph::integrate_out(th1, th2, th3, th4)
 
   # cvb() must refuse d_theta = 4 > 3 cleanly BEFORE spawning Python!
-  expect_error(jaba.ir::fit(g4d, cvb()), "d_theta <= 3")
+  expect_error(jaba.graph::fit(g4d, cvb()), "d_theta <= 3")
 
   # gva() and iwvi() handle d_theta = 4 cleanly!
-  fg <- jaba.ir::fit(g4d, gva(K = 8L, steps = 250L, S = 200L, seed = 707L))
-  fi <- jaba.ir::fit(g4d, iwvi(K = 8L, rule = "mc", batch = 100L, steps = 250L, S = 200L, seed = 707L))
-  fi_k1 <- jaba.ir::fit(g4d, iwvi(K = 1L, rule = "mc", batch = 0L, steps = 250L, S = 200L, seed = 707L))
+  fg <- jaba.graph::fit(g4d, gva(K = 8L, steps = 250L, S = 200L, seed = 707L))
+  fi <- jaba.graph::fit(g4d, iwvi(K = 8L, rule = "mc", batch = 100L, steps = 250L, S = 200L, seed = 707L))
+  fi_k1 <- jaba.graph::fit(g4d, iwvi(K = 1L, rule = "mc", batch = 0L, steps = 250L, S = 200L, seed = 707L))
   expect_gt(cor(coef(fg), b_t), 0.85)
   expect_gt(cor(coef(fi), b_t), 0.85)
   expect_gt(cor(coef(fi_k1), b_t), 0.80)
@@ -42,8 +42,8 @@ test_that("gva() and iwvi() work on 2PL and scale to 4D MIRT (d_theta = 4 > cvb 
   expect_true(all(is.finite(diag(vcov(fi)))))
 
   # iwvi(K > 1, rule = "gh") refuses d_theta = 4 > 3 cleanly; 1D-GH gvaq() scales to d_theta = 4!
-  expect_error(jaba.ir::fit(g4d, iwvi(K = 16L, rule = "gh")), "d_theta <= 3")
-  fq4 <- jaba.ir::fit(g4d, gvaq(points = 11L, maxiter = 150L, S = 200L, seed = 707L))
+  expect_error(jaba.graph::fit(g4d, iwvi(K = 16L, rule = "gh")), "d_theta <= 3")
+  fq4 <- jaba.graph::fit(g4d, gvaq(points = 11L, maxiter = 150L, S = 200L, seed = 707L))
   expect_gt(cor(coef(fq4), b_t), 0.85)
 })
 
@@ -54,17 +54,17 @@ test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are s
   p <- rep(seq_len(N), each = J); i <- rep(seq_len(J), N)
   b_t <- seq(-1, 1, length.out = J)
   y <- rbinom(N * J, 1L, plogis(rnorm(N)[p] - b_t[i]))
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     b     ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()
     y     ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J))
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J))
 
-  fc  <- jaba.ir::fit(g, cvb(points = 11L, S = 200L, seed = 1L))
-  fq1 <- jaba.ir::fit(g, gvaq(points = 11L, maxiter = 200L, S = 200L, seed = 1L))
-  fq2 <- jaba.ir::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 999L))
-  fq_iw <- jaba.ir::fit(g, iwvi(K = 16L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 1L))
+  fc  <- jaba.graph::fit(g, cvb(points = 11L, S = 200L, seed = 1L))
+  fq1 <- jaba.graph::fit(g, gvaq(points = 11L, maxiter = 200L, S = 200L, seed = 1L))
+  fq2 <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 999L))
+  fq_iw <- jaba.graph::fit(g, iwvi(K = 16L, rule = "gh", points = 11L, steps = 200L, S = 200L, seed = 1L))
 
   expect_true(fq1$converged)
   expect_true(fq_iw$converged)
@@ -84,33 +84,33 @@ test_that("iwvi(rule = 'gh') and thin alias gvaq() match cvb() tightly and are s
   p2 <- rep(seq_len(N2), each = J2); i2 <- rep(seq_len(J2), N2)
   a2 <- exp(seq(-0.3, 0.3, length.out = J2)); b2 <- seq(-1, 1, length.out = J2)
   y2 <- rbinom(N2 * J2, 1L, plogis(a2[i2] * (rnorm(N2)[p2] - b2[i2])))
-  m2 <- jaba.ir::jaba_model({
+  m2 <- jaba.graph::jaba_model({
     a     ~ lognormal(0, 0.5, dim = J)
     b     ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N) |> latent()
     y     ~ bernoulli(logit = a[item] * (theta[person] - b[item])) |> manifest()
   })
-  g2 <- jaba.ir::jaba_graph(m2, list(y = y2, person = p2, item = i2, N = N2, J = J2))
-  fc2 <- jaba.ir::fit(g2, cvb(points = 11L, S = 200L, seed = 1L))
-  fw2 <- jaba.ir::fit(g2, iwvi(K = 16L, rule = "gh", points = 11L, steps = 400L, S = 200L, seed = 1L))
+  g2 <- jaba.graph::jaba_graph(m2, list(y = y2, person = p2, item = i2, N = N2, J = J2))
+  fc2 <- jaba.graph::fit(g2, cvb(points = 11L, S = 200L, seed = 1L))
+  fw2 <- jaba.graph::fit(g2, iwvi(K = 16L, rule = "gh", points = 11L, steps = 400L, S = 200L, seed = 1L))
   expect_true(fw2$converged)
   expect_gt(cor(coef(fw2), coef(fc2)), 0.995)
   expect_lt(max(abs(coef(fw2) - coef(fc2))), 0.08)
 })
 
-test_that("full jaba.ir S3 contract works: coef, vcov, confint, logLik, nobs, predict, reliability, simulate", {
+test_that("full jaba.graph S3 contract works: coef, vcov, confint, logLik, nobs, predict, reliability, simulate", {
   skip_if_no_jaba_py()
   set.seed(808)
   N <- 80L; J <- 5L
   p <- rep(seq_len(N), each = J); i <- rep(seq_len(J), N)
   y <- rbinom(N * J, 1L, plogis(rnorm(N)[p] - seq(-0.6, 0.6, length.out = J)[i]))
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     b ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.ir::integrate_out(theta)
-  f <- jaba.ir::fit(g, cvb(points = 9L, S = 200L, seed = 808L))
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.graph::integrate_out(theta)
+  f <- jaba.graph::fit(g, cvb(points = 9L, S = 200L, seed = 808L))
 
   expect_s3_class(f, "jaba_graph_fit")
   expect_s3_class(f, "jaba_torch_fit")
@@ -126,7 +126,7 @@ test_that("full jaba.ir S3 contract works: coef, vcov, confint, logLik, nobs, pr
   expect_equal(nrow(pr_th), N)
   pr_y <- stats::predict(f, type = "response")
   expect_equal(if (is.data.frame(pr_y) || is.matrix(pr_y)) nrow(pr_y) else length(pr_y), N * J)
-  rel <- jaba.ir::reliability(f)
+  rel <- jaba.graph::reliability(f)
   expect_true(is.numeric(rel) || is.list(rel))
   sim <- stats::simulate(f, nsim = 2L)
   expect_equal(length(sim), 2L)
@@ -139,11 +139,11 @@ test_that("governance: zero elgm exports, zero *.jaba_graph_fit methods, and cle
   expect_error(cvb(objective = "ml"), "objective")
 
   # Non-GLLVAM refusal runs purely offline without starting Python
-  m_bad <- jaba.ir::jaba_model({
+  m_bad <- jaba.graph::jaba_model({
     theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = theta[person]^2, observed = TRUE)
   })
-  g_bad <- jaba.ir::jaba_graph(m_bad, list(y = c(0L, 1L, 1L, 0L), person = c(1L, 1L, 2L, 2L), N = 2L)) |>
-    jaba.ir::integrate_out(theta)
-  expect_error(jaba.ir::fit(g_bad, cvb()), "has_nonlinear_latent")
+  g_bad <- jaba.graph::jaba_graph(m_bad, list(y = c(0L, 1L, 1L, 0L), person = c(1L, 1L, 2L, 2L), N = 2L)) |>
+    jaba.graph::integrate_out(theta)
+  expect_error(jaba.graph::fit(g_bad, cvb()), "has_nonlinear_latent")
 })

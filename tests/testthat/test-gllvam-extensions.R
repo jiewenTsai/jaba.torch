@@ -16,14 +16,14 @@ test_that("ordered_logistic with ordered(axis = 2) fits GRM cleanly", {
   u <- runif(length(eta))
   y <- ifelse(u < p1, 1L, ifelse(u < p1 + p2, 2L, 3L))
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     a ~ lognormal(0, 0.5, dim = J)
     k ~ ordered(normal(0, 2, dim = c(J, 2)), axis = 2)
     theta ~ quadrature(normal(0, 1, dim = N))
     y ~ ordered_logistic(a[item] * theta[person], k[item, ], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
-  f <- jaba.ir::fit(g, cvb(points = 9L, S = 150L, seed = 101L))
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
+  f <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 101L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   cf <- coef(f)
@@ -50,14 +50,14 @@ test_that("partial_credit with fix() and category-specific disc fits cleanly", {
     y[r] <- sample.int(3L, 1L, prob = pr)
   }
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     b ~ normal(0, 2, dim = J)
     d ~ fix(normal(0, 2, dim = 2), c(0, NA))
     theta ~ quadrature(normal(0, 1, dim = N))
     y ~ partial_credit(theta[person] - b[item], d, observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
-  f <- jaba.ir::fit(g, cvb(points = 9L, S = 150L, seed = 102L))
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
+  f <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 102L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   expect_equal(unname(coef(f)["d[1]"]), 0.0, tolerance = 1e-12)
@@ -77,7 +77,7 @@ test_that("multi_normal with inv_wishart(df, Sigma) and fix() fits 2-factor CFA"
   item <- rep(seq_len(J), times = N)
   y <- lam_t[item] * eta[cbind(person, f_map[item])] + rnorm(N * J, 0, 0.6)
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     nu ~ normal(0, 3, dim = J)
     lam ~ fix(normal(1, 1, dim = J), fl)
     s ~ half_normal(1, dim = J)
@@ -85,11 +85,11 @@ test_that("multi_normal with inv_wishart(df, Sigma) and fix() fits 2-factor CFA"
     eta ~ quadrature(multi_normal(zero, cov = Phi, dim = N))
     y ~ normal(nu[item] + lam[item] * eta[person, f[item]], s[item], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(
+  g <- jaba.graph::jaba_graph(m, list(
     y = y, person = person, item = item, N = N, J = J,
     f = f_map, fl = fl, zero = c(0, 0), I2 = diag(2)
   ))
-  f <- jaba.ir::fit(g, cvb(points = 5L, outer_gh = 3L, S = 150L, seed = 103L))
+  f <- jaba.graph::fit(g, cvb(points = 5L, outer_gh = 3L, S = 150L, seed = 103L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   cf <- coef(f)
@@ -112,15 +112,15 @@ test_that("hybrid continuous + discrete Layer 1 fits Mixture Rasch cleanly", {
   p <- plogis(th[person] - b_mat[cbind(item, z_true[person])])
   y <- rbinom(N * J, 1L, p)
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     w ~ dirichlet(al)
     b ~ normal(0, 2, dim = c(J, 2))
     theta ~ quadrature(normal(0, 1, dim = N))
     z ~ enumerate(categorical(w, dim = N))
     y ~ bernoulli(logit = theta[person] - b[item, z[person]], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J, al = c(2, 2)))
-  f <- jaba.ir::fit(g, cvb(points = 7L, S = 150L, seed = 104L))
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J, al = c(2, 2)))
+  f <- jaba.graph::fit(g, cvb(points = 7L, S = 150L, seed = 104L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   expect_equal(sum(coef(f)[c("w[1]", "w[2]")]), 1.0, tolerance = 1e-6)
@@ -134,14 +134,14 @@ test_that("zero Layer 1 direct 1D model (meta-analysis) and iwvi() with dim_h > 
   K <- 12L
   se <- runif(K, 0.15, 0.35)
   y <- rnorm(K, 0.5 + rnorm(K, 0, 0.25), se)
-  m_meta <- jaba.ir::jaba_model({
+  m_meta <- jaba.graph::jaba_model({
     mu ~ normal(0, 2)
     tau ~ half_normal(1)
     d ~ laplace(normal(mu, tau, dim = K))
     y ~ normal(d, se, observed = TRUE)
   })
-  g_meta <- jaba.ir::jaba_graph(m_meta, list(y = y, se = se, K = K))
-  f_meta <- jaba.ir::fit(g_meta, cvb(outer_gh = 5L, S = 150L, seed = 105L))
+  g_meta <- jaba.graph::jaba_graph(m_meta, list(y = y, se = se, K = K))
+  f_meta <- jaba.graph::fit(g_meta, cvb(outer_gh = 5L, S = 150L, seed = 105L))
   expect_true(is.finite(as.numeric(logLik(f_meta))))
   expect_true(abs(unname(coef(f_meta)["mu"]) - mean(y)) < 0.5)
 
@@ -153,17 +153,17 @@ test_that("zero Layer 1 direct 1D model (meta-analysis) and iwvi() with dim_h > 
   person <- rep(seq_len(N), each = J)
   item <- rep(seq_len(J), times = N)
   y_bin <- rbinom(N * J, 1L, plogis(th[cbind(person, f_map[item])] - seq(-0.5, 0.5, length.out = J)[item]))
-  m_mirt <- jaba.ir::jaba_model({
+  m_mirt <- jaba.graph::jaba_model({
     a ~ lognormal(0, 0.5, dim = J)
     b ~ normal(0, 2, dim = J)
     R ~ lkj_corr(2, dim = 2)
     theta ~ quadrature(multi_normal(zero, cov = R, dim = N))
     y ~ bernoulli(logit = a[item] * theta[person, dimn[item]] - b[item], observed = TRUE)
   })
-  g_mirt <- jaba.ir::jaba_graph(m_mirt, list(
+  g_mirt <- jaba.graph::jaba_graph(m_mirt, list(
     y = y_bin, person = person, item = item, dimn = f_map, N = N, J = J, zero = c(0, 0)
   ))
-  f_vi <- jaba.ir::fit(g_mirt, iwvi(K = 12L, batch = 0L, steps = 250L, S = 150L, seed = 105L))
+  f_vi <- jaba.graph::fit(g_mirt, iwvi(K = 12L, batch = 0L, steps = 250L, S = 150L, seed = 105L))
   expect_true(is.finite(f_vi$log_lik))
   expect_true(abs(unname(coef(f_vi)["R[1,2]"])) < 1.0)
 })
@@ -178,17 +178,17 @@ test_that("cvb() curvature modes (hessian, ggn, louis_ggn, fisher_mc) work acros
   item <- rep(seq_len(J), times = N)
   y <- rbinom(N * J, 1L, plogis(th[person] - b_true[item]))
 
-  m_rasch <- jaba.ir::jaba_model({
+  m_rasch <- jaba.graph::jaba_model({
     b ~ normal(0, 2, dim = J)
     theta ~ quadrature(normal(0, 1, dim = N))
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
-  g_rasch <- jaba.ir::jaba_graph(m_rasch, list(y = y, person = person, item = item, N = N, J = J))
+  g_rasch <- jaba.graph::jaba_graph(m_rasch, list(y = y, person = person, item = item, N = N, J = J))
 
-  f_hess <- jaba.ir::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "hessian"))
-  f_louis <- jaba.ir::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "louis_ggn"))
-  f_ggn <- jaba.ir::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "ggn"))
-  f_mc <- jaba.ir::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "fisher_mc", fisher_mc_draws = 24L))
+  f_hess <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "hessian"))
+  f_louis <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "louis_ggn"))
+  f_ggn <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "ggn"))
+  f_mc <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "fisher_mc", fisher_mc_draws = 24L))
 
   expect_equal(f_hess$diagnostics$curvature_used, "hessian")
   expect_equal(f_louis$diagnostics$curvature_used, "louis_ggn")

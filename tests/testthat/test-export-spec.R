@@ -1,16 +1,16 @@
-# Offline tests for jaba.ir::graph_gllvam_spec() (run even without Python/PyTorch!)
+# Offline tests for jaba.graph::graph_gllvam_spec() (run even without Python/PyTorch!)
 
 test_that("graph_gllvam_spec handles q_u == 1 JSON array shape, reversed named prior args, and NA in y", {
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     mu ~ normal(sigma = 2, mu = 1)
     y ~ normal(mu, 1, observed = TRUE)
   })
   dat <- list(y = c(1.0, NA_real_, 2.5, 0.5))
-  g <- jaba.ir::jaba_graph(m, dat)
+  g <- jaba.graph::jaba_graph(m, dat)
   td <- tempfile("spec_qu1_")
   on.exit(unlink(td, recursive = TRUE, force = TRUE), add = TRUE)
 
-  out <- jaba.ir::graph_gllvam_spec(g, out_dir = td)
+  out <- jaba.graph::graph_gllvam_spec(g, out_dir = td)
   raw_txt <- paste(readLines(out$spec_path, warn = FALSE), collapse = "\n")
   # q_u == 1 must serialize rows/cols as JSON arrays [0], never scalar 0!
   expect_true(grepl('"rows":[0]', raw_txt, fixed = TRUE))
@@ -24,7 +24,7 @@ test_that("graph_gllvam_spec handles q_u == 1 JSON array shape, reversed named p
 })
 
 test_that("graph_gllvam_spec detects non-standard double/factor index cols, 3D arrays, and L2 prior coupling", {
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     mu_b ~ normal(0, 2)
     b ~ normal(mu_b, 1, dim = J)
     theta ~ normal(0, 1, dim = N)
@@ -37,11 +37,11 @@ test_that("graph_gllvam_spec detects non-standard double/factor index cols, 3D a
     arr3 = array(seq_len(24), dim = c(2L, 3L, 4L)),
     N = 3L, J = 2L
   )
-  g <- jaba.ir::jaba_graph(m, dat) |> jaba.ir::integrate_out(theta)
+  g <- jaba.graph::jaba_graph(m, dat) |> jaba.graph::integrate_out(theta)
   td <- tempfile("spec_edge_")
   on.exit(unlink(td, recursive = TRUE, force = TRUE), add = TRUE)
 
-  out <- jaba.ir::graph_gllvam_spec(g, out_dir = td)
+  out <- jaba.graph::graph_gllvam_spec(g, out_dir = td)
   expect_true("student" %in% out$spec$index_cols)
   expect_true("question" %in% out$spec$index_cols)
   expect_equal(out$spec$data_manifest$student$dtype, "int32")
@@ -59,12 +59,12 @@ test_that("graph_gllvam_spec detects non-standard double/factor index cols, 3D a
 })
 
 test_that("graph_gllvam_spec rejects 0/negative/NA index values immediately", {
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     b ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = theta[student] + b[question], observed = TRUE)
   })
   bad_dat <- list(y = c(1, 0), student = c(0, 1), question = c(1, 2), N = 2L, J = 2L)
-  g <- jaba.ir::jaba_graph(m, bad_dat) |> jaba.ir::integrate_out(theta)
-  expect_error(jaba.ir::graph_gllvam_spec(g), "positive 1-based integers")
+  g <- jaba.graph::jaba_graph(m, bad_dat) |> jaba.graph::integrate_out(theta)
+  expect_error(jaba.graph::graph_gllvam_spec(g), "positive 1-based integers")
 })

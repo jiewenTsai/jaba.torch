@@ -73,7 +73,7 @@ def validate_spec(spec: Dict[str, Any]) -> None:
         )
     if "certified" in spec and not bool(spec["certified"]):
         raise ValueError(
-            "pyjaba: spec is marked certified=False (non-GLLVAM graph); use a general MCMC fallback such as jaba::gibbs()."
+            "pyjaba: spec is marked certified=False (non-GLLVAM graph); use a general MCMC fallback such as jaba.rcpp::gibbs()."
         )
     for req_key in ("counts", "outcomes", "layer1_cont", "layer1_disc", "layer2_u", "layer3_h"):
         if req_key not in spec:
@@ -81,7 +81,7 @@ def validate_spec(spec: Dict[str, Any]) -> None:
 
 
 def load_data_bin(bin_path: str, manifest: Dict[str, Any]) -> Dict[str, np.ndarray]:
-    """Read lossless little-endian Fortran-order float64/int32 arrays packed by jaba.ir::graph_gllvam_spec()."""
+    """Read lossless little-endian Fortran-order float64/int32 arrays packed by jaba.graph::graph_gllvam_spec()."""
     out: Dict[str, np.ndarray] = {}
     if not isinstance(manifest, dict) or len(manifest) == 0:
         return out
@@ -201,7 +201,7 @@ class GLLVAMPyTorchEngine:
         if len(self.l1_disc) > 1:
             raise NotImplementedError(
                 "Joint multi-variable discrete Layer 1 models are not yet supported in pyjaba v0.1.0; "
-                "encode attributes into one categorical latent c or use jaba::gibbs()."
+                "encode attributes into one categorical latent c or use jaba.rcpp::gibbs()."
             )
 
         self.h_slices: List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]] = []
@@ -220,7 +220,7 @@ class GLLVAMPyTorchEngine:
             self.u_slices.append((blk, off, off + d, shp))
             off += d
 
-        # Natural parameter names in Fortran column-major order (matching jaba.ir)
+        # Natural parameter names in Fortran column-major order (matching jaba.graph)
         self.par_names: List[str] = []
         for blk in self.l3_blocks + self.l2_blocks:
             v = blk["var"]
@@ -766,7 +766,7 @@ class GLLVAMPyTorchEngine:
 
         elif self.d_theta > 0 and self.C_classes > 1:
             if self.Z_t is None:
-                raise RuntimeError(f"cvb() hybrid Layer 1 requires d_theta <= 3 (got {self.d_theta}); use jaba::gibbs().")
+                raise RuntimeError(f"cvb() hybrid Layer 1 requires d_theta <= 3 (got {self.d_theta}); use jaba.rcpp::gibbs().")
             spec_d = self.l1_disc[0]
             d_var = spec_d["var"]
             states, A_t = self._disc_states_list(spec_d)
@@ -2189,7 +2189,7 @@ def solve_cvb(
         if pareto_k is not None and pareto_k > float(k_stop):
             raise RuntimeError(
                 f"PSIS Pareto k_hat = {pareto_k:.3f} exceeds hard stop k_stop = {k_stop:.2f}. "
-                "Fallback: run fit(g, jaba::gibbs())."
+                "Fallback: run fit(g, jaba.rcpp::gibbs())."
             )
 
     idx_s = rng.choice(M, size=S_draws, replace=True, p=weights)

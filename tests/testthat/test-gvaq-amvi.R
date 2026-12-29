@@ -14,7 +14,7 @@ test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schu
   Y <- matrix(1L, N, J)
   for (r in 1:2) Y <- Y + as.integer(u < plogis(sweep(eta, 2, k_t[, r], "-")))
 
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     a     ~ lognormal(0, 1, dim = J)
     k     ~ ordered(normal(0, 3, dim = c(J, R1)), axis = 2)
     Rm    ~ lkj_corr(2, dim = K)
@@ -25,10 +25,10 @@ test_that("gvaq() and amvi() recover 2D correlated MGRM cleanly with finite Schu
     y = as.integer(t(Y)), person = rep(seq_len(N), each = J), item = rep(seq_len(J), N),
     dimn = dim_of, N = N, J = J, K = K, R1 = R1, zero = c(0, 0)
   )
-  g <- jaba.ir::jaba_graph(m, dat)
+  g <- jaba.graph::jaba_graph(m, dat)
 
-  fg <- jaba.ir::fit(g, gvaq(points = 15L, maxiter = 150L, S = 200L, seed = 909L))
-  fa <- jaba.ir::fit(g, amvi(points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
+  fg <- jaba.graph::fit(g, gvaq(points = 15L, maxiter = 150L, S = 200L, seed = 909L))
+  fa <- jaba.graph::fit(g, amvi(points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
 
   expect_true(fg$converged)
   expect_true(fa$converged)
@@ -52,13 +52,13 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   b_t <- seq(-0.8, 0.8, length.out = J)
   p <- rep(seq_len(N), each = J); i <- rep(seq_len(J), N)
   y <- rbinom(N * J, 1L, plogis(th[p] - b_t[i]))
-  m <- jaba.ir::jaba_model({
+  m <- jaba.graph::jaba_model({
     b     ~ normal(0, 2, dim = J)
     theta ~ normal(0, 1, dim = N)
     y     ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
-  g <- jaba.ir::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |>
-    jaba.ir::integrate_out(theta)
+  g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |>
+    jaba.graph::integrate_out(theta)
 
   py_plugin <- tempfile(fileext = ".py")
   on.exit(unlink(py_plugin), add = TRUE)
@@ -71,7 +71,7 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "    return res"
   ), py_plugin)
 
-  f_ext <- jaba.ir::fit(
+  f_ext <- jaba.graph::fit(
     g,
     torch_solver("ext_custom_gvaq", file = py_plugin, points = 11L, maxiter = 100L,
                  S = 200L, seed = 910L, custom_tag = "plugin_verified")
@@ -99,9 +99,9 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   nn_fn  <- register_torch_solver("tpl_nn",  file = tpl_nn,  gh_points = 11L, hidden = 24L, steps = 150L, lr = 0.03)
   expect_true(all(c("tpl_obj", "tpl_opt", "tpl_nn") %in% list_torch_solvers()))
 
-  f_obj <- jaba.ir::fit(g, obj_fn(S = 150L, seed = 910L))
-  f_opt <- jaba.ir::fit(g, opt_fn(S = 150L, seed = 910L))
-  f_nn  <- jaba.ir::fit(g, nn_fn(S = 150L, seed = 910L))
+  f_obj <- jaba.graph::fit(g, obj_fn(S = 150L, seed = 910L))
+  f_opt <- jaba.graph::fit(g, opt_fn(S = 150L, seed = 910L))
+  f_nn  <- jaba.graph::fit(g, nn_fn(S = 150L, seed = 910L))
   expect_true(f_obj$converged)
   expect_gte(f_obj$diagnostics$maxiter_used, 400L)
   expect_gt(cor(coef(f_obj), b_t), 0.85)
@@ -119,24 +119,24 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "    z = ctx.sample_z(K)",
     "    return ctx.log_lik(z).mean(dim=1) + ctx.kl_neg"
   )
-  f_mc <- jaba.ir::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, S = 100L, seed = 910L))
+  f_mc <- jaba.graph::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, S = 100L, seed = 910L))
   expect_true(f_mc$converged)
   expect_equal(f_mc$diagnostics$se_method, "schur")
   expect_gt(cor(coef(f_mc), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_mc)))) & sqrt(diag(vcov(f_mc))) > 0))
 
   # Adaptive gvaq() default maxiter + hit_maxiter warning on tiny cap
-  f_auto <- jaba.ir::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
+  f_auto <- jaba.graph::fit(g, gvaq(points = 11L, S = 100L, seed = 910L))
   expect_true(f_auto$converged)
   expect_gte(f_auto$diagnostics$maxiter_used, 400L)
   expect_warning(
-    jaba.ir::fit(g, gvaq(points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
+    jaba.graph::fit(g, gvaq(points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
     "reached maxiter = 1"
   )
 
   # Typo in plugin argument triggers a clear warning (also works on Tier-1 @variational_objective!)
   expect_warning(
-    jaba.ir::fit(g, obj_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
+    jaba.graph::fit(g, obj_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
     "Unknown argument\\(s\\) ignored by solver 'tpl_obj'.*gh_point_typo"
   )
 
@@ -150,7 +150,7 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "    raise ValueError('intentional plugin failure')"
   ), bad_plugin)
   expect_error(
-    jaba.ir::fit(g, torch_solver("broken_demo", file = bad_plugin)),
+    jaba.graph::fit(g, torch_solver("broken_demo", file = bad_plugin)),
     "Traceback.*intentional plugin failure"
   )
 })

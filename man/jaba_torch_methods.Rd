@@ -114,7 +114,7 @@ amvi(
 \item{maxiter}{Optional L-BFGS-B iteration cap for \code{gvaq()} (\code{NULL} uses adaptive cap).}
 \item{hidden}{Hidden layer width for the amortized recognition network (\code{amvi()} or \code{iwvi(amortized = TRUE)}).}
 \item{amortized}{Logical; when \code{TRUE}, \code{iwvi()} trains an amortized PyTorch MLP recognition network (equivalent to \code{amvi()}).}
-\item{align}{Logical; when \code{TRUE}, applies \code{\link[jaba.ir]{align_draws}} to resolve sign-flipping, label-switching, or orthogonal rotational symmetries.}
+\item{align}{Logical; when \code{TRUE}, applies \code{\link[jaba.graph]{align_draws}} to resolve sign-flipping, label-switching, or orthogonal rotational symmetries.}
 \item{cov}{Variational covariance structure for per-unit latents: \code{"auto"}, \code{"full"}, or \code{"diag"}.}
 \item{se}{Parameter covariance / SE method: \code{"auto"} (LRVB Schur for ELBO, QMC/Sobol marginal Hessian for \code{iwvi(K > 1, rule = "mc")}), \code{"schur"}, \code{"qmc"}, \code{"cond"}, or \code{"naive"}.}
 \item{polish}{Fixed-CRN L-BFGS-B polish iterations prior to Schur-complement SE computation.}
@@ -125,12 +125,12 @@ amvi(
 \item{...}{Unused; passing \code{objective} raises an error.}
 }
 \value{
-A \code{jaba_method} object for \code{\link[jaba.ir]{fit}}.
+A \code{jaba_method} object for \code{\link[jaba.graph]{fit}}.
 }
 \description{
 Constructs method specifications for three-layer collapsed variational / quadrature-Laplace
 Bayes (\code{cvb}), unified Importance-Weighted Variational Inference (\code{iwvi}, with
 \code{rule = "mc"} or \code{"gh"} and \code{K = 1L} recovering GVA), deterministic 1D-GH
 GVA with Schur SE (\code{gvaq}), amortized VI (\code{amvi}), and \code{gva()} over
-certified \code{jaba.ir} GLLVAM graphs.
+certified \code{jaba.graph} GLLVAM graphs.
 }

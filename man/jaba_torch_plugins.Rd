@@ -48,7 +48,7 @@ use_torch_solver_template(
 \item{file}{Optional path to an external \code{.py} plugin file.}
 \item{code}{Optional character vector of inline Python source code (alternative to \code{file}).}
 \item{...}{Default or per-call solver-specific keyword arguments forwarded to Python.}
-\item{mode}{Inference mode metadata for \code{jaba.ir}: \code{"vi"}, \code{"bayes"}, or \code{"point"}.}
+\item{mode}{Inference mode metadata for \code{jaba.graph}: \code{"vi"}, \code{"bayes"}, or \code{"point"}.}
 \item{max_d_theta}{Maximum continuous Layer 1 dimension supported by the plugin.}
 \item{max_C}{Maximum discrete Layer 1 states supported by the plugin.}
 \item{max_dim_h}{Maximum Layer 3 hyperparameter dimension supported.}
@@ -68,5 +68,5 @@ vector of solver names; \code{use_torch_solver_template()} invisibly returns the
 }
 \description{
 Load, register, list, and scaffold external Python/PyTorch solver plugins
-(via \code{jaba_py.plugin}) directly on certified \code{jaba.ir} GLLVAM graphs.
+(via \code{jaba_py.plugin}) directly on certified \code{jaba.graph} GLLVAM graphs.
 }
