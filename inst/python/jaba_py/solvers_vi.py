@@ -27,6 +27,7 @@ from .sparse_hess import (
     distance2_coloring,
     rcm_cholesky,
     sample_from_rcm_cholesky,
+    solve_from_rcm_cholesky,
     unit_hessian,
 )
 
@@ -107,21 +108,6 @@ def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine) -> bool:
     free = [a for ov in eng.outcomes for a in (ov.get("extra_asts") or {}).values()]
     free += [sc[k] for sc in eng.l1_cont for k in ("sd_ast", "cov_ast", "corr_ast") if sc.get(k) is not None]
     return all(ast_linear_in(a, z) for a in linear) and not any(ast_names(a) & z for a in free)
-
-
-def _sobol_normal_particles(
-    K_qmc: int,
-    d: int,
-    seed: int,
-    device: torch.device,
-) -> torch.Tensor:
-    """Antithetic scrambled Sobol quasi-Monte-Carlo N(0, I_d) draws [K_qmc, d]."""
-    half = max(2, int(K_qmc) // 2)
-    eng_sob = torch.quasirandom.SobolEngine(dimension=int(d), scramble=True, seed=int(seed) + 104729)
-    u = eng_sob.draw(half).to(dtype=torch.float64, device=device)
-    u = torch.clamp(u, 1e-6, 1.0 - 1e-6)
-    z_half = torch.special.ndtri(u)
-    return torch.cat([z_half, -z_half], dim=0)
 
 
 def gh_1d(points: int = 15, device: Any = "cpu") -> Tuple[torch.Tensor, torch.Tensor]:
@@ -477,6 +463,12 @@ def minimise(
     }
 
 
+def _distance(factors: Sequence[Any], gradients: Sequence[np.ndarray]) -> float:
+    """How far psi is from the optimum: the length of the Newton step in posterior sds, for one parameter on average."""
+    steps = sum(float(g @ solve_from_rcm_cholesky(L, perm, g)) for (L, perm), g in zip(factors, gradients) if len(g))
+    return math.sqrt(max(steps, 0.0) / max(1, sum(len(g) for g in gradients)))
+
+
 class _Variational:
     """
     The unknowns of a variational fit, and all that does not depend on the bound.
@@ -597,6 +589,8 @@ class _Variational:
         H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, coloring)
         H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, distance2_coloring(np.ones((m, m), dtype=bool)), eps=1e-4)
         factors = [rcm_cholesky(H, return_info=True) for H in (H_u, H_h)]
+        g = grad(u, h)
+        self.distance = _distance([(L, perm) for L, perm, *_ in factors], [g[:q], g[q:]])
         x = [sample_from_rcm_cholesky(L, perm, mean, draws, self.rng) for (L, perm, *_), mean in zip(factors, (u, h))]
         return np.hstack(x), max(f[3] for f in factors)
 
@@ -611,15 +605,20 @@ class _Variational:
         """
         x, meta = None, {"se_method": "none"}  # the draws of psi
         if se == "schur":
-            x, meta = _compute_schur_vcov(self.eng, loss, psi, phi, draws, self.rng, **schur)
+            H = schur.pop("curvature", None) or _schur_curvature(self.eng, loss, psi, phi, **schur) if self.p_psi > 0 else None
+            x, meta = _compute_schur_vcov(self.eng, loss, psi, phi, draws, self.rng, curvature=H)
+            if H is not None and loss is not None:
+                g = self._value_and_grad(loss, psi, phi, chunks, free_phi=False)[1]
+                meta["distance_sd"] = _distance([rcm_cholesky(H[0])[:2]], [g])
         elif self.p_psi > 0 and se != "none":
             x, damping = self._hessian_draws(loss, psi, phi, chunks, coloring, draws)
-            meta = {"se_method": se, "damping_added": damping, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}
+            meta = {"se_method": se, "distance_sd": self.distance, "damping_added": damping, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}
         if units is None:
             mu, _, L = unpack_variational(self._tensor(phi), self.d_theta, self.full_cov)
             units = unit_scores(self.eng, mu, L, *self._tensor(psi).split([self.q_u, self.dim_h]))
         return pack_fit_result(
-            self.eng, psi, log_evidence, converged and meta.get("damping_added", 0.0) <= 1e-3,  # a mode has positive curvature
+            self.eng, psi, log_evidence, converged and meta.get("damping_added", 0.0) <= 1e-3  # a mode has positive curvature
+            and meta.get("distance_sd", 0.0) <= 0.25,  # and Adam can stop before it
             draws_u=None if x is None else x[:, : self.q_u], draws_h=None if x is None else x[:, self.q_u :],
             draws=draws, unit_mean=units[0], unit_sd=units[1],
             diagnostics={
@@ -637,6 +636,102 @@ class _Variational:
                 **diagnostics,
             },
         )
+
+
+def _posterior_moments(
+    prob: _Variational, nodes: Callable[..., Any], psi: np.ndarray, phi: np.ndarray, chunks: Sequence[Optional[slice]],
+    values: Callable[..., torch.Tensor],
+) -> List[torch.Tensor]:
+    """Mean and covariance of `values(z, param_env, unit_idx)` [B, K, m] for each unit, with the importance weights."""
+    eng, out = prob.eng, []
+    with torch.no_grad():
+        psi_t, phi_t = prob._tensor(psi), prob._tensor(phi)
+        env = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])[0]
+        for idx in chunks:
+            q = unpack_variational(phi_t if idx is None else phi_t[idx], eng.d_theta, prob.full_cov)
+            z, log_ratio = _importance(eng, nodes, env, *q, idx)
+            w, x = torch.softmax(log_ratio, dim=1), values(z, env, idx)
+            mean = torch.einsum("nq,nqk->nk", w, x)
+            dx = x - mean.unsqueeze(1)
+            out.append((mean, torch.einsum("nq,nqi,nqj->nij", w, dx, dx)))
+    return [torch.cat(x) for x in zip(*out)]
+
+
+def _weighted_scores(prob: _Variational, nodes: Any, psi: np.ndarray, phi: np.ndarray, chunks: Any) -> Tuple[np.ndarray, np.ndarray]:
+    """Mean and sd of the latents of each unit on their own scale, with the importance weights."""
+
+    def latents(z: torch.Tensor, env: Dict[str, torch.Tensor], idx: Any) -> torch.Tensor:
+        t = prob.eng._build_l1_cont_tensors(z, env, unit_idx=idx)
+        return torch.cat([t[sc["var"]] for sc in prob.eng.l1_cont], dim=-1)
+
+    mean, cov = _posterior_moments(prob, nodes, psi, phi, chunks, latents)
+    return mean.cpu().numpy(), torch.sqrt(cov.diagonal(dim1=1, dim2=2).clamp(min=0.0)).cpu().numpy()
+
+
+def _shifted_sobol(n_units: int, K: int, d: int, seed: int, device: torch.device) -> torch.Tensor:
+    """[N, K, d] normal nodes: one mirrored Sobol set, shifted at random for each unit so that their errors cancel."""
+    gen = torch.Generator().manual_seed(int(seed))
+    u = torch.quasirandom.SobolEngine(d, scramble=True, seed=int(seed)).draw(max(1, K // 2), dtype=torch.float64)
+    u = (u + torch.rand((n_units, 1, d), generator=gen, dtype=torch.float64)) % 1.0
+    e = torch.special.ndtri(u.clamp(1e-6, 1.0 - 1e-6))
+    return torch.cat([e, -e], dim=1).to(device)
+
+
+def _solve_iwvi_layers(eng: GLLVAMPyTorchEngine, K: int, max_iter: Optional[int], draws: int, seed: int, cov: str) -> FitResult:
+    """
+    The importance-weighted bound, solved one layer at a time, for predictors that are linear in the latents:
+      1. The solution of K = 1: natural gradient steps give q of each unit, and it is held from here on.
+      2. psi alone maximises the bound on K quasi-random nodes of q. The weights repair what the normal q misses.
+    The reported bound is on new nodes, because psi fits the error of its own.
+    """
+    prob, _, how = _setup_1d(eng, "full" if cov == "auto" and eng.d_theta > 1 else cov, seed, "auto")
+    units = NormalUnits(prob, how["rule_1d"], how["chunks"])
+    q, n_max = prob.q_u, max_iter or 500
+    psi, first = minimise(
+        lambda x: prob._value_and_grad(how["loss"], x, units(x), how["chunks"], free_phi=False)[:2], prob._start()[0], n_max,
+    )
+    phi = units(psi)
+    K = 2 * max(1, (K + 1) // 2)
+
+    def on_nodes(K: int, seed: int) -> Tuple[Any, List[Optional[slice]], Any]:
+        eps = _shifted_sobol(eng.n_units, K, eng.d_theta, seed, eng.device)
+        nodes = lambda idx, B: (eps if idx is None else eps[idx], eps.new_full((K,), -math.log(K)))
+        return nodes, _unit_chunks(eng, K), partial(prob._loss, partial(_iw_bound, eng, nodes))
+
+    nodes, chunks, loss = on_nodes(K, seed)
+    fg = lambda x: prob._value_and_grad(loss, x, phi, chunks, free_phi=False)[:2]
+
+    def weights(x: np.ndarray) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The nodes z and the normalised weights of all units."""
+        with torch.no_grad():
+            x_t, phi_t = prob._tensor(x), prob._tensor(phi)
+            env = eng._unpack_env(x_t[:q], x_t[q:])[0]
+            out = [_importance(eng, nodes, env, *unpack_variational(phi_t if i is None else phi_t[i], eng.d_theta, prob.full_cov), i) for i in chunks]
+        return torch.cat([z for z, _ in out]), torch.softmax(torch.cat([r for _, r in out]), dim=1)
+
+    def curvature(x: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
+        H, g0 = np.zeros((len(x), len(x))), fg(x)[1]
+        if q > 0:
+            z, w = weights(x)
+            seen = eng.has_obs_unit.to(torch.float64).unsqueeze(1)
+            H[:q, :q] = eng._louis_hessian(x[:q], x[q:], frozen={"grids": [(z, {})], "r_post": w * seen, "shared": False})
+        for j in range(q, len(x)):
+            H[j] = H[:, j] = (fg(x + 1e-5 * (np.arange(len(x)) == j))[1] - g0) / 1e-5
+        return 0.5 * (H + H.T), {"se_method": "louis"}
+
+    psi, fit, H = settle(fg, psi, n_max, curvature)
+    _, w = weights(psi)
+    ess = 1.0 / (w ** 2).sum(dim=1)[eng.has_obs_unit]
+    _, new_chunks, new_loss = on_nodes(max(256, 2 * K), seed + 1)
+    return prob._finish(
+        psi, phi, -prob._value_and_grad(new_loss, psi, phi, new_chunks, free_phi=False)[0], fit["converged"] and units.solved, draws,
+        {
+            "rule": "mc", "objective": "iwvi", "optimizer": "natural gradient, lbfgs", "K": K, "ess_min": float(ess.min()),
+            "ess_median": float(ess.median()), "first_nit": first["nit"],
+            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease") if k in fit},
+        },
+        se="schur" if H is not None else "none", curvature=H, units=_weighted_scores(prob, nodes, psi, phi, chunks),
+    )
 
 
 def _solve_iwvi_mc(
@@ -669,8 +764,8 @@ def _solve_iwvi_mc(
     diagnostics: Dict[str, Any] = {}
     if iw and se in ("auto", "qmc"):
         se, n_eval, coloring = "qmc_marginal_hess", max(64, 4 * K), eng.coloring
-        eps = _sobol_normal_particles(n_eval, eng.d_theta, prob.seed, eng.device)
-        nodes = lambda idx, B: (eps, eps.new_full((n_eval,), -math.log(n_eval)))
+        eps = _shifted_sobol(eng.n_units, n_eval, eng.d_theta, prob.seed, eng.device)
+        nodes = lambda idx, B: (eps if idx is None else eps[idx], eps.new_full((n_eval,), -math.log(n_eval)))
         diagnostics["K_qmc"] = n_eval
     else:
         n_eval = max(16 if iw else 32, K)
@@ -717,21 +812,7 @@ def _solve_iwvi_gh(
     chunks = _unit_chunks(eng, len(log_w))
     elbo, marginal = (partial(prob._loss, partial(f, eng, nodes)) for f in (_node_elbo, _iw_bound))
 
-    def posterior_moments(values: Callable[..., torch.Tensor]) -> List[torch.Tensor]:
-        """Mean and covariance of `values(z, param_env, unit_idx)` [B, K, m] for each unit, with the importance weights."""
-        out = []
-        with torch.no_grad():
-            psi_t, phi_t = prob._tensor(psi), prob._tensor(phi)
-            env = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])[0]
-            for idx in chunks:
-                q = unpack_variational(phi_t if idx is None else phi_t[idx], d, prob.full_cov)
-                z, log_ratio = _importance(eng, nodes, env, *q, idx)
-                w, x = torch.softmax(log_ratio, dim=1), values(z, env, idx)
-                mean = torch.einsum("nq,nqk->nk", w, x)
-                dx = x - mean.unsqueeze(1)
-                out.append((mean, torch.einsum("nq,nqi,nqj->nij", w, dx, dx)))
-        return [torch.cat(x) for x in zip(*out)]
-
+    posterior_moments = lambda values: _posterior_moments(prob, nodes, psi, phi, chunks, values)
     psi, phi = prob._start()
     max_iter = 400 if max_iter is None else max_iter
     fit = prob._lbfgs(elbo, psi, phi, max_iter, chunks, ftol=1e-10, gtol=1e-4)
@@ -754,11 +835,6 @@ def _solve_iwvi_gh(
 
     log_evidence = -fit["loss"] if prob.p_psi > 0 else -prob._value_and_grad(marginal, psi, phi, chunks)[0]
 
-    def latents(z: torch.Tensor, env: Dict[str, torch.Tensor], idx: Any) -> torch.Tensor:
-        t = eng._build_l1_cont_tensors(z, env, unit_idx=idx)
-        return torch.cat([t[sc["var"]] for sc in eng.l1_cont], dim=-1)
-
-    mean, cov_t = posterior_moments(latents)
     return prob._finish(
         psi, phi, log_evidence, fit["converged"] and np.isfinite(log_evidence), draws,
         {
@@ -766,7 +842,7 @@ def _solve_iwvi_gh(
             "nit": stage2_nit, "stage1_nit": stage1_nit, "n_reanchor": n_reanchor,
         },
         se="marginal_gh_hess", loss=marginal, chunks=chunks, coloring=eng.coloring,
-        units=(mean.cpu().numpy(), torch.sqrt(cov_t.diagonal(dim1=1, dim2=2).clamp(min=0.0)).cpu().numpy()),
+        units=_weighted_scores(prob, nodes, psi, phi, chunks),
     )
 
 
@@ -789,12 +865,16 @@ def solve_iwvi(
     """
     Variational inference with a normal distribution q for the latents of each unit, and K importance samples.
 
-    `rule="mc"` (default, K = 16) draws the nodes and runs Adam; `rule="gh"` uses quadrature and L-BFGS-B.
+    `rule="mc"` (default) with a predictor that is linear in the latents: q from natural gradient steps, then psi on K = 64
+    quasi-random nodes. For another predictor, or when `batch_size` or `lr` is given, Adam with K = 16 new nodes in every step.
+    `rule="gh"` uses quadrature, for K = 1 and any d_theta, or K > 1 and d_theta <= 3.
     `amortized=True`: a network returns q; this is the bound of `rule="gh"` with K = 1.
     None takes the default. An argument that the chosen way does not use is an error.
     """
     rule = ("gh" if amortized else "mc") if rule is None else str(rule).lower()
-    K = (1 if amortized else 16) if K is None else int(K)
+    adam = {"batch_size": batch_size, "lr": lr, "pretrain_dtype": pretrain_dtype}
+    in_layers = rule == "mc" and all(v is None for v in adam.values()) and se != "cond" and _is_eta_affine_in_theta(eng)
+    K = (1 if amortized else 64 if in_layers else 16) if K is None else int(K)
     se = str(se).lower()
     way = f"iwvi(rule = '{rule}', K = {K}{', amortized' if amortized else ''})"
     if rule not in ("mc", "gh") or K < 1:
@@ -803,7 +883,7 @@ def solve_iwvi(
         raise ValueError("iwvi(amortized = True) has one way: rule = 'gh' with K = 1.")
     if rule == "gh" and eng.n_points < 5:
         raise ValueError(f"{way} needs n_points of at least 5 (got {eng.n_points}).")
-    adam, network = {"batch_size": batch_size, "lr": lr, "pretrain_dtype": pretrain_dtype}, {"polish": polish, "hidden": hidden}
+    network = {"polish": polish, "hidden": hidden}
     unused = [k for k, v in {**({} if amortized or rule == "mc" else adam), **({} if amortized else network)}.items() if v is not None]
     if unused:
         raise ValueError(f"{way} does not use `{unused[0]}`.")
@@ -815,6 +895,8 @@ def solve_iwvi(
     max_iter = None if max_iter is None else max(1, int(max_iter))
     if rule == "gh" and not amortized:
         return _solve_iwvi_gh(eng, max_iter, draws, seed, cov) if K > 1 else solve_gvaq(eng, max_iter, draws, seed, cov, se)
+    if in_layers and K > 1:
+        return _solve_iwvi_layers(eng, K, max_iter, draws, seed, cov)
     how = dict(
         max_iter=800 if max_iter is None else max_iter, batch_size=500 if batch_size is None else int(batch_size),
         lr=0.04 if lr is None else float(lr),

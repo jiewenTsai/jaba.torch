@@ -31,13 +31,16 @@
 #' @param draws Number of posterior draws (default `1000L`).
 #' @param outer_draws Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
 #' @param k_stop Vehtari Pareto-k hard stop for PSIS (default `0.7`).
-#' @param K Importance samples per unit for `iwvi()`: 16 by default, 1 is the Gaussian variational approximation.
-#' @param rule Nodes for `iwvi()`: `"mc"` (default), drawn anew in every step of Adam, for any number of latent dimensions,
-#'   or `"gh"`, Gauss-Hermite nodes with L-BFGS-B, for at most 3 dimensions unless `K = 1`.
+#' @param K Importance samples per unit for `iwvi()`: 1 is the Gaussian variational approximation. By default 64, and 16 for Adam and
+#'   for `rule = "gh"`.
+#' @param rule Nodes for `iwvi()`. `"mc"` (default), for any number of latent dimensions: with a predictor that is linear in them,
+#'   natural gradient steps give the normal distribution of each unit, and the parameters are then found on quasi-random nodes
+#'   with importance weights. For another predictor, or when `batch_size` or `lr` is given, Adam with new nodes in every step.
+#'   `"gh"`: Gauss-Hermite nodes, for at most 3 dimensions unless `K = 1`.
 #' @param amortized A neural network returns the normal distribution of each unit. It uses the bound of
 #'   `rule = "gh"` with `K = 1`.
-#' @param max_iter Largest number of iterations. By default 800 steps of Adam for `iwvi()`, 400 for `rule = "gh"` with
-#'   `K > 1`, and 500 for `K = 1` and for `mml()`.
+#' @param max_iter Largest number of iterations. By default 800 steps of Adam, 400 for `rule = "gh"` with `K > 1`,
+#'   and 500 for the other ways and for `mml()`.
 #' @param batch_size,lr For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all) and its
 #'   learning rate (default 0.04).
 #' @param hidden,polish For `amortized` only: width of the network (default 64), and iterations of L-BFGS-B after Adam that
@@ -166,7 +169,8 @@ iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
   jaba.graph::graph_method_dots("iwvi", ...)
   amortized <- isTRUE(amortized)
   rule <- if (is.null(rule)) if (amortized) "gh" else "mc" else match.arg(rule, c("mc", "gh"))
-  K <- as.integer(K %||% if (amortized) 1L else 16L)
+  K <- as.integer(K %||% if (amortized) 1L else if (rule == "gh") 16L)
+  if (length(K) == 0L) K <- NULL
   if (rule == "mc" && !is.null(n_points)) stop("iwvi(rule = \"mc\") does not use `n_points`.", call. = FALSE)
   whole <- \(x) if (!is.null(x)) as.integer(x)
   jaba.graph::graph_method(
@@ -198,7 +202,7 @@ iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
       supports_actions = "integrate_out",
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
-      max_d_theta = if (rule == "gh" && K > 1L) 3L else Inf,
+      max_d_theta = if (rule == "gh" && isTRUE(K > 1L)) 3L else Inf,
       max_C = 1L,
       max_dim_h = Inf,
       supports_fix_integrated = TRUE,

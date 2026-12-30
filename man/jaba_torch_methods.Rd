@@ -95,11 +95,11 @@ iwvi(
 
 \item{...}{Not used; an unknown argument is an error.}
 
-\item{K}{Importance samples per unit: 16 by default, 1 is the Gaussian variational approximation.}
+\item{K}{Importance samples per unit for \code{iwvi()}: 1 is the Gaussian variational approximation. By default 64, and 16 for Adam and for \code{rule = "gh"}.}
 
-\item{rule}{Nodes of \code{iwvi()}: \code{"mc"} (default), drawn anew in every step of Adam, for any number of latent dimensions, or \code{"gh"}, Gauss-Hermite nodes with L-BFGS-B, for at most 3 dimensions unless \code{K = 1}.}
+\item{rule}{Nodes for \code{iwvi()}. \code{"mc"} (default), for any number of latent dimensions: with a predictor that is linear in them, natural gradient steps give the normal distribution of each unit, and the parameters are then found on quasi-random nodes with importance weights. For another predictor, or when \code{batch_size} or \code{lr} is given, Adam with new nodes in every step. \code{"gh"}: Gauss-Hermite nodes, for at most 3 dimensions unless \code{K = 1}.}
 
-\item{max_iter}{Largest number of iterations. By default 800 steps of Adam, 400 for \code{rule = "gh"} with \code{K > 1}, and 500 for \code{K = 1} and for \code{mml()}.}
+\item{max_iter}{Largest number of iterations. By default 800 steps of Adam, 400 for \code{rule = "gh"} with \code{K > 1}, and 500 for the other ways and for \code{mml()}.}
 
 \item{batch_size,lr}{For \code{rule = "mc"} and \code{amortized} only: units per step of Adam (default 500, 0 takes all) and its learning rate (default 0.04).}
 

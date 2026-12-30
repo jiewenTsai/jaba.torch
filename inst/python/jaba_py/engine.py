@@ -1153,11 +1153,14 @@ class GLLVAMPyTorchEngine:
             self._groups_cache = (owner, star_coloring(link), link)
         return self._groups_cache
 
-    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
-        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior."""
+    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any = None, frozen: Optional[Dict[str, Any]] = None) -> np.ndarray:
+        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior.
+
+        `frozen`: other nodes and weights than those of `_freeze_layer1_posterior()`.
+        """
         q = self.q_u
         h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device)
-        frozen = self._freeze_layer1_posterior(u, h, z_cache=z_cache)
+        frozen = frozen or self._freeze_layer1_posterior(u, h, z_cache=z_cache)
         grids, table = self._layer1_grids(frozen), self._shared if frozen["shared"] else None
         owner, (groups, hub), link = self._response_groups()
         A = np.zeros((q, len(groups)))
