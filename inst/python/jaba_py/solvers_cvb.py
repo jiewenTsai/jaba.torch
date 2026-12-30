@@ -90,17 +90,26 @@ class NormalLayer:
             value, g, _, self.z = eng.eval_neg_log_post(to_u(x), h, z_cache=self.z, need_grad=True)
             return value, g if factor is None else whiten_gradient(*factor, g)
 
-        res = optimize.minimize(
-            loss, np.zeros(eng.q_u), method="L-BFGS-B", jac=True, options={"ftol": 1e-15, "gtol": 1e-6, "maxiter": max_iter},
-        )
-        u, z = to_u(res.x), self.z
+        # Near the mode of the last h a full step x - g is Newton's, and the gradient is the distance to the mode in posterior sds
+        x, (value, g) = np.zeros(eng.q_u), loss(np.zeros(eng.q_u))
+        ok = False
+        while factor is not None and not ok:
+            new_value, new_g = loss(x - g)
+            if not np.linalg.norm(new_g) < 0.5 * np.linalg.norm(g):
+                break
+            x, value, g = x - g, new_value, new_g
+            ok = bool(np.linalg.norm(g) < 1e-6)
+        if not ok:
+            res = optimize.minimize(loss, x, method="L-BFGS-B", jac=True, options={"ftol": 1e-15, "gtol": 1e-6, "maxiter": max_iter})
+            x, value, ok = res.x, float(res.fun), bool(res.success)
+        u, z = to_u(x), self.z
         new, logdet, meta = self.factor_at(u, h, z, curvature)
         if meta["damping_added"] == 0.0:
             self.factor = new
         if curvature is None:
             self.meta = meta
-        ok = bool(res.success) and meta["damping_added"] <= 1e-3  # a mode has positive curvature
-        return Peak(h, u, new, -float(res.fun) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet, z, ok)
+        ok = ok and meta["damping_added"] <= 1e-3  # a mode has positive curvature
+        return Peak(h, u, new, -float(value) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet, z, ok)
 
     def _pairs(self, factor: Factor) -> np.ndarray:
         eps = sample_from_rcm_cholesky(*factor, np.zeros(self.eng.q_u), 32, np.random.default_rng(self.seed))
