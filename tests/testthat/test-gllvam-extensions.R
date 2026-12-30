@@ -23,7 +23,7 @@ test_that("ordered_logistic with ordered(axis = 2) fits GRM cleanly", {
     y ~ ordered_logistic(a[item] * theta[person], k[item, ], observed = TRUE)
   })
   g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
-  f <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 101L))
+  f <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 150L, seed = 101L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   cf <- coef(f)
@@ -57,7 +57,7 @@ test_that("partial_credit with fix() and category-specific disc fits cleanly", {
     y ~ partial_credit(theta[person] - b[item], d, observed = TRUE)
   })
   g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J))
-  f <- jaba.graph::fit(g, cvb(points = 9L, S = 150L, seed = 102L))
+  f <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 150L, seed = 102L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   expect_equal(unname(coef(f)["d[1]"]), 0.0, tolerance = 1e-12)
@@ -89,7 +89,7 @@ test_that("multi_normal with inv_wishart(df, Sigma) and fix() fits 2-factor CFA"
     y = y, person = person, item = item, N = N, J = J,
     f = f_map, fl = fl, zero = c(0, 0), I2 = diag(2)
   ))
-  f <- jaba.graph::fit(g, cvb(points = 5L, outer_gh = 3L, S = 150L, seed = 103L))
+  f <- jaba.graph::fit(g, cvb(n_points = 5L, outer_n_points = 3L, draws = 150L, seed = 103L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   cf <- coef(f)
@@ -120,7 +120,7 @@ test_that("hybrid continuous + discrete Layer 1 fits Mixture Rasch cleanly", {
     y ~ bernoulli(logit = theta[person] - b[item, z[person]], observed = TRUE)
   })
   g <- jaba.graph::jaba_graph(m, list(y = y, person = person, item = item, N = N, J = J, al = c(2, 2)))
-  f <- jaba.graph::fit(g, cvb(points = 7L, S = 150L, seed = 104L))
+  f <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 150L, seed = 104L))
 
   expect_true(is.finite(as.numeric(logLik(f))))
   expect_equal(sum(coef(f)[c("w[1]", "w[2]")]), 1.0, tolerance = 1e-6)
@@ -141,7 +141,7 @@ test_that("zero Layer 1 direct 1D model (meta-analysis) and iwvi() with dim_h > 
     y ~ normal(d, se, observed = TRUE)
   })
   g_meta <- jaba.graph::jaba_graph(m_meta, list(y = y, se = se, K = K))
-  f_meta <- jaba.graph::fit(g_meta, cvb(outer_gh = 5L, S = 150L, seed = 105L))
+  f_meta <- jaba.graph::fit(g_meta, cvb(outer_n_points = 5L, draws = 150L, seed = 105L))
   expect_true(is.finite(as.numeric(logLik(f_meta))))
   expect_true(abs(unname(coef(f_meta)["mu"]) - mean(y)) < 0.5)
 
@@ -163,7 +163,7 @@ test_that("zero Layer 1 direct 1D model (meta-analysis) and iwvi() with dim_h > 
   g_mirt <- jaba.graph::jaba_graph(m_mirt, list(
     y = y_bin, person = person, item = item, dimn = f_map, N = N, J = J, zero = c(0, 0)
   ))
-  f_vi <- jaba.graph::fit(g_mirt, iwvi(K = 12L, batch = 0L, steps = 250L, S = 150L, seed = 105L))
+  f_vi <- jaba.graph::fit(g_mirt, iwvi(K = 12L, batch_size = 0L, max_iter = 250L, draws = 150L, seed = 105L))
   expect_true(is.finite(f_vi$log_lik))
   expect_true(abs(unname(coef(f_vi)["R[1,2]"])) < 1.0)
 })
@@ -185,10 +185,10 @@ test_that("cvb() curvature modes (hessian, ggn, louis_ggn, fisher_mc) work acros
   })
   g_rasch <- jaba.graph::jaba_graph(m_rasch, list(y = y, person = person, item = item, N = N, J = J))
 
-  f_hess <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "hessian"))
-  f_louis <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "louis_ggn"))
-  f_ggn <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "ggn"))
-  f_mc <- jaba.graph::fit(g_rasch, cvb(points = 11L, S = 400L, seed = 106L, curvature = "fisher_mc", fisher_mc_draws = 24L))
+  f_hess <- jaba.graph::fit(g_rasch, cvb(n_points = 11L, draws = 400L, seed = 106L, curvature = "hessian"))
+  f_louis <- jaba.graph::fit(g_rasch, cvb(n_points = 11L, draws = 400L, seed = 106L, curvature = "louis_ggn"))
+  f_ggn <- jaba.graph::fit(g_rasch, cvb(n_points = 11L, draws = 400L, seed = 106L, curvature = "ggn"))
+  f_mc <- jaba.graph::fit(g_rasch, cvb(n_points = 11L, draws = 400L, seed = 106L, curvature = "fisher_mc", fisher_draws = 24L))
 
   expect_equal(f_hess$diagnostics$curvature_used, "hessian")
   expect_equal(f_louis$diagnostics$curvature_used, "louis_ggn")

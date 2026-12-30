@@ -16,7 +16,7 @@ jaba_py_available(python = NULL)
 jaba_py_sitrep(python = NULL)
 
 jaba_py_start(
-  threads = 1L,
+  num_threads = 1L,
   python = NULL,
   startup_timeout = getOption("jaba.torch.startup_timeout", 60)
 )
@@ -35,7 +35,7 @@ install_jaba_py(
 }
 \arguments{
 \item{python}{Optional explicit path to a Python executable.}
-\item{threads}{Integer CPU thread cap (default \code{1L}).}
+\item{num_threads}{Integer CPU thread cap (default \code{1L}).}
 \item{startup_timeout}{Maximum seconds to wait for PyTorch startup banner.}
 \item{envdir}{Target directory for the managed Python virtual environment.}
 \item{torch_index_url}{Optional PyTorch wheel index URL.}

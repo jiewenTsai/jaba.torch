@@ -53,8 +53,8 @@ test_that("2PL writing invariance (lognormal vs exp(la)), NA in y, and non-stand
     y ~ bernoulli(logit = a[question] * theta[student] - d[question], observed = TRUE)
   })
 
-  fA <- jaba.graph::fit(jaba.graph::jaba_graph(mA, dat) |> jaba.graph::integrate_out(theta), cvb(points = 11L, S = 400L, seed = 7L))
-  fB <- jaba.graph::fit(jaba.graph::jaba_graph(mB, dat) |> jaba.graph::integrate_out(theta), cvb(points = 11L, S = 400L, seed = 7L))
+  fA <- jaba.graph::fit(jaba.graph::jaba_graph(mA, dat) |> jaba.graph::integrate_out(theta), cvb(n_points = 11L, draws = 400L, seed = 7L))
+  fB <- jaba.graph::fit(jaba.graph::jaba_graph(mB, dat) |> jaba.graph::integrate_out(theta), cvb(n_points = 11L, draws = 400L, seed = 7L))
 
   expect_true(fA$converged)
   expect_true(all(is.finite(coef(fA))))
@@ -82,7 +82,7 @@ test_that("Crossed Raters 3-layer REML, P-spline smooth_curve(), 3PL, and DINA C
   f2 <- jaba.graph::fit(
     jaba.graph::jaba_graph(m2, list(y = y2, person = p2, item = i2, rater = r2, N = N2, J = J2, R = R2)) |>
       jaba.graph::integrate_out(theta, u),
-    cvb(points = 9L, outer_gh = 5L, S = 400L, seed = 202L)
+    cvb(n_points = 9L, outer_n_points = 5L, draws = 400L, seed = 202L)
   )
   expect_true(f2$converged)
   expect_gt(coef(f2)[["s_u"]], 0.1)
@@ -106,7 +106,7 @@ test_that("Crossed Raters 3-layer REML, P-spline smooth_curve(), 3PL, and DINA C
   f4 <- jaba.graph::fit(
     jaba.graph::jaba_graph(m4, list(y = y4, line = sm4$line, wiggle = sm4$wiggle, K = sm4$K)) |>
       jaba.graph::integrate_out(w),
-    cvb(outer_gh = 5L, S = 400L, seed = 401L)
+    cvb(outer_n_points = 5L, draws = 400L, seed = 401L)
   )
   cv4 <- jaba.graph::smooth_curve(f4, sm4, at = seq(7, 17, by = 1))
   truth4 <- wave_fn(cv4$x) - mean(wave_fn(age4))
@@ -128,7 +128,7 @@ test_that("Crossed Raters 3-layer REML, P-spline smooth_curve(), 3PL, and DINA C
   })
   f5 <- jaba.graph::fit(
     jaba.graph::jaba_graph(m5, list(y = y5, person = p5, item = i5, N = N5, J = J5)) |> jaba.graph::integrate_out(theta),
-    cvb(points = 11L, S = 400L, seed = 505L)
+    cvb(n_points = 11L, draws = 400L, seed = 505L)
   )
   expect_gt(cor(coef(f5)[sprintf("d[%d]", 1:J5)], d5_t), 0.90)
   expect_true(all(coef(f5)[sprintf("g[%d]", 1:J5)] > 0.05 & coef(f5)[sprintf("g[%d]", 1:J5)] < 0.45))
@@ -154,7 +154,7 @@ test_that("Crossed Raters 3-layer REML, P-spline smooth_curve(), 3PL, and DINA C
   f6 <- jaba.graph::fit(
     jaba.graph::jaba_graph(m6, list(y = y6, person = p6, item = i6, eta = eta6, alpha_prior = rep(1.5, C6), N = N6, J = J6)) |>
       jaba.graph::integrate_out(c),
-    cvb(S = 400L, seed = 606L)
+    cvb(draws = 400L, seed = 606L)
   )
   expect_lt(abs(mean(coef(f6)[sprintf("s[%d]", 1:J6)]) - 0.12), 0.06)
   expect_lt(abs(mean(coef(f6)[sprintf("g[%d]", 1:J6)]) - 0.15), 0.06)
@@ -179,7 +179,7 @@ test_that("Growth 4D exercises outer PSIS with corrected Pareto-k sign", {
   f3 <- jaba.graph::fit(
     jaba.graph::jaba_graph(m3, list(y = y3, person = p3, wave = w3, time = time3, N = N3, TT = T3)) |>
       jaba.graph::integrate_out(alpha, beta, tau),
-    cvb(points = 5L, outer_method = "psis", M = 100L, S = 300L, seed = 303L)
+    cvb(n_points = 5L, outer_method = "psis", outer_draws = 100L, draws = 300L, seed = 303L)
   )
   expect_equal(f3$diagnostics$outer_method, "psis")
   expect_lt(f3$diagnostics$pareto_k_h, 0.7)

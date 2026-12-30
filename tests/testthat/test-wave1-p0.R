@@ -1,4 +1,4 @@
-test_that("custom plugin receives M directly and keeps its own default maxiter", {
+test_that("custom plugin receives M directly and keeps its own default max_iter", {
   skip_if_not(jaba.torch::jaba_py_available())
 
   plugin_code <- c(
@@ -6,15 +6,15 @@ test_that("custom plugin receives M directly and keeps its own default maxiter",
     "from jaba_py.plugin import solver, VariationalProblem",
     "",
     "@solver('probe_kwarg_plugin')",
-    "def solve_probe(eng, maxiter=123, M=10, S_draws=20, seed=1, **_):",
+    "def solve_probe(eng, max_iter=123, M=10, draws=20, seed=1):",
     "    # Must receive int default 123 (NOT injected None) and explicit M=42",
-    "    maxiter_int = int(maxiter)",
+    "    max_iter_int = int(max_iter)",
     "    M_int = int(M)",
     "    prob = VariationalProblem(eng, seed=seed)",
     "    psi, phi = prob.init_tensors(requires_grad=False)",
     "    return prob.finish(",
-    "        psi, phi, log_evidence=-1.0, converged=True, se='none', S_draws=int(S_draws),",
-    "        diagnostics={'method': 'probe_kwarg_plugin', 'got_maxiter': maxiter_int, 'got_M': M_int},",
+    "        psi, phi, log_evidence=-1.0, converged=True, se='none', draws=int(draws),",
+    "        diagnostics={'method': 'probe_kwarg_plugin', 'got_max_iter': max_iter_int, 'got_M': M_int},",
     "    )"
   )
   probe_fn <- jaba.torch::register_torch_solver("probe_kwarg_plugin", code = plugin_code)
@@ -31,9 +31,9 @@ test_that("custom plugin receives M directly and keeps its own default maxiter",
   })
   g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
-  # Omit maxiter and pass explicit M = 42: must neither crash on int(None) nor swallow M!
-  expect_no_warning(f <- jaba.graph::fit(g, probe_fn(M = 42L, S = 20L, seed = 1L)))
-  expect_equal(as.integer(f$diagnostics$got_maxiter), 123L)
+  # Omit max_iter and pass explicit M = 42: must neither crash on int(None) nor swallow M!
+  expect_no_warning(f <- jaba.graph::fit(g, probe_fn(M = 42L, draws = 20L, seed = 1L)))
+  expect_equal(as.integer(f$diagnostics$got_max_iter), 123L)
   expect_equal(as.integer(f$diagnostics$got_M), 42L)
 })
 
@@ -61,7 +61,7 @@ test_that("predict(type = 'theta') works on 2D latents and torch_solver('iwvi') 
   g <- jaba.graph::jaba_graph(m, d_list) |> jaba.graph::integrate_out(theta)
 
   # Calling built-in iwvi via torch_solver("iwvi") must resolve se = "auto" -> "schur"
-  f <- jaba.graph::fit(g, jaba.torch::torch_solver("iwvi", K = 1L, rule = "gh", points = 7L, S = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::torch_solver("iwvi", K = 1L, rule = "gh", n_points = 7L, draws = 40L, seed = 1L))
   expect_identical(f$diagnostics$se_method, "schur")
 
   # Multi-column predict(type = "theta") must return a 2*N row data.frame, not crash
@@ -95,7 +95,7 @@ test_that("_vi_cond_coloring does not miscolor dense unindexed regression block 
   })
   g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
-  f <- jaba.graph::fit(g, jaba.torch::iwvi(K = 1L, steps = 60L, se = "cond", S = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::iwvi(K = 1L, max_iter = 60L, se = "cond", draws = 40L, seed = 1L))
   # Must NOT collapse beta into 1 color (n_colors must be P = 15, not 1)
   expect_equal(as.integer(f$diagnostics$n_colors), P)
 })

@@ -8,7 +8,7 @@ mean `ctx.mu[i]` and Cholesky factor `ctx.L[i]`, and maximise the evidence lower
     ELBO_i = E_q[log p(y_i | z_i, u)] - KL(q_i || N(0, I)).
 
 When the predictor is linear in z, each response needs only a one-dimensional normal integral. `ctx.elbo_1d_gh()`
-computes it with Gauss-Hermite nodes, for any number of latent dimensions.
+computes it with `n_points` Gauss-Hermite nodes (an argument of every fit), for any number of latent dimensions.
 
 What `@variational_objective` adds: starting values, L-BFGS over (u, h, all q_i), standard errors that account for the
 uncertainty of the q_i (Schur complement), person scores, and the result object.
@@ -23,5 +23,5 @@ except ImportError:  # inside pyjaba
 
 
 @variational_objective("gvaq")
-def gvaq(ctx, points=15):
-    return ctx.elbo_1d_gh(points)  # one number per unit
+def gvaq(ctx):
+    return ctx.elbo_1d_gh()  # one number per unit

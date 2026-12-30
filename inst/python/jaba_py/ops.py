@@ -57,12 +57,11 @@ def torch_compile_available() -> bool:
 def resolve_compile_flag(
     compile_opt: Any,
     n_obs: int = 0,
-    steps: int = 0,
     device: Optional[torch.device] = None,
 ) -> bool:
     """
     Resolve compile='auto' | 'on' | 'off' | bool into a boolean.
-    'auto' activates torch.compile on CUDA or large-scale workloads (n_obs >= 50,000 and steps >= 150)
+    'auto' activates torch.compile on CUDA or large-scale workloads (n_obs >= 50,000)
     so small sub-second CPU fits avoid one-time TorchInductor warmup overhead.
     """
     if not torch_compile_available():
@@ -76,7 +75,7 @@ def resolve_compile_flag(
         return False
     if mode == "auto":
         is_cuda = (device is not None) and (str(device).startswith("cuda"))
-        return bool(is_cuda or (int(n_obs) >= 50_000 and int(steps) >= 150))
+        return bool(is_cuda or (int(n_obs) >= 50_000))
     raise ValueError(f"Unsupported compile option '{compile_opt}' (use 'auto', 'off', 'on', True, or False).")
 
 

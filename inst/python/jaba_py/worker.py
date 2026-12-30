@@ -15,7 +15,6 @@ import argparse
 import ctypes
 import gc
 import importlib.util
-import inspect
 import json
 import math
 import os
@@ -62,11 +61,6 @@ def _send(obj: Dict[str, Any]) -> None:
     line = json.dumps(_sanitize_json_value(obj), allow_nan=False)
     _PROTO_OUT.write(line + "\n")
     _PROTO_OUT.flush()
-
-
-def _opt(args: Dict[str, Any], key: str, default: Any) -> Any:
-    val = args.get(key)
-    return default if val is None else val
 
 
 def _get_rss_mb() -> Optional[float]:
@@ -213,94 +207,11 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         spec = json.load(sf)
     raw_data = load_data_bin(data_path, spec.get("data_manifest", {}))
 
-    threads = int(_opt(args, "threads", default_threads))
-    if threads > 0:
-        torch.set_num_threads(threads)
-
-    device = str(_opt(args, "device", "cpu"))
-    n_gh = int(_opt(args, "points", 11))
-
-    eng = GLLVAMPyTorchEngine(spec, raw_data, n_gh=n_gh, threads=threads, device=device)
-
-    _BUILTIN_METHODS = ("cvb", "iwvi")
-    is_custom_solver = (solver_file is not None) or (method not in _BUILTIN_METHODS)
-    fn_target = SOLVER_REGISTRY.get(method)
-    worker_warnings = []
-
-    if not is_custom_solver:
-        fit_kwargs: Dict[str, Any] = {
-            "outer_method": str(_opt(args, "outer_method", "auto")),
-            "outer_gh": int(_opt(args, "outer_gh", 5)),
-            "S_draws": int(_opt(args, "S", 1000)),
-            "M_psis": int(_opt(args, "M", 800)),
-            "k_stop": float(_opt(args, "k_stop", 0.7)),
-            "K": int(_opt(args, "K", 16)),
-            "rule": str(_opt(args, "rule", "mc")),
-            "batch": int(_opt(args, "batch", 500)),
-            "steps": int(_opt(args, "steps", 600)),
-            "lr": float(_opt(args, "lr", 0.04)),
-            "points": None if args.get("points") is None else int(args["points"]),
-            "optimizer": None if args.get("optimizer") is None else str(args["optimizer"]),
-            "seed": int(_opt(args, "seed", 1)),
-            "curvature": str(_opt(args, "curvature", "auto")),
-            "louis_gamma": None if args.get("louis_gamma") is None else float(args.get("louis_gamma")),
-            "fisher_mc_draws": int(_opt(args, "fisher_mc_draws", 32)),
-            "cov": str(_opt(args, "cov", "auto")),
-            "se": str(_opt(args, "se", "auto")),
-            "polish": int(_opt(args, "polish", 40)),
-            "gh_points": int(_opt(args, "gh_points", _opt(args, "points", 15))),
-            "maxiter": None if args.get("maxiter") is None else int(args["maxiter"]),
-            "hidden": int(_opt(args, "hidden", 64)),
-        }
-        reserved = {"threads", "device", "python", "solver_file", "solver_name", "S", "M"}
-        for k_ext, v_ext in args.items():
-            if k_ext not in fit_kwargs and k_ext not in reserved and v_ext is not None:
-                fit_kwargs[k_ext] = v_ext
-    else:
-        # Custom plugin solver: forward ONLY user-supplied kwargs (do NOT inject built-in defaults
-        # like maxiter=None or swallow custom parameters such as M into M_psis).
-        transport_keys = {"threads", "device", "python", "solver_file", "solver_name"}
-        accepted: set = set()
-        check_unknown = False
-        has_var_kw = True
-        if fn_target is not None:
-            explicit_acc = getattr(fn_target, "_plugin_accepted_args", None)
-            sig = inspect.signature(fn_target)
-            params = sig.parameters
-            var_kw = next((p for p in params.values() if p.kind == inspect.Parameter.VAR_KEYWORD), None)
-            has_var_kw = var_kw is not None
-            if explicit_acc is not None:
-                accepted = set(explicit_acc)
-                check_unknown = True
-            else:
-                check_unknown = (var_kw is None or var_kw.name in ("_", "_unused"))
-                accepted = set(params.keys()) - {"eng", var_kw.name if var_kw is not None else ""}
-
-        fit_kwargs = {}
-        mapped_aliases = set()
-        for k_ext, v_ext in args.items():
-            if k_ext in transport_keys or v_ext is None:
-                continue
-            if k_ext == "S" and ("S" not in accepted) and ("S_draws" in accepted or has_var_kw):
-                fit_kwargs["S_draws"] = int(v_ext)
-                mapped_aliases.add("S")
-            elif k_ext == "seed":
-                if ("seed" in accepted) or has_var_kw:
-                    fit_kwargs["seed"] = int(v_ext)
-            else:
-                if has_var_kw or (k_ext in accepted):
-                    fit_kwargs[k_ext] = v_ext
-
-        if fn_target is not None and check_unknown:
-            plumbing = transport_keys | {"seed", "compile"} | mapped_aliases
-            unknown = [k for k, v in args.items() if v is not None and k not in accepted and k not in plumbing]
-            if unknown:
-                acc_str = ", ".join(sorted(accepted)) if accepted else "(none)"
-                worker_warnings.append(
-                    f"Unknown argument(s) ignored by solver '{method}': {', '.join(unknown)} (accepted: {acc_str})"
-                )
-
-    res = eng.fit(method=method, **fit_kwargs)
+    # the arguments of the engine; the solver gets the others and checks them
+    args = {k: v for k, v in args.items() if v is not None and k not in ("python", "solver_file", "solver_name")}
+    own = {k: args.pop(k) for k in ("n_points", "num_threads", "device") if k in args}
+    eng = GLLVAMPyTorchEngine(spec, raw_data, **{"num_threads": default_threads, **own})
+    res = eng.fit(method=method, **args)
     fit_id = _cache_laplace_fit(eng, res)
     if fit_id is not None:
         res.diagnostics["fit_id"] = fit_id
@@ -337,29 +248,28 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "converged": payload["converged"],
         "fit_sec": payload["diagnostics"].get("fit_sec"),
         "rss_mb": _get_rss_mb(),
-        "warnings": worker_warnings,
     }
 
 
 def main() -> None:
     env_thr = max(1, int(os.environ.get("TORCH_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "1"))))
     parser = argparse.ArgumentParser(description="pyjaba persistent PyTorch worker")
-    parser.add_argument("--threads", type=int, default=env_thr, help="Intra-op CPU threads (default from env or 1)")
+    parser.add_argument("--num-threads", type=int, default=env_thr, help="Intra-op CPU threads (default from env or 1)")
     parser.add_argument("--once", action="store_true", help="Run a single fit request and exit")
     parser.add_argument("--spec")
     parser.add_argument("--data")
     parser.add_argument("--out")
     parser.add_argument("--out-bin", default=None)
     parser.add_argument("--method", default="cvb")
-    parser.add_argument("--points", type=int, default=11)
+    parser.add_argument("--n-points", type=int, default=11)
     parser.add_argument("--outer-method", default="auto")
-    parser.add_argument("--outer-gh", type=int, default=5)
+    parser.add_argument("--outer-n-points", type=int, default=5)
     parser.add_argument("--draws", type=int, default=1000)
-    parser.add_argument("--m-psis", type=int, default=800)
+    parser.add_argument("--outer-draws", type=int, default=800)
     parser.add_argument("--seed", type=int, default=1)
     cli_args = parser.parse_args()
 
-    default_threads = max(1, int(cli_args.threads))
+    default_threads = max(1, int(cli_args.num_threads))
     torch.set_num_threads(default_threads)
     warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -373,13 +283,13 @@ def main() -> None:
                 "out_bin": cli_args.out_bin,
                 "method": cli_args.method,
                 "args": {
-                    "points": cli_args.points,
+                    "n_points": cli_args.n_points,
                     "outer_method": cli_args.outer_method,
-                    "outer_gh": cli_args.outer_gh,
-                    "S": cli_args.draws,
-                    "M": cli_args.m_psis,
+                    "outer_n_points": cli_args.outer_n_points,
+                    "draws": cli_args.draws,
+                    "outer_draws": cli_args.outer_draws,
                     "seed": cli_args.seed,
-                    "threads": default_threads,
+                    "num_threads": default_threads,
                 },
             },
             default_threads=default_threads,

@@ -27,13 +27,13 @@ except ImportError:  # inside pyjaba
 
 
 @solver("amvi")
-def amvi(eng, points=15, hidden=64, steps=400, lr=0.02, polish=30, S_draws=1000, seed=1, **_):
+def amvi(eng, hidden=64, max_iter=400, lr=0.02, polish=30, draws=1000, seed=1):
     torch.manual_seed(int(seed))
     prob = VariationalProblem(eng, seed=seed)
 
     def loss(psi, phi):  # minus the bound of plugin 1, summed over units, plus the priors
         ctx = prob.eval_context(psi, phi)
-        return -ctx.sum_observed(ctx.elbo_1d_gh(points))
+        return -ctx.sum_observed(ctx.elbo_1d_gh())
 
     # 1. the network: responses of a unit -> its variational parameters
     X = prob.encoder_features()
@@ -46,7 +46,7 @@ def amvi(eng, points=15, hidden=64, steps=400, lr=0.02, polish=30, S_draws=1000,
     # 2. train the network and the model parameters together
     psi = prob.init_psi(requires_grad=True)
     opt = torch.optim.Adam([psi, *encoder.parameters()], lr=float(lr))
-    for _step in range(int(steps)):
+    for _step in range(int(max_iter)):
         opt.zero_grad()
         value = loss(psi, encoder(X))
         value.backward()
@@ -55,9 +55,9 @@ def amvi(eng, points=15, hidden=64, steps=400, lr=0.02, polish=30, S_draws=1000,
     # 3. free the variational parameters
     start = encoder(X).detach()
     amortized = float(loss(psi.detach(), start))
-    fit = prob.minimize_lbfgs(loss, psi, start, maxiter=int(polish))
+    fit = prob.minimize_lbfgs(loss, psi, start, max_iter=int(polish))
     return prob.finish(
         fit["psi"], fit["phi"], log_evidence=-fit["loss"], converged=fit["converged"], neg_obj_fn=loss,
-        S_draws=S_draws, diagnostics={"method": "amvi", "nit": fit["nit"], "max_grad": fit["max_grad"],
+        draws=draws, diagnostics={"method": "amvi", "nit": fit["nit"], "max_grad": fit["max_grad"],
                                       "amortization_gap": amortized - fit["loss"]},
     )

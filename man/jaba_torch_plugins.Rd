@@ -16,7 +16,7 @@ torch_solver(
   max_C = 1L,
   max_dim_h = 15L,
   has_marginal_lik = FALSE,
-  threads = 1L,
+  num_threads = 1L,
   device = "cpu",
   seed = NULL,
   python = NULL
@@ -53,7 +53,7 @@ use_torch_solver_template(
 \item{max_C}{Maximum discrete Layer 1 states supported by the plugin.}
 \item{max_dim_h}{Maximum Layer 3 hyperparameter dimension supported.}
 \item{has_marginal_lik}{Logical; whether the plugin returns a valid marginal log-likelihood.}
-\item{threads}{CPU thread cap for the persistent Python worker (default \code{1L}).}
+\item{num_threads}{CPU thread cap for the persistent Python worker (default \code{1L}).}
 \item{device}{Compute device (\code{"cpu"} or \code{"cuda"}).}
 \item{seed}{Optional integer RNG seed.}
 \item{python}{Optional explicit path to a Python executable.}

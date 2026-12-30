@@ -19,23 +19,28 @@
 #' To add a method of your own, see [register_torch_solver()] and the three commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
 #'
-#' @param points Quadrature points per continuous Layer 1 dimension (default `11L`, at least 3 for `cvb()`).
+#' @param n_points Quadrature points per continuous Layer 1 dimension (default `11L`, at least 3 for `cvb()`).
 #' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
 #'   `"aghq"`, or `"psis"`.
-#' @param outer_gh Quadrature points per Layer 3 dimension when using `"aghq"` (default `5L`).
-#' @param S Number of posterior draws (default `1000L`).
-#' @param M Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
+#' @param outer_n_points Quadrature points per Layer 3 dimension when using `"aghq"` (default `5L`).
+#' @param draws Number of posterior draws (default `1000L`).
+#' @param outer_draws Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
 #' @param k_stop Vehtari Pareto-k hard stop for PSIS (default `0.7`).
-#' @param K Importance / Monte Carlo samples per unit for `iwvi()` (`K = 1L` = GVA).
-#' @param rule Layer 1 integration rule for `iwvi()`: `"mc"` (default, reparameterized Monte Carlo
-#'   scaling to any `d_theta`) or `"gh"` (deterministic Gauss-Hermite quadrature for `d_theta <= 3`).
-#' @param batch Minibatch unit count for `iwvi(rule = "mc")` (`0L` disables minibatching).
-#' @param steps Maximum optimization iterations (`L-BFGS-B` iterations for `rule = "gh"`,
-#'   Adam steps for `rule = "mc"`).
-#' @param lr Initial Adam learning rate for `iwvi()`.
-#' @param optimizer Optimizer for `iwvi()`: `"auto"` (`"lbfgs"` for `rule = "gh"`,
-#'   `"adam"` for `rule = "mc"`), `"lbfgs"`, or `"adam"`.
-#' @param threads CPU threads for the persistent Python worker (default `1L`, fork/simulation-safe).
+#' @param K Importance samples per unit for `iwvi()`: 16 by default, 1 is the Gaussian variational approximation.
+#' @param rule Nodes for `iwvi()`: `"mc"` (default), drawn anew in every step of Adam, for any number of latent dimensions,
+#'   or `"gh"`, Gauss-Hermite nodes with L-BFGS-B, for at most 3 dimensions unless `K = 1`.
+#' @param amortized A neural network returns the normal distribution of each unit. It uses the bound of
+#'   `rule = "gh"` with `K = 1`.
+#' @param max_iter Largest number of iterations for `iwvi()`. By default 800 steps of Adam, 400 for `rule = "gh"` with
+#'   `K > 1`, and with `K = 1` a number that grows with the size of the problem.
+#' @param batch_size,lr,polish For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all),
+#'   its learning rate (default 0.04), and the iterations of L-BFGS-B after it (default 40).
+#' @param hidden Width of the network of `amortized` (default 64).
+#' @param cov Normal distribution of a unit: `"full"` or `"diag"`.
+#' @param se Standard errors of `iwvi()`: `"schur"` lets the distributions of the units move with the parameters (`K = 1`),
+#'   `"cond"` holds them, `"qmc"` uses many quasi-random nodes (`rule = "mc"` with `K > 1`).
+#'   An argument that the chosen way does not use is an error.
+#' @param num_threads CPU threads for the persistent Python worker (default `1L`, fork/simulation-safe).
 #' @param device Compute device: `"cpu"` (default) or `"cuda"`.
 #' @param seed Optional integer RNG seed. When `NULL` (default), draws a fresh 31-bit seed from
 #'   R's active RNG stream (integrating cleanly with `set.seed()`, `SimDesign`, and `future.seed`).
@@ -44,7 +49,7 @@
 #'   (colored matrix-free Louis-corrected GGN with automatic `"fisher_mc"` fallback if non-PD),
 #'   or `"fisher_mc"` (Monte Carlo expected marginal Fisher).
 #' @param louis_gamma Optional explicit damping factor in `(0, 1]` for `curvature = "louis_ggn"`.
-#' @param fisher_mc_draws Integer number of simulated replicate datasets for `curvature = "fisher_mc"`
+#' @param fisher_draws Integer number of simulated replicate datasets for `curvature = "fisher_mc"`
 #'   (default `32L`).
 #' @param python Optional explicit path to a Python executable.
 #' @param ... Unused; passing `objective` raises an error.
@@ -61,13 +66,13 @@ NULL
 
 #' @rdname jaba_torch_methods
 #' @export
-cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
-                outer_gh = 5L, S = 1000L, M = 800L, k_stop = 0.7,
+cvb <- function(n_points = 11L, outer_method = c("auto", "aghq", "psis"),
+                outer_n_points = 5L, draws = 1000L, outer_draws = 800L, k_stop = 0.7,
                 curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
-                louis_gamma = NULL, fisher_mc_draws = 32L,
+                louis_gamma = NULL, fisher_draws = 32L,
                 sparse_curvature = c("auto", "on", "off"),
                 align = FALSE, compile = "auto",
-                threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+                num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
   jaba.graph::graph_method_dots("cvb", ...)
   outer_method <- match.arg(outer_method)
   curvature <- match.arg(curvature)
@@ -78,19 +83,19 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
     objective = NULL,
     integral = NULL,
     args = list(
-      points = as.integer(points),
+      n_points = as.integer(n_points),
       outer_method = outer_method,
-      outer_gh = as.integer(outer_gh),
-      S = as.integer(S),
-      M = as.integer(M),
+      outer_n_points = as.integer(outer_n_points),
+      draws = as.integer(draws),
+      outer_draws = as.integer(outer_draws),
       k_stop = as.numeric(k_stop),
       curvature = curvature,
       louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
-      fisher_mc_draws = as.integer(fisher_mc_draws),
+      fisher_draws = as.integer(fisher_draws),
       sparse_curvature = sparse_curvature,
       align = isTRUE(align),
       compile = compile,
-      threads = as.integer(threads),
+      num_threads = as.integer(num_threads),
       device = as.character(device),
       seed = if (is.null(seed)) NULL else as.integer(seed),
       python = python
@@ -111,42 +116,40 @@ cvb <- function(points = 11L, outer_method = c("auto", "aghq", "psis"),
 
 #' @rdname jaba_torch_methods
 #' @export
-iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
-                 optimizer = c("auto", "adam", "lbfgs"), steps = 800L, lr = 0.04, S = 1000L,
+iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
+                 max_iter = NULL, lr = NULL, draws = 1000L,
                  cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
-                 polish = 40L, amortized = FALSE, hidden = 64L, align = FALSE, compile = "auto",
-                 threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+                 polish = NULL, amortized = FALSE, hidden = NULL, align = FALSE, compile = "auto",
+                 num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  if ("optimizer" %in% names(list(...))) stop("iwvi(): there is no `optimizer`: rule = \"mc\" uses Adam, rule = \"gh\" uses L-BFGS-B.", call. = FALSE)
   jaba.graph::graph_method_dots("iwvi", ...)
-  rule <- match.arg(rule)
-  optimizer <- match.arg(optimizer)
-  cov <- match.arg(cov)
-  se <- match.arg(se)
-  compile <- .normalize_compile_arg(compile)
-  K_int <- as.integer(K)
-  amort <- isTRUE(amortized)
+  amortized <- isTRUE(amortized)
+  rule <- if (is.null(rule)) if (amortized) "gh" else "mc" else match.arg(rule, c("mc", "gh"))
+  K <- as.integer(K %||% if (amortized) 1L else 16L)
+  if (rule == "mc" && !is.null(n_points)) stop("iwvi(rule = \"mc\") does not use `n_points`.", call. = FALSE)
+  whole <- \(x) if (!is.null(x)) as.integer(x)
   jaba.graph::graph_method(
     name = "iwvi",
     objective = NULL,
     integral = NULL,
     args = list(
-      K = K_int,
+      K = K,
       rule = rule,
-      points = as.integer(points),
-      batch = as.integer(batch),
-      optimizer = optimizer,
-      steps = as.integer(steps),
-      lr = as.numeric(lr),
-      S = as.integer(S),
-      cov = cov,
-      se = se,
-      polish = as.integer(polish),
-      amortized = amort,
-      hidden = as.integer(hidden),
+      n_points = whole(n_points),
+      batch_size = whole(batch_size),
+      max_iter = whole(max_iter),
+      lr = if (!is.null(lr)) as.numeric(lr),
+      draws = as.integer(draws),
+      cov = match.arg(cov),
+      se = match.arg(se),
+      polish = whole(polish),
+      amortized = amortized,
+      hidden = whole(hidden),
       align = isTRUE(align),
-      compile = compile,
-      threads = as.integer(threads),
+      compile = .normalize_compile_arg(compile),
+      num_threads = as.integer(num_threads),
       device = as.character(device),
-      seed = if (is.null(seed)) NULL else as.integer(seed),
+      seed = whole(seed),
       python = python
     ),
     capabilities = list(
@@ -154,7 +157,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
       supports_actions = "integrate_out",
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
-      max_d_theta = if (!amort && identical(rule, "gh") && K_int > 1L) 3L else Inf,
+      max_d_theta = if (rule == "gh" && K > 1L) 3L else Inf,
       max_C = 1L,
       max_dim_h = 15L,
       supports_fix_integrated = TRUE,
@@ -210,7 +213,7 @@ iwvi <- function(K = 16L, rule = c("mc", "gh"), points = 11L, batch = 500L,
 #' @param max_C Maximum discrete Layer 1 states supported by the plugin (default `1L`).
 #' @param max_dim_h Maximum Layer 3 hyperparameter dimension supported (default `15L`).
 #' @param has_marginal_lik Logical; whether the plugin returns a valid marginal log-likelihood.
-#' @param threads CPU threads for the persistent Python worker (default `1L`).
+#' @param num_threads CPU threads for the persistent Python worker (default `1L`).
 #' @param device Compute device (`"cpu"` or `"cuda"`).
 #' @param seed Optional integer RNG seed.
 #' @param python Optional explicit path to a Python executable.
@@ -225,7 +228,7 @@ torch_solver <- function(name, file = NULL, code = NULL, ...,
                          mode = c("vi", "bayes", "point"),
                          max_d_theta = Inf, max_C = 1L, max_dim_h = 15L,
                          has_marginal_lik = FALSE,
-                         threads = 1L, device = "cpu", seed = NULL, python = NULL) {
+                         num_threads = 1L, device = "cpu", seed = NULL, python = NULL) {
   if (!is.character(name) || length(name) != 1L || !nzchar(name)) {
     stop("torch_solver(): `name` must be a non-empty single character string", call. = FALSE)
   }
@@ -253,7 +256,7 @@ torch_solver <- function(name, file = NULL, code = NULL, ...,
   base_args <- list(
     solver_name = name,
     solver_file = solver_file,
-    threads = as.integer(threads),
+    num_threads = as.integer(num_threads),
     device = as.character(device),
     seed = if (is.null(seed)) NULL else as.integer(seed),
     python = python
@@ -306,12 +309,12 @@ register_torch_solver <- function(name, file = NULL, code = NULL, ...,
     ),
     envir = .solver_registry
   )
-  # Return a clean ready-to-call method constructor (e.g., my_algo(steps = 200))
-  function(..., threads = 1L, device = "cpu", seed = NULL, python = NULL) {
+  # Return a clean ready-to-call method constructor (e.g., my_algo(max_iter = 200))
+  function(..., num_threads = 1L, device = "cpu", seed = NULL, python = NULL) {
     torch_solver(
       name = name,
       ...,
-      threads = threads,
+      num_threads = num_threads,
       device = device,
       seed = seed,
       python = python
@@ -326,7 +329,7 @@ list_torch_solvers <- function(python = NULL) {
   r_reg <- ls(envir = .solver_registry, all.names = FALSE)
   worker_solvers <- character(0)
   if (jaba_py_available(python)) {
-    rep <- tryCatch(worker_send_request(list(cmd = "ping"), threads = 1L, python = python), error = function(e) NULL)
+    rep <- tryCatch(worker_send_request(list(cmd = "ping"), num_threads = 1L, python = python), error = function(e) NULL)
     if (is.list(rep) && !is.null(rep$solvers)) {
       worker_solvers <- as.character(unlist(rep$solvers, use.names = FALSE))
     }
@@ -352,11 +355,11 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "from jaba_py.plugin import variational_objective",
       "",
       sprintf('@variational_objective("%s", se="schur")', name),
-      sprintf("def %s_obj(ctx, gh_points=15):", fn_id),
+      sprintf("def %s_obj(ctx):", fn_id),
       "    # Available on `ctx`:",
       "    #   ctx.params, ctx.log_prior, ctx.mu, ctx.L, ctx.kl_neg",
-      "    #   ctx.elbo_1d_gh(points), ctx.eta_moments(), ctx.sample_z(K), ctx.log_joint(z)",
-      "    return ctx.elbo_1d_gh(points=gh_points)"
+      "    #   ctx.elbo_1d_gh(), ctx.eta_moments(), ctx.sample_z(K), ctx.log_joint(z)",
+      "    return ctx.elbo_1d_gh()"
     )
   } else if (kind == "optimizer") {
     c(
@@ -366,7 +369,7 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "from jaba_py.plugin import solver, VariationalProblem",
       "",
       sprintf('@solver("%s")', name),
-      sprintf("def solve_%s(eng, steps=300, lr=0.03, gh_points=15, S_draws=1000, seed=1, **_):", fn_id),
+      sprintf("def solve_%s(eng, max_iter=300, lr=0.03, draws=1000, seed=1):", fn_id),
       "    t0 = time.perf_counter()",
       "    prob = VariationalProblem(eng, seed=seed)",
       "    psi, phi = prob.init_tensors(requires_grad=True)",
@@ -374,10 +377,10 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "",
       "    def neg_elbo(p, ph):",
       "        ctx = prob.eval_context(p, ph)",
-      "        return -ctx.sum_observed(ctx.elbo_1d_gh(gh_points))",
+      "        return -ctx.sum_observed(ctx.elbo_1d_gh())",
       "",
       "    last_loss = float('nan')",
-      "    for _ in range(int(steps)):",
+      "    for _ in range(int(max_iter)):",
       "        opt.zero_grad()",
       "        loss = neg_elbo(psi, phi)",
       "        loss.backward()",
@@ -386,8 +389,8 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "",
       "    return prob.finish(",
       "        psi, phi, log_evidence=-last_loss, converged=True,",
-      "        se='schur', neg_obj_fn=neg_elbo, S_draws=S_draws,",
-      sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'steps': int(steps)},", name),
+      "        se='schur', neg_obj_fn=neg_elbo, draws=draws,",
+      sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'max_iter': int(max_iter)},", name),
       "    )"
     )
   } else {
@@ -399,7 +402,7 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "from jaba_py.plugin import solver, VariationalProblem",
       "",
       sprintf('@solver("%s")', name),
-      sprintf("def solve_%s(eng, hidden=64, steps=300, lr=0.02, gh_points=15, S_draws=1000, seed=1, **_):", fn_id),
+      sprintf("def solve_%s(eng, hidden=64, max_iter=300, lr=0.02, draws=1000, seed=1):", fn_id),
       "    t0 = time.perf_counter()",
       "    torch.manual_seed(int(seed))",
       "    prob = VariationalProblem(eng, seed=seed)",
@@ -415,10 +418,10 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "",
       "    def neg_elbo(p, ph):",
       "        ctx = prob.eval_context(p, ph)",
-      "        return -ctx.sum_observed(ctx.elbo_1d_gh(gh_points))",
+      "        return -ctx.sum_observed(ctx.elbo_1d_gh())",
       "",
       "    last_loss = float('nan')",
-      "    for _ in range(int(steps)):",
+      "    for _ in range(int(max_iter)):",
       "        opt.zero_grad()",
       "        loss = neg_elbo(psi, encoder(X))",
       "        loss.backward()",
@@ -428,7 +431,7 @@ use_torch_solver_template <- function(path, name = "my_solver",
       "    phi_hat = encoder(X).detach()",
       "    return prob.finish(",
       "        psi, phi_hat, log_evidence=-last_loss, converged=True,",
-      "        se='schur', neg_obj_fn=neg_elbo, S_draws=S_draws,",
+      "        se='schur', neg_obj_fn=neg_elbo, draws=draws,",
       sprintf("        diagnostics={'method': '%s', 'fit_sec': time.perf_counter() - t0, 'hidden': int(hidden)},", name),
       "    )"
     )
@@ -497,7 +500,7 @@ torch_fit_graph_core <- function(method, g) {
   )
 
   t_ipc0 <- proc.time()[["elapsed"]]
-  reply <- worker_send_request(req, threads = a$threads %||% 1L, python = a$python)
+  reply <- worker_send_request(req, num_threads = a$num_threads %||% 1L, python = a$python)
   ipc_sec <- proc.time()[["elapsed"]] - t_ipc0
 
   if (length(reply$warnings) > 0L) {
@@ -507,12 +510,12 @@ torch_fit_graph_core <- function(method, g) {
   }
 
   res <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
-  if (isTRUE(res$diagnostics$hit_maxiter)) {
+  if (isTRUE(res$diagnostics$hit_max_iter)) {
     warning(
       sprintf(
-        "%s() reached maxiter = %d without full convergence (max_grad = %.2e); consider increasing `maxiter`",
+        "%s() reached max_iter = %d without full convergence (max_grad = %.2e); consider a larger `max_iter`",
         req_method,
-        as.integer(res$diagnostics$maxiter_used %||% NA_integer_),
+        as.integer(res$diagnostics$max_iter_used %||% NA_integer_),
         as.numeric(res$diagnostics$max_grad %||% NA_real_)
       ),
       call. = FALSE
@@ -532,7 +535,7 @@ torch_fit_graph_core <- function(method, g) {
     M_vc
   }
   draws <- if (p == 0L) {
-    matrix(numeric(0), nrow = as.integer(py_args$S %||% 0L), ncol = 0L)
+    matrix(numeric(0), nrow = as.integer(py_args$draws %||% 0L), ncol = 0L)
   } else {
     D <- arrays$draws
     if (!is.matrix(D)) D <- matrix(as.numeric(D), ncol = p)
@@ -594,7 +597,7 @@ torch_fit_graph_core <- function(method, g) {
           ipc_sec = ipc_sec,
           rss_mb = reply$rss_mb,
           alignment = align_info,
-          worker_threads = as.integer(a$threads %||% 1L),
+          worker_threads = as.integer(a$num_threads %||% 1L),
           worker_python = a$python
         )
       )
@@ -658,7 +661,7 @@ predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
   )
   worker_send_request(
     req,
-    threads = raw$diagnostics$worker_threads %||% 1L,
+    num_threads = raw$diagnostics$worker_threads %||% 1L,
     python = raw$diagnostics$worker_python
   )
   meta <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)

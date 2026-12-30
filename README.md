@@ -14,7 +14,7 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
 - **Production-Hardened Persistent Python Worker**
   - Per-PID worker pool (`Sys.getpid()` keyed) safe under `parallel::mclapply()` and `SimDesign` / `future` simulation workflows.
   - OS-level `fd-1` protocol isolation and Linux `PR_SET_PDEATHSIG(SIGTERM)` orphan prevention.
-  - Automatic thread cap across 7 OpenMP/BLAS/Torch env vars (`threads = 1L` default) and periodic worker recycling (`max_jobs`, `max_rss_mb`) for large Monte Carlo studies.
+  - Automatic thread cap across 7 OpenMP/BLAS/Torch env vars (`num_threads = 1L` default) and periodic worker recycling (`max_jobs`, `max_rss_mb`) for large Monte Carlo studies.
   - Strict Schema v1.0 handshake and lossless binary `data.bin` / `result.bin` transfer.
 - **Seamless `jaba.graph` Integration**
   - Full S3 support on `jaba_torch_fit`: `print()`, `summary()`, `coef()`, `vcov()`, `logLik()`, `predict()`, `simulate()`, `smooth_curve()`, `fit_worlds()`, `fit_values()`, and `fit_scores()`.
@@ -70,7 +70,7 @@ m <- jaba_model({
 })
 
 g <- jaba_graph(m, dat)
-f <- fit(g, cvb(points = 11L, S = 1000L, curvature = "auto", seed = 42L))
+f <- fit(g, cvb(n_points = 11L, draws = 1000L, curvature = "auto", seed = 42L))
 
 summary(f)
 logLik(f)
@@ -89,13 +89,13 @@ standard errors, person scores and the result object come from the framework:
 from jaba_py.plugin import variational_objective
 
 @variational_objective("gvaq")
-def gvaq(ctx, points=15):
-    return ctx.elbo_1d_gh(points)
+def gvaq(ctx):
+    return ctx.elbo_1d_gh()  # with the n_points of the fit
 ```
 
 ```r
 gvaq <- register_torch_solver("gvaq", file = system.file("plugins/gvaq.py", package = "jaba.torch"))
-fit(g, gvaq(points = 15L, seed = 1L))
+fit(g, gvaq(n_points = 15L, seed = 1L))
 ```
 
 Three commented files in `system.file("plugins", package = "jaba.torch")` go from one line to a neural encoder:

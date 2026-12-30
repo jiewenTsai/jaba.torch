@@ -2,11 +2,11 @@
 #
 # Key guarantees (from EGM review):
 #   1. Per-PID worker pool: forked mclapply/multicore children NEVER share or GC-kill the
-#      parent process's worker handle (entries are keyed by paste0(Sys.getpid(), "_", threads)).
+#      parent process's worker handle (entries are keyed by paste0(Sys.getpid(), "_", num_threads)).
 #   2. Zero stderr pipe deadlock: worker stderr routes to a per-worker temp log file truncated
 #      after every successful fit and preserved on crash.
 #   3. Thread oversubscription defense: sets all 7 OMP/MKL/OPENBLAS/VECLIB/BLIS/NUMEXPR/TORCH
-#      thread env vars BEFORE spawning Python (default threads = 1L).
+#      thread env vars BEFORE spawning Python (default num_threads = 1L).
 #   4. Ctrl-C / timeout / desync defense: every request carries a monotonic id; on ANY interrupt,
 #      timeout, parse error, or id mismatch, unconditionally kill_tree() BEFORE unlinking temp dirs.
 #   5. Long-simulation hygiene: periodic recycling at max_jobs (default 500L) or max_rss_mb (4096 MB).
@@ -22,8 +22,8 @@ next_req_id <- function() {
   .req_state$seq
 }
 
-pool_key <- function(threads = 1L, python = NULL) {
-  paste0(Sys.getpid(), "::", as.integer(threads), "::", python %||% "")
+pool_key <- function(num_threads = 1L, python = NULL) {
+  paste0(Sys.getpid(), "::", as.integer(num_threads), "::", python %||% "")
 }
 
 #' Locate the Python executable used by `jaba.torch`
@@ -273,20 +273,20 @@ worker_kill_entry <- function(key, entry, graceful = TRUE) {
 
 #' Start (or retrieve) the persistent Python PyTorch worker for the current R process
 #'
-#' @param threads Integer CPU thread cap (`1L` recommended, especially under parallel simulations).
+#' @param num_threads Integer CPU thread cap (`1L` recommended, especially under parallel simulations).
 #' @param python Optional explicit path to a Python executable.
 #' @param startup_timeout Maximum seconds to wait for PyTorch import and ready banner.
 #' @return Invisibly returns the ready-status metadata of the worker.
 #' @export
-jaba_py_start <- function(threads = 1L, python = NULL,
+jaba_py_start <- function(num_threads = 1L, python = NULL,
                           startup_timeout = getOption("jaba.torch.startup_timeout", 60)) {
-  threads <- max(1L, as.integer(threads %||% 1L))
+  num_threads <- max(1L, as.integer(num_threads %||% 1L))
   py <- jaba_py_python(python)
   if (!nzchar(py)) {
     stop("jaba.torch: no Python executable found. Run install_jaba_py() or set options(jaba.torch.python = ...).",
          call. = FALSE)
   }
-  key <- pool_key(threads, py)
+  key <- pool_key(num_threads, py)
   if (exists(key, envir = .worker_pool, inherits = FALSE)) {
     entry <- get(key, envir = .worker_pool, inherits = FALSE)
     if (identical(entry$owner_pid, Sys.getpid()) && !is.null(entry$proc) && entry$proc$is_alive()) {
@@ -301,7 +301,7 @@ jaba_py_start <- function(threads = 1L, python = NULL,
   new_pp <- if (nzchar(old_pp)) paste(py_pkg_root, old_pp, sep = .Platform$path.sep) else py_pkg_root
 
   err_log <- file.path(tempdir(), sprintf("jaba_py_err_%d_%d.log", Sys.getpid(), next_req_id()))
-  n_thr <- as.character(threads)
+  n_thr <- as.character(num_threads)
   worker_env <- c(
     "current",
     PYTHONPATH = new_pp,
@@ -334,7 +334,7 @@ jaba_py_start <- function(threads = 1L, python = NULL,
     proc = proc,
     owner_pid = Sys.getpid(),
     python = py,
-    threads = threads,
+    num_threads = num_threads,
     err_log = err_log,
     jobs_done = 0L,
     rss_mb = 0,
@@ -399,7 +399,7 @@ jaba_py_status <- function() {
       owner_pid = entry$owner_pid,
       worker_pid = if (alive) entry$proc$get_pid() else NA_integer_,
       alive = alive,
-      threads = entry$threads,
+      num_threads = entry$num_threads,
       jobs_done = entry$jobs_done,
       rss_mb = round(entry$rss_mb, 1),
       python = entry$python,
@@ -409,7 +409,7 @@ jaba_py_status <- function() {
   if (length(rows) == 0L) {
     return(data.frame(
       owner_pid = integer(), worker_pid = integer(), alive = logical(),
-      threads = integer(), jobs_done = integer(), rss_mb = numeric(),
+      num_threads = integer(), jobs_done = integer(), rss_mb = numeric(),
       python = character(), stringsAsFactors = FALSE
     ))
   }
@@ -417,12 +417,12 @@ jaba_py_status <- function() {
 }
 
 # Send one JSON request to the PID-local persistent worker with automatic crash/interrupt recovery
-worker_send_request <- function(req, threads = 1L, python = NULL,
+worker_send_request <- function(req, num_threads = 1L, python = NULL,
                                 timeout_sec = getOption("jaba.torch.fit_timeout", Inf)) {
-  threads <- max(1L, as.integer(threads %||% 1L))
+  num_threads <- max(1L, as.integer(num_threads %||% 1L))
   py <- jaba_py_python(python)
-  jaba_py_start(threads = threads, python = py)
-  key <- pool_key(threads, py)
+  jaba_py_start(num_threads = num_threads, python = py)
+  key <- pool_key(num_threads, py)
   entry <- get(key, envir = .worker_pool, inherits = FALSE)
 
   req_id <- next_req_id()

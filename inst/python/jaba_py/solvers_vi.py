@@ -277,7 +277,7 @@ def _compute_schur_vcov(
     loss: Callable[..., torch.Tensor],
     psi_hat: np.ndarray,
     phi_hat: np.ndarray,
-    S_draws: int,
+    draws: int,
     rng: np.random.Generator,
     rule_1d: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
     chunked: bool = True,
@@ -293,7 +293,7 @@ def _compute_schur_vcov(
     t0 = time.perf_counter()
     p = len(psi_hat)
     if p == 0:
-        return np.zeros((S_draws, 0)), {"se_method": "none"}
+        return np.zeros((draws, 0)), {"se_method": "none"}
     N, r = phi_hat.shape
     n_nodes = 15 if rule_1d is None else int(rule_1d[0].numel())
     n_elem = n_nodes * eng._max_r_ov
@@ -343,7 +343,7 @@ def _compute_schur_vcov(
 
     H_schur = (0.5 * ((H_psi - S_corr) + (H_psi - S_corr).T)).cpu().numpy()
     L_perm, perm, _, damp = rcm_cholesky(H_schur, return_info=True)
-    return sample_from_rcm_cholesky(L_perm, perm, psi_hat, S_draws, rng), {
+    return sample_from_rcm_cholesky(L_perm, perm, psi_hat, draws, rng), {
         "se_method": "schur",
         "se_sec": time.perf_counter() - t0,
         "schur_damping": float(damp),
@@ -359,7 +359,7 @@ def pack_fit_result(
     converged: bool,
     draws_u: Optional[np.ndarray] = None,
     draws_h: Optional[np.ndarray] = None,
-    S_draws: int = 200,
+    draws: int = 200,
     unit_mean: Optional[np.ndarray] = None,
     unit_sd: Optional[np.ndarray] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
@@ -372,17 +372,17 @@ def pack_fit_result(
 
     point = draws_u is None or draws_h is None
     if point:
-        psi = np.repeat(np.asarray(psi_hat, dtype=np.float64)[None, :], max(2, int(S_draws)), axis=0)
+        psi = np.repeat(np.asarray(psi_hat, dtype=np.float64)[None, :], max(2, int(draws)), axis=0)
         draws_u, draws_h = psi[:, : eng.q_u], psi[:, eng.q_u :]
-    draws = eng._to_natural_batch(draws_u, draws_h)
-    p = draws.shape[1]
-    vcov = np.zeros((p, p)) if point or p == 0 else np.atleast_2d(np.cov(draws, rowvar=False))
+    x = eng._to_natural_batch(draws_u, draws_h)
+    p = x.shape[1]
+    vcov = np.zeros((p, p)) if point or p == 0 else np.atleast_2d(np.cov(x, rowvar=False))
     return FitResult(
         par_names=eng.par_names,
-        estimate=draws[0].copy() if point else draws.mean(axis=0),
+        estimate=x[0].copy() if point else x.mean(axis=0),
         sd=np.sqrt(np.maximum(np.diag(vcov), 0.0)),
         vcov=vcov,
-        draws=draws,
+        draws=x,
         log_evidence=float(log_evidence),
         converged=bool(converged),
         unit_mean=unit_mean,
@@ -391,8 +391,8 @@ def pack_fit_result(
     )
 
 
-def adaptive_maxiter(eng: GLLVAMPyTorchEngine, full_cov: Optional[bool] = None) -> int:
-    """Recommended L-BFGS-B maxiter scaling smoothly with joint (psi, phi) problem size."""
+def adaptive_max_iter(eng: GLLVAMPyTorchEngine, full_cov: Optional[bool] = None) -> int:
+    """Recommended L-BFGS-B max_iter scaling smoothly with joint (psi, phi) problem size."""
     full = (1 < eng.d_theta <= 8) if full_cov is None else bool(full_cov)
     n_vars = eng.q_u + eng.dim_h + eng.n_units * phi_dim(eng.d_theta, full)
     return int(max(400, min(2000, round(250.0 + 40.0 * math.sqrt(max(1, n_vars) / 100.0)))))
@@ -469,12 +469,12 @@ class _Variational:
         return value, g_psi.cpu().numpy(), torch.cat(g_phi).cpu().numpy() if free_phi else np.zeros(0)
 
     def _lbfgs(
-        self, loss: Callable[..., torch.Tensor], psi: np.ndarray, phi: np.ndarray, maxiter: Optional[int] = None,
+        self, loss: Callable[..., torch.Tensor], psi: np.ndarray, phi: np.ndarray, max_iter: Optional[int] = None,
         chunks: Sequence[Optional[slice]] = (None,), free_phi: bool = True,
         ftol: float = 1e-11, gtol: float = 1e-5, maxcor: int = 20,
     ) -> Dict[str, Any]:
         """Minimise a loss over (psi, phi), or over psi alone, by SciPy's L-BFGS-B."""
-        n_max = adaptive_maxiter(self.eng, self.full_cov) if maxiter is None or int(maxiter) <= 0 else int(maxiter)
+        n_max = adaptive_max_iter(self.eng, self.full_cov) if max_iter is None or int(max_iter) <= 0 else int(max_iter)
 
         def split(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
             return x[: self.p_psi], x[self.p_psi :].reshape(phi.shape) if free_phi else phi
@@ -493,32 +493,31 @@ class _Variational:
         ok = bool(res.fun < _NOT_FINITE and (res.success or max_grad < 1e-2))
         return {
             "psi": psi_hat, "phi": phi_hat, "loss": float(res.fun) if res.fun < _NOT_FINITE else float("nan"),
-            "converged": ok, "nit": int(res.nit), "maxiter_used": n_max,
-            "hit_maxiter": bool(not ok and res.nit >= n_max), "max_grad": max_grad,
+            "converged": ok, "nit": int(res.nit), "max_iter_used": n_max,
+            "hit_max_iter": bool(not ok and res.nit >= n_max), "max_grad": max_grad,
         }
 
     def _adam(
         self, bound: Callable[..., torch.Tensor], psi: np.ndarray, phi_of: Callable[[Any], torch.Tensor],
-        params: Sequence[torch.Tensor], steps: int, batch: int, lr: float, lr_end: float, weight_decay: float = 0.0,
+        params: Sequence[torch.Tensor], max_iter: int, batch_size: int, lr: float, lr_end: float, weight_decay: float = 0.0,
     ) -> Tuple[np.ndarray, List[float]]:
         """Maximise a bound over psi and the `params` behind `phi_of(units)` (a table, or a network) on random batches of units.
 
         Returns psi and the bound at every step.
         """
         psi_t = self._tensor(psi).requires_grad_()
-        params = [*params, psi_t]
-        opt = torch.optim.AdamW(params, lr=float(lr), weight_decay=weight_decay)
-        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, int(steps)), eta_min=float(lr) * lr_end)
+        opt = torch.optim.AdamW([{"params": params, "weight_decay": weight_decay}, {"params": [psi_t], "weight_decay": 0.0}], lr=float(lr))
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, max_iter), eta_min=float(lr) * lr_end)
         seen = torch.nonzero(self.eng.has_obs_unit).squeeze(-1)
-        n, size = len(seen), int(batch)
+        n, size = len(seen), batch_size
         idx, scale, trace = None if n == self.n_units else seen, 1.0, []
-        for _ in range(int(steps)):
+        for _ in range(max_iter):
             if 0 < size < n:
                 idx, scale = seen[torch.randperm(n, generator=self.torch_gen, device=self.device)[:size]], n / size
             opt.zero_grad()
             loss = self._loss(bound, psi_t, phi_of(idx).to(torch.float64), idx, scale=scale)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(params, max_norm=20.0)
+            torch.nn.utils.clip_grad_norm_([*params, psi_t], max_norm=20.0)
             opt.step()
             sched.step()
             trace.append(-float(loss.item()))
@@ -526,7 +525,7 @@ class _Variational:
 
     def _hessian_draws(
         self, loss: Callable[..., torch.Tensor], psi: np.ndarray, phi: np.ndarray,
-        chunks: Sequence[Optional[slice]], coloring: Any, S_draws: int,
+        chunks: Sequence[Optional[slice]], coloring: Any, draws: int,
     ) -> np.ndarray:
         """Normal draws of psi from the curvature at fixed phi, by differences of the gradient; u and h apart."""
         q, m = self.q_u, self.dim_h
@@ -537,10 +536,10 @@ class _Variational:
         u, h = psi[:q], psi[q:]
         H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, coloring)
         H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, distance2_coloring(np.ones((m, m), dtype=bool)), eps=1e-4)
-        return np.hstack([sample_from_rcm_cholesky(*rcm_cholesky(H)[:2], x, S_draws, self.rng) for H, x in ((H_u, u), (H_h, h))])
+        return np.hstack([sample_from_rcm_cholesky(*rcm_cholesky(H)[:2], x, draws, self.rng) for H, x in ((H_u, u), (H_h, h))])
 
     def _finish(
-        self, psi: np.ndarray, phi: np.ndarray, log_evidence: float, converged: bool, S_draws: int, diagnostics: Dict[str, Any],
+        self, psi: np.ndarray, phi: np.ndarray, log_evidence: float, converged: bool, draws: int, diagnostics: Dict[str, Any],
         se: str = "none", loss: Any = None, chunks: Sequence[Optional[slice]] = (None,), coloring: Any = None,
         units: Optional[Tuple[np.ndarray, np.ndarray]] = None, **schur: Any,
     ) -> FitResult:
@@ -548,19 +547,19 @@ class _Variational:
 
         `se` is "schur" (phi moves with psi), "none", or a name for the curvature at fixed phi, which needs a `coloring`.
         """
-        S_draws, draws, meta = max(2, int(S_draws)), None, {"se_method": "none"}
+        x, meta = None, {"se_method": "none"}  # the draws of psi
         if se == "schur":
-            draws, meta = _compute_schur_vcov(self.eng, loss, psi, phi, S_draws, self.rng, **schur)
+            x, meta = _compute_schur_vcov(self.eng, loss, psi, phi, draws, self.rng, **schur)
         elif self.p_psi > 0 and se != "none":
-            draws = self._hessian_draws(loss, psi, phi, chunks, coloring, S_draws)
+            x = self._hessian_draws(loss, psi, phi, chunks, coloring, draws)
             meta = {"se_method": se, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}
         if units is None:
             mu, _, L = unpack_variational(self._tensor(phi), self.d_theta, self.full_cov)
             units = unit_scores(self.eng, mu, L, *self._tensor(psi).split([self.q_u, self.dim_h]))
         return pack_fit_result(
             self.eng, psi, log_evidence, converged,
-            draws_u=None if draws is None else draws[:, : self.q_u], draws_h=None if draws is None else draws[:, self.q_u :],
-            S_draws=S_draws, unit_mean=units[0], unit_sd=units[1],
+            draws_u=None if x is None else x[:, : self.q_u], draws_h=None if x is None else x[:, self.q_u :],
+            draws=draws, unit_mean=units[0], unit_sd=units[1],
             diagnostics={
                 "method": self.method,
                 "outer_method": diagnostics.get("method", self.method),
@@ -579,23 +578,12 @@ class _Variational:
 
 
 def _solve_iwvi_mc(
-    eng: GLLVAMPyTorchEngine,
-    K: int = 16,
-    batch: int = 500,
-    steps: int = 600,
-    lr: float = 0.04,
-    S_draws: int = 1000,
-    seed: int = 1,
-    cov: str = "auto",
-    se: str = "auto",
-    polish: int = 40,
-    pretrain_dtype: str = "auto",
-    **_: Any,
+    eng: GLLVAMPyTorchEngine, K: int, batch_size: int, max_iter: int, lr: float, draws: int, seed: int, cov: str, se: str,
+    polish: int, pretrain_dtype: str,
 ) -> FitResult:
     """Adam with fresh Monte Carlo nodes in every step; K = 1 is the ELBO, K > 1 the importance-weighted bound."""
     prob = _Variational(eng, "iwvi", cov, seed)
     dtype = _resolve_pretrain_dtype(pretrain_dtype, eng.device)
-    K, polish, se = max(1, int(K)), int(polish), str(se).lower()
     iw = K > 1
     unit_bound = _iw_bound if iw else _node_elbo
 
@@ -607,7 +595,7 @@ def _solve_iwvi_mc(
     table = torch.tensor(phi, dtype=dtype, device=eng.device, requires_grad=True)
     psi, trace = prob._adam(
         partial(unit_bound, eng, lambda idx, B: draw(B, K)), psi, lambda idx: table if idx is None else table[idx], [table],
-        steps, batch, lr, lr_end=0.1,
+        max_iter, batch_size, lr, lr_end=0.1,
     )
     phi = table.detach().to(torch.float64).cpu().numpy()
 
@@ -617,7 +605,7 @@ def _solve_iwvi_mc(
         se == "auto" and not iw and eng.d_theta <= 6 and eng.n_units * prob.r_phi <= 25000 and prob.p_psi <= 300
     )
     diagnostics: Dict[str, Any] = {}
-    if iw and not use_schur and se in ("auto", "marginal", "qmc"):
+    if iw and se in ("auto", "qmc"):
         se, n_eval, coloring = "qmc_marginal_hess", max(64, 4 * K), eng.coloring
         eps = _sobol_normal_particles(n_eval, eng.d_theta, prob.seed, eng.device)
         nodes = lambda idx, B: (eps, eps.new_full((n_eval,), -math.log(n_eval)))
@@ -647,9 +635,9 @@ def _solve_iwvi_mc(
     w = min(40, len(trace) // 4)
     last, before = (np.mean(trace[-w:]), np.mean(trace[-2 * w : -w])) if w >= 5 else (0.0, 0.0)
     return prob._finish(
-        psi, phi, log_evidence, bool(np.isfinite(log_evidence) and abs(last - before) / max(abs(last), 1.0) < 0.05), S_draws,
+        psi, phi, log_evidence, bool(np.isfinite(log_evidence) and abs(last - before) / max(abs(last), 1.0) < 0.05), draws,
         {
-            "rule": "mc", "objective": "iwvi" if iw else "elbo", "optimizer": "adam", "K": K, "steps": int(steps),
+            "rule": "mc", "objective": "iwvi" if iw else "elbo", "optimizer": "adam", "K": K, "max_iter": max_iter,
             "pretrain_dtype": str(dtype).replace("torch.", ""), **diagnostics,
         },
         se=se, loss=loss, chunks=chunks, coloring=coloring,
@@ -657,15 +645,7 @@ def _solve_iwvi_mc(
 
 
 def _solve_iwvi_gh(
-    eng: GLLVAMPyTorchEngine,
-    points: Optional[int] = None,
-    gh_points: Optional[int] = None,
-    steps: int = 200,
-    maxiter: Optional[int] = None,
-    S_draws: int = 1000,
-    seed: int = 1,
-    cov: str = "auto",
-    **_: Any,
+    eng: GLLVAMPyTorchEngine, max_iter: Optional[int], draws: int, seed: int, cov: str,
 ) -> FitResult:
     """
     Importance-weighted Gauss-Hermite VI (d_theta <= 3), in two stages so that q cannot exploit the error of the quadrature:
@@ -677,8 +657,7 @@ def _solve_iwvi_gh(
     d = eng.d_theta
     if d > 3:
         raise ValueError(f"iwvi(K > 1, rule='gh') requires d_theta <= 3 (got {d}); use iwvi(rule='mc') or gvaq().")
-    n_points = int(next(n for n in (points, gh_points, eng.n_gh) if n is not None))
-    Z, log_w = (prob._tensor(x) for x in gh_grid_nd(d, max(5, n_points)))
+    Z, log_w = (prob._tensor(x) for x in gh_grid_nd(d, eng.n_points))
     log_w = log_w - torch.logsumexp(log_w, dim=0)
     nodes = lambda idx, B: (Z, log_w)
     chunks = _unit_chunks(eng, len(log_w))
@@ -700,12 +679,12 @@ def _solve_iwvi_gh(
         return [torch.cat(x) for x in zip(*out)]
 
     psi, phi = prob._start()
-    max_1 = int(maxiter) if (maxiter is not None and int(maxiter) > 0) else max(80, min(400, int(steps)))
-    fit = prob._lbfgs(elbo, psi, phi, max_1, chunks, ftol=1e-10, gtol=1e-4)
+    max_iter = 400 if max_iter is None else max_iter
+    fit = prob._lbfgs(elbo, psi, phi, max_iter, chunks, ftol=1e-10, gtol=1e-4)
     psi, phi, stage1_nit, stage2_nit, n_reanchor = fit["psi"], fit["phi"], fit["nit"], 0, 0
     while prob.p_psi > 0:
         before = psi
-        fit = prob._lbfgs(marginal, psi, phi, max(60, min(200, int(steps))), chunks, free_phi=False)
+        fit = prob._lbfgs(marginal, psi, phi, min(200, max_iter), chunks, free_phi=False)
         psi, stage2_nit = fit["psi"], stage2_nit + fit["nit"]
         if n_reanchor == 2 or np.max(np.abs(psi - before)) <= 1e-3:
             break
@@ -727,27 +706,69 @@ def _solve_iwvi_gh(
 
     mean, cov_t = posterior_moments(latents)
     return prob._finish(
-        psi, phi, log_evidence, fit["converged"] and np.isfinite(log_evidence), S_draws,
+        psi, phi, log_evidence, fit["converged"] and np.isfinite(log_evidence), draws,
         {
-            "rule": "gh", "objective": "iwvi_gh", "optimizer": "lbfgs", "points": n_points,
-            "steps": stage2_nit, "stage1_nit": stage1_nit, "n_reanchor": n_reanchor,
+            "rule": "gh", "objective": "iwvi_gh", "optimizer": "lbfgs", "n_points": eng.n_points,
+            "nit": stage2_nit, "stage1_nit": stage1_nit, "n_reanchor": n_reanchor,
         },
         se="marginal_gh_hess", loss=marginal, chunks=chunks, coloring=eng.coloring,
         units=(mean.cpu().numpy(), torch.sqrt(cov_t.diagonal(dim1=1, dim2=2).clamp(min=0.0)).cpu().numpy()),
     )
 
 
-def solve_iwvi(eng: GLLVAMPyTorchEngine, **kwargs: Any) -> FitResult:
-    if kwargs.get("points") is not None and kwargs.get("gh_points") is None:
-        kwargs["gh_points"] = int(kwargs["points"])
-    if bool(kwargs.get("amortized", False)):
-        return solve_amvi(eng, **kwargs)
-    rule = str(kwargs.get("rule", "mc") or "mc").lower()
-    if rule not in ("mc", "gh"):
-        raise ValueError(f"Unsupported VI integration rule '{rule}' (use 'mc' or 'gh').")
-    if rule == "mc":
-        return _solve_iwvi_mc(eng, **kwargs)
-    return (_solve_iwvi_gh if int(kwargs.get("K", 16)) > 1 else solve_gvaq)(eng, **kwargs)
+def solve_iwvi(
+    eng: GLLVAMPyTorchEngine,
+    K: Optional[int] = None,
+    rule: Optional[str] = None,
+    amortized: bool = False,
+    max_iter: Optional[int] = None,
+    draws: int = 1000,
+    seed: int = 1,
+    cov: str = "auto",
+    se: str = "auto",
+    batch_size: Optional[int] = None,
+    lr: Optional[float] = None,
+    polish: Optional[int] = None,
+    hidden: Optional[int] = None,
+    pretrain_dtype: Optional[str] = None,
+) -> FitResult:
+    """
+    Variational inference with a normal distribution q for the latents of each unit, and K importance samples.
+
+    `rule="mc"` (default, K = 16) draws the nodes and runs Adam; `rule="gh"` uses quadrature and L-BFGS-B.
+    `amortized=True`: a network returns q; this is the bound of `rule="gh"` with K = 1.
+    None takes the default. An argument that the chosen way does not use is an error.
+    """
+    rule = ("gh" if amortized else "mc") if rule is None else str(rule).lower()
+    K = (1 if amortized else 16) if K is None else int(K)
+    se = str(se).lower()
+    way = f"iwvi(rule = '{rule}', K = {K}{', amortized' if amortized else ''})"
+    if rule not in ("mc", "gh") or K < 1:
+        raise ValueError("iwvi(): `rule` is 'mc' or 'gh', and K is at least 1.")
+    if amortized and (rule != "gh" or K != 1):
+        raise ValueError("iwvi(amortized = True) has one way: rule = 'gh' with K = 1.")
+    if rule == "gh" and eng.n_points < 5:
+        raise ValueError(f"{way} needs n_points of at least 5 (got {eng.n_points}).")
+    adam = {"batch_size": batch_size, "lr": lr, "polish": polish, "pretrain_dtype": pretrain_dtype}
+    unused = [k for k, v in {**({} if amortized or rule == "mc" else adam), **({} if amortized else {"hidden": hidden})}.items() if v is not None]
+    if unused:
+        raise ValueError(f"{way} does not use `{unused[0]}`.")
+    known = ("auto", "qmc", "cond") if rule == "mc" and K > 1 else ("auto",) if K > 1 else ("auto", "schur", "cond")
+    if se not in known:
+        raise ValueError(f"{way} has no standard errors of type se = '{se}'; use one of {', '.join(known)}.")
+
+    draws = max(2, int(draws))
+    max_iter = None if max_iter is None else max(1, int(max_iter))
+    if rule == "gh" and not amortized:
+        return _solve_iwvi_gh(eng, max_iter, draws, seed, cov) if K > 1 else solve_gvaq(eng, max_iter, draws, seed, cov, se)
+    how = dict(
+        max_iter=800 if max_iter is None else max_iter, batch_size=500 if batch_size is None else int(batch_size),
+        lr=0.04 if lr is None else float(lr), polish=40 if polish is None else int(polish),
+        pretrain_dtype=pretrain_dtype or "auto", draws=draws, seed=seed, cov=cov, se=se,
+    )
+    if amortized:
+        return solve_amvi(eng, hidden=64 if hidden is None else int(hidden), **how)
+    return _solve_iwvi_mc(eng, K, **how)
 
 
 def _build_encoder_features(eng: GLLVAMPyTorchEngine) -> torch.Tensor:
@@ -772,7 +793,7 @@ def _build_encoder_features(eng: GLLVAMPyTorchEngine) -> torch.Tensor:
     return torch.cat(feats, dim=1)
 
 
-def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, gh_points: int, se: str) -> Tuple[_Variational, Any, Dict[str, Any]]:
+def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, se: str) -> Tuple[_Variational, Any, Dict[str, Any]]:
     """The loss with `elbo_1d_gh()`, its chunks, and how to get the standard errors."""
     prob = _Variational(eng, "iwvi", cov, seed)
     if not _is_eta_affine_in_theta(eng):
@@ -780,13 +801,13 @@ def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, gh_points: int, se:
             'iwvi() with K = 1 and rule = "gh", or amortized, needs a predictor that is linear in the latent variables. '
             'Use cvb(), or iwvi(K = 16).'
         )
-    rule = gh_1d(max(5, int(gh_points)), eng.device)
+    rule = gh_1d(eng.n_points, eng.device)
 
     def bound(param_env, mu, log_sd, L, unit_idx=None):
         return elbo_1d_gh(eng, mu, log_sd, L, param_env, *rule, unit_idx=unit_idx)
 
     how = {"loss": partial(prob._loss, bound), "chunks": _unit_chunks(eng, len(rule[0])), "se": "schur"}
-    if str(se).lower() in ("auto", "schur"):
+    if se in ("auto", "schur"):
         how["rule_1d"] = rule
     else:
         how.update(se="naive_hess", coloring=_conditional_coloring(eng))
@@ -794,56 +815,37 @@ def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, gh_points: int, se:
 
 
 def solve_gvaq(
-    eng: GLLVAMPyTorchEngine,
-    gh_points: int = 15,
-    maxiter: Optional[int] = None,
-    S_draws: int = 1000,
-    seed: int = 1,
-    cov: str = "auto",
-    se: str = "schur",
-    **_: Any,
+    eng: GLLVAMPyTorchEngine, max_iter: Optional[int] = None, draws: int = 1000, seed: int = 1, cov: str = "auto", se: str = "auto",
 ) -> FitResult:
     """
     Gaussian variational approximation with one-dimensional Gauss-Hermite quadrature: L-BFGS-B over (psi, phi), any
     d_theta, for predictors that are linear in the latents.
     """
-    prob, _, how = _setup_1d(eng, cov, seed, gh_points, se)
-    fit = prob._lbfgs(how["loss"], *prob._start(), maxiter, how["chunks"])
+    prob, _, how = _setup_1d(eng, cov, seed, se)
+    fit = prob._lbfgs(how["loss"], *prob._start(), max_iter, how["chunks"])
     return prob._finish(
-        fit["psi"], fit["phi"], -fit["loss"], fit["converged"], S_draws,
+        fit["psi"], fit["phi"], -fit["loss"], fit["converged"], draws,
         {
-            "rule": "gh", "objective": "gvaq", "optimizer": "lbfgs", "gh_points": int(gh_points),
-            **{k: fit[k] for k in ("nit", "maxiter_used", "hit_maxiter", "max_grad")},
+            "rule": "gh", "objective": "gvaq", "optimizer": "lbfgs", "n_points": eng.n_points,
+            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad")},
         },
         **how,
     )
 
 
 def solve_amvi(
-    eng: GLLVAMPyTorchEngine,
-    gh_points: int = 15,
-    hidden: int = 64,
-    steps: int = 400,
-    batch: int = 256,
-    lr: float = 0.02,
-    polish: int = 30,
-    S_draws: int = 1000,
-    seed: int = 1,
-    cov: str = "auto",
-    se: str = "schur",
-    pretrain_dtype: str = "auto",
-    _use_compile: bool = False,
-    **_: Any,
+    eng: GLLVAMPyTorchEngine, hidden: int, max_iter: int, batch_size: int, lr: float, polish: int, draws: int, seed: int,
+    cov: str, se: str, pretrain_dtype: str,
 ) -> FitResult:
     """
     Amortized variational inference: one network reads the responses of a unit and returns its (mu_i, log sd_i, L_i).
     Adam trains it on the bound of `solve_gvaq()`; then phi is free for `polish` iterations of L-BFGS-B.
     """
-    prob, bound, how = _setup_1d(eng, cov, seed, gh_points, se)
+    prob, bound, how = _setup_1d(eng, cov, seed, se)
     dtype = _resolve_pretrain_dtype(pretrain_dtype, eng.device)
     torch.manual_seed(prob.seed)  # the starting weights of the network
     X = _build_encoder_features(eng).to(dtype)
-    width = max(16, int(hidden))
+    width = hidden
     encoder = nn.Sequential(
         nn.Linear(X.shape[1], width, dtype=dtype), nn.LayerNorm(width, dtype=dtype), nn.SiLU(),
         nn.Linear(width, width, dtype=dtype), nn.LayerNorm(width, dtype=dtype), nn.SiLU(),
@@ -853,22 +855,22 @@ def solve_amvi(
     with torch.no_grad():
         encoder[-1].weight.mul_(0.05)
         encoder[-1].bias.copy_(prob._tensor(phi[0]))
-    forward, _ = maybe_compile(encoder, enabled=_use_compile, dynamic=True)
+    forward, _ = maybe_compile(encoder, enabled=eng.use_compile, dynamic=True)
 
     psi, _ = prob._adam(
         bound, psi, lambda idx: forward(X if idx is None else X[idx]), list(encoder.parameters()),
-        steps, batch, lr, lr_end=0.05, weight_decay=1e-4,
+        max_iter, batch_size, lr, lr_end=0.05, weight_decay=1e-4,
     )
     with torch.no_grad():
         phi = encoder(X).to(torch.float64).cpu().numpy()
     amortized = log_evidence = -prob._value_and_grad(how["loss"], psi, phi, how["chunks"])[0]
-    if int(polish) > 0:
+    if polish > 0:
         fit = prob._lbfgs(how["loss"], psi, phi, polish, how["chunks"], maxcor=10)
         psi, phi, log_evidence = fit["psi"], fit["phi"], -fit["loss"]
     return prob._finish(
-        psi, phi, log_evidence, np.isfinite(log_evidence), S_draws,
+        psi, phi, log_evidence, np.isfinite(log_evidence), draws,
         {
-            "rule": "gh", "objective": "gvaq", "optimizer": "adam+lbfgs", "gh_points": int(gh_points), "amortized": True,
+            "rule": "gh", "objective": "gvaq", "optimizer": "adam+lbfgs", "n_points": eng.n_points, "amortized": True,
             "hidden": width, "encoder_params": sum(p.numel() for p in encoder.parameters()),
             "free_vi_params": eng.n_units * prob.r_phi, "elbo_amortized": amortized, "amortization_gap": log_evidence - amortized,
             "pretrain_dtype": str(dtype).replace("torch.", ""),

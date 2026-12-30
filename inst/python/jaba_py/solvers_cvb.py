@@ -76,7 +76,7 @@ class NormalLayer:
         meta["banded_cholesky"] = isinstance(L, BandedCholeskyFactor)
         return (L, perm), logdet, meta
 
-    def mode(self, h: np.ndarray, start: np.ndarray, maxiter: int, curvature: Optional[str] = None) -> Peak:
+    def mode(self, h: np.ndarray, start: np.ndarray, max_iter: int, curvature: Optional[str] = None) -> Peak:
         eng = self.eng
         if eng.q_u == 0:
             value, _, _, self.z = eng.eval_neg_log_post(np.zeros(0), h, z_cache=self.z, need_grad=False)
@@ -91,7 +91,7 @@ class NormalLayer:
             return value, g if factor is None else whiten_gradient(*factor, g)
 
         res = optimize.minimize(
-            loss, np.zeros(eng.q_u), method="L-BFGS-B", jac=True, options={"ftol": 1e-15, "gtol": 1e-6, "maxiter": maxiter},
+            loss, np.zeros(eng.q_u), method="L-BFGS-B", jac=True, options={"ftol": 1e-15, "gtol": 1e-6, "maxiter": max_iter},
         )
         u, z = to_u(res.x), self.z
         new, logdet, meta = self.factor_at(u, h, z, curvature)
@@ -167,9 +167,9 @@ def t_nodes(dim: int, n: int, width: np.ndarray, seed: int) -> Tuple[np.ndarray,
 def integrate_h(
     evaluate: Callable[[np.ndarray, int], Tuple[float, np.ndarray, Factor, bool]],
     h_hat: np.ndarray, H_h: np.ndarray, log_prob_hat: float,
-    method: str, points: int, M: int, k_stop: float, S_draws: int, rng: np.random.Generator,
+    method: str, n_points: int, outer_draws: int, k_stop: float, draws: int, rng: np.random.Generator,
 ) -> Tuple[np.ndarray, np.ndarray, float, Dict[str, Any]]:
-    """Draws of (u, h) and log p(y). `evaluate(h, maxiter)` gives (log p(y, h), mean of u, factor, ok).
+    """Draws of (u, h) and log p(y). `evaluate(h, max_iter)` gives (log p(y, h), mean of u, factor, ok).
 
     "aghq" is the grid (default for at most 3 dimensions), "psis" the t nodes with Pareto smoothed weights.
     """
@@ -182,7 +182,7 @@ def integrate_h(
     grid = method == "aghq"
 
     if grid:
-        z, log_w = grid_nodes(dim, int(points))
+        z, log_w = grid_nodes(dim, int(n_points))
     else:
         # A width per side from the drop at 4 sds: a log sd whose prior sd may be zero has a long left tail only
         width = np.ones((2, dim))
@@ -190,7 +190,7 @@ def integrate_h(
             for side, sign in enumerate((1.0, -1.0)):
                 drop = log_prob_hat - evaluate(h_hat + 4.0 * sign * S[:, k], 100)[0]
                 width[side, k] = np.clip(4.0 / math.sqrt(2.0 * max(drop, 1e-9)), 1.0, 3.0) if np.isfinite(drop) else 1.0
-        z, log_w = t_nodes(dim, int(M), width, int(rng.integers(2**31)))
+        z, log_w = t_nodes(dim, int(outer_draws), width, int(rng.integers(2**31)))
 
     nodes = h_hat[None, :] + z @ S.T
     found = [evaluate(h, 120 if grid else 100) for h in nodes]
@@ -204,22 +204,22 @@ def integrate_h(
         # p(h | y) = N(z; 0, I) exp(r(z)): the rule already evaluated r at its nodes, so
         # draw z from the normal and reweight by the interpolated r (nodes are not draws).
         r = log_prob + 0.5 * np.sum(z ** 2, axis=1) + 0.5 * dim * _LOG_2PI
-        z_all = rng.standard_normal((20 * S_draws, dim))
-        r_all = np.clip(_lagrange_weights(z_all, int(points)) @ r, r.min(), r.max())
+        z_all = rng.standard_normal((20 * draws, dim))
+        r_all = np.clip(_lagrange_weights(z_all, int(n_points)) @ r, r.min(), r.max())
         p = np.exp(r_all - r_all.max())
-        z_s = z_all[rng.choice(len(z_all), size=S_draws, replace=True, p=p / p.sum())]
+        z_s = z_all[rng.choice(len(z_all), size=draws, replace=True, p=p / p.sum())]
         draws_h = h_hat[None, :] + z_s @ S.T
-        centre = _lagrange_weights(z_s, int(points)) @ u
+        centre = _lagrange_weights(z_s, int(n_points)) @ u
         nearest = np.argmin(((z_s[:, None, :] - z[None, :, :]) ** 2).sum(axis=2), axis=1)
     else:
         weights, k_hat, log_ev = psis_smooth_log_weights(log_prob + log_w + log_det_S)
         info["pareto_k_h"] = k_hat
         if k_hat is not None and k_hat > float(k_stop):
             raise RuntimeError(f"PSIS Pareto k_hat = {k_hat:.3f} exceeds hard stop k_stop = {k_stop:.2f}. Use jaba.rcpp::gibbs().")
-        nearest = rng.choice(len(nodes), size=S_draws, replace=True, p=weights)
+        nearest = rng.choice(len(nodes), size=draws, replace=True, p=weights)
         draws_h, centre = nodes[nearest], u[nearest]
 
-    draws_u = np.zeros((S_draws, u.shape[1]))
+    draws_u = np.zeros((draws, u.shape[1]))
     for m in np.unique(nearest):
         rows = np.where(nearest == m)[0]
         draws_u[rows] = centre[rows] + sample_from_rcm_cholesky(*found[m][2], np.zeros(u.shape[1]), len(rows), rng)
@@ -285,32 +285,31 @@ def _find_h(layer: NormalLayer, u: np.ndarray, h: np.ndarray, curvature: Optiona
 def solve_cvb(
     eng: GLLVAMPyTorchEngine,
     outer_method: str = "auto",
-    outer_gh: int = 5,
-    S_draws: int = 1000,
-    M_psis: int = 800,
+    outer_n_points: int = 5,
+    draws: int = 1000,
+    outer_draws: int = 800,
     k_stop: float = 0.7,
     seed: int = 1,
     curvature: str = "auto",
     louis_gamma: Optional[float] = None,
-    fisher_mc_draws: int = 32,
+    fisher_draws: int = 32,
     sparse_curvature: Any = "auto",
-    **_: Any,
 ) -> FitResult:
     """Integrate theta, a normal distribution for u, integrate h."""
-    if eng.d_theta > 0 and eng.n_gh < 3:  # the nodes are held in the gradient, which is right only when the rule is accurate
-        raise ValueError(f"cvb() needs at least 3 quadrature points per latent dimension (got {eng.n_gh}); 7 or more is advised.")
+    if eng.d_theta > 0 and eng.n_points < 3:  # the nodes are held in the gradient, which is right only when the rule is accurate
+        raise ValueError(f"cvb() needs at least 3 quadrature points per latent dimension (got {eng.n_points}); 7 or more is advised.")
     t0 = time.perf_counter()
-    S_draws = max(2, int(S_draws))
+    draws = max(2, int(draws))
     rng = np.random.default_rng(int(seed))
     layer = NormalLayer(
-        eng, seed, curvature, louis_gamma=louis_gamma, fisher_mc_draws=fisher_mc_draws, sparse_curvature=sparse_curvature
+        eng, seed, curvature, louis_gamma=louis_gamma, fisher_draws=fisher_draws, sparse_curvature=sparse_curvature
     )
     u, h = eng._smart_init()
 
     if eng.dim_h == 0:
         peak = layer.mode(np.zeros(0), u, 250)
         mean, factor = layer.mean(peak, *layer.mean_shift(peak))
-        draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, S_draws, rng), np.zeros((S_draws, 0))
+        draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
         # Fisher Monte Carlo is piecewise constant in h: a smooth curvature finds the place, the nodes use the one asked for
@@ -318,18 +317,18 @@ def solve_cvb(
         mean = layer.mean(peak, *layer.mean_shift(peak))[0]
         shift = mean - peak.u
 
-        def evaluate(h_vec: np.ndarray, maxiter: int) -> Tuple[float, np.ndarray, Factor, bool]:
-            p = layer.mode(h_vec, peak.u, maxiter)
+        def evaluate(h_vec: np.ndarray, max_iter: int) -> Tuple[float, np.ndarray, Factor, bool]:
+            p = layer.mode(h_vec, peak.u, max_iter)
             return (p.log_prob, *layer.mean(p, shift), p.ok)
 
         draws_u, draws_h, log_ev, info = integrate_h(
-            evaluate, peak.h, H_h, peak.log_prob, outer_method, outer_gh, M_psis, k_stop, S_draws, rng
+            evaluate, peak.h, H_h, peak.log_prob, outer_method, outer_n_points, outer_draws, k_stop, draws, rng
         )
         ok = bool(ok and peak.ok and np.isfinite(log_ev))
 
     unit_mean, unit_sd = eng._compute_unit_scores(mean, peak.h, peak.z)
     fit = pack_fit_result(
-        eng, np.concatenate([mean, peak.h]), log_ev, ok, draws_u=draws_u, draws_h=draws_h, S_draws=S_draws, unit_mean=unit_mean, unit_sd=unit_sd,
+        eng, np.concatenate([mean, peak.h]), log_ev, ok, draws_u=draws_u, draws_h=draws_h, draws=draws, unit_mean=unit_mean, unit_sd=unit_sd,
         diagnostics={
             "method": "cvb",
             "device": str(eng.device),

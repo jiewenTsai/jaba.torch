@@ -13,7 +13,7 @@ Example
     )
 
     @solver("my_solver")
-    def solve_mine(eng, points=15, maxiter=200, S_draws=1000, seed=1, **_):
+    def solve_mine(eng, max_iter=200, draws=1000, seed=1):
         ...
 
 Three complete plugins, from one line to a neural encoder: examples/plugins/.
@@ -35,7 +35,7 @@ from .solvers_vi import (
     _build_encoder_features,
     _compute_schur_vcov,
     _is_eta_affine_in_theta,
-    adaptive_maxiter,
+    adaptive_max_iter,
     elbo_1d_gh,
     gh_1d,
     kl_neg_gaussian,
@@ -102,12 +102,12 @@ def schur_vcov(
     neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
     psi_hat: np.ndarray,
     phi_hat: np.ndarray,
-    S_draws: int,
+    draws: int,
     rng: np.random.Generator,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """Compute exact batched Schur-complement (LRVB) draws (draws_u, draws_h, meta)."""
-    draws, meta = _compute_schur_vcov(eng, _whole(neg_obj_fn), psi_hat, phi_hat, S_draws, rng, chunked=False)
-    return draws[:, : eng.q_u], draws[:, eng.q_u :], meta
+    x, meta = _compute_schur_vcov(eng, _whole(neg_obj_fn), psi_hat, phi_hat, draws, rng, chunked=False)
+    return x[:, : eng.q_u], x[:, eng.q_u :], meta
 
 
 def _whole(neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor]) -> Callable[..., torch.Tensor]:
@@ -182,11 +182,11 @@ class VariationalContext:
         log_pz = -0.5 * (z ** 2).sum(dim=2) - 0.5 * float(self.d_theta) * _LOG_2PI
         return self.log_joint(z) - log_pz
 
-    def elbo_1d_gh(self, points: int = 15) -> torch.Tensor:
-        """Exact deterministic 1D Gauss-Hermite Gaussian ELBO per unit (shape [B])."""
+    def elbo_1d_gh(self) -> torch.Tensor:
+        """Gaussian ELBO of each unit [B], by one-dimensional quadrature with the `n_points` of the fit."""
         if not self._gh_cache and not _is_eta_affine_in_theta(self.eng):
             raise ValueError("elbo_1d_gh() needs a predictor that is linear in the latents; use sample_z() and log_joint().")
-        pts = max(3, int(points))
+        pts = self.eng.n_points
         pair = self._gh_cache.get(pts)
         if pair is None:
             pair = gh_1d(pts, device=self.device)
@@ -226,8 +226,8 @@ class VariationalProblem(_Variational):
         super().__init__(eng, "VariationalProblem", cov, seed)
         self._gh_cache: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
 
-    def adaptive_maxiter(self) -> int:
-        return adaptive_maxiter(self.eng, self.full_cov)
+    def adaptive_max_iter(self) -> int:
+        return adaptive_max_iter(self.eng, self.full_cov)
 
     def init_psi(self, requires_grad: bool = True) -> torch.Tensor:
         return self._tensor(self._start()[0]).requires_grad_(requires_grad)
@@ -260,14 +260,14 @@ class VariationalProblem(_Variational):
         neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
         psi_init: Optional[Any] = None,
         phi_init: Optional[Any] = None,
-        maxiter: Optional[int] = None,
+        max_iter: Optional[int] = None,
         ftol: float = 1e-11,
         gtol: float = 1e-5,
         maxcor: int = 20,
     ) -> Dict[str, Any]:
         """Run joint SciPy L-BFGS-B over (psi, phi) using PyTorch autograd."""
         psi, phi = (x0 if x is None else _array(x) for x, x0 in zip((psi_init, phi_init), self._start()))
-        return self._lbfgs(_whole(neg_obj_fn), psi, phi, maxiter, ftol=ftol, gtol=gtol, maxcor=maxcor)
+        return self._lbfgs(_whole(neg_obj_fn), psi, phi, max_iter, ftol=ftol, gtol=gtol, maxcor=maxcor)
 
     def finish(
         self,
@@ -277,13 +277,13 @@ class VariationalProblem(_Variational):
         converged: bool = True,
         se: str = "schur",
         neg_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None,
-        S_draws: int = 1000,
+        draws: int = 1000,
         diagnostics: Optional[Dict[str, Any]] = None,
     ) -> FitResult:
         """Compute optional Schur SEs + person scores and return a complete FitResult."""
         schur = se == "schur" and neg_obj_fn is not None
         return self._finish(
-            _array(psi), _array(phi), log_evidence, converged, S_draws, diagnostics or {},
+            _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {},
             se="schur" if schur else "none", loss=_whole(neg_obj_fn), chunked=False,
         )
 
@@ -324,11 +324,14 @@ def variational_objective(
 
         def _wrapped_solver(
             eng: GLLVAMPyTorchEngine,
-            maxiter: Optional[int] = None,
-            S_draws: int = 1000,
+            max_iter: Optional[int] = None,
+            draws: int = 1000,
             seed: int = 1,
             **kwargs: Any,
         ) -> FitResult:
+            unknown = sorted(set(kwargs) - user_arg_names - {"cov", "se", "use_prior", "ridge"})
+            if unknown:
+                raise TypeError(f"{name}(): unknown argument `{unknown[0]}`")
             cov_in = kwargs.get("cov")
             cov_use = default_cov if (cov_in is None or str(cov_in) == "auto") else str(cov_in)
             se_in = kwargs.get("se")
@@ -348,27 +351,24 @@ def variational_objective(
                     obj = obj - ridge_use * (psi_t ** 2).sum()
                 return -obj
 
-            opt_res = prob.minimize_lbfgs(neg_obj, maxiter=maxiter)
+            opt_res = prob.minimize_lbfgs(neg_obj, max_iter=max_iter)
             return prob.finish(
                 opt_res["psi"], opt_res["phi"],
                 log_evidence=-opt_res["loss"],
                 converged=opt_res["converged"],
                 se=se_use,
                 neg_obj_fn=neg_obj if se_use == "schur" else None,
-                S_draws=int(S_draws),
+                draws=int(draws),
                 diagnostics={
                     "method": name,
                     "nit": opt_res["nit"],
-                    "maxiter_used": opt_res["maxiter_used"],
-                    "hit_maxiter": opt_res["hit_maxiter"],
+                    "max_iter_used": opt_res["max_iter_used"],
+                    "hit_max_iter": opt_res["hit_max_iter"],
                     "max_grad": opt_res["max_grad"],
                     "use_prior": prior_use,
                 },
             )
 
-        _wrapped_solver._plugin_accepted_args = user_arg_names | {
-            "maxiter", "se", "use_prior", "cov", "ridge", "S_draws", "seed",
-        }
         register_solver(name)(_wrapped_solver)
         return fn
 
@@ -381,7 +381,7 @@ __all__ = [
     "SOLVER_REGISTRY",
     "VariationalContext",
     "VariationalProblem",
-    "adaptive_maxiter",
+    "adaptive_max_iter",
     "elbo_1d_gh",
     "gh_1d",
     "init_params",

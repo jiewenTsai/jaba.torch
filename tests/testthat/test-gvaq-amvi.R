@@ -27,8 +27,8 @@ test_that("iwvi(K = 1, rule = 'gh') and iwvi(amortized = TRUE) recover 2D correl
   )
   g <- jaba.graph::jaba_graph(m, dat)
 
-  fg <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 15L, S = 200L, seed = 909L))
-  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, points = 15L, hidden = 32L, steps = 200L, batch = 120L, polish = 25L, S = 200L, seed = 909L))
+  fg <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 15L, draws = 200L, seed = 909L))
+  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, n_points = 15L, hidden = 32L, max_iter = 200L, batch_size = 120L, polish = 25L, draws = 200L, seed = 909L))
 
   expect_true(fg$converged)
   expect_true(fa$converged)
@@ -73,8 +73,8 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
 
   f_ext <- jaba.graph::fit(
     g,
-    torch_solver("ext_custom_gvaq", file = py_plugin, points = 11L, maxiter = 100L,
-                 S = 200L, seed = 910L, custom_tag = "plugin_verified")
+    torch_solver("ext_custom_gvaq", file = py_plugin, n_points = 11L, max_iter = 100L,
+                 draws = 200L, seed = 910L, custom_tag = "plugin_verified")
   )
   expect_true(f_ext$converged)
   expect_equal(f_ext$diagnostics$custom_tag, "plugin_verified")
@@ -94,16 +94,16 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_false(grepl("eng\\._", paste(readLines(tpl_opt), collapse = "\n")))
   expect_false(grepl("eng\\._", paste(readLines(tpl_nn),  collapse = "\n")))
 
-  obj_fn <- register_torch_solver("tpl_obj", file = tpl_obj, gh_points = 11L)
-  opt_fn <- register_torch_solver("tpl_opt", file = tpl_opt, gh_points = 11L, steps = 120L, lr = 0.05)
-  nn_fn  <- register_torch_solver("tpl_nn",  file = tpl_nn,  gh_points = 11L, hidden = 24L, steps = 150L, lr = 0.03)
+  obj_fn <- register_torch_solver("tpl_obj", file = tpl_obj, n_points = 11L)
+  opt_fn <- register_torch_solver("tpl_opt", file = tpl_opt, n_points = 11L, max_iter = 120L, lr = 0.05)
+  nn_fn  <- register_torch_solver("tpl_nn",  file = tpl_nn,  n_points = 11L, hidden = 24L, max_iter = 150L, lr = 0.03)
   expect_true(all(c("tpl_obj", "tpl_opt", "tpl_nn") %in% list_torch_solvers()))
 
-  f_obj <- jaba.graph::fit(g, obj_fn(S = 150L, seed = 910L))
-  f_opt <- jaba.graph::fit(g, opt_fn(S = 150L, seed = 910L))
-  f_nn  <- jaba.graph::fit(g, nn_fn(S = 150L, seed = 910L))
+  f_obj <- jaba.graph::fit(g, obj_fn(draws = 150L, seed = 910L))
+  f_opt <- jaba.graph::fit(g, opt_fn(draws = 150L, seed = 910L))
+  f_nn  <- jaba.graph::fit(g, nn_fn(draws = 150L, seed = 910L))
   expect_true(f_obj$converged)
-  expect_gte(f_obj$diagnostics$maxiter_used, 400L)
+  expect_gte(f_obj$diagnostics$max_iter_used, 400L)
   expect_gt(cor(coef(f_obj), b_t), 0.85)
   expect_gt(cor(coef(f_opt), b_t), 0.85)
   expect_gt(cor(coef(f_nn),  b_t), 0.85)
@@ -119,26 +119,33 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "    z = ctx.sample_z(K)",
     "    return ctx.log_lik(z).mean(dim=1) + ctx.kl_neg"
   )
-  f_mc <- jaba.graph::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, S = 100L, seed = 910L))
+  f_mc <- jaba.graph::fit(g, torch_solver("mini_mc_elbo", code = mc_code, K = 12L, draws = 100L, seed = 910L))
   expect_true(f_mc$converged)
   expect_equal(f_mc$diagnostics$se_method, "schur")
   expect_gt(cor(coef(f_mc), b_t), 0.85)
   expect_true(all(is.finite(sqrt(diag(vcov(f_mc)))) & sqrt(diag(vcov(f_mc))) > 0))
 
-  # Adaptive default maxiter of the 1D-GH solver + hit_maxiter warning on tiny cap
-  f_auto <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 11L, S = 100L, seed = 910L))
+  # The default max_iter grows with the problem; a small one gives a warning
+  f_auto <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 11L, draws = 100L, seed = 910L))
   expect_true(f_auto$converged)
-  expect_gte(f_auto$diagnostics$maxiter_used, 400L)
+  expect_gte(f_auto$diagnostics$max_iter_used, 400L)
   expect_warning(
-    jaba.graph::fit(g, torch_solver("iwvi", K = 1L, rule = "gh", points = 11L, maxiter = 1L, S = 50L, seed = 910L)),
-    "reached maxiter = 1"
+    jaba.graph::fit(g, torch_solver("iwvi", K = 1L, rule = "gh", n_points = 11L, max_iter = 1L, draws = 50L, seed = 910L)),
+    "reached max_iter = 1"
   )
 
-  # Typo in plugin argument triggers a clear warning (also works on Tier-1 @variational_objective!)
-  expect_warning(
-    jaba.graph::fit(g, obj_fn(S = 50L, seed = 910L, gh_point_typo = 9L)),
-    "Unknown argument\\(s\\) ignored by solver 'tpl_obj'.*gh_point_typo"
+  # An unknown argument is an error, also for a plugin; a former name says the present one
+  expect_error(
+    jaba.graph::fit(g, obj_fn(draws = 50L, seed = 910L, gh_point_typo = 9L)),
+    "tpl_obj.*unknown argument `gh_point_typo`"
   )
+
+  expect_error(cvb(S = 10L), "`S` is now `draws`")
+  expect_error(iwvi(steps = 10L), "`steps` is now `max_iter`")
+  expect_error(iwvi(optimizer = "adam"), "there is no `optimizer`")
+  expect_error(iwvi(n_points = 9L), "does not use `n_points`")
+  expect_error(jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", lr = 0.1)), "does not use `lr`")
+  expect_error(jaba.graph::fit(g, torch_solver("cvb", S = 10L)), "`S` is now `draws`")
 
   # Runtime error inside plugin surfaces Python file/line traceback automatically
   bad_plugin <- tempfile(fileext = ".py")
@@ -167,11 +174,11 @@ test_that("the teaching plugins run from R and agree with iwvi()", {
     y ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
   }), d)
   plugin <- function(name) register_torch_solver(name, file = system.file("plugins", paste0(name, ".py"), package = "jaba.torch"))
-  ref <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 15L, S = 500L, seed = 1L))
-  f <- jaba.graph::fit(g, plugin("gvaq")(points = 15L, S = 500L, seed = 1L))
+  ref <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 15L, draws = 500L, seed = 1L))
+  f <- jaba.graph::fit(g, plugin("gvaq")(n_points = 15L, draws = 500L, seed = 1L))
   expect_equal(f$log_lik, ref$log_lik, tolerance = 1e-6)
-  expect_equal(jaba.graph::fit(g, plugin("gva")(K = 64L, S = 200L, seed = 1L))$log_lik, ref$log_lik, tolerance = 0.01)
-  am <- jaba.graph::fit(g, plugin("amvi")(steps = 150L, hidden = 32L, polish = 200L, S = 200L, seed = 1L))
+  expect_equal(jaba.graph::fit(g, plugin("gva")(K = 64L, draws = 200L, seed = 1L))$log_lik, ref$log_lik, tolerance = 0.01)
+  am <- jaba.graph::fit(g, plugin("amvi")(max_iter = 150L, hidden = 32L, polish = 200L, draws = 200L, seed = 1L))
   expect_equal(am$log_lik, ref$log_lik, tolerance = 1e-4)
   expect_true(all(is.finite(am$unit_scores$sd)))
 })

@@ -14,6 +14,7 @@ Supports:
 
 from __future__ import annotations
 
+import inspect
 import math
 import time
 from dataclasses import dataclass, field
@@ -58,6 +59,11 @@ from .sparse_hess import (
 torch.set_default_dtype(torch.float64)
 
 SUPPORTED_SCHEMA_MAJOR = 1
+RENAMED_ARGUMENTS = {
+    "points": "n_points", "n_gh": "n_points", "gh_points": "n_points", "outer_gh": "outer_n_points", "S": "draws", "S_draws": "draws",
+    "M": "outer_draws", "M_psis": "outer_draws", "fisher_mc_draws": "fisher_draws", "steps": "max_iter", "maxiter": "max_iter",
+    "batch": "batch_size", "threads": "num_threads",
+}
 SOLVER_REGISTRY: Dict[str, Callable[..., "FitResult"]] = {}
 
 
@@ -234,18 +240,18 @@ class GLLVAMPyTorchEngine:
         self,
         spec: Dict[str, Any],
         raw_data: Dict[str, np.ndarray],
-        n_gh: int = 11,
-        threads: int = 1,
+        n_points: int = 11,
+        num_threads: int = 1,
         device: str = "cpu",
     ):
         ensure_torch_2x()
-        if threads is not None and int(threads) > 0:
-            torch.set_num_threads(int(threads))
+        if num_threads is not None and int(num_threads) > 0:
+            torch.set_num_threads(int(num_threads))
         t0 = time.perf_counter()
         validate_spec(spec)
         self.device = resolve_device(device)
         self.spec = spec
-        self.n_gh = int(n_gh)
+        self.n_points = int(n_points)
         self.counts = spec["counts"]
         self.d_theta = int(self.counts["d_theta"])
         self.C_classes = int(self.counts["C_classes"])
@@ -437,7 +443,7 @@ class GLLVAMPyTorchEngine:
         self._max_r_ov = max((int(pk["r_max"]) for pk in self.outcome_packs.values()), default=1)
 
         if 1 <= self.d_theta <= 3:
-            Z_np, lw_np = gh_grid_nd(self.d_theta, self.n_gh)
+            Z_np, lw_np = gh_grid_nd(self.d_theta, self.n_points)
             log_phi_np = -0.5 * np.sum(Z_np**2, axis=1) - 0.5 * self.d_theta * _LOG_2PI
             self.Z_t = torch.as_tensor(Z_np, dtype=torch.float64, device=self.device)
             self.lw_adj_t = torch.as_tensor(lw_np - log_phi_np, dtype=torch.float64, device=self.device)
@@ -1885,14 +1891,14 @@ class GLLVAMPyTorchEngine:
         self,
         u: np.ndarray,
         h: np.ndarray,
-        fisher_mc_draws: int = 32,
+        fisher_draws: int = 32,
         seed: int = 1,
         as_sparse: bool = False,
     ) -> Any:
         """Strictly PSD Expected Observed Fisher MC via Common Random Numbers + matrix-free coloring."""
         if self.q_u == 0:
             return sparse.csc_matrix((0, 0), dtype=np.float64) if as_sparse else np.zeros((0, 0), dtype=np.float64)
-        M_mc = max(1, int(fisher_mc_draws))
+        M_mc = max(1, int(fisher_draws))
         rng = np.random.default_rng(int(seed) + 7919)
         gen = torch.Generator(device=self.device).manual_seed(int(seed) + 7919)
 
@@ -1990,7 +1996,7 @@ class GLLVAMPyTorchEngine:
         z_cache: Any = None,
         curvature: str = "auto",
         louis_gamma: Optional[float] = None,
-        fisher_mc_draws: int = 32,
+        fisher_draws: int = 32,
         seed: int = 1,
         sparse_curvature: Any = "auto",
     ) -> Tuple[Any, Dict[str, Any]]:
@@ -1998,7 +2004,7 @@ class GLLVAMPyTorchEngine:
         with compiled_kernels(False):
             return self._curvature_u_impl(
                 u, h, z_cache=z_cache, curvature=curvature,
-                louis_gamma=louis_gamma, fisher_mc_draws=fisher_mc_draws,
+                louis_gamma=louis_gamma, fisher_draws=fisher_draws,
                 seed=seed, sparse_curvature=sparse_curvature,
             )
 
@@ -2009,7 +2015,7 @@ class GLLVAMPyTorchEngine:
         z_cache: Any = None,
         curvature: str = "auto",
         louis_gamma: Optional[float] = None,
-        fisher_mc_draws: int = 32,
+        fisher_draws: int = 32,
         seed: int = 1,
         sparse_curvature: Any = "auto",
     ) -> Tuple[Any, Dict[str, Any]]:
@@ -2055,7 +2061,7 @@ class GLLVAMPyTorchEngine:
             if use_sparse:
                 L_sp, perm_sp, ld_sp, damp_sp = rcm_cholesky(H, min_eig=1e-6, return_info=True)
                 if damp_sp > 0.0 and louis_gamma is None:
-                    H_fb = self._fisher_mc_u(u, h, fisher_mc_draws=fisher_mc_draws, seed=seed, as_sparse=True)
+                    H_fb = self._fisher_mc_u(u, h, fisher_draws=fisher_draws, seed=seed, as_sparse=True)
                     L_fb, perm_fb, ld_fb, damp_fb = rcm_cholesky(H_fb, min_eig=1e-6, return_info=True)
                     return H_fb, {
                         "curvature_requested": curv_req,
@@ -2063,7 +2069,7 @@ class GLLVAMPyTorchEngine:
                         "damping_added": float(damp_fb),
                         "fallback_to_fisher_mc": True,
                         "louis_gamma": gamma,
-                        "fisher_mc_draws": int(fisher_mc_draws),
+                        "fisher_draws": int(fisher_draws),
                         "sparse_curvature": True,
                         "banded_cholesky": isinstance(L_fb, BandedCholeskyFactor),
                         "_pre_factor": (L_fb, perm_fb, ld_fb),
@@ -2082,14 +2088,14 @@ class GLLVAMPyTorchEngine:
             min_eig = float(np.min(np.linalg.eigvalsh(0.5 * (H + H.T))))
             if min_eig <= 1e-8:
                 if louis_gamma is None:
-                    H_fb = self._fisher_mc_u(u, h, fisher_mc_draws=fisher_mc_draws, seed=seed)
+                    H_fb = self._fisher_mc_u(u, h, fisher_draws=fisher_draws, seed=seed)
                     return H_fb, {
                         "curvature_requested": curv_req,
                         "curvature_used": "fisher_mc",
                         "damping_added": 0.0,
                         "fallback_to_fisher_mc": True,
                         "louis_gamma": gamma,
-                        "fisher_mc_draws": int(fisher_mc_draws),
+                        "fisher_draws": int(fisher_draws),
                         "sparse_curvature": False,
                     }
                 damp = float(max(1e-6 - min_eig, 0.0))
@@ -2111,13 +2117,13 @@ class GLLVAMPyTorchEngine:
                 "sparse_curvature": False,
             }
 
-        H_mc = self._fisher_mc_u(u, h, fisher_mc_draws=fisher_mc_draws, seed=seed, as_sparse=use_sparse)
+        H_mc = self._fisher_mc_u(u, h, fisher_draws=fisher_draws, seed=seed, as_sparse=use_sparse)
         return H_mc, {
             "curvature_requested": curv_req,
             "curvature_used": "fisher_mc",
             "damping_added": 0.0,
             "fallback_to_fisher_mc": False,
-            "fisher_mc_draws": int(fisher_mc_draws),
+            "fisher_draws": int(fisher_draws),
             "sparse_curvature": bool(use_sparse),
         }
 
@@ -2360,21 +2366,22 @@ class GLLVAMPyTorchEngine:
                 h0[a:b] = 0.0
         return u0, h0
 
-    def fit(self, method: str = "cvb", **kwargs: Any) -> FitResult:
+    def fit(self, method: str = "cvb", compile: Any = "auto", **kwargs: Any) -> FitResult:
+        """Run a solver of the registry; `kwargs` are its own arguments, and one it does not know is an error."""
         if method not in SOLVER_REGISTRY:
-            raise ValueError(
-                f"Unknown solver '{method}'. Registered solvers: {sorted(SOLVER_REGISTRY)}."
-            )
-        compile_opt = kwargs.get("compile", "auto")
-        n_obs_tot = int(sum(int(ov.get("n_obs", 0)) for ov in self.outcomes))
-        steps_hint = int(kwargs.get("steps", 0) or kwargs.get("maxiter", 0) or 0)
-        use_compile = resolve_compile_flag(compile_opt, n_obs=n_obs_tot, steps=steps_hint, device=self.device)
-        kwargs_call = dict(kwargs)
-        kwargs_call["_use_compile"] = use_compile
-        with compiled_kernels(use_compile):
-            res = SOLVER_REGISTRY[method](self, **kwargs_call)
-        res.diagnostics["torch_version"] = str(torch.__version__)
-        res.diagnostics["torch_compile"] = bool(use_compile)
+            raise ValueError(f"Unknown solver '{method}'. Registered solvers: {sorted(SOLVER_REGISTRY)}.")
+        solver = SOLVER_REGISTRY[method]
+        known = inspect.signature(solver).parameters
+        for k in kwargs:
+            if k in RENAMED_ARGUMENTS and k not in known:
+                raise TypeError(f"{method}(): `{k}` is now `{RENAMED_ARGUMENTS[k]}`.")
+            if k not in known and all(p.kind != inspect.Parameter.VAR_KEYWORD for p in known.values()):
+                raise TypeError(f"{method}(): unknown argument `{k}`; it has {', '.join(list(known)[1:])}.")
+        n_obs = sum(int(ov.get("n_obs", 0)) for ov in self.outcomes)
+        self.use_compile = resolve_compile_flag(compile, n_obs=n_obs, device=self.device)
+        with compiled_kernels(self.use_compile):
+            res = solver(self, **kwargs)
+        res.diagnostics.update(torch_version=str(torch.__version__), torch_compile=self.use_compile)
         return res
 
 
