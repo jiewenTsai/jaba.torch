@@ -46,12 +46,15 @@ from .sparse_hess import (
     BandedCholeskyFactor,
     eval_colored_hessian,
     greedy_distance2_coloring,
+    star_coloring,
     half_logdet,
     probe_hessian_sparsity,
     quad_form_from_rcm_cholesky,
     rcm_cholesky,
     sample_from_rcm_cholesky,
     solve_from_rcm_cholesky,
+    unwhiten,
+    whiten_gradient,
 )
 
 torch.set_default_dtype(torch.float64)
@@ -466,6 +469,7 @@ class GLLVAMPyTorchEngine:
             _COLORING_CACHE[ckey] = cached_grp
         self.color_groups = cached_grp
         self.n_colors = len(self.color_groups)
+        self._groups_cache: Any = None
         self.compile_sec = time.perf_counter() - t0
 
     def _probe_hessian_pattern(self) -> Dict[str, np.ndarray]:
@@ -686,7 +690,11 @@ class GLLVAMPyTorchEngine:
         extra_t = {ek: efn(env, l1_tensors, n_units) for ek, efn in extra_fns.items()} if extra_fns else {}
         return eta_t, extra_t
 
-    def _unit_log_joint_cont(
+    def _unit_log_joint_cont(self, z_theta: torch.Tensor, param_env: Dict[str, torch.Tensor], **kw: Any) -> torch.Tensor:
+        lp_z = -0.5 * (z_theta**2).sum(dim=2) - 0.5 * self.d_theta * _LOG_2PI
+        return sum(e.sum(dim=2) for e in self._unit_elements(z_theta, param_env, **kw)) + lp_z
+
+    def _unit_elements(
         self,
         z_theta: torch.Tensor,
         param_env: Dict[str, torch.Tensor],
@@ -695,15 +703,15 @@ class GLLVAMPyTorchEngine:
         disc_spec: Optional[Dict[str, Any]] = None,
         disc_c_idx: Optional[int] = None,
         disc_A_t: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+    ) -> List[torch.Tensor]:
+        """Terms of log p(y_i, class | z_i), each [B, Q, K]: one per response, and the class probability."""
         B, Q = z_theta.shape[0], z_theta.shape[1]
         l1_tensors = self._build_l1_cont_tensors(z_theta, param_env, unit_idx=unit_idx, disc_state=disc_state)
-        ll_total = torch.zeros((B, Q), dtype=torch.float64, device=self.device)
+        out: List[torch.Tensor] = []
 
         if disc_spec is not None and disc_c_idx is not None:
-            ll_total = ll_total + self._eval_disc_logp_for_state(
-                disc_spec, disc_c_idx, disc_A_t, param_env, l1_tensors, B
-            )
+            lp_c = self._eval_disc_logp_for_state(disc_spec, disc_c_idx, disc_A_t, param_env, l1_tensors, B)
+            out.append(lp_c.expand(B, Q).unsqueeze(2))
 
         for ov in self.outcomes:
             pk = self.outcome_packs[ov["name"]]
@@ -724,10 +732,8 @@ class GLLVAMPyTorchEngine:
             y_t = sub_obs[ov["name"]]
             eta_t, extra_t = self._eval_outcome_asts(pk, sub_obs, l1_tensors, B)
             ll_elem = outcome_loglik_safe(y_t, eta_t, vmask, ov["dist"], ov["link"], extra_t)
-            ll_total = ll_total + ll_elem.sum(dim=2)
-
-        lp_z = -0.5 * (z_theta**2).sum(dim=2) - 0.5 * self.d_theta * _LOG_2PI
-        return ll_total + lp_z
+            out.append(ll_elem.expand(B, Q, -1))
+        return out
 
     def _solve_unit_modes(
         self,
@@ -1081,9 +1087,120 @@ class GLLVAMPyTorchEngine:
                 sds.append(torch.sqrt(var).cpu().numpy())
             return np.column_stack(means), np.column_stack(sds)
 
+    def _layer1_grids(self, frozen: Dict[str, Any]) -> List[Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]]:
+        """(nodes z [N, S, d], weights [N, S], arguments of the class) for each class of a frozen Layer 1 posterior."""
+        r = frozen["r_post"]
+        if frozen["mode"] == "cont":
+            return [(frozen["z_grid"], r, {})]
+        out, S = [], r.shape[1] // len(frozen["states"])
+        for c, c_val in enumerate(frozen["states"]):
+            z = frozen["z_grids"][c] if frozen["mode"] == "hybrid" else r.new_zeros((self.n_units, 1, 0))
+            kw = dict(disc_state={frozen["spec_d"]["var"]: c_val}, disc_spec=frozen["spec_d"], disc_c_idx=c, disc_A_t=frozen["A_t"])
+            out.append((z, r[:, c * S : (c + 1) * S], kw))
+        return out
+
+    def _response_groups(self, u: np.ndarray, h_t: torch.Tensor, grids: List[Any]) -> Tuple[List[torch.Tensor], List[np.ndarray]]:
+        """Groups of parameters that no response shares, so one derivative serves the whole group.
+
+        Returns `owner` (for each group, the parameter [N, K] that each response depends on, or -1) and the coloring of
+        the complete-data Hessian: two parameters are linked when a response or a prior depends on both.
+        """
+        if self._groups_cache is not None:
+            return self._groups_cache
+        q, rng = self.q_u, np.random.default_rng(12345)
+        u_t = torch.as_tensor(u + rng.normal(0.0, 0.05, size=q), device=self.device).requires_grad_(True)
+        env, lp_u, _ = self._unpack_env(u_t, h_t)
+        touched = None
+        for z, _, kw in grids:
+            z1 = torch.as_tensor(rng.normal(size=(self.n_units, 1, z.shape[2])), device=self.device)
+            el = torch.cat(self._unit_elements(z1, env, **kw), dim=2)[:, 0, :]
+            w, g = self._prepare_double_reverse(el, u_t)
+            t = torch.stack([torch.autograd.grad(g, w, e, retain_graph=True)[0] != 0.0 for e in torch.eye(q, dtype=torch.float64, device=self.device)])
+            touched = t if touched is None else touched | t
+        owner: List[torch.Tensor] = []
+        for j in range(q):
+            for o in owner:
+                if bool((o[touched[j]] < 0).all()):
+                    break
+            else:
+                o = torch.full(touched.shape[1:], -1, dtype=torch.long, device=self.device)
+                owner.append(o)
+            o[touched[j]] = j
+        flat = touched.reshape(q, -1).to(torch.float32)
+        link = ((flat @ flat.T) > 0).cpu().numpy()
+        gp = torch.autograd.grad(lp_u, u_t, create_graph=True)[0]
+        if gp.requires_grad:
+            link |= np.stack([torch.autograd.grad(gp, u_t, e, retain_graph=True)[0].cpu().numpy() != 0.0 for e in torch.eye(q, dtype=torch.float64, device=self.device)])
+        self._groups_cache = (owner, star_coloring(link), link)
+        return self._groups_cache
+
+    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> Optional[np.ndarray]:
+        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior.
+
+        None when a random direction shows that the groups of `_response_groups()` do not hold at this point.
+        """
+        q = self.q_u
+        h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device)
+        grids = self._layer1_grids(self._freeze_layer1_posterior(u, h, z_cache=z_cache))
+        owner, (groups, hub), link = self._response_groups(u, h_t, grids)
+        A, Av = np.zeros((q, len(groups))), np.zeros(q)
+        cov = torch.zeros((q, q), dtype=torch.float64, device=self.device)
+        seeds = torch.zeros((len(groups), q), dtype=torch.float64, device=self.device)
+        for c, grp in enumerate(groups):
+            seeds[c, grp] = 1.0
+        v = torch.as_tensor(np.random.default_rng(1).normal(size=q), device=self.device)
+        size = sum(z.shape[1] for z, _, _ in grids) * owner[0].shape[1] if owner else 1
+        chunk = max(32, int(1_500_000 // max(1, size)))
+        for i0 in range(0, self.n_units, chunk):
+            idx = torch.arange(i0, min(self.n_units, i0 + chunk), device=self.device)
+            B = len(idx)
+            u_t = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(True)
+            env, lp_u, _ = self._unpack_env(u_t, h_t)
+            loss = -lp_u if i0 == 0 else 0.0 * lp_u
+            mean = torch.zeros((q, B), dtype=torch.float64, device=self.device)
+            for z, r, kw in grids:
+                el = torch.cat(self._unit_elements(z[idx], env, unit_idx=idx, **kw), dim=2)
+                S, K, r_b = el.shape[1], el.shape[2], r[idx]
+                loss = loss - (r_b.unsqueeze(2) * el).sum()
+                w, g = self._prepare_double_reverse(el, u_t)
+                G = torch.zeros((q * B, S), dtype=torch.float64, device=self.device)
+                rows = torch.arange(B, device=self.device).unsqueeze(1).expand(B, K)
+                for o in owner:
+                    o_b = o[idx]
+                    use = o_b >= 0
+                    pick = torch.zeros(q, dtype=torch.float64, device=self.device)
+                    pick[o[o >= 0]] = 1.0
+                    d = torch.autograd.grad(g, w, pick, retain_graph=True)[0]
+                    G.index_add_(0, (o_b * B + rows)[use], d.transpose(1, 2)[use])
+                G = G.reshape(q, B, S)
+                dv = torch.autograd.grad(g, w, v, retain_graph=True)[0].sum(dim=2)
+                if not torch.allclose(torch.einsum("qbs,q->bs", G, v), dv, rtol=1e-7, atol=1e-7):
+                    return None
+                mean += (G * r_b).sum(dim=2)
+                G = (G * r_b.sqrt()).reshape(q, -1)
+                cov += G @ G.T
+            cov -= mean @ mean.T
+            g = torch.autograd.grad(loss, u_t, create_graph=True)[0]
+            for c in range(len(groups)):
+                A[:, c] += torch.autograd.grad(g, u_t, seeds[c], retain_graph=True)[0].cpu().numpy()
+            Av += torch.autograd.grad(g, u_t, v)[0].cpu().numpy()
+        H = np.zeros((q, q))
+        for c, grp in enumerate(groups):
+            for j in grp:
+                H[link[j], j] = A[link[j], c]
+        H[hub] = H[:, hub].T
+        if not np.allclose(H @ v.cpu().numpy(), Av, rtol=1e-7, atol=1e-7 * max(1.0, float(np.abs(H).max()))):
+            return None
+        H -= cov.cpu().numpy()
+        return 0.5 * (H + H.T)
+
     def _hessian_u(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
         if self.q_u == 0:
             return np.zeros((0, 0), dtype=np.float64)
+        if self.d_theta > 0 or self.C_classes > 1:
+            H = self._louis_hessian(u, h, z_cache)
+            if H is not None:
+                return H
         _, g0, _, z_ref = self.eval_neg_log_post(u, h, z_cache=z_cache, need_grad=True, newton_steps=2)
 
         def grad_u(u_vec: np.ndarray) -> np.ndarray:
@@ -2249,6 +2366,8 @@ def solve_cvb(
     **_: Any,
 ) -> FitResult:
     """3-Layer Collapsed Variational / Quadrature-Laplace Bayes solver."""
+    if eng.d_theta > 0 and eng.n_gh < 3:  # the nodes are held in the gradient, which is right only when the rule is accurate
+        raise ValueError(f"cvb() needs at least 3 quadrature points per latent dimension (got {eng.n_gh}); 7 or more is advised.")
     t0 = time.perf_counter()
     S_draws = max(2, int(S_draws))
     rng = np.random.default_rng(int(seed))
@@ -2259,6 +2378,7 @@ def solve_cvb(
         else (torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device) if eng.d_theta > 0 else None)
     )
     z_anchor = [z_zero]
+    factor_anchor: List[Any] = [None]
     last_curv_meta: List[Dict[str, Any]] = [{
         "curvature_requested": str(curvature).lower(),
         "curvature_used": (
@@ -2283,19 +2403,24 @@ def solve_cvb(
             return -val, np.zeros(0), np.zeros((0, 0)), np.zeros(0, dtype=np.int64), z_out, True
 
         z_cur = [z_anchor[0]]
+        # Search in the coordinates x of u = u_start + H^-1/2 x, with the latest curvature H: there the loss is close to round
+        fac = factor_anchor[0]
 
-        def obj_u(u_vec: np.ndarray):
+        def obj_x(x: np.ndarray):
+            u_vec = u_start + (x if fac is None else unwhiten(*fac, x))
             val, gu, _, z_new = eng.eval_neg_log_post(u_vec, h_vec, z_cache=z_cur[0], need_grad=True)
             z_cur[0] = z_new
-            return val, gu
+            return val, gu if fac is None else whiten_gradient(*fac, gu)
 
         r_u = optimize.minimize(
-            obj_u, u_start.copy(), method="L-BFGS-B", jac=True,
-            options={"ftol": 1e-10, "gtol": gtol, "maxiter": maxiter},
+            obj_x, np.zeros(eng.q_u), method="L-BFGS-B", jac=True,
+            options={"ftol": 1e-15, "gtol": gtol, "maxiter": maxiter},
         )
-        u_star = r_u.x
+        u_star = u_start + (r_u.x if fac is None else unwhiten(*fac, r_u.x))
         z_anchor[0] = z_cur[0]
         L_perm, perm, logdet_H, c_meta = factor_at(u_star, h_vec, z_cur[0], curv_override)
+        if c_meta["damping_added"] == 0.0:
+            factor_anchor[0] = (L_perm, perm)
         if curv_override is None:
             last_curv_meta[0] = c_meta
         log_post_h = -float(r_u.fun) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet_H
@@ -2464,15 +2589,18 @@ def solve_cvb(
     else:
         def neg_marginal_h_opt(h_vec: np.ndarray) -> float:
             lp, u_s, _, _, _, _ = solve_layer2(
-                h_vec, u_mode_anchor[0], gtol=1e-4, maxiter=inner_maxit, curv_override=outer_prop_curv
+                h_vec, u_mode_anchor[0], gtol=1e-6, maxiter=inner_maxit, curv_override=outer_prop_curv
             )
             if np.all(np.isfinite(u_s)):
                 u_mode_anchor[0] = u_s
             return -lp
 
+        # Central differences: the bias of a forward difference grows with the data and the search would never stop
+        steps = 1e-3 * np.eye(eng.dim_h)
         res_h = optimize.minimize(
             neg_marginal_h_opt, h_init, method="BFGS",
-            options={"gtol": 2e-3, "eps": 2e-3, "maxiter": 25},
+            jac=lambda h_vec: np.array([neg_marginal_h_opt(h_vec + e) - neg_marginal_h_opt(h_vec - e) for e in steps]) / 2e-3,
+            options={"gtol": 5e-3, "maxiter": 25},
         )
         h_hat = res_h.x
         lp0, u_hat_mode, L_perm_mode, perm_mode, z_hat_mode, ok_mode = solve_layer2(
@@ -2482,7 +2610,7 @@ def solve_cvb(
 
         def neg_marginal_h_fixed(h_vec: np.ndarray) -> float:
             lp, _, _, _, _, _ = solve_layer2(
-                h_vec, u_hat_mode, gtol=1e-5, maxiter=inner_maxit, curv_override=outer_prop_curv
+                h_vec, u_hat_mode, gtol=1e-6, maxiter=inner_maxit, curv_override=outer_prop_curv
             )
             return -lp
 
@@ -2514,7 +2642,6 @@ def solve_cvb(
         k_stop=k_stop,
         S_draws=S_draws,
         rng=rng,
-        check_heavy_tails=True,
         k_stop_hint="Fallback: run fit(g, jaba.rcpp::gibbs()).",
     )
     draws_u = outer_res["draws_u"]
@@ -2535,7 +2662,10 @@ def solve_cvb(
     # The gradient in h is a forward difference whose bias grows with the information in the data, so
     # measure what is left of it in posterior sds: g' H^-1 g is the squared distance to the mode
     g_h = np.asarray(res_h.jac, dtype=np.float64)[-eng.dim_h:]
-    outer_ok = bool((res_h.success or g_h @ np.linalg.solve(H_h, g_h) < 0.05) and ok_mode and np.isfinite(log_ev))
+    outer_ok = bool(
+        (res_h.success or g_h @ np.linalg.solve(H_h, g_h) < 0.05)
+        and np.linalg.eigvalsh(H_h)[0] > 0.0 and ok_mode and np.isfinite(log_ev)
+    )
     return FitResult(
         par_names=eng.par_names,
         estimate=est,

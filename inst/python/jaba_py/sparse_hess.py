@@ -54,6 +54,20 @@ def greedy_distance2_coloring(
     return [np.where(color == c)[0] for c in range(n_colors)]
 
 
+def star_coloring(link: np.ndarray) -> Tuple[List[np.ndarray], np.ndarray]:
+    """Groups of columns of a symmetric matrix that one product each recovers, and the mask of its hubs.
+
+    A hub is linked to many columns (a regression weight). It gets a group of its own, and its row is read from its
+    column, so it does not keep the other columns apart.
+    """
+    q = len(link)
+    link = link | np.eye(q, dtype=bool)
+    hub = link.sum(axis=1) > max(8.0, 2.0 * np.sqrt(q))
+    free = np.where(~hub)[0]
+    rows, cols = np.nonzero(link[np.ix_(free, free)])
+    return [np.array([j]) for j in np.where(hub)[0]] + [free[g] for g in greedy_distance2_coloring(len(free), rows, cols)], hub
+
+
 def probe_hessian_sparsity(
     grad_fn: Callable[[np.ndarray], np.ndarray],
     x_probe: np.ndarray,
@@ -250,6 +264,7 @@ def rcm_cholesky(
             jitter = min_eig if jitter == 0.0 else jitter * 10.0
 
     evals, evecs = linalg.eigh(Hp)
+    min_eig = max(float(min_eig), 1e-12 * float(evals[-1]))  # smaller ones are rounding error
     damping = float(max(0.0, float(min_eig) - float(evals[0])))
     evals_clamped = np.maximum(evals, min_eig)
     Hp_pd = (evecs * evals_clamped[None, :]) @ evecs.T
@@ -271,27 +286,34 @@ def sample_from_rcm_cholesky(
     q = len(mean)
     if q == 0:
         return np.zeros((n_draws, 0), dtype=np.float64)
-    eps = rng.standard_normal((q, n_draws))
+    return mean[None, :] + unwhiten(L_perm, perm, rng.standard_normal((q, n_draws))).T
+
+
+def unwhiten(L_perm: Any, perm: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """u = H^{-1/2} x (a vector, or one column each), so u'Hu = x'x and a standard normal x gives u ~ N(0, H^{-1})."""
     if isinstance(L_perm, BandedCholeskyFactor):
-        bw = L_perm.bw
-        cb = L_perm.cb
+        bw, q = L_perm.bw, L_perm.q
         ub = np.zeros((bw + 1, q), dtype=np.float64)
         for k in range(bw + 1):
-            if k == 0:
-                ub[bw, :] = cb[0, :]
-            else:
-                ub[bw - k, k:] = cb[k, : q - k]
-        delta_perm = linalg.solve_banded((0, bw), ub, eps)
+            ub[bw - k, k:] = L_perm.cb[k, : q - k]
+        v = linalg.solve_banded((0, bw), ub, x)
     else:
-        delta_perm = linalg.solve_triangular(L_perm.T, eps, lower=False)
-    delta = np.empty_like(delta_perm)
-    delta[perm, :] = delta_perm
-    return mean[None, :] + delta.T
+        v = linalg.solve_triangular(L_perm.T, x, lower=False)
+    u = np.empty_like(v)
+    u[perm] = v
+    return u
 
 
 def half_logdet(L_perm: Any) -> float:
     """log|H| / 2 from the dense or banded Cholesky factor of H."""
     return float(np.sum(np.log(L_perm.cb[0] if isinstance(L_perm, BandedCholeskyFactor) else np.diag(L_perm))))
+
+
+def whiten_gradient(L_perm: Any, perm: np.ndarray, g: np.ndarray) -> np.ndarray:
+    """Gradient with respect to the x of `unwhiten()`."""
+    if isinstance(L_perm, BandedCholeskyFactor):
+        return linalg.solve_banded((L_perm.bw, 0), L_perm.cb, g[perm])
+    return linalg.solve_triangular(L_perm, g[perm], lower=True)
 
 
 def solve_from_rcm_cholesky(L_perm: Any, perm: np.ndarray, rhs: np.ndarray) -> np.ndarray:

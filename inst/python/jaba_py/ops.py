@@ -14,7 +14,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy import linalg as _sp_linalg
+from scipy import linalg as _sp_linalg, stats
 import torch
 import torch.nn.functional as F
 
@@ -943,7 +943,7 @@ def outcome_loglik_safe(
 
 
 # ---------------------------------------------------------------------------
-# Shared Layer 3 Outer Integration Primitives (AGHQ + Antithetic Vehtari PSIS)
+# Shared Layer 3 Outer Integration Primitives (AGHQ + PSIS)
 # ---------------------------------------------------------------------------
 
 def finite_diff_hessian(
@@ -988,15 +988,14 @@ def integrate_layer3_outer(
     k_stop: float = 0.7,
     S_draws: int = 1000,
     rng: np.random.Generator,
-    check_heavy_tails: bool = True,
     k_stop_hint: str = "",
 ) -> Dict[str, Any]:
     """
     Shared Layer 3 outer hyperparameter integration and joint posterior resampling.
 
     Supports product adaptive Gauss-Hermite quadrature (`aghq`, default for `dim_h <= 3`)
-    and antithetic Normal + Student-t(df=6) Vehtari PSIS importance sampling (`psis`,
-    default for `dim_h > 3`) with optional heavy-tail axis scale inflation.
+    and Pareto-smoothed importance sampling from a product of split t distributions (`psis`,
+    default for `dim_h > 3`).
 
     `eval_node(h_vec, maxiter)` must return `(log_post_h, u_star, factor_obj, ok_flag)`.
     `sample_node(factor_obj, u_star, n_rows, rng)` must return `[n_rows, q_u]` draws.
@@ -1033,41 +1032,23 @@ def integrate_layer3_outer(
         log_ev = mx + float(np.log(np.sum(np.exp(log_unnorm - mx))))
         weights = np.exp(log_unnorm - log_ev)
     else:
-        df_t = 6.0
-        scale_mult = np.ones(dim_h, dtype=np.float64)
-        if check_heavy_tails:
-            for k_ax in range(dim_h):
-                e_ax = np.zeros(dim_h, dtype=np.float64)
-                e_ax[k_ax] = 2.5
-                lp_p, _, _, _ = eval_node(h_hat + S_h @ e_ax, 100)
-                lp_m, _, _, _ = eval_node(h_hat - S_h @ e_ax, 100)
-                if max(lp_p - lp0, lp_m - lp0) > -2.0:
-                    scale_mult[k_ax] = 1.25
-        S_prop = S_h * scale_mult[None, :]
-        log_det_Sprop = float(np.sum(np.log(np.diag(S_prop))))
-
-        half_M = max(32, int(M_psis) // 2)
-        M_norm = half_M // 2
-        M_t = half_M - M_norm
-        w_mix_norm = float(M_norm) / float(half_M)
-        w_mix_t = float(M_t) / float(half_M)
-        z_norm_half = rng.standard_normal((M_norm, dim_h))
-        z_t_raw = rng.standard_normal((M_t, dim_h))
-        chi_t = rng.chisquare(df_t, size=(M_t, 1))
-        Z_half = np.vstack([z_norm_half, z_t_raw / np.sqrt(chi_t / df_t)])
+        # Each axis gets its own t(5), with a width per side from the drop at 4 sds: a log sd whose prior sd may be
+        # zero has a long left tail only. Mirrored Sobol points.
+        df_t, half_M = 5.0, max(32, int(M_psis) // 2)
+        width = np.ones((2, dim_h), dtype=np.float64)
+        for k_ax in range(dim_h):
+            for side, sign in enumerate((1.0, -1.0)):
+                drop = lp0 - eval_node(h_hat + 4.0 * sign * S_h[:, k_ax], 100)[0]
+                width[side, k_ax] = np.clip(4.0 / math.sqrt(2.0 * max(drop, 1e-9)), 1.0, 3.0) if np.isfinite(drop) else 1.0
+        sobol = torch.quasirandom.SobolEngine(dim_h, scramble=True, seed=int(rng.integers(2**31)))
+        unif = np.clip(sobol.draw(half_M, dtype=torch.float64).numpy(), 1e-9, 1.0 - 1e-9)
+        Z_half = stats.t.ppf(unif, df_t)
         Z_all = np.vstack([Z_half, -Z_half])
         M = int(Z_all.shape[0])
+        width_all = np.where(Z_all > 0.0, width[0], width[1])
+        log_q_h = (stats.t.logpdf(Z_all, df_t) - np.log(width_all)).sum(axis=1) - log_det_S
 
-        r2 = np.sum(Z_all ** 2, axis=1)
-        lp_n = -0.5 * r2 - 0.5 * dim_h * _LOG_2PI
-        lp_t = (
-            math.lgamma(0.5 * (df_t + dim_h)) - math.lgamma(0.5 * df_t)
-            - 0.5 * dim_h * math.log(df_t * math.pi)
-            - 0.5 * (df_t + dim_h) * np.log1p(r2 / df_t)
-        )
-        log_q_h = np.logaddexp(math.log(w_mix_norm) + lp_n, math.log(w_mix_t) + lp_t) - log_det_Sprop
-
-        H_nodes = h_hat[None, :] + Z_all @ S_prop.T
+        H_nodes = h_hat[None, :] + (Z_all * width_all) @ S_h.T
         log_posts = np.zeros(M, dtype=np.float64)
         u_stars = np.zeros((M, int(q_u)), dtype=np.float64)
         factors = []

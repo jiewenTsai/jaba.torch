@@ -48,7 +48,7 @@ iwvi(
 )
 }
 \arguments{
-\item{points}{Quadrature points per continuous Layer 1 dimension.}
+\item{points}{Quadrature points per continuous Layer 1 dimension (at least 3 for \code{cvb()}).}
 \item{outer_method}{Layer 3 integration rule: \code{"auto"}, \code{"aghq"}, or \code{"psis"}.}
 \item{outer_gh}{Quadrature points per Layer 3 dimension when using \code{"aghq"}.}
 \item{S}{Number of posterior draws.}

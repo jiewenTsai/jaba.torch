@@ -19,7 +19,7 @@
 #' To add a method of your own, see [register_torch_solver()] and the three commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
 #'
-#' @param points Quadrature points per continuous Layer 1 dimension (default `11L`).
+#' @param points Quadrature points per continuous Layer 1 dimension (default `11L`, at least 3 for `cvb()`).
 #' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
 #'   `"aghq"`, or `"psis"`.
 #' @param outer_gh Quadrature points per Layer 3 dimension when using `"aghq"` (default `5L`).
