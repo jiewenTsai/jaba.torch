@@ -346,7 +346,7 @@ def _compute_schur_vcov(
     return sample_from_rcm_cholesky(L_perm, perm, psi_hat, draws, rng), {
         "se_method": "schur",
         "se_sec": time.perf_counter() - t0,
-        "schur_damping": float(damp),
+        "damping_added": float(damp),
         "schur_min_eig_phi": float(min_eig_phi),
         "schur_item_sliced": own is not None,
     }
@@ -526,8 +526,8 @@ class _Variational:
     def _hessian_draws(
         self, loss: Callable[..., torch.Tensor], psi: np.ndarray, phi: np.ndarray,
         chunks: Sequence[Optional[slice]], coloring: Any, draws: int,
-    ) -> np.ndarray:
-        """Normal draws of psi from the curvature at fixed phi, by differences of the gradient; u and h apart."""
+    ) -> Tuple[np.ndarray, float]:
+        """Normal draws of psi from the curvature at fixed phi, by differences of the gradient, u and h apart; the damping added."""
         q, m = self.q_u, self.dim_h
 
         def grad(u: np.ndarray, h: np.ndarray) -> np.ndarray:
@@ -536,7 +536,9 @@ class _Variational:
         u, h = psi[:q], psi[q:]
         H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, coloring)
         H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, distance2_coloring(np.ones((m, m), dtype=bool)), eps=1e-4)
-        return np.hstack([sample_from_rcm_cholesky(*rcm_cholesky(H)[:2], x, draws, self.rng) for H, x in ((H_u, u), (H_h, h))])
+        factors = [rcm_cholesky(H, return_info=True) for H in (H_u, H_h)]
+        x = [sample_from_rcm_cholesky(L, perm, mean, draws, self.rng) for (L, perm, *_), mean in zip(factors, (u, h))]
+        return np.hstack(x), max(f[3] for f in factors)
 
     def _finish(
         self, psi: np.ndarray, phi: np.ndarray, log_evidence: float, converged: bool, draws: int, diagnostics: Dict[str, Any],
@@ -551,13 +553,13 @@ class _Variational:
         if se == "schur":
             x, meta = _compute_schur_vcov(self.eng, loss, psi, phi, draws, self.rng, **schur)
         elif self.p_psi > 0 and se != "none":
-            x = self._hessian_draws(loss, psi, phi, chunks, coloring, draws)
-            meta = {"se_method": se, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}
+            x, damping = self._hessian_draws(loss, psi, phi, chunks, coloring, draws)
+            meta = {"se_method": se, "damping_added": damping, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}
         if units is None:
             mu, _, L = unpack_variational(self._tensor(phi), self.d_theta, self.full_cov)
             units = unit_scores(self.eng, mu, L, *self._tensor(psi).split([self.q_u, self.dim_h]))
         return pack_fit_result(
-            self.eng, psi, log_evidence, converged,
+            self.eng, psi, log_evidence, converged and meta.get("damping_added", 0.0) <= 1e-3,  # a mode has positive curvature
             draws_u=None if x is None else x[:, : self.q_u], draws_h=None if x is None else x[:, self.q_u :],
             draws=draws, unit_mean=units[0], unit_sd=units[1],
             diagnostics={
@@ -579,7 +581,7 @@ class _Variational:
 
 def _solve_iwvi_mc(
     eng: GLLVAMPyTorchEngine, K: int, batch_size: int, max_iter: int, lr: float, draws: int, seed: int, cov: str, se: str,
-    polish: int, pretrain_dtype: str,
+    pretrain_dtype: str,
 ) -> FitResult:
     """Adam with fresh Monte Carlo nodes in every step; K = 1 is the ELBO, K > 1 the importance-weighted bound."""
     prob = _Variational(eng, "iwvi", cov, seed)
@@ -620,16 +622,8 @@ def _solve_iwvi_mc(
     chunks = _unit_chunks(eng, n_eval)
     loss = partial(prob._loss, partial(unit_bound, eng, nodes))
 
-    log_evidence = trace[-1]
-    if se == "qmc_marginal_hess":
-        if polish > 0 and prob.p_psi > 0:  # removes the noise of Adam from psi
-            fit = prob._lbfgs(loss, psi, phi, min(40, polish), chunks, free_phi=False, ftol=1e-10, maxcor=10)
-            psi, log_evidence = fit["psi"], -fit["loss"]
-    else:
-        if use_schur and not iw and polish > 0:
-            fit = prob._lbfgs(loss, psi, phi, polish, chunks, ftol=1e-10, maxcor=10)
-            psi, phi = fit["psi"], fit["phi"]
-        log_evidence = -prob._value_and_grad(loss, psi, phi, chunks)[0]
+    # psi stays where Adam left it: a search on these fixed nodes would fit their error. So the bound on them is honest.
+    log_evidence = -prob._value_and_grad(loss, psi, phi, chunks)[0]
 
     # Converged: the mean of the last steps is within 5 % of the mean of the steps before them
     w = min(40, len(trace) // 4)
@@ -749,8 +743,8 @@ def solve_iwvi(
         raise ValueError("iwvi(amortized = True) has one way: rule = 'gh' with K = 1.")
     if rule == "gh" and eng.n_points < 5:
         raise ValueError(f"{way} needs n_points of at least 5 (got {eng.n_points}).")
-    adam = {"batch_size": batch_size, "lr": lr, "polish": polish, "pretrain_dtype": pretrain_dtype}
-    unused = [k for k, v in {**({} if amortized or rule == "mc" else adam), **({} if amortized else {"hidden": hidden})}.items() if v is not None]
+    adam, network = {"batch_size": batch_size, "lr": lr, "pretrain_dtype": pretrain_dtype}, {"polish": polish, "hidden": hidden}
+    unused = [k for k, v in {**({} if amortized or rule == "mc" else adam), **({} if amortized else network)}.items() if v is not None]
     if unused:
         raise ValueError(f"{way} does not use `{unused[0]}`.")
     known = ("auto", "qmc", "cond") if rule == "mc" and K > 1 else ("auto",) if K > 1 else ("auto", "schur", "cond")
@@ -763,11 +757,11 @@ def solve_iwvi(
         return _solve_iwvi_gh(eng, max_iter, draws, seed, cov) if K > 1 else solve_gvaq(eng, max_iter, draws, seed, cov, se)
     how = dict(
         max_iter=800 if max_iter is None else max_iter, batch_size=500 if batch_size is None else int(batch_size),
-        lr=0.04 if lr is None else float(lr), polish=40 if polish is None else int(polish),
+        lr=0.04 if lr is None else float(lr),
         pretrain_dtype=pretrain_dtype or "auto", draws=draws, seed=seed, cov=cov, se=se,
     )
     if amortized:
-        return solve_amvi(eng, hidden=64 if hidden is None else int(hidden), **how)
+        return solve_amvi(eng, hidden=64 if hidden is None else int(hidden), polish=40 if polish is None else int(polish), **how)
     return _solve_iwvi_mc(eng, K, **how)
 
 

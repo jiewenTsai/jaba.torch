@@ -75,7 +75,7 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
   expect_true(fc$converged)
   expect_true(isTRUE(fc$diagnostics$alignment$applied))
 
-  fi <- jaba.graph::fit(g, iwvi(K = 16L, rule = "mc", batch_size = 100L, max_iter = 350L, polish = 30L, draws = 300L, seed = 1L))
+  fi <- jaba.graph::fit(g, iwvi(K = 16L, rule = "mc", batch_size = 100L, max_iter = 350L, draws = 300L, seed = 1L))
   expect_true(fi$converged)
   expect_identical(fi$diagnostics$se_method, "qmc_marginal_hess")
   expect_gt(cor(coef(fi), coef(fc)), 0.995)

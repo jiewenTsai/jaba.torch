@@ -33,9 +33,10 @@
 #'   `rule = "gh"` with `K = 1`.
 #' @param max_iter Largest number of iterations for `iwvi()`. By default 800 steps of Adam, 400 for `rule = "gh"` with
 #'   `K > 1`, and with `K = 1` a number that grows with the size of the problem.
-#' @param batch_size,lr,polish For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all),
-#'   its learning rate (default 0.04), and the iterations of L-BFGS-B after it (default 40).
-#' @param hidden Width of the network of `amortized` (default 64).
+#' @param batch_size,lr For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all) and its
+#'   learning rate (default 0.04).
+#' @param hidden,polish For `amortized` only: width of the network (default 64), and iterations of L-BFGS-B after Adam that
+#'   free the distributions of the units from it (default 40).
 #' @param cov Normal distribution of a unit: `"full"` or `"diag"`.
 #' @param se Standard errors of `iwvi()`: `"schur"` lets the distributions of the units move with the parameters (`K = 1`),
 #'   `"cond"` holds them, `"qmc"` uses many quasi-random nodes (`rule = "mc"` with `K > 1`).

@@ -88,7 +88,7 @@ iwvi(
 
 \item{max_iter}{Largest number of iterations. By default 800 steps of Adam, 400 for \code{rule = "gh"} with \code{K > 1}, and with \code{K = 1} a number that grows with the size of the problem.}
 
-\item{batch_size,lr,polish}{For \code{rule = "mc"} and \code{amortized} only: units per step of Adam (default 500, 0 takes all), its learning rate (default 0.04), and the iterations of L-BFGS-B after it (default 40).}
+\item{batch_size,lr}{For \code{rule = "mc"} and \code{amortized} only: units per step of Adam (default 500, 0 takes all) and its learning rate (default 0.04).}
 
 \item{cov}{Normal distribution of a unit: \code{"full"} or \code{"diag"}.}
 
@@ -96,7 +96,7 @@ iwvi(
 
 \item{amortized}{A neural network returns the normal distribution of each unit. It uses the bound of \code{rule = "gh"} with \code{K = 1}.}
 
-\item{hidden}{Width of the network of \code{amortized} (default 64).}
+\item{hidden,polish}{For \code{amortized} only: width of the network (default 64), and iterations of L-BFGS-B after Adam that free the distributions of the units from it (default 40).}
 }
 \value{
 A \code{jaba_method} object for \code{\link[jaba.graph]{fit}}.
