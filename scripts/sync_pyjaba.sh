@@ -31,6 +31,7 @@ CORE_FILES=(
   "shared_nodes.py"
   "plugin.py"
   "solvers_cvb.py"
+  "solvers_mml.py"
   "solvers_vi.py"
   "sparse_hess.py"
   "worker.py"

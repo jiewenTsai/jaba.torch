@@ -272,18 +272,16 @@ def _own_parameters(eng: GLLVAMPyTorchEngine) -> Optional[List[List[int]]]:
 
 
 @compiled_kernels(False)
-def _compute_schur_vcov(
+def _schur_curvature(
     eng: GLLVAMPyTorchEngine,
     loss: Callable[..., torch.Tensor],
     psi_hat: np.ndarray,
     phi_hat: np.ndarray,
-    draws: int,
-    rng: np.random.Generator,
     rule_1d: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
     chunked: bool = True,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """
-    Normal draws of psi = (u, h) with the exact curvature after profiling out phi_i = (mu_i, log sd_i, L_i) (LRVB):
+    The exact curvature of psi = (u, h) after profiling out phi_i = (mu_i, log sd_i, L_i) (LRVB):
         H_schur = H_{psi,psi} - sum_{i=1}^N H_{psi,phi_i} H_{phi_i,phi_i}^{-1} H_{phi_i,psi}.
 
     `loss(psi, phi, unit_idx, prior)` is minus the objective; the first chunk of units carries the prior. With `rule_1d`
@@ -292,8 +290,6 @@ def _compute_schur_vcov(
     """
     t0 = time.perf_counter()
     p = len(psi_hat)
-    if p == 0:
-        return np.zeros((draws, 0)), {"se_method": "none"}
     N, r = phi_hat.shape
     n_nodes = 15 if rule_1d is None else int(rule_1d[0].numel())
     n_elem = n_nodes * eng._max_r_ov
@@ -342,14 +338,65 @@ def _compute_schur_vcov(
         S_corr += flat(torch.bmm(cross, H_phi_inv)).T @ flat(cross)
 
     H_schur = (0.5 * ((H_psi - S_corr) + (H_psi - S_corr).T)).cpu().numpy()
-    L_perm, perm, _, damp = rcm_cholesky(H_schur, return_info=True)
-    return sample_from_rcm_cholesky(L_perm, perm, psi_hat, draws, rng), {
+    return H_schur, {
         "se_method": "schur",
         "se_sec": time.perf_counter() - t0,
-        "damping_added": float(damp),
         "schur_min_eig_phi": float(min_eig_phi),
         "schur_item_sliced": own is not None,
     }
+
+
+def _compute_schur_vcov(
+    eng: GLLVAMPyTorchEngine, loss: Callable[..., torch.Tensor], psi_hat: np.ndarray, phi_hat: np.ndarray, draws: int,
+    rng: np.random.Generator, rule_1d: Optional[Tuple[torch.Tensor, torch.Tensor]] = None, chunked: bool = True,
+    curvature: Optional[Tuple[np.ndarray, Dict[str, Any]]] = None,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """Normal draws of psi with the precision of `_schur_curvature()`, or with a `curvature` that is known already."""
+    if len(psi_hat) == 0:
+        return np.zeros((draws, 0)), {"se_method": "none"}
+    H, meta = curvature or _schur_curvature(eng, loss, psi_hat, phi_hat, rule_1d, chunked)
+    L_perm, perm, _, damp = rcm_cholesky(H, return_info=True)
+    return sample_from_rcm_cholesky(L_perm, perm, psi_hat, draws, rng), {**meta, "damping_added": float(damp)}
+
+
+def downhill(H: np.ndarray) -> Optional[np.ndarray]:
+    """The direction in which a loss with gradient 0 bends down, or None at a minimum. A symmetric start can end on a saddle."""
+    ev, U = np.linalg.eigh(H) if len(H) else (np.ones(1), None)
+    if ev[0] > -1e-6 * abs(ev[-1]):
+        return None
+    v = U[:, 0]
+    return v * np.sign(v[np.argmax(np.abs(v))])
+
+
+def settle(
+    fg: Callable[[np.ndarray], Tuple[float, np.ndarray]], x: np.ndarray, max_iter: int,
+    curvature: Optional[Callable[[np.ndarray], Tuple[np.ndarray, Dict[str, Any]]]] = None, moved: Callable[[np.ndarray], bool] = lambda x: False,
+) -> Tuple[np.ndarray, Dict[str, Any], Optional[Tuple[np.ndarray, Dict[str, Any]]]]:
+    """The outer search with psi at one point: a minimum of `fg`, how it was found, and the curvature there.
+
+    The inner layers are solved inside `fg`. `moved(x)`: did they change their nodes at x? Then the search goes on from there.
+    """
+    saddles = 0
+    while True:
+        x, fit = minimise(fg, x, max_iter)
+        fit["saddles_left"] = saddles
+        if not np.isfinite(fit["loss"]):
+            return x, fit, None
+        if moved(x):
+            continue
+        H = curvature(x) if curvature is not None and len(x) else None
+        if H is None:
+            return x, fit, None
+        v = downhill(H[0])
+        if v is None or saddles == 3:
+            # A minimum: it does not bend down, no direction is flat (a parameter that runs off, or a rotation), and a Newton
+            # step would lower the loss by less than 1e-3
+            ev, U = np.linalg.eigh(H[0])
+            fit["min_curvature"] = float(ev[0])
+            fit["newton_decrease"] = float(np.sum((U.T @ fit["grad"]) ** 2 / np.maximum(ev, 1e-6)) / 2.0)
+            fit["converged"] = bool(v is None and ev[0] > 1e-6 and fit["newton_decrease"] < 1e-3)
+            return x, fit, H
+        x, saddles = x + 0.5 * v, saddles + 1
 
 
 def pack_fit_result(
@@ -405,6 +452,29 @@ def _unit_chunks(eng: GLLVAMPyTorchEngine, n_nodes: int) -> List[Optional[slice]
 
 
 _NOT_FINITE = 1e30  # with a zero gradient: the line search steps back
+
+
+def minimise(
+    fg: Callable[[np.ndarray], Tuple[float, np.ndarray]], x: np.ndarray, max_iter: int, ftol: float = 1e-11, gtol: float = 1e-5, maxcor: int = 20,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """L-BFGS-B on a function that returns (value, gradient). Where it cannot be computed the line search steps back."""
+
+    def safe(x: np.ndarray) -> Tuple[float, np.ndarray]:
+        try:
+            value, g = fg(x)
+        except torch.linalg.LinAlgError:
+            return _NOT_FINITE, np.zeros_like(x)
+        return (value, g) if np.isfinite(value) and np.isfinite(g).all() else (_NOT_FINITE, np.zeros_like(g))
+
+    res = optimize.minimize(
+        safe, x, method="L-BFGS-B", jac=True, options={"maxiter": int(max_iter), "ftol": ftol, "gtol": gtol, "maxcor": int(maxcor)},
+    )
+    max_grad = float(np.max(np.abs(res.jac), initial=0.0))
+    ok = bool(res.fun < _NOT_FINITE and (res.success or max_grad < 1e-2))
+    return res.x, {
+        "loss": float(res.fun) if res.fun < _NOT_FINITE else float("nan"), "converged": ok, "nit": int(res.nit), "nfev": int(res.nfev),
+        "max_iter_used": int(max_iter), "hit_max_iter": bool(not ok and res.nit >= max_iter), "max_grad": max_grad, "grad": np.asarray(res.jac, dtype=np.float64),
+    }
 
 
 class _Variational:
@@ -481,21 +551,11 @@ class _Variational:
 
         def fg(x: np.ndarray) -> Tuple[float, np.ndarray]:
             value, g_psi, g_phi = self._value_and_grad(loss, *split(x), chunks, free_phi)
-            g = np.concatenate([g_psi, g_phi.reshape(-1)])
-            return (value, g) if np.isfinite(value) and np.isfinite(g).all() else (_NOT_FINITE, np.zeros_like(g))
+            return value, np.concatenate([g_psi, g_phi.reshape(-1)])
 
-        res = optimize.minimize(
-            fg, np.concatenate([psi, phi.reshape(-1)]) if free_phi else psi, method="L-BFGS-B", jac=True,
-            options={"maxiter": n_max, "ftol": float(ftol), "gtol": float(gtol), "maxcor": int(maxcor)},
-        )
-        psi_hat, phi_hat = split(res.x)
-        max_grad = float(np.max(np.abs(res.jac)))
-        ok = bool(res.fun < _NOT_FINITE and (res.success or max_grad < 1e-2))
-        return {
-            "psi": psi_hat, "phi": phi_hat, "loss": float(res.fun) if res.fun < _NOT_FINITE else float("nan"),
-            "converged": ok, "nit": int(res.nit), "max_iter_used": n_max,
-            "hit_max_iter": bool(not ok and res.nit >= n_max), "max_grad": max_grad,
-        }
+        x, info = minimise(fg, np.concatenate([psi, phi.reshape(-1)]) if free_phi else psi, n_max, float(ftol), float(gtol), maxcor)
+        psi_hat, phi_hat = split(x)
+        return {"psi": psi_hat, "phi": phi_hat, **info}
 
     def _adam(
         self, bound: Callable[..., torch.Tensor], psi: np.ndarray, phi_of: Callable[[Any], torch.Tensor],
@@ -808,20 +868,121 @@ def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, se: str) -> Tuple[_
     return prob, bound, how
 
 
+class NormalUnits:
+    """
+    The inner problem of each unit when q(z_i) is normal: for given psi, the N(m, S) that maximises the bound of the unit.
+
+    The Bayesian learning rule (Khan & Rue, 2023, eq. 12) with full steps:
+
+        S^-1 = I - sum_k E_q[l_k''] c_k c_k'         m <- m + S (sum_k E_q[l_k'] c_k - m)
+
+    A linear predictor eta_k = o_k + c_k' z is normal under q. With F_k(mean, var) = E_q[l_k(eta_k)], E_q[l_k'] = dF_k / dmean and
+    E_q[l_k''] = 2 dF_k / dvar (theorems of Bonnet and Price), so one reverse pass through the quadrature gives both, for every
+    family, and the solution is stationary for the bound as it is computed.
+    """
+
+    def __init__(self, prob: _Variational, rule: Tuple[torch.Tensor, torch.Tensor], chunks: Sequence[Optional[slice]]):
+        self.prob, self.rule, self.chunks = prob, rule, chunks
+        d, N = prob.d_theta, prob.n_units
+        self.m = torch.zeros((N, d), device=prob.device)
+        self.S = torch.eye(d, device=prob.device).expand(N, d, d).clone()
+        self.solved, self.steps = False, 0
+
+    def _linear(self, env: Dict[str, torch.Tensor], idx: Any) -> List[Tuple[Dict[str, Any], torch.Tensor, torch.Tensor]]:
+        """(what the likelihood reads, o [B, K], c [B, K, d]) of each outcome."""
+        eng, d = self.prob.eng, self.prob.d_theta
+        B = self.prob.n_units if idx is None else len(range(*idx.indices(self.prob.n_units)))
+        zero, eye = torch.zeros((B, d), device=eng.device), torch.eye(d, device=eng.device).expand(B, d, d)
+        points = eng._build_l1_cont_tensors(_axis_points(zero, eye), env, unit_idx=idx)
+        out = []
+        for ov in eng.outcomes:
+            pk = eng.outcome_packs[ov["name"]]
+            own = {**{k: v for k, v in env.items() if k not in pk["env"]}, **pk["env"]}
+            mask = pk["mask"]
+            if idx is not None:
+                own = {k: v[idx] if isinstance(v, torch.Tensor) and v.ndim >= 3 and v.shape[0] == eng.n_units else v for k, v in own.items()}
+                mask = mask[idx]
+            eta, extra = eng._eval_outcome_asts(pk, own, points, B)
+            o = eta[:, 0]
+            c = (eta[:, 1:] - eta[:, :1]).transpose(1, 2)
+            out.append(({"ov": ov, "y": own[ov["name"]], "mask": mask, "extra": extra}, o, c * mask[:, 0].unsqueeze(2)))
+        return out
+
+    def _solve(self, env: Dict[str, torch.Tensor], idx: Any, tol: float = 1e-8, max_iter: int = 200) -> bool:
+        part = slice(None) if idx is None else idx
+        m, S, eye = self.m[part], self.S[part], torch.eye(self.prob.d_theta, device=self.prob.device)
+        with torch.no_grad():
+            lines = self._linear(env, idx)
+        rate, last = torch.ones((len(m), 1), device=m.device), torch.full((len(m), 1), torch.inf, device=m.device)
+        for it in range(max_iter):
+            P, g = eye.expand(len(m), -1, -1).clone(), -m
+            for read, o, c in lines:
+                mean = (o + torch.einsum("bkd,bd->bk", c, m)).unsqueeze(1).requires_grad_()
+                var = torch.einsum("bkd,bde,bke->bk", c, S, c).unsqueeze(1).requires_grad_()
+                F = _expected_loglik({**read, "eta_mean": mean, "eta_sd": torch.sqrt(var + 1e-16)}, *self.rule).sum()
+                d_mean, d_var = (x[:, 0] for x in torch.autograd.grad(F, (mean, var)))
+                g = g + torch.einsum("bk,bkd->bd", d_mean, c)
+                P = P - torch.einsum("bk,bkd,bke->bde", 2.0 * d_var, c, c)
+            R, bad = torch.linalg.cholesky_ex(P)
+            if bool(bad.any()):  # far from the solution a likelihood that is not log-concave can bend the wrong way
+                ev, U = torch.linalg.eigh(P[bad > 0])
+                R[bad > 0] = torch.linalg.cholesky(torch.einsum("bij,bj,bkj->bik", U, ev.abs().clamp(min=0.1), U))
+            full = torch.cholesky_inverse(R)
+            step = torch.einsum("bij,bj->bi", full, g)
+            new = full if self.prob.full_cov else torch.diag_embed(1.0 / torch.diagonal(P, dim1=1, dim2=2).clamp(min=0.1))
+            size = torch.maximum(step.abs().amax(dim=1), (new - S).abs().amax(dim=(1, 2))).unsqueeze(1)
+            rate = torch.where(size > 0.9 * last, 0.5 * rate, rate).clamp(min=0.05)  # shorter steps when they do not shrink
+            last = size
+            m, S = m + rate * step, S + rate.unsqueeze(2) * (new - S)
+            self.steps += 1
+            if float(size.max()) < tol and not bool(bad.any()):
+                break
+        self.m[part], self.S[part] = m, S
+        return bool(float(size.max()) < 1e-5 and not bad.any())
+
+    def __call__(self, psi: np.ndarray) -> np.ndarray:
+        """phi at the solution for psi. It starts from the last solution."""
+        prob = self.prob
+        with torch.no_grad():
+            psi_t = prob._tensor(psi)
+            env = prob.eng._unpack_env(psi_t[: prob.q_u], psi_t[prob.q_u :])[0]
+        if not (torch.isfinite(self.m).all() and torch.isfinite(self.S).all()):
+            self.m, self.S = torch.zeros_like(self.m), torch.eye(prob.d_theta, device=prob.device).expand_as(self.S).clone()
+        self.solved = all([self._solve(env, idx) for idx in self.chunks])
+        return self.phi()
+
+    def phi(self) -> np.ndarray:
+        d = self.prob.d_theta
+        L = torch.linalg.cholesky(self.S)
+        i, j = torch.tril_indices(d, d, offset=-1)
+        return torch.cat([self.m, L.diagonal(dim1=1, dim2=2).log(), L[:, i, j]], dim=1)[:, : self.prob.r_phi].cpu().numpy()
+
+
 def solve_gvaq(
     eng: GLLVAMPyTorchEngine, max_iter: Optional[int] = None, draws: int = 1000, seed: int = 1, cov: str = "auto", se: str = "auto",
 ) -> FitResult:
     """
-    Gaussian variational approximation with one-dimensional Gauss-Hermite quadrature: L-BFGS-B over (psi, phi), any
-    d_theta, for predictors that are linear in the latents.
+    Gaussian variational approximation, solved one layer at a time: natural gradient steps give the normal distribution of each
+    unit for a given psi (`NormalUnits`), and L-BFGS-B searches over psi. Its gradient holds q (the envelope theorem).
+
+    Any d_theta, for predictors that are linear in the latents.
     """
-    prob, _, how = _setup_1d(eng, cov, seed, se)
-    fit = prob._lbfgs(how["loss"], *prob._start(), max_iter, how["chunks"])
+    prob, _, how = _setup_1d(eng, "full" if cov == "auto" and eng.d_theta > 1 else cov, seed, se)
+    units = NormalUnits(prob, how["rule_1d"] if "rule_1d" in how else gh_1d(eng.n_points, eng.device), how["chunks"])
+
+    def fg(psi: np.ndarray) -> Tuple[float, np.ndarray]:
+        return prob._value_and_grad(how["loss"], psi, units(psi), how["chunks"], free_phi=False)[:2]
+
+    curvature = None if how["se"] != "schur" else lambda psi: _schur_curvature(eng, how["loss"], psi, units(psi), how["rule_1d"])
+    psi, fit, how["curvature"] = settle(fg, prob._start()[0], max_iter or 500, curvature)
+    if how["curvature"] is None:
+        del how["curvature"]
+    phi = units(psi)
     return prob._finish(
-        fit["psi"], fit["phi"], -fit["loss"], fit["converged"], draws,
+        psi, phi, -fit["loss"], fit["converged"] and units.solved, draws,
         {
-            "rule": "gh", "objective": "gvaq", "optimizer": "lbfgs", "n_points": eng.n_points,
-            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad")},
+            "rule": "gh", "objective": "gvaq", "optimizer": "natural gradient, lbfgs", "n_points": eng.n_points, "inner_steps": units.steps,
+            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease") if k in fit},
         },
         **how,
     )

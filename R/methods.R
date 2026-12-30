@@ -1,4 +1,4 @@
-# Method constructors (`cvb()`, `iwvi()`)
+# Method constructors (`cvb()`, `mml()`, `iwvi()`)
 # and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
 # Each constructor calls jaba.graph::graph_method() directly at top level so method$call is captured accurately.
 
@@ -10,16 +10,21 @@
 #'   approximation, centred where its expected gradient is zero (the mode when these steps do not converge, see
 #'   `mean_corrected` in the diagnostics), with the curvature there. The hyperparameters are integrated on a grid
 #'   or by Pareto-smoothed importance sampling. It is not the CVB algorithm for topic models.
+#' - `mml()`: marginal maximum likelihood. The same integrals as `cvb()`, but the parameters are at one point and have no
+#'   priors, so `logLik()`, `AIC()`, `BIC()` and `anova()` work. All parameters move together, with the gradient that the E
+#'   step of EM gives. At most three continuous latent variables for each unit; classes too. A model in which one parameter is
+#'   the mean or the sd of another one needs `cvb()`.
 #' - `iwvi()`: unified Importance-Weighted Variational Inference (Domke & Sheldon 2018;
 #'   non-amortized / auto-decoding). Supports `rule = "mc"` (scales to `d_theta > 3`,
 #'   minibatchable; `K = 1L` recovers MC-GVA ELBO) and `rule = "gh"` (deterministic
-#'   Gauss-Hermite quadrature for `d_theta <= 3`; `K = 1L` gives deterministic GVAQ,
-#'   `K > 1L` gives deterministic importance-weighted GH-VI).
+#'   Gauss-Hermite quadrature; `K = 1L` gives each unit the normal distribution that natural gradient steps find, for any
+#'   number of latent variables; `K > 1L`, for `d_theta <= 3`, gives deterministic importance-weighted GH-VI).
 #'
 #' To add a method of your own, see [register_torch_solver()] and the three commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
 #'
 #' @param n_points Quadrature points per continuous Layer 1 dimension (default `11L`, at least 3 for `cvb()`).
+#'   When all units can share one grid, its spacing is such that this many points cover the narrowest posterior.
 #' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
 #'   `"aghq"`, or `"psis"`.
 #' @param outer_n_points Quadrature points per Layer 3 dimension when using `"aghq"` (default `5L`).
@@ -31,13 +36,14 @@
 #'   or `"gh"`, Gauss-Hermite nodes with L-BFGS-B, for at most 3 dimensions unless `K = 1`.
 #' @param amortized A neural network returns the normal distribution of each unit. It uses the bound of
 #'   `rule = "gh"` with `K = 1`.
-#' @param max_iter Largest number of iterations for `iwvi()`. By default 800 steps of Adam, 400 for `rule = "gh"` with
-#'   `K > 1`, and with `K = 1` a number that grows with the size of the problem.
+#' @param max_iter Largest number of iterations. By default 800 steps of Adam for `iwvi()`, 400 for `rule = "gh"` with
+#'   `K > 1`, and 500 for `K = 1` and for `mml()`.
 #' @param batch_size,lr For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all) and its
 #'   learning rate (default 0.04).
 #' @param hidden,polish For `amortized` only: width of the network (default 64), and iterations of L-BFGS-B after Adam that
 #'   free the distributions of the units from it (default 40).
-#' @param cov Normal distribution of a unit: `"full"` or `"diag"`.
+#' @param cov Normal distribution of a unit: `"full"` or `"diag"`. `"auto"` is `"full"`, except above 8 latent variables with
+#'   `rule = "mc"`.
 #' @param se Standard errors of `iwvi()`: `"schur"` lets the distributions of the units move with the parameters (`K = 1`),
 #'   `"cond"` holds them, `"qmc"` uses many quasi-random nodes (`rule = "mc"` with `K > 1`).
 #'   An argument that the chosen way does not use is an error.
@@ -117,6 +123,40 @@ cvb <- function(n_points = 11L, outer_method = c("auto", "aghq", "psis"),
 
 #' @rdname jaba_torch_methods
 #' @export
+mml <- function(n_points = 11L, max_iter = NULL, draws = 1000L, compile = "auto",
+                num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
+  jaba.graph::graph_method_dots("mml", ...)
+  jaba.graph::graph_method(
+    name = "mml",
+    objective = "ml",
+    integral = NULL,
+    args = list(
+      n_points = as.integer(n_points),
+      max_iter = if (!is.null(max_iter)) as.integer(max_iter),
+      draws = as.integer(draws),
+      compile = .normalize_compile_arg(compile),
+      num_threads = as.integer(num_threads),
+      device = as.character(device),
+      seed = if (!is.null(seed)) as.integer(seed),
+      python = python
+    ),
+    capabilities = list(
+      mode = "point",
+      supports_actions = "integrate_out",
+      supports_crossed_mixed = FALSE,
+      requires_gllvam = TRUE,
+      max_d_theta = 3L,
+      max_C = 64L,
+      max_dim_h = Inf,
+      supports_fix_integrated = TRUE,
+      one_objective = TRUE,
+      has_marginal_lik = TRUE
+    )
+  )
+}
+
+#' @rdname jaba_torch_methods
+#' @export
 iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
                  max_iter = NULL, lr = NULL, draws = 1000L,
                  cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
@@ -160,7 +200,7 @@ iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
       requires_gllvam = TRUE,
       max_d_theta = if (rule == "gh" && K > 1L) 3L else Inf,
       max_C = 1L,
-      max_dim_h = 15L,
+      max_dim_h = Inf,
       supports_fix_integrated = TRUE,
       has_marginal_lik = FALSE
     )
@@ -326,7 +366,7 @@ register_torch_solver <- function(name, file = NULL, code = NULL, ...,
 #' @rdname jaba_torch_plugins
 #' @export
 list_torch_solvers <- function(python = NULL) {
-  built_in <- c("cvb", "iwvi")
+  built_in <- c("cvb", "iwvi", "mml")
   r_reg <- ls(envir = .solver_registry, all.names = FALSE)
   worker_solvers <- character(0)
   if (jaba_py_available(python)) {
@@ -463,7 +503,7 @@ read_result_bin <- function(bin_path, manifest) {
   out
 }
 
-# Core runner shared by cvb() and iwvi()
+# Core runner shared by the methods
 torch_fit_graph_core <- function(method, g) {
   view <- jaba.graph::graph_gllvam_view(g)
   jaba.graph::graph_gllvam_validate(view, method)
@@ -670,5 +710,6 @@ predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
 }
 
 fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_mml  <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_torch_solver <- function(method, g) torch_fit_graph_core(method, g)

@@ -1,6 +1,7 @@
 \name{jaba_torch_methods}
 \alias{jaba_torch_methods}
 \alias{cvb}
+\alias{mml}
 \alias{iwvi}
 \title{PyTorch-based GLLVAM inference methods for \code{fit()}}
 \usage{
@@ -16,6 +17,18 @@ cvb(
   fisher_draws = 32L,
   sparse_curvature = c("auto", "on", "off"),
   align = FALSE,
+  compile = "auto",
+  num_threads = 1L,
+  device = "cpu",
+  seed = NULL,
+  python = NULL,
+  ...
+)
+
+mml(
+  n_points = 11L,
+  max_iter = NULL,
+  draws = 1000L,
   compile = "auto",
   num_threads = 1L,
   device = "cpu",
@@ -86,11 +99,11 @@ iwvi(
 
 \item{rule}{Nodes of \code{iwvi()}: \code{"mc"} (default), drawn anew in every step of Adam, for any number of latent dimensions, or \code{"gh"}, Gauss-Hermite nodes with L-BFGS-B, for at most 3 dimensions unless \code{K = 1}.}
 
-\item{max_iter}{Largest number of iterations. By default 800 steps of Adam, 400 for \code{rule = "gh"} with \code{K > 1}, and with \code{K = 1} a number that grows with the size of the problem.}
+\item{max_iter}{Largest number of iterations. By default 800 steps of Adam, 400 for \code{rule = "gh"} with \code{K > 1}, and 500 for \code{K = 1} and for \code{mml()}.}
 
 \item{batch_size,lr}{For \code{rule = "mc"} and \code{amortized} only: units per step of Adam (default 500, 0 takes all) and its learning rate (default 0.04).}
 
-\item{cov}{Normal distribution of a unit: \code{"full"} or \code{"diag"}.}
+\item{cov}{Normal distribution of a unit: \code{"full"} or \code{"diag"}. \code{"auto"} is \code{"full"}, except above 8 latent variables with \code{rule = "mc"}.}
 
 \item{se}{\code{"schur"} lets the distributions of the units move with the parameters (\code{K = 1}), \code{"cond"} holds them, \code{"qmc"} uses many quasi-random nodes (\code{rule = "mc"} with \code{K > 1}).}
 
@@ -104,7 +117,9 @@ A \code{jaba_method} object for \code{\link[jaba.graph]{fit}}.
 \description{
 Constructs method specifications for collapsed variational Bayes in three layers (\code{cvb}: latent variables
 integrated out, a normal approximation of the shared parameters centred where its expected gradient is zero, and
-hyperparameters integrated on a grid or by importance sampling; not the CVB algorithm for topic models), unified Importance-Weighted Variational Inference (\code{iwvi}, with
+hyperparameters integrated on a grid or by importance sampling; not the CVB algorithm for topic models), marginal maximum
+likelihood (\code{mml}: the same integrals, all parameters at one point and without priors, so \code{logLik()}, \code{AIC()},
+\code{BIC()} and \code{anova()} work; a model in which one parameter is the mean or the sd of another one needs \code{cvb()}), unified Importance-Weighted Variational Inference (\code{iwvi}, with
 \code{rule = "mc"} or \code{"gh"}; \code{K = 1L} is GVA) over certified \code{jaba.graph} GLLVAM graphs.
 
 To add a method of your own, see \code{\link{register_torch_solver}} and the three commented plugins in

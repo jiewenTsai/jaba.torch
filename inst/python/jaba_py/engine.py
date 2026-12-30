@@ -9,7 +9,7 @@ Supports:
   - Discrete & Hybrid continuous+discrete Layer 1 (categorical prob/logit, multi-column binary DCM)
   - Multi-outcome models with differing observation lengths
   - Built-in solvers: `cvb` (3-layer AGHQ/discrete + Distance-2 colored RCM Cholesky + AGHQ/Vehtari PSIS),
-    and `iwvi` (auto-decoding / high-dim d_theta > 3 & dim_h <= 15).
+    `mml` (the same Layer 1, u and h at one point, no priors), and `iwvi` (a normal distribution for each unit, any d_theta).
 """
 
 from __future__ import annotations
@@ -2148,6 +2148,7 @@ class GLLVAMPyTorchEngine:
 
 # examples/plugins/ shows how to add solvers of your own
 from .solvers_cvb import solve_cvb  # noqa: E402,F401
+from .solvers_mml import solve_mml  # noqa: E402,F401
 from .solvers_vi import solve_amvi, solve_gvaq, solve_iwvi  # noqa: E402,F401
 
 register_solver("iwvi")(solve_iwvi)
