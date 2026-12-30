@@ -1153,6 +1153,7 @@ class GLLVAMPyTorchEngine:
             self._groups_cache = (owner, star_coloring(link), link)
         return self._groups_cache
 
+    @compiled_kernels(False)  # torch.compile has no second derivatives
     def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any = None, frozen: Optional[Dict[str, Any]] = None) -> np.ndarray:
         """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior.
 
@@ -1217,6 +1218,7 @@ class GLLVAMPyTorchEngine:
         H -= cov.cpu().numpy()
         return 0.5 * (H + H.T)
 
+    @compiled_kernels(False)  # torch.compile has no second derivatives
     def _hessian_u(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
         if self.q_u == 0:
             return np.zeros((0, 0), dtype=np.float64)
@@ -1279,6 +1281,7 @@ class GLLVAMPyTorchEngine:
         )[0]
         return w_dummy, g_u
 
+    @compiled_kernels(False)  # torch.compile has no second derivatives
     def _prior_hessian_u(self, u: np.ndarray, h: np.ndarray, as_sparse: bool = False) -> Any:
         """Exact colored prior Hessian -d^2 log p(u | h) / du^2."""
         if self.q_u == 0:
