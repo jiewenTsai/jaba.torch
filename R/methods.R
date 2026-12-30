@@ -507,13 +507,6 @@ torch_fit_graph_core <- function(method, g) {
   }
 
   res <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
-  if (isTRUE(res$diagnostics$affine_fallback)) {
-    message(sprintf(
-      "%s(): non-affine predictor eta(theta) detected; automatically used exact %s instead of 1D-GH collapse.",
-      as.character(res$diagnostics$requested_method %||% req_method),
-      as.character(res$diagnostics$objective %||% res$diagnostics$method %||% "fallback")
-    ))
-  }
   if (isTRUE(res$diagnostics$hit_maxiter)) {
     warning(
       sprintf(

@@ -25,8 +25,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from scipy import linalg, optimize, sparse, special
 
-from .ast_eval import compile_ast_fn, eval_ast
+from .ast_eval import ast_children, ast_names, compile_ast_fn, eval_ast
 from .ops import (
+    ELEMENTWISE_PRIORS,
     _LOG_2PI,
     biject_block,
     compiled_kernels,
@@ -38,6 +39,7 @@ from .ops import (
     log_prior_block,
     maybe_compile,
     outcome_loglik_safe,
+    reshape_fortran,
     psis_smooth_log_weights,
     resolve_compile_flag,
     resolve_device,
@@ -50,7 +52,6 @@ from .sparse_hess import (
     star_coloring,
     unit_hessian,
     half_logdet,
-    probe_hessian_sparsity,
     quad_form_from_rcm_cholesky,
     rcm_cholesky,
     sample_from_rcm_cholesky,
@@ -137,15 +138,6 @@ def _ast_contains_fn(node: Any, names: Tuple[str, ...]) -> bool:
     return False
 
 
-def _ast_names(node: Any) -> set:
-    """Variables an expression reads (its parents in the graph)."""
-    if not isinstance(node, dict):
-        return set()
-    kids = [node.get("target"), *(node.get("args") or []), *(node.get("idx") or [])]
-    own = {str(node["name"])} if node.get("kind") == "var" else set()
-    return own.union(*(_ast_names(c) for c in kids))
-
-
 def _loading_names(node: Any, latents: set) -> set:
     """Direct factors of a latent: at 0 their gradient vanishes (a saddle of the marginal likelihood)."""
     if not isinstance(node, dict):
@@ -154,7 +146,7 @@ def _loading_names(node: Any, latents: set) -> set:
     out = set().union(*(_loading_names(a, latents) for a in args))
     # inside a native function any parent may multiply the latent
     is_product = node.get("kind") == "native" or node.get("fn") in ("*", "inprod", "%*%")
-    if is_product and _ast_names(node) & latents:
+    if is_product and ast_names(node) & latents:
         for a in args:
             var = a.get("target") if a.get("kind") == "index" else a
             if isinstance(var, dict) and var.get("kind") == "var":
@@ -170,7 +162,7 @@ def _fold_data_reductions(node: Any, data: Dict[str, torch.Tensor], device: torc
     if not isinstance(node, dict):
         return node
     if node.get("kind") == "call" and node.get("fn") in ("mean", "sum", "prod"):
-        names = _ast_names(node)
+        names = ast_names(node)
         if names and names <= set(data):
             return {"kind": "const", "val": float(eval_ast(node, data, context="param", device=device))}
     out = dict(node)
@@ -342,16 +334,16 @@ class GLLVAMPyTorchEngine:
         h_names = {str(blk["var"]) for blk in self.l3_blocks}
         # Extra log-prior factors log f(u, h), beyond the one-block priors
         self.prior_factors = spec.get("prior_factors") or []
-        h_in_factor = any(_ast_names(a) & h_names for a in self.prior_factors)
+        h_in_factor = any(ast_names(a) & h_names for a in self.prior_factors)
         self.h_in_l2_prior = h_in_factor or any(
-            _ast_names(a) & h_names for blk in self.l2_blocks for a in (blk.get("arg_asts") or [])
+            ast_names(a) & h_names for blk in self.l2_blocks for a in (blk.get("arg_asts") or [])
         )
         # Edges scale -> u: p(u | scale) is unbounded at scale = 0, so (u, scale) has no joint mode
         par_names = h_names | {str(blk["var"]) for blk in self.l2_blocks}
         self.unknown_scale_vars = [
             str(blk["var"]) for blk in self.l2_blocks
             if any(
-                _ast_names(a) & par_names
+                ast_names(a) & par_names
                 for a in (blk.get("arg_asts") or [])[1 if blk["dist"] in ("normal", "lognormal") else 0:]
             )
         ] + (["prior factor"] if h_in_factor else [])
@@ -459,7 +451,8 @@ class GLLVAMPyTorchEngine:
             self.Z_t = None
             self.lw_adj_t = None
 
-        hp = spec.get("hessian_pattern") or self._probe_hessian_pattern()
+        # A graph that does not state its pattern (a native model): every pair of parameters may meet
+        hp = spec.get("hessian_pattern") or dict(zip(("rows", "cols"), np.nonzero(np.ones((self.q_u, self.q_u)))))
         self.hess_rows = np.atleast_1d(np.asarray(hp.get("rows", []), dtype=np.int64))
         self.hess_cols = np.atleast_1d(np.asarray(hp.get("cols", []), dtype=np.int64))
         ckey = (int(self.q_u), self.hess_rows.tobytes(), self.hess_cols.tobytes())
@@ -474,18 +467,136 @@ class GLLVAMPyTorchEngine:
         self._groups_cache: Any = None
         self.compile_sec = time.perf_counter() - t0
 
-    def _probe_hessian_pattern(self) -> Dict[str, np.ndarray]:
-        """Find the Layer 2 Hessian pattern numerically, for a graph that does not state it."""
-        if self.d_theta > 3:  # no quadrature to differentiate: treat every pair as coupled
-            rows, cols = np.nonzero(np.ones((self.q_u, self.q_u)))
-            return {"rows": rows, "cols": cols}
-        u0, h0 = self._smart_init()
-        u0 = u0 + np.random.default_rng(12345).normal(0.0, 0.05, size=self.q_u)
-        z_ref = self.eval_neg_log_post(u0, h0, need_grad=False, newton_steps=2)[3]
-        rows, cols = probe_hessian_sparsity(
-            lambda u: self.eval_neg_log_post(u, h0, z_cache=z_ref, need_grad=True, newton_steps=1)[1], u0
-        )
-        return {"rows": rows, "cols": cols}
+    def _free_ids(self, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> Optional[torch.Tensor]:
+        """[elements of the variable, m]: the positions in `u` that each element is made of (-1: none).
+
+        None when every element is made of the whole block (a simplex, a correlation matrix).
+        """
+        n = int(np.prod(shp))
+        ids = np.full(n, -1, dtype=np.int64)
+        fix = blk.get("fix_vals")
+        free = np.ones(n, bool) if fix is None else np.array([v is None or isinstance(v, str) or np.isnan(float(v)) for v in fix])
+        if int(free.sum()) != b - a or blk["bijector"] not in ("identity", "log", "positive", "logit", "unit_interval", "interval"):
+            return None
+        ids[free] = np.arange(a, b)
+        ax = blk.get("ordered_axis")
+        if ax is None:
+            sets = ids[:, None]
+        else:  # an ordered element is a sum of the steps up to it
+            m = np.moveaxis(ids.reshape(shp, order="F"), int(ax) - 1, -1)
+            steps = np.where(np.tri(m.shape[-1], dtype=bool), m[..., None, :], -1)
+            sets = np.moveaxis(steps, -2, int(ax) - 1).reshape(n, -1, order="F")
+        return torch.as_tensor(sets, device=self.device)
+
+    def _response_reads(self) -> torch.Tensor:
+        """[q_u, N, K], bool: does the k-th term of `_unit_elements()` for unit i read the parameter?
+
+        It comes from the expressions: `a[item]` read with 1, 2, ... in place of `a` gives the element that each response
+        uses. Without an index (a whole vector, a matrix product, a native function), every response reads all of it.
+        """
+        q, N = self.q_u, self.n_units
+        spans = {str(blk["var"]): (a, b, shp, self._free_ids(blk, a, b, shp)) for blk, a, b, shp in self.u_slices}
+        parts = {str(blk["var"]): [x for x in (blk.get("arg_asts") or []) if blk["bijector"] == "interval"] for blk, *_ in self.u_slices}
+        latents = {
+            str(sc["var"]): [sc[k] for k in ("mean_ast", "sd_ast", "cov_ast", "corr_ast") if sc.get(k) is not None] for sc in self.l1_cont
+        }
+        rows = torch.arange(N, device=self.device)
+
+        def reads(asts: List[Any], env: Dict[str, torch.Tensor], K: int, context: str, plate: Optional[str]) -> torch.Tensor:
+            out = torch.zeros((q, N, K), dtype=torch.bool, device=self.device)
+
+            def whole(name: str) -> None:
+                if name in spans:
+                    out[spans[name][0] : spans[name][1]] = True
+                    for x in parts[name]:
+                        walk(x, True)
+                elif name in latents:
+                    out.logical_or_(reads(latents[name], self.raw_tensors, 1, "unit", None))
+
+            def walk(node: Any, mixes: bool) -> None:
+                if not isinstance(node, dict):
+                    return
+                name = str(node["name"]) if node["kind"] == "var" else ""
+                tgt = node.get("target")
+                if node["kind"] == "index" and tgt["kind"] == "var" and str(tgt["name"]) in spans:
+                    a, b, shp, sets = spans[str(tgt["name"])]
+                    if mixes or sets is None or parts[str(tgt["name"])]:
+                        whole(str(tgt["name"]))
+                    else:
+                        number = reshape_fortran(torch.arange(len(sets), device=self.device), shp)
+                        # an index that is a class or a latent: over the classes, every element of that axis is read
+                        idx = [{"kind": "slice_all"} if ast_names(ix) - set(env) else ix for ix in node["idx"]]
+                        pick = compile_ast_fn({**node, "idx": idx}, context=context, plate_var=plate, device=self.device)
+                        at = pick({**env, str(tgt["name"]): number}, {}, N)
+                        cols = [env[x] for ix in idx for x in ast_names(ix) if env[x].ndim > 0]
+                        by_obs = context == "obs" and any(c.ndim == 3 for c in cols)
+                        if by_obs and at.shape[:3] == (N, 1, K):
+                            at = at.reshape(N, K, -1)
+                        elif by_obs and at.shape[-3:] == (N, 1, K):  # the slice comes first: alpha[ , item]
+                            at = at.reshape(-1, N, K).permute(1, 2, 0)
+                        elif context == "unit" and any(c.shape == (N,) for c in cols) and at.shape[0] == N:
+                            at = at.reshape(N, 1, -1)
+                        else:  # the same elements for every response
+                            at = at.reshape(1, 1, -1).expand(N, 1, -1)
+                        at = sets[at].flatten(2)
+                        n, k, m = at.shape
+                        hit = torch.zeros((q + 1, n, k), dtype=torch.bool, device=self.device)
+                        hit[at, rows.view(-1, 1, 1), torch.arange(k, device=self.device).view(1, -1, 1)] = True
+                        out.logical_or_(hit[:q])
+                    for ix in node["idx"]:
+                        walk(ix, mixes)
+                    return
+                if name:
+                    whole(name)
+                # these functions mix the responses, or move them to another place
+                fn = node.get("fn")
+                mixes = mixes or node["kind"] in ("native", "index") or fn in ("mean", "colSums", "t", "c")
+                mixes = mixes or (fn in ("sum", "prod") and not by_response(node["args"][0], env))
+                for k, child in enumerate(ast_children(node)):
+                    walk(child, mixes or (fn == "%*%" and k == 2))  # the right-hand matrix is used by every row
+
+            def by_response(node: Any, env: Dict[str, torch.Tensor]) -> bool:
+                """`sum(x[item, 1:K])` adds up one slice for each response, not the responses."""
+                if isinstance(node, dict) and node["kind"] == "index" and any(ix["kind"] == "slice_all" for ix in node["idx"]):
+                    return any(x in env and env[x].ndim == 3 for ix in node["idx"] for x in ast_names(ix))
+                return any(by_response(c, env) for c in ast_children(node))
+
+            for x in asts:
+                walk(x, False)
+            return out
+
+        out = []
+        for d in self.l1_disc:
+            out.append(reads([d["prob_ast"]], self.raw_tensors, 1, "unit", None))
+        for ov in self.outcomes:
+            pk = self.outcome_packs[ov["name"]]
+            K = int(pk["mask"].shape[-1])
+            out.append(reads([ov["eta_ast"], *(ov.get("extra_asts") or {}).values()], pk["env"], K, pk["context"], pk["plate"]))
+        return torch.cat(out, dim=2)
+
+    def _prior_links(self) -> np.ndarray:
+        """[q_u, q_u], bool: do two parameters meet in one term of the prior? From the expressions of the priors."""
+        q = self.q_u
+        link = np.eye(q, dtype=bool)
+        at = {str(blk["var"]): np.arange(a, b) for blk, a, b, _ in self.u_slices}
+
+        def together(ids: np.ndarray) -> None:
+            link[np.ix_(ids, ids)] = True
+
+        for blk, a, b, shp in self.u_slices:
+            own = np.arange(a, b)
+            up = np.concatenate([own[:0], *(at[n] for x in (blk.get("arg_asts") or []) for n in sorted(ast_names(x)) if n in at)])
+            together(up)
+            link[np.ix_(own, up)] = link[np.ix_(up, own)] = True
+            sets = self._free_ids(blk, a, b, shp)
+            if sets is None or blk["dist"] not in ELEMENTWISE_PRIORS:
+                together(own)
+            elif sets.shape[1] > 1:
+                for row in np.unique(sets.cpu().numpy(), axis=0):
+                    together(row[row >= 0])
+        for x in self.prior_factors:
+            together(np.concatenate([np.arange(0), *(at[n] for n in sorted(ast_names(x)) if n in at)]))
+        return link
 
     def _unpack_env(
         self, u_t: torch.Tensor, h_t: torch.Tensor
@@ -1093,56 +1204,40 @@ class GLLVAMPyTorchEngine:
             out.append((z, r[:, c * S : (c + 1) * S], kw))
         return out
 
-    def _response_groups(self, u: np.ndarray, h_t: torch.Tensor, grids: List[Any]) -> Tuple[List[torch.Tensor], List[np.ndarray]]:
+    def _response_groups(self) -> Tuple[List[torch.Tensor], Tuple[List[np.ndarray], np.ndarray], np.ndarray]:
         """Groups of parameters that no response shares, so one derivative serves the whole group.
 
-        Returns `owner` (for each group, the parameter [N, K] that each response depends on, or -1) and the coloring of
-        the complete-data Hessian: two parameters are linked when a response or a prior depends on both.
+        Returns `owner` (for each group, the parameter [N, K] that each response depends on, or -1), the coloring of
+        the complete-data Hessian, and its links: two parameters are linked when a response or a prior reads both.
         """
-        if self._groups_cache is not None:
-            return self._groups_cache
-        q, rng = self.q_u, np.random.default_rng(12345)
-        u_t = torch.as_tensor(u + rng.normal(0.0, 0.05, size=q), device=self.device).requires_grad_(True)
-        env, lp_u, _ = self._unpack_env(u_t, h_t)
-        touched = None
-        for z, _, kw in grids:
-            z1 = torch.as_tensor(rng.normal(size=(self.n_units, 1, z.shape[2])), device=self.device)
-            el = torch.cat(self._unit_elements(z1, env, **kw), dim=2)[:, 0, :]
-            w, g = self._prepare_double_reverse(el, u_t)
-            t = grad_rows(g, w, torch.eye(q, dtype=torch.float64, device=self.device), el.numel()) != 0.0
-            touched = t if touched is None else touched | t
-        owner: List[torch.Tensor] = []
-        for j in range(q):
-            for o in owner:
-                if bool((o[touched[j]] < 0).all()):
-                    break
-            else:
-                o = torch.full(touched.shape[1:], -1, dtype=torch.long, device=self.device)
-                owner.append(o)
-            o[touched[j]] = j
-        flat = touched.reshape(q, -1).to(torch.float32)
-        link = ((flat @ flat.T) > 0).cpu().numpy()
-        gp = torch.autograd.grad(lp_u, u_t, create_graph=True)[0]
-        link |= grad_rows(gp, u_t, torch.eye(q, dtype=torch.float64, device=self.device), q).cpu().numpy() != 0.0
-        self._groups_cache = (owner, star_coloring(link), link)
+        if self._groups_cache is None:
+            reads = self._response_reads()
+            owner: List[torch.Tensor] = []
+            for j, mine in enumerate(reads):
+                for o in owner:
+                    if bool((o[mine] < 0).all()):
+                        break
+                else:
+                    o = torch.full(mine.shape, -1, dtype=torch.long, device=self.device)
+                    owner.append(o)
+                o[mine] = j
+            flat = reads.reshape(self.q_u, -1).to(torch.float32)
+            link = ((flat @ flat.T) > 0).cpu().numpy() | self._prior_links()
+            self._groups_cache = (owner, star_coloring(link), link)
         return self._groups_cache
 
-    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> Optional[np.ndarray]:
-        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior.
-
-        None when a random direction shows that the groups of `_response_groups()` do not hold at this point.
-        """
+    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
+        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior."""
         q = self.q_u
         h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device)
         grids = self._layer1_grids(self._freeze_layer1_posterior(u, h, z_cache=z_cache))
-        owner, (groups, hub), link = self._response_groups(u, h_t, grids)
-        A, Av = np.zeros((q, len(groups))), np.zeros(q)
+        owner, (groups, hub), link = self._response_groups()
+        A = np.zeros((q, len(groups)))
         cov = torch.zeros((q, q), dtype=torch.float64, device=self.device)
         seeds = torch.zeros((len(groups), q), dtype=torch.float64, device=self.device)
         for c, grp in enumerate(groups):
             seeds[c, grp] = 1.0
-        v = torch.as_tensor(np.random.default_rng(1).normal(size=q), device=self.device)
-        picks = torch.stack([*(torch.bincount(o[o >= 0], minlength=q).clamp(max=1).to(torch.float64) for o in owner), v])
+        picks = torch.stack([torch.bincount(o[o >= 0], minlength=q).clamp(max=1).to(torch.float64) for o in owner])
         size = sum(z.shape[1] for z, _, _ in grids) * owner[0].shape[1] if owner else 1
         chunk = max(32, int(1_500_000 // max(1, size)))
         for i0 in range(0, self.n_units, chunk):
@@ -1159,29 +1254,21 @@ class GLLVAMPyTorchEngine:
                 w, g = self._prepare_double_reverse(el, u_t)
                 G = torch.zeros((q * B, S), dtype=torch.float64, device=self.device)
                 rows = torch.arange(B, device=self.device).unsqueeze(1).expand(B, K)
-                scores = grad_rows(g, w, picks, el.numel())
-                for o, d in zip(owner, scores):
+                for o, d in zip(owner, grad_rows(g, w, picks, el.numel())):
                     use = o[idx] >= 0
                     G.index_add_(0, (o[idx] * B + rows)[use], d.transpose(1, 2)[use])
                 G = G.reshape(q, B, S)
-                dv = scores[-1].sum(dim=2)
-                if not torch.allclose(torch.einsum("qbs,q->bs", G, v), dv, rtol=1e-7, atol=1e-7):
-                    return None
                 mean += (G * r_b).sum(dim=2)
                 G = (G * r_b.sqrt()).reshape(q, -1)
                 cov += G @ G.T
             cov -= mean @ mean.T
             g = torch.autograd.grad(loss, u_t, create_graph=True)[0]
-            rows_g = grad_rows(g, u_t, torch.cat([seeds, v.unsqueeze(0)]), size * B).cpu().numpy()
-            A += rows_g[:-1].T
-            Av += rows_g[-1]
+            A += grad_rows(g, u_t, seeds, size * B).cpu().numpy().T
         H = np.zeros((q, q))
         for c, grp in enumerate(groups):
             for j in grp:
                 H[link[j], j] = A[link[j], c]
         H[hub] = H[:, hub].T
-        if not np.allclose(H @ v.cpu().numpy(), Av, rtol=1e-7, atol=1e-7 * max(1.0, float(np.abs(H).max()))):
-            return None
         H -= cov.cpu().numpy()
         return 0.5 * (H + H.T)
 
@@ -1189,9 +1276,7 @@ class GLLVAMPyTorchEngine:
         if self.q_u == 0:
             return np.zeros((0, 0), dtype=np.float64)
         if self.d_theta > 0 or self.C_classes > 1:
-            H = self._louis_hessian(u, h, z_cache)
-            if H is not None:
-                return H
+            return self._louis_hessian(u, h, z_cache)
         _, g0, _, z_ref = self.eval_neg_log_post(u, h, z_cache=z_cache, need_grad=True, newton_steps=2)
 
         def grad_u(u_vec: np.ndarray) -> np.ndarray:
@@ -2686,7 +2771,6 @@ def solve_cvb(
 
 # Register `iwvi` and re-export its parts (examples/plugins/ shows how to add solvers of your own)
 from .solvers_vi import (  # noqa: E402,F401
-    _INDEP_PRIORS,
     _adaptive_gvaq_maxiter,
     _build_encoder_features,
     _compute_schur_vcov,

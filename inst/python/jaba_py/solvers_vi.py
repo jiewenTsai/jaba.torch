@@ -18,7 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from scipy import linalg, optimize
 
-from .ast_eval import eval_ast
+from .ast_eval import ast_linear_in, ast_names, eval_ast
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -53,6 +53,7 @@ def _make_fit_result(**kwargs: Any) -> "FitResult":
     from .engine import FitResult
     return FitResult(**kwargs)
 from .ops import (
+    ELEMENTWISE_PRIORS,
     _LOG_2PI,
     compiled_kernels,
     gh_grid_nd,
@@ -67,14 +68,6 @@ from .sparse_hess import (
     sample_from_rcm_cholesky,
     unit_hessian,
 )
-
-_INDEP_PRIORS = {
-    "normal", "lognormal", "half_normal", "student_t", "half_t",
-    "cauchy", "half_cauchy", "exponential", "gamma", "inv_gamma",
-    "beta", "beta_proportion", "uniform", "weibull", "logistic",
-    "double_exponential", "asymmetric_laplace",
-}
-
 
 def _vi_cond_coloring(
     eng: GLLVAMPyTorchEngine,
@@ -97,7 +90,7 @@ def _vi_cond_coloring(
         dist = str(blk.get("dist", ""))
         ord_ax = blk.get("ordered_axis")
         fix_raw = blk.get("fix_vals")
-        if dist not in _INDEP_PRIORS or fix_raw is not None:
+        if dist not in ELEMENTWISE_PRIORS or fix_raw is not None:
             return eng.hess_rows, eng.hess_cols, eng.color_groups
         if ord_ax is not None and int(ord_ax) == 1:
             return eng.hess_rows, eng.hess_cols, eng.color_groups
@@ -222,77 +215,13 @@ def _unpack_phi(
     return mu_z, lsd_z, L_z
 
 
-def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine, tol: float = 1e-5) -> bool:
-    """
-    Numerically certify whether every outcome predictor eta_ij(theta_i) is affine
-    in continuous Layer 1 whitened latents z_i (required for exact 1D-GH collapse).
-    Detects quadratic unfolding terms, neural MLPs, splines, and theta_1 * theta_2
-    interactions via second finite differences on a small probe batch.
-    """
-    d = eng.d_theta
-    if d <= 0:
-        return True
-    with torch.no_grad():
-        obs_units = torch.nonzero(eng.has_obs_unit, as_tuple=False).squeeze(-1)
-        if int(obs_units.numel()) == 0:
-            return True
-        b_idx = obs_units[: min(16, int(obs_units.numel()))]
-        B = int(b_idx.numel())
-        u_init, h_init = eng._smart_init()
-        # Deterministic slight offset avoids accidental zero weights (e.g. w = 0)
-        rng_p = np.random.default_rng(1729)
-        u_p = torch.tensor(u_init + rng_p.normal(0.0, 0.15, size=u_init.shape), dtype=torch.float64, device=eng.device)
-        h_p = torch.tensor(h_init + rng_p.normal(0.0, 0.05, size=h_init.shape), dtype=torch.float64, device=eng.device)
-        param_env, _, _ = eng._unpack_env(u_p, h_p)
-
-        mu_0 = torch.full((B, 1, d), 0.25, dtype=torch.float64, device=eng.device)
-        pts = [mu_0]
-        delta = 0.65
-        for k in range(d):
-            e_k = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
-            e_k[:, :, k] = delta
-            pts.append(mu_0 + e_k)
-            pts.append(mu_0 - e_k)
-        pairs = [(i, j) for i in range(d) for j in range(i + 1, d)]
-        for i, j in pairs:
-            e_ij = torch.zeros((B, 1, d), dtype=torch.float64, device=eng.device)
-            e_ij[:, :, [i, j]] = delta
-            pts.append(mu_0 + e_ij)
-
-        z_probe = torch.cat(pts, dim=1)  # [B, 1 + 2*d + d*(d-1)/2, d]
-        l1_tensors = eng._build_l1_cont_tensors(z_probe, param_env, unit_idx=b_idx)
-
-        for ov in eng.outcomes:
-            pk = eng.outcome_packs[ov["name"]]
-            ov_env = dict(pk["env"])
-            for pname in param_env:
-                if pname not in pk["env"]:
-                    ov_env[pname] = param_env[pname]
-            sub_obs = {
-                k: (v[b_idx] if isinstance(v, torch.Tensor) and v.ndim >= 3 and v.shape[0] == eng.n_units else v)
-                for k, v in ov_env.items()
-            }
-            vmask = pk["mask"][b_idx].to(torch.bool)
-            eta = pk["eta_fn"](sub_obs, l1_tensors, B)  # [B, P, R_ov]
-            if eta.ndim == 2:
-                eta = eta.unsqueeze(1)
-            if eta.shape[1] == 1:
-                continue
-            eta_0 = eta[:, 0, :]
-            scale = torch.clamp(eta.abs().max(), min=1.0).item()
-            for k in range(d):
-                eta_p = eta[:, 1 + 2 * k, :]
-                eta_m = eta[:, 2 + 2 * k, :]
-                sec = (eta_p + eta_m - 2.0 * eta_0).abs()
-                sec = torch.where(vmask.squeeze(1), sec, torch.zeros_like(sec))
-                if float(sec.max().item()) > tol * scale:
-                    return False
-            for m, (i, j) in enumerate(pairs):
-                cross = (eta[:, 1 + 2 * d + m, :] - eta[:, 1 + 2 * i, :] - eta[:, 1 + 2 * j, :] + eta_0).abs()
-                cross = torch.where(vmask.squeeze(1), cross, torch.zeros_like(cross))
-                if float(cross.max().item()) > tol * scale:
-                    return False
-    return True
+def _is_eta_affine_in_theta(eng: GLLVAMPyTorchEngine) -> bool:
+    """Is every predictor linear in the continuous latents? From the expressions; the 1D quadrature of the ELBO needs it."""
+    z = {str(sc["var"]) for sc in eng.l1_cont}
+    linear = [ov["eta_ast"] for ov in eng.outcomes] + [sc["mean_ast"] for sc in eng.l1_cont]
+    free = [a for ov in eng.outcomes for a in (ov.get("extra_asts") or {}).values()]
+    free += [sc[k] for sc in eng.l1_cont for k in ("sd_ast", "cov_ast", "corr_ast") if sc.get(k) is not None]
+    return all(ast_linear_in(a, z) for a in linear) and not any(ast_names(a) & z for a in free)
 
 
 def _sobol_normal_particles(
@@ -422,7 +351,7 @@ def _detect_item_sliced_schur(
         ord_ax = blk.get("ordered_axis")
         fix_raw = blk.get("fix_vals")
         if len(shp) >= 1 and shp[0] == J_plate:
-            if dist not in _INDEP_PRIORS or fix_raw is not None or (ord_ax is not None and int(ord_ax) == 1):
+            if dist not in ELEMENTWISE_PRIORS or fix_raw is not None or (ord_ax is not None and int(ord_ax) == 1):
                 return None
             plated_u_vars.add(str(blk["var"]))
             for loc in range(b_s - a_s):
@@ -1601,7 +1530,7 @@ def _solve_det_gh_vi(
     """
     Unified Deterministic 1D Gauss-Hermite Gaussian VI core serving both `gvaq()`
     (`amortized=False`, joint L-BFGS-B) and `amvi()` (`amortized=True`, MLP encoder
-    pretraining + optional semi-amortized L-BFGS-B polish), sharing affine fallback,
+    pretraining + optional semi-amortized L-BFGS-B polish), sharing
     Schur/LRVB & chunked naive SE, unit scoring, and FitResult assembly.
     """
     req_name = "iwvi"
@@ -1626,24 +1555,11 @@ def _solve_det_gh_vi(
     r_phi = _phi_dim(eng.d_theta, full_cov)
     p_psi = eng.q_u + eng.dim_h
 
-    # Guard against nonlinear eta(theta) (e.g. unfolding models, neural IRT): 1D-GH collapse requires affinity
     if not _is_eta_affine_in_theta(eng):
-        if eng.d_theta <= 3:
-            res_fb = (
-                _solve_iwvi_gh(eng, points=int(gh_points), steps=max(100, int(steps)), S_draws=S_draws, seed=seed, cov=cov)
-                if amortized
-                else _solve_iwvi_gh(eng, points=int(gh_points), maxiter=maxiter, S_draws=S_draws, seed=seed, cov=cov)
-            )
-        else:
-            res_fb = (
-                _solve_vi_core(eng, method="iwvi", K=16, batch=batch, steps=steps, lr=lr, S_draws=S_draws, seed=seed, cov=cov, se=se)
-                if amortized
-                else _solve_vi_core(eng, method="gva", K=16, steps=600, S_draws=S_draws, seed=seed, cov=cov, se=se)
-            )
-        res_fb.diagnostics["affine_fallback"] = True
-        res_fb.diagnostics["requested_method"] = req_name
-        res_fb.diagnostics["fallback_reason"] = "non_affine_eta_in_theta"
-        return res_fb
+        raise ValueError(
+            'iwvi() with K = 1 and rule = "gh", or amortized, needs a predictor that is linear in the latent variables. '
+            'Use cvb(), or iwvi(K = 16).'
+        )
 
     x_1d, lw_1d = gh_grid_nd(1, max(5, int(gh_points)))
     gh_x = torch.as_tensor(x_1d[:, 0], dtype=torch.float64, device=eng.device)

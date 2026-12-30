@@ -97,35 +97,6 @@ def star_coloring(link: np.ndarray) -> Tuple[List[np.ndarray], np.ndarray]:
     return [np.array([j]) for j in np.where(hub)[0]] + [free[g] for g in greedy_distance2_coloring(len(free), rows, cols)], hub
 
 
-def probe_hessian_sparsity(
-    grad_fn: Callable[[np.ndarray], np.ndarray],
-    x_probe: np.ndarray,
-    tol: float = 1e-10,
-    eps: float = 1e-5,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Automatically detect non-zero Hessian sparsity pattern (rows, cols) for native Python models."""
-    q = len(x_probe)
-    if q == 0:
-        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
-    g0 = np.asarray(grad_fn(x_probe), dtype=np.float64)
-    row_list: List[int] = []
-    col_list: List[int] = []
-    for j in range(q):
-        dx = np.zeros(q, dtype=np.float64)
-        dx[j] = eps
-        g1 = np.asarray(grad_fn(x_probe + dx), dtype=np.float64)
-        col_j = (g1 - g0) / eps
-        nz = np.where(np.abs(col_j) > tol)[0]
-        row_list.append(j)
-        col_list.append(j)
-        for r in nz:
-            ri = int(r)
-            if ri != j:
-                row_list.append(ri)
-                col_list.append(j)
-    return np.asarray(row_list, dtype=np.int64), np.asarray(col_list, dtype=np.int64)
-
-
 def eval_colored_hessian(
     grad_fn: Callable[[np.ndarray], np.ndarray],
     x: np.ndarray,

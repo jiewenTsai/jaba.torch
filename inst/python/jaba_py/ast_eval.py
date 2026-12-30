@@ -677,3 +677,35 @@ def eval_ast(
         raise ValueError(f"eval_ast: unsupported function '{fn}'. Registered ops: {sorted(OP_REGISTRY)}")
 
     raise ValueError(f"eval_ast: unknown AST node kind '{kind}'")
+
+
+# --- What an expression reads and how: from its form, never from trial values ---
+
+def ast_children(node: Any) -> list:
+    if not isinstance(node, dict):
+        return []
+    return [node.get("target"), *(node.get("args") or []), *(node.get("idx") or [])]
+
+
+def ast_names(node: Any) -> set:
+    """Variables an expression reads (its parents in the graph)."""
+    own = {str(node["name"])} if isinstance(node, dict) and node.get("kind") == "var" else set()
+    return own.union(*(ast_names(c) for c in ast_children(node)))
+
+
+def ast_linear_in(node: Any, names: set) -> bool:
+    """Is the expression linear in the variables `names`, taken together? A product of two terms that read them is not."""
+    if not (ast_names(node) & names) or node["kind"] == "var":
+        return True
+    args = node.get("args") or []
+    hit = [bool(ast_names(a) & names) for a in args]
+    if node["kind"] == "index":
+        return not any(ast_names(i) & names for i in node["idx"]) and ast_linear_in(node["target"], names)
+    fn = node.get("fn") if node["kind"] == "call" else None
+    if fn in ("*", "%*%", "inprod") and sum(hit) != 1:
+        return False
+    if fn in ("/", "^", "pow") and (hit[1] or (fn != "/" and args[1] != {"kind": "const", "val": 1})):
+        return False
+    return fn in ("+", "-", "neg", "*", "%*%", "inprod", "/", "^", "pow", "sum", "mean", "c", "cbind", "rowSums", "colSums", "t") and all(
+        ast_linear_in(a, names) for a in args
+    )

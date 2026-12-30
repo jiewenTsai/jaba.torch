@@ -452,6 +452,11 @@ def biject_block(
 
 
 # --- Built-in Prior Registry ---
+# In these priors the elements are independent given the arguments
+ELEMENTWISE_PRIORS = {
+    "normal", "lognormal", "half_normal", "student_t", "t", "half_t", "exponential", "gamma", "beta", "uniform", "flat",
+}
+
 # The densities are those of torch.distributions; `x` is always inside the support, so its checks are off.
 
 def _torch_prior(make: Callable[..., td.Distribution], *default: float) -> Callable[..., torch.Tensor]:

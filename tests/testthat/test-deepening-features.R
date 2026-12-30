@@ -1,5 +1,5 @@
 # End-to-end R tests for deepening features:
-# A1 (affine fallback), A2 (iwvi amortized=TRUE), B1 (R nn_monotone + auto Louis-GGN),
+# A1 (a nonlinear predictor is refused), A2 (iwvi amortized=TRUE), B1 (R nn_monotone + auto Louis-GGN),
 # B2 (iwvi QMC marginal SE), B3 (jaba_data wide->long), B4 (align = TRUE).
 
 test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() to louis_ggn", {
@@ -31,7 +31,7 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() 
   expect_gt(cor(f$unit_scores$mean[, 1], th), 0.70)
 })
 
-test_that("A1: non-affine neural predictor triggers the iwvi(K = 1, rule = 'gh') fallback with message", {
+test_that("A1: iwvi(K = 1, rule = 'gh') refuses a nonlinear predictor", {
   skip_if_no_jaba_py()
   set.seed(902)
   N <- 100L; J <- 5L; H <- 2L
@@ -49,12 +49,8 @@ test_that("A1: non-affine neural predictor triggers the iwvi(K = 1, rule = 'gh')
     y     ~ bernoulli(logit = eta) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  expect_message(
-    f <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 9L, S = 100L, seed = 1L)),
-    "non-affine predictor"
-  )
-  expect_true(f$converged)
-  expect_true(isTRUE(f$diagnostics$affine_fallback))
+  expect_error(jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", points = 9L, S = 100L, seed = 1L)), "linear in the latent")
+  expect_true(jaba.graph::fit(g, iwvi(K = 8L, rule = "gh", points = 9L, S = 100L, seed = 1L))$converged)
 })
 
 test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TRUE) work cleanly", {
@@ -116,12 +112,7 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
   expect_true(f_cvb$converged)
   expect_true(all(is.finite(coef(f_cvb))))
 
-  expect_message(
-    f_gvaq <- jaba.graph::fit(g_hcm, iwvi(K = 1L, rule = "gh", points = 11L, S = 150L, seed = 1L)),
-    "non-affine predictor"
-  )
-  expect_true(f_gvaq$converged)
-  expect_true(isTRUE(f_gvaq$diagnostics$affine_fallback))
+  expect_error(jaba.graph::fit(g_hcm, iwvi(K = 1L, rule = "gh", points = 11L, S = 150L, seed = 1L)), "linear in the latent")
 
   # Also check log(cosh(...)) directly
   m_hcm2 <- jaba.graph::jaba_model({
