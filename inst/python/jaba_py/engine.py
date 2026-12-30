@@ -2769,26 +2769,7 @@ def solve_cvb(
         },
     )
 
-# Register `iwvi` and re-export its parts (examples/plugins/ shows how to add solvers of your own)
-from .solvers_vi import (  # noqa: E402,F401
-    _adaptive_gvaq_maxiter,
-    _build_encoder_features,
-    _compute_schur_vcov,
-    _compute_schur_vcov_impl,
-    _detect_item_sliced_schur,
-    _eval_gvaq_fg,
-    _is_eta_affine_in_theta,
-    _phi_dim,
-    _sobol_normal_particles,
-    _solve_iwvi_gh,
-    _solve_vi_core,
-    _unit_elbo_1d_gh,
-    _unpack_phi,
-    _vi_cond_coloring,
-    _vi_unit_scores,
-    solve_amvi,
-    solve_gvaq,
-    solve_iwvi,
-)
+# examples/plugins/ shows how to add solvers of your own
+from .solvers_vi import solve_amvi, solve_gvaq, solve_iwvi  # noqa: E402,F401
 
 register_solver("iwvi")(solve_iwvi)
