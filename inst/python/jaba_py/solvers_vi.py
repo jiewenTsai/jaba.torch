@@ -23,7 +23,8 @@ from .ops import _LOG_2PI, compiled_kernels, gh_grid_nd, maybe_compile, outcome_
 from .sparse_hess import (
     eval_colored_hessian,
     grad_rows,
-    greedy_distance2_coloring,
+    Coloring,
+    distance2_coloring,
     rcm_cholesky,
     sample_from_rcm_cholesky,
     unit_hessian,
@@ -57,15 +58,12 @@ def _resolve_pretrain_dtype(pretrain_dtype: Any, device: torch.device) -> torch.
     raise ValueError(f"Unsupported pretrain_dtype '{pretrain_dtype}'; use 'auto', 'float32', or 'float64'.")
 
 
-def _conditional_coloring(eng: GLLVAMPyTorchEngine) -> Tuple[np.ndarray, np.ndarray, List[np.ndarray]]:
-    """Pattern (rows, cols) and color groups of the Hessian of `u` at fixed z.
+def _conditional_coloring(eng: GLLVAMPyTorchEngine) -> Coloring:
+    """Groups of columns of the Hessian of `u` at fixed z.
 
-    There two parameters meet only when one response or one prior reads both, so the items do not meet and share a color.
+    There two parameters meet only when one response or one prior reads both, so the items do not meet and share a group.
     """
-    if eng.q_u == 0:
-        return eng.hess_rows, eng.hess_cols, eng.color_groups
-    rows, cols = np.nonzero(eng._response_groups()[2])
-    return rows, cols, greedy_distance2_coloring(eng.q_u, rows, cols)
+    return distance2_coloring(eng._response_groups()[2]) if eng.q_u > 0 else eng.coloring
 
 
 def phi_dim(d_theta: int, full_cov: bool = True) -> int:
@@ -537,8 +535,8 @@ class _Variational:
             return self._value_and_grad(loss, np.concatenate([u, h]), phi, chunks, free_phi=False)[1]
 
         u, h = psi[:q], psi[q:]
-        H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, *coloring)
-        H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, *np.indices((m, m)).reshape(2, -1), np.arange(m)[:, None], eps=1e-4)
+        H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, coloring)
+        H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, distance2_coloring(np.ones((m, m), dtype=bool)), eps=1e-4)
         return np.hstack([sample_from_rcm_cholesky(*rcm_cholesky(H)[:2], x, S_draws, self.rng) for H, x in ((H_u, u), (H_h, h))])
 
     def _finish(
@@ -572,7 +570,6 @@ class _Variational:
                 "fit_sec": time.perf_counter() - self.t0,
                 "q_u": self.q_u,
                 "dim_h": self.dim_h,
-                "n_colors": self.eng.n_colors,
                 "cov_type": "full" if self.full_cov else "diag",
                 "pareto_k_h": None,
                 **meta,
@@ -621,7 +618,7 @@ def _solve_iwvi_mc(
     )
     diagnostics: Dict[str, Any] = {}
     if iw and not use_schur and se in ("auto", "marginal", "qmc"):
-        se, n_eval, coloring = "qmc_marginal_hess", max(64, 4 * K), (eng.hess_rows, eng.hess_cols, eng.color_groups)
+        se, n_eval, coloring = "qmc_marginal_hess", max(64, 4 * K), eng.coloring
         eps = _sobol_normal_particles(n_eval, eng.d_theta, prob.seed, eng.device)
         nodes = lambda idx, B: (eps, eps.new_full((n_eval,), -math.log(n_eval)))
         diagnostics["K_qmc"] = n_eval
@@ -630,7 +627,7 @@ def _solve_iwvi_mc(
         eps, log_w = draw(eng.n_units, n_eval)
         nodes = lambda idx, B: (eps if idx is None else eps[idx], log_w)
         # At fixed nodes the ELBO is a sum over responses, so items do not meet; the weights of the other bound tie them
-        coloring = None if use_schur else _conditional_coloring(eng) if not iw else (eng.hess_rows, eng.hess_cols, eng.color_groups)
+        coloring = None if use_schur else _conditional_coloring(eng) if not iw else eng.coloring
         se = "schur" if use_schur else "cond_hess"
     chunks = _unit_chunks(eng, n_eval)
     loss = partial(prob._loss, partial(unit_bound, eng, nodes))
@@ -735,7 +732,7 @@ def _solve_iwvi_gh(
             "rule": "gh", "objective": "iwvi_gh", "optimizer": "lbfgs", "points": n_points,
             "steps": stage2_nit, "stage1_nit": stage1_nit, "n_reanchor": n_reanchor,
         },
-        se="marginal_gh_hess", loss=marginal, chunks=chunks, coloring=(eng.hess_rows, eng.hess_cols, eng.color_groups),
+        se="marginal_gh_hess", loss=marginal, chunks=chunks, coloring=eng.coloring,
         units=(mean.cpu().numpy(), torch.sqrt(cov_t.diagonal(dim1=1, dim2=2).clamp(min=0.0)).cpu().numpy()),
     )
 

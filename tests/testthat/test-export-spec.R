@@ -12,9 +12,9 @@ test_that("graph_gllvam_spec handles q_u == 1 JSON array shape, reversed named p
 
   out <- jaba.graph::graph_gllvam_spec(g, out_dir = td)
   raw_txt <- paste(readLines(out$spec_path, warn = FALSE), collapse = "\n")
-  # q_u == 1 must serialize rows/cols as JSON arrays [0], never scalar 0!
-  expect_true(grepl('"rows":[0]', raw_txt, fixed = TRUE))
-  expect_true(grepl('"cols":[0]', raw_txt, fixed = TRUE))
+  # A shape of length 1 must be the JSON array [1], never the scalar 1
+  expect_equal(out$spec$counts$q_u, 1L)
+  expect_true(grepl('"shape":[1]', raw_txt, fixed = TRUE))
   # Reversed named args normal(sd = 2, mean = 1) must canonicalize to [1, 2]
   args_mu <- out$spec$layer2_u[[1L]]$arg_asts
   expect_equal(args_mu[[1L]]$val, 1)
@@ -51,11 +51,9 @@ test_that("graph_gllvam_spec detects non-standard double/factor index cols, 3D a
   # 3D array stored in Fortran column-major order
   expect_equal(out$spec$data_manifest$arr3$order, "F")
   expect_equal(as.integer(out$spec$data_manifest$arr3$shape), c(2L, 3L, 4L))
-  # Layer 2 prior coupling: mu_b (idx 0) MUST have edges to b[1], b[2] (idx 1, 2)
-  rows <- as.integer(out$spec$hessian_pattern$rows)
-  cols <- as.integer(out$spec$hessian_pattern$cols)
-  expect_true(any(rows == 0L & cols == 1L))
-  expect_true(any(rows == 0L & cols == 2L))
+  # The prior of b must name mu_b: the engine reads from it that the two meet
+  b <- Filter(\(x) x$var == "b", out$spec$layer2_u)[[1L]]
+  expect_equal(b$arg_asts[[1L]][c("kind", "name")], list(kind = "var", name = "mu_b"))
 })
 
 test_that("graph_gllvam_spec rejects 0/negative/NA index values immediately", {

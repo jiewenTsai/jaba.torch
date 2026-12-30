@@ -1,6 +1,6 @@
 """
-Sparse Hessian coloring (Curtis-Powell-Reid Distance-2), automatic PyTorch sparsity
-probing, and single-pass Reverse Cuthill-McKee Cholesky factorization + sampling.
+Sparse Hessians: groups of columns that one product recovers, and the Cholesky factor of a
+reordered matrix (reverse Cuthill-McKee) with solves and draws.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import numpy as np
 import torch
 from scipy import linalg, sparse
 from scipy.sparse.csgraph import reverse_cuthill_mckee
+
+Coloring = Tuple[np.ndarray, np.ndarray, List[np.ndarray]]  # rows and columns of the nonzero entries, groups of columns
 
 
 def grad_rows(out: Optional[torch.Tensor], inputs: Any, seeds: torch.Tensor, size: int = 1) -> Any:
@@ -41,96 +43,66 @@ def unit_hessian(g: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     return grad_rows(g, x, seeds).permute(1, 2, 0)
 
 
-def greedy_distance2_coloring(
-    q: int,
-    rows: np.ndarray,
-    cols: np.ndarray,
-) -> List[np.ndarray]:
-    """
-    Distance-2 graph coloring (Curtis-Powell-Reid) for symmetric sparse Hessian recovery.
-    Two columns (j1, j2) share a color iff they are neither adjacent nor share any
-    common neighbor in the Hessian sparsity graph.
-    """
-    if q == 0:
-        return []
+def distance2_coloring(link: np.ndarray) -> Coloring:
+    """Groups of columns of a symmetric sparse matrix that one product recovers (Curtis, Powell and Reid).
 
-    adj: List[set[int]] = [set() for _ in range(q)]
-    for r, c in zip(rows, cols):
-        ri, ci = int(r), int(c)
-        if 0 <= ri < q and 0 <= ci < q and ri != ci:
-            adj[ri].add(ci)
-            adj[ci].add(ri)
-
-    order = sorted(range(q), key=lambda i: len(adj[i]), reverse=True)
+    `link` [q, q] says where the matrix can be nonzero. Two columns share a group when no row reads both.
+    Returns the positions (rows, cols) of the nonzero entries and the groups.
+    """
+    q = len(link)
+    link = link | link.T | np.eye(q, dtype=bool)
+    near = link.astype(np.float32)
+    near = near @ near > 0
     color = np.full(q, -1, dtype=np.int64)
-    n_colors = 0
-
-    for v in order:
-        forbidden = set()
-        for nb in adj[v]:
-            if color[nb] >= 0:
-                forbidden.add(int(color[nb]))
-            for nb2 in adj[nb]:
-                if nb2 != v and color[nb2] >= 0:
-                    forbidden.add(int(color[nb2]))
-        c = 0
-        while c in forbidden:
-            c += 1
-        color[v] = c
-        if c >= n_colors:
-            n_colors = c + 1
-
-    return [np.where(color == c)[0] for c in range(n_colors)]
+    for v in np.argsort(-link.sum(axis=1), kind="stable"):
+        taken = np.zeros(q + 1, dtype=bool)
+        taken[color[near[v]]] = True  # -1, no color yet, falls on the last place
+        color[v] = np.argmin(taken[:q])
+    return (*np.nonzero(link), [np.where(color == c)[0] for c in range(color.max(initial=-1) + 1)])
 
 
 def star_coloring(link: np.ndarray) -> Tuple[List[np.ndarray], np.ndarray]:
-    """Groups of columns of a symmetric matrix that one product each recovers, and the mask of its hubs.
+    """The groups of `distance2_coloring()`, and the mask of the hubs.
 
     A hub is linked to many columns (a regression weight). It gets a group of its own, and its row is read from its
     column, so it does not keep the other columns apart.
     """
     q = len(link)
-    link = link | np.eye(q, dtype=bool)
-    hub = link.sum(axis=1) > max(8.0, 2.0 * np.sqrt(q))
+    hub = (link | np.eye(q, dtype=bool)).sum(axis=1) > max(8.0, 2.0 * np.sqrt(q))
     free = np.where(~hub)[0]
-    rows, cols = np.nonzero(link[np.ix_(free, free)])
-    return [np.array([j]) for j in np.where(hub)[0]] + [free[g] for g in greedy_distance2_coloring(len(free), rows, cols)], hub
+    return [np.array([j]) for j in np.where(hub)[0]] + [free[g] for g in distance2_coloring(link[np.ix_(free, free)])[2]], hub
+
+
+def group_seeds(q: int, groups: List[np.ndarray]) -> np.ndarray:
+    """[number of groups, q]: one row for each group, 1 at its columns."""
+    seeds = np.zeros((len(groups), q))
+    for c, grp in enumerate(groups):
+        seeds[c, grp] = 1.0
+    return seeds
+
+
+def from_groups(coloring: Coloring, products: np.ndarray) -> sparse.csc_matrix:
+    """The symmetric matrix from its products [q, number of groups] with `group_seeds()`."""
+    rows, cols, groups = coloring
+    q = len(products)
+    color = np.zeros(q, dtype=np.int64)
+    for c, grp in enumerate(groups):
+        color[grp] = c
+    H = sparse.csc_matrix((products[rows, color[cols]], (rows, cols)), shape=(q, q))
+    return 0.5 * (H + H.T)
 
 
 def eval_colored_hessian(
-    grad_fn: Callable[[np.ndarray], np.ndarray],
-    x: np.ndarray,
-    rows: np.ndarray,
-    cols: np.ndarray,
-    color_groups: List[np.ndarray],
-    eps: float = 1e-5,
-    g0: Optional[np.ndarray] = None,
+    grad_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, coloring: Coloring,
+    eps: float = 1e-5, g0: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Evaluate exact symmetric sparse Hessian using `len(color_groups)` gradient passes."""
-    q = len(x)
-    if q == 0:
-        return np.zeros((0, 0), dtype=np.float64)
-    if g0 is None:
-        g0 = np.asarray(grad_fn(x), dtype=np.float64)
+    """Hessian by forward differences of the gradient, one evaluation for each group."""
+    if len(x) == 0:
+        return np.zeros((0, 0))
+    g0 = np.asarray(grad_fn(x)) if g0 is None else g0
+    steps = [(np.asarray(grad_fn(x + eps * s)) - g0) / eps for s in group_seeds(len(x), coloring[2])]
+    return from_groups(coloring, np.stack(steps, axis=1)).toarray()
 
-    adj: List[set[int]] = [set([i]) for i in range(q)]
-    for r, c in zip(rows, cols):
-        ri, ci = int(r), int(c)
-        if 0 <= ri < q and 0 <= ci < q:
-            adj[ri].add(ci)
-            adj[ci].add(ri)
-
-    H = np.zeros((q, q), dtype=np.float64)
-    for grp in color_groups:
-        dx = np.zeros(q, dtype=np.float64)
-        dx[grp] = eps
-        g1 = np.asarray(grad_fn(x + dx), dtype=np.float64)
-        diff = (g1 - g0) / eps
-        for j in grp:
-            for r in adj[int(j)]:
-                H[r, int(j)] = diff[r]
-
-    return 0.5 * (H + H.T)
 
 
 class BandedCholeskyFactor:

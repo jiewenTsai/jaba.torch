@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -44,7 +45,10 @@ from .sparse_hess import (
     BandedCholeskyFactor,
     eval_colored_hessian,
     grad_rows,
-    greedy_distance2_coloring,
+    distance2_coloring,
+    from_groups,
+    group_seeds,
+    Coloring,
     star_coloring,
     unit_hessian,
     quad_form_from_rcm_cholesky,
@@ -55,7 +59,6 @@ torch.set_default_dtype(torch.float64)
 
 SUPPORTED_SCHEMA_MAJOR = 1
 SOLVER_REGISTRY: Dict[str, Callable[..., "FitResult"]] = {}
-_COLORING_CACHE: Dict[Tuple[int, bytes, bytes], List[List[int]]] = {}
 
 
 def register_solver(*names: str):
@@ -442,21 +445,23 @@ class GLLVAMPyTorchEngine:
             self.Z_t = None
             self.lw_adj_t = None
 
-        # A graph that does not state its pattern (a native model): every pair of parameters may meet
-        hp = spec.get("hessian_pattern") or dict(zip(("rows", "cols"), np.nonzero(np.ones((self.q_u, self.q_u)))))
-        self.hess_rows = np.atleast_1d(np.asarray(hp.get("rows", []), dtype=np.int64))
-        self.hess_cols = np.atleast_1d(np.asarray(hp.get("cols", []), dtype=np.int64))
-        ckey = (int(self.q_u), self.hess_rows.tobytes(), self.hess_cols.tobytes())
-        cached_grp = _COLORING_CACHE.get(ckey)
-        if cached_grp is None:
-            cached_grp = greedy_distance2_coloring(self.q_u, self.hess_rows, self.hess_cols)
-            if len(_COLORING_CACHE) >= 64:
-                _COLORING_CACHE.pop(next(iter(_COLORING_CACHE)))
-            _COLORING_CACHE[ckey] = cached_grp
-        self.color_groups = cached_grp
-        self.n_colors = len(self.color_groups)
         self._groups_cache: Any = None
         self.compile_sec = time.perf_counter() - t0
+
+    @cached_property
+    def coloring(self) -> Coloring:
+        """Where the Hessian of `u` can be nonzero, with theta integrated out, and its groups of columns.
+
+        Two parameters meet when the responses of one unit, or one term of the prior, read both.
+        """
+        meet = self._prior_links()
+        for part in self._response_reads(by_unit=True).squeeze(2).to(torch.float32).split(4096, dim=1):
+            meet |= ((part @ part.T) > 0).cpu().numpy()
+        return distance2_coloring(meet)
+
+    @property
+    def n_colors(self) -> int:
+        return len(self.coloring[2])
 
     def _free_ids(self, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> Optional[torch.Tensor]:
         """[elements of the variable, m]: the positions in `u` that each element is made of (-1: none).
@@ -479,8 +484,10 @@ class GLLVAMPyTorchEngine:
             sets = np.moveaxis(steps, -2, int(ax) - 1).reshape(n, -1, order="F")
         return torch.as_tensor(sets, device=self.device)
 
-    def _response_reads(self) -> torch.Tensor:
+    def _response_reads(self, by_unit: bool = False) -> torch.Tensor:
         """[q_u, N, K], bool: does the k-th term of `_unit_elements()` for unit i read the parameter?
+
+        With `by_unit`, [q_u, N, 1]: does any term?
 
         It comes from the expressions: `a[item]` read with 1, 2, ... in place of `a` gives the element that each response
         uses. Without an index (a whole vector, a matrix product, a native function), every response reads all of it.
@@ -494,7 +501,7 @@ class GLLVAMPyTorchEngine:
         rows = torch.arange(N, device=self.device)
 
         def reads(asts: List[Any], env: Dict[str, torch.Tensor], K: int, context: str, plate: Optional[str]) -> torch.Tensor:
-            out = torch.zeros((q, N, K), dtype=torch.bool, device=self.device)
+            out = torch.zeros((q, N, 1 if by_unit else K), dtype=torch.bool, device=self.device)
 
             def whole(name: str) -> None:
                 if name in spans:
@@ -531,8 +538,9 @@ class GLLVAMPyTorchEngine:
                             at = at.reshape(1, 1, -1).expand(N, 1, -1)
                         at = sets[at].flatten(2)
                         n, k, m = at.shape
-                        hit = torch.zeros((q + 1, n, k), dtype=torch.bool, device=self.device)
-                        hit[at, rows.view(-1, 1, 1), torch.arange(k, device=self.device).view(1, -1, 1)] = True
+                        term = torch.arange(k, device=self.device) * (not by_unit)
+                        hit = torch.zeros((q + 1, n, 1 if by_unit else k), dtype=torch.bool, device=self.device)
+                        hit[at, rows.view(-1, 1, 1), term.view(1, -1, 1)] = True
                         out.logical_or_(hit[:q])
                     for ix in node["idx"]:
                         walk(ix, mixes)
@@ -563,7 +571,8 @@ class GLLVAMPyTorchEngine:
             pk = self.outcome_packs[ov["name"]]
             K = int(pk["mask"].shape[-1])
             out.append(reads([ov["eta_ast"], *(ov.get("extra_asts") or {}).values()], pk["env"], K, pk["context"], pk["plate"]))
-        return torch.cat(out, dim=2)
+        out = torch.cat(out, dim=2)
+        return out.any(dim=2, keepdim=True) if by_unit else out
 
     def _prior_links(self) -> np.ndarray:
         """[q_u, q_u], bool: do two parameters meet in one term of the prior? From the expressions of the priors."""
@@ -1225,9 +1234,7 @@ class GLLVAMPyTorchEngine:
         owner, (groups, hub), link = self._response_groups()
         A = np.zeros((q, len(groups)))
         cov = torch.zeros((q, q), dtype=torch.float64, device=self.device)
-        seeds = torch.zeros((len(groups), q), dtype=torch.float64, device=self.device)
-        for c, grp in enumerate(groups):
-            seeds[c, grp] = 1.0
+        seeds = torch.as_tensor(group_seeds(q, groups), device=self.device)
         picks = torch.stack([torch.bincount(o[o >= 0], minlength=q).clamp(max=1).to(torch.float64) for o in owner])
         size = sum(z.shape[1] for z, _, _ in grids) * owner[0].shape[1] if owner else 1
         chunk = max(32, int(1_500_000 // max(1, size)))
@@ -1274,7 +1281,7 @@ class GLLVAMPyTorchEngine:
             _, gu, _, _ = self.eval_neg_log_post(u_vec, h, z_cache=z_ref, need_grad=True, newton_steps=2)
             return gu
 
-        return eval_colored_hessian(grad_u, u, self.hess_rows, self.hess_cols, self.color_groups, g0=g0)
+        return eval_colored_hessian(grad_u, u, self.coloring, g0=g0)
 
     def _resolve_sparse_curvature(self, sparse_curvature: Any = "auto") -> bool:
         if isinstance(sparse_curvature, bool):
@@ -1288,51 +1295,13 @@ class GLLVAMPyTorchEngine:
             return bool(self.q_u > 128 and self.n_colors < self.q_u)
         raise ValueError(f"Unsupported sparse_curvature '{sparse_curvature}'; use 'auto', 'on', or 'off'.")
 
-    def _assemble_colored_matvec(
-        self,
-        matvec_fn: Callable[[torch.Tensor], torch.Tensor],
-        as_sparse: bool = False,
-    ) -> Any:
-        """
-        Reconstruct symmetric [q_u, q_u] matrix via Distance-2 colored matrix-vector products.
-        When `as_sparse=True`, returns a symmetric `scipy.sparse.csc_matrix` directly with
-        zero dense `q_u x q_u` allocation.
-        """
-        q = self.q_u
-        if q == 0:
-            return sparse.csc_matrix((0, 0), dtype=np.float64) if as_sparse else np.zeros((0, 0), dtype=np.float64)
-        adj: List[set[int]] = [set([i]) for i in range(q)]
-        for r, c in zip(self.hess_rows, self.hess_cols):
-            ri, ci = int(r), int(c)
-            if 0 <= ri < q and 0 <= ci < q:
-                adj[ri].add(ci)
-                adj[ci].add(ri)
-        if as_sparse:
-            coo_r: List[int] = []
-            coo_c: List[int] = []
-            coo_v: List[float] = []
-            for grp in self.color_groups:
-                v = torch.zeros(q, dtype=torch.float64, device=self.device)
-                v[grp] = 1.0
-                col = matvec_fn(v).detach().cpu().numpy()
-                for j in grp:
-                    ji = int(j)
-                    for r in adj[ji]:
-                        coo_r.append(r)
-                        coo_c.append(ji)
-                        coo_v.append(float(col[r]))
-            H_coo = sparse.coo_matrix((coo_v, (coo_r, coo_c)), shape=(q, q), dtype=np.float64)
-            return (0.5 * (H_coo + H_coo.T)).tocsc()
-        H = np.zeros((q, q), dtype=np.float64)
-        for grp in self.color_groups:
-            v = torch.zeros(q, dtype=torch.float64, device=self.device)
-            v[grp] = 1.0
-            col = matvec_fn(v).detach().cpu().numpy()
-            for j in grp:
-                ji = int(j)
-                for r in adj[ji]:
-                    H[r, ji] = col[r]
-        return 0.5 * (H + H.T)
+    def _assemble_colored_matvec(self, matvec_fn: Callable[[torch.Tensor], torch.Tensor], as_sparse: bool = False) -> Any:
+        """The symmetric [q_u, q_u] matrix behind `matvec_fn`, from one product for each group of columns."""
+        if self.q_u == 0:
+            return sparse.csc_matrix((0, 0)) if as_sparse else np.zeros((0, 0))
+        seeds = torch.as_tensor(group_seeds(self.q_u, self.coloring[2]), device=self.device)
+        H = from_groups(self.coloring, torch.stack([matvec_fn(v).detach() for v in seeds], dim=1).cpu().numpy())
+        return H if as_sparse else H.toarray()
 
     @staticmethod
     def _double_reverse_jvp(
