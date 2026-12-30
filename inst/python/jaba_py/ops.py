@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import linalg as _sp_linalg, stats
 import torch
+import torch.distributions as td
 import torch.nn.functional as F
 
 MIN_TORCH_VERSION: Tuple[int, int] = (2, 0)
@@ -23,7 +24,8 @@ _LOG_2PI = math.log(2.0 * math.pi)
 _SQRT_2 = math.sqrt(2.0)
 
 _USE_COMPILED_KERNELS: bool = False
-_COMPILED_OUTCOME_CACHE: Dict[Tuple[str, str], Callable[..., torch.Tensor]] = {}
+_COMPILED_OUTCOMES = {("bernoulli", "logit"), ("bern", "logit"), ("normal", "identity"), ("poisson", "log"), ("pois", "log")}
+_COMPILED_OUTCOME_CACHE: Dict[Callable[..., torch.Tensor], Callable[..., torch.Tensor]] = {}
 _COMPILED_FN_CACHE: Dict[Tuple[int, bool, str], Any] = {}
 _COMPILE_RUNTIME_OK: Optional[bool] = None
 
@@ -288,33 +290,13 @@ def flatten_fortran_np(tensor: torch.Tensor) -> np.ndarray:
 
 
 def corr_cholesky_from_unc(unc: torch.Tensor, D: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """
-    Stan CPC stick-breaking map: unc [D(D-1)/2] -> (R = L L^T, L, log|det dL/dunc|).
-    Uses log-space `log_rem` accumulation to avoid underflow for large |u_ij| > 20.
-    """
-    dev = unc.device
+    """unc [D(D-1)/2] -> (R = L L^T, L, log|det dL/dunc|)."""
     if D < 2:
-        one = torch.ones((D, D), dtype=torch.float64, device=dev)
-        return one, one, torch.tensor(0.0, dtype=torch.float64, device=dev)
-    rows: List[List[torch.Tensor]] = [
-        [torch.tensor(0.0, dtype=torch.float64, device=dev) for _ in range(D)] for _ in range(D)
-    ]
-    rows[0][0] = torch.tensor(1.0, dtype=torch.float64, device=dev)
-    log_jac = torch.tensor(0.0, dtype=torch.float64, device=dev)
-    k = 0
-    for i in range(1, D):
-        log_rem = torch.tensor(0.0, dtype=torch.float64, device=dev)
-        for j in range(i):
-            u_ij = unc[k]
-            k += 1
-            z = torch.tanh(u_ij)
-            log_dz = math.log(4.0) + 2.0 * u_ij - 2.0 * F.softplus(2.0 * u_ij)
-            log_jac = log_jac + log_dz + 0.5 * log_rem
-            rows[i][j] = z * torch.exp(0.5 * log_rem)
-            log_rem = log_rem + log_dz
-        rows[i][i] = torch.exp(0.5 * log_rem)
-    L = torch.stack([torch.stack(r) for r in rows], dim=0)
-    return L @ L.T, L, log_jac
+        one = torch.ones((D, D), dtype=torch.float64, device=unc.device)
+        return one, one, unc.new_zeros(())
+    tr = td.CorrCholeskyTransform()
+    L = tr(unc)
+    return L @ L.T, L, tr.log_abs_det_jacobian(unc, L)
 
 
 def cov_cholesky_from_unc(unc: torch.Tensor, D: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -470,128 +452,63 @@ def biject_block(
 
 
 # --- Built-in Prior Registry ---
+# The densities are those of torch.distributions; `x` is always inside the support, so its checks are off.
 
-@register_prior("normal")
-def _prior_normal(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    mu = args[0] if len(args) >= 1 else torch.tensor(0.0, dtype=torch.float64, device=dev)
-    sd = args[1] if len(args) >= 2 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    return (-0.5 * ((x - mu) / sd) ** 2 - torch.log(sd) - 0.5 * _LOG_2PI).sum() + log_jac
-
-
-@register_prior("lognormal")
-def _prior_lognormal(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    mu = args[0] if len(args) >= 1 else torch.tensor(0.0, dtype=torch.float64, device=dev)
-    sd = args[1] if len(args) >= 2 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    lx = torch.log(x)
-    return (-0.5 * ((lx - mu) / sd) ** 2 - lx - torch.log(sd) - 0.5 * _LOG_2PI).sum() + log_jac
+def _torch_prior(make: Callable[..., td.Distribution], *default: float) -> Callable[..., torch.Tensor]:
+    """A prior from a torch distribution. `default` fills the arguments that the model left out, from the right."""
+    def lp(x, nat, log_jac, args, aux_chol):
+        full = list(args) + [x.new_tensor(v) for v in default[len(args):]]
+        return make(*full, validate_args=False).log_prob(x).sum() + log_jac
+    return lp
 
 
-@register_prior("half_normal")
-def _prior_half_normal(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    sd = args[0] if len(args) >= 1 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    return (math.log(2.0) - 0.5 * _LOG_2PI - torch.log(sd) - 0.5 * (x / sd) ** 2).sum() + log_jac
+register_prior("normal")(_torch_prior(td.Normal, 0.0, 1.0))
+register_prior("lognormal")(_torch_prior(td.LogNormal, 0.0, 1.0))
+register_prior("half_normal")(_torch_prior(td.HalfNormal, 1.0))
+register_prior("gamma")(_torch_prior(td.Gamma, 2.0, 2.0))
+register_prior("exponential")(_torch_prior(td.Exponential, 1.0))
+register_prior("student_t", "t")(_torch_prior(td.StudentT, 3.0, 0.0, 1.0))
 
 
 @register_prior("half_t")
 def _prior_half_t(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    df = args[0] if len(args) >= 1 else torch.tensor(3.0, dtype=torch.float64, device=dev)
-    sd = args[1] if len(args) >= 2 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    lp = (
-        math.log(2.0) + torch.lgamma(0.5 * (df + 1.0)) - torch.lgamma(0.5 * df)
-        - 0.5 * torch.log(df * math.pi) - torch.log(sd)
-        - 0.5 * (df + 1.0) * torch.log1p((x / sd) ** 2 / df)
-    )
-    return lp.sum() + log_jac
-
-
-@register_prior("gamma")
-def _prior_gamma(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    shape = args[0] if len(args) >= 1 else torch.tensor(2.0, dtype=torch.float64, device=dev)
-    rate = args[1] if len(args) >= 2 else torch.tensor(2.0, dtype=torch.float64, device=dev)
-    return (shape * torch.log(rate) - torch.lgamma(shape) + (shape - 1.0) * torch.log(x) - rate * x).sum() + log_jac
-
-
-@register_prior("exponential")
-def _prior_exponential(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    rate = args[0] if len(args) >= 1 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    return (torch.log(rate) - rate * x).sum() + log_jac
+    df, sd = list(args) + [x.new_tensor(v) for v in (3.0, 1.0)[len(args):]]
+    return (td.StudentT(df, 0.0, sd, validate_args=False).log_prob(x) + math.log(2.0)).sum() + log_jac
 
 
 @register_prior("beta")
 def _prior_beta(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    a = args[0] if len(args) >= 1 else torch.tensor(2.0, dtype=torch.float64, device=dev)
-    b = args[1] if len(args) >= 2 else torch.tensor(2.0, dtype=torch.float64, device=dev)
-    log_b = torch.lgamma(a) + torch.lgamma(b) - torch.lgamma(a + b)
-    lp = (a - 1.0) * torch.log(torch.clamp(x, 1e-15, 1.0)) + (b - 1.0) * torch.log(torch.clamp(1.0 - x, 1e-15, 1.0)) - log_b
-    return lp.sum() + log_jac
+    return _torch_prior(td.Beta, 2.0, 2.0)(x.clamp(1e-15, 1.0 - 1e-15), nat, log_jac, args, aux_chol)
 
 
 @register_prior("uniform")
 def _prior_uniform(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    lo = args[0] if len(args) >= 1 else torch.tensor(0.0, dtype=torch.float64, device=dev)
-    hi = args[1] if len(args) >= 2 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    return (-torch.log(torch.clamp(hi - lo, min=1e-15)) * x.numel()) + log_jac
+    lo, hi = list(args) + [x.new_tensor(v) for v in (0.0, 1.0)[len(args):]]
+    return -torch.log(hi - lo).expand(x.shape).sum() + log_jac
 
 
 @register_prior("dirichlet")
 def _prior_dirichlet(x, nat, log_jac, args, aux_chol):
-    alpha = args[0]
-    if alpha.ndim == 0:
-        alpha = alpha.expand_as(nat)
-    log_norm = torch.lgamma(alpha.sum()) - torch.lgamma(alpha).sum()
-    return log_norm + ((alpha - 1.0) * torch.log(torch.clamp(nat, 1e-15, 1.0))).sum() + log_jac
+    p = nat.reshape(-1).clamp(1e-15, 1.0)
+    return td.Dirichlet(args[0].reshape(-1).expand(p.shape), validate_args=False).log_prob(p) + log_jac
 
 
 @register_prior("lkj_corr", "lkj", "lkj_corr_cholesky")
 def _prior_lkj(x, nat, log_jac, args, aux_chol):
-    dev = nat.device
-    eta = args[0] if len(args) >= 1 else torch.tensor(1.0, dtype=torch.float64, device=dev)
     L = aux_chol if aux_chol is not None else torch.linalg.cholesky(nat)
-    return torch.distributions.LKJCholesky(L.shape[0], eta).log_prob(L) + log_jac
+    return td.LKJCholesky(L.shape[0], args[0] if args else 1.0).log_prob(L) + log_jac
 
 
 @register_prior("inv_wishart")
 def _prior_inv_wishart(x, nat, log_jac, args, aux_chol):
-    dev = nat.device
+    """Phi ~ inverse Wishart(nu, Psi) is Phi^-1 ~ Wishart(nu, Psi^-1), with the Jacobian |Phi|^-(d+1)."""
     nu, Psi = args[0], args[1]
     L = aux_chol if aux_chol is not None else torch.linalg.cholesky(nat)
-    D = L.shape[0]
+    d = L.shape[0]
     if Psi.ndim == 0:
-        Psi = Psi * torch.eye(D, dtype=torch.float64, device=dev)
-    logdet_Phi = 2.0 * torch.log(torch.diagonal(L)).sum()
-    Linv_Psi = torch.linalg.solve_triangular(L, Psi, upper=False)
-    Phi_inv_Psi = torch.linalg.solve_triangular(L.T, Linv_Psi, upper=True)
-    tr_term = torch.diagonal(Phi_inv_Psi).sum()
-    _, logdet_Psi = torch.linalg.slogdet(Psi)
-    idx_d = torch.arange(1, D + 1, dtype=torch.float64, device=dev)
-    mv_lgamma = 0.25 * D * (D - 1.0) * math.log(math.pi) + torch.lgamma(0.5 * (nu + 1.0 - idx_d)).sum()
-    lp_iw = (
-        0.5 * nu * logdet_Psi - 0.5 * nu * D * math.log(2.0) - mv_lgamma
-        - 0.5 * (nu + D + 1.0) * logdet_Phi - 0.5 * tr_term
-    )
-    return lp_iw + log_jac
-
-
-@register_prior("student_t", "t")
-def _prior_student_t(x, nat, log_jac, args, aux_chol):
-    dev = x.device
-    df = args[0]
-    mu = args[1] if len(args) >= 2 else torch.tensor(0.0, dtype=torch.float64, device=dev)
-    sd = args[2] if len(args) >= 3 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    lp = (
-        torch.lgamma(0.5 * (df + 1.0)) - torch.lgamma(0.5 * df)
-        - 0.5 * torch.log(df * math.pi) - torch.log(sd)
-        - 0.5 * (df + 1.0) * torch.log1p(((x - mu) / sd) ** 2 / df)
-    )
-    return lp.sum() + log_jac
+        Psi = Psi * torch.eye(d, dtype=torch.float64, device=nat.device)
+    prec = td.Wishart(nu, precision_matrix=Psi, validate_args=False).log_prob(torch.cholesky_inverse(L))
+    return prec - 2.0 * (d + 1) * torch.log(torch.diagonal(L)).sum() + log_jac
 
 
 @register_prior("flat")
@@ -614,32 +531,25 @@ def log_prior_block(
 
 
 # --- Public Log-Likelihood Helpers & Outcome Registry ---
+# torch has the exponential families; the ordinal and the 3PL / 4PL models below are ours.
 
 def bernoulli_logit_loglik(y: torch.Tensor, eta: torch.Tensor) -> torch.Tensor:
-    y_f = y.to(torch.float64)
-    return y_f * eta - F.softplus(eta)
+    y, eta = torch.broadcast_tensors(y.to(torch.float64), eta)
+    return -F.binary_cross_entropy_with_logits(eta, y, reduction="none")
 
 
 def normal_loglik(y: torch.Tensor, mu: torch.Tensor, sd: torch.Tensor) -> torch.Tensor:
-    y_f = y.to(torch.float64)
-    sd_s = torch.clamp(sd, min=1e-12)
-    return -0.5 * ((y_f - mu) / sd_s) ** 2 - torch.log(sd_s) - 0.5 * _LOG_2PI
+    return td.Normal(mu, torch.clamp(sd, min=1e-12), validate_args=False).log_prob(y.to(torch.float64))
 
 
 def poisson_log_loglik(y: torch.Tensor, log_rate: torch.Tensor) -> torch.Tensor:
-    y_f = y.to(torch.float64)
-    return y_f * log_rate - torch.exp(torch.clamp(log_rate, max=30.0)) - torch.lgamma(y_f + 1.0)
+    y = y.to(torch.float64)
+    return y * log_rate - torch.exp(torch.clamp(log_rate, max=30.0)) - torch.lgamma(y + 1.0)
 
 
 def neg_binomial_log_loglik(y: torch.Tensor, log_mu: torch.Tensor, phi: torch.Tensor) -> torch.Tensor:
-    y_f = y.to(torch.float64)
-    phi_s = torch.clamp(phi, min=1e-8)
-    log_phi = torch.log(phi_s)
-    return (
-        torch.lgamma(y_f + phi_s) - torch.lgamma(phi_s) - torch.lgamma(y_f + 1.0)
-        + phi_s * log_phi + y_f * log_mu
-        - (y_f + phi_s) * torch.logaddexp(log_phi, log_mu)
-    )
+    phi = torch.clamp(phi, min=1e-8)
+    return td.NegativeBinomial(phi, logits=log_mu - torch.log(phi), validate_args=False).log_prob(y.to(torch.float64))
 
 
 def ordered_logistic_loglik(y_1based: torch.Tensor, eta: torch.Tensor, cutpoints: torch.Tensor) -> torch.Tensor:
@@ -691,10 +601,16 @@ def partial_credit_loglik(
     return torch.gather(log_probs, dim=-1, index=y_idx).squeeze(-1)
 
 
+def _fill(x: torch.Tensor, valid_mask: torch.Tensor, value: float) -> torch.Tensor:
+    """`x` with a harmless value where the response is missing: a NaN there would spoil the gradient."""
+    x = x.to(torch.float64)
+    return torch.where(valid_mask, x, x.new_tensor(value))
+
+
 @register_outcome("bernoulli", "bern")
 def _out_bernoulli(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
     if link == "logit":
         return bernoulli_logit_loglik(y_s, eta_s)
     if link == "probit":
@@ -708,9 +624,9 @@ def _out_bernoulli(y, eta, valid_mask, link, extra):
 
 @register_outcome("bernoulli_3pl")
 def _out_3pl(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    g_s = torch.clamp(torch.where(valid_mask, extra["g"], torch.full_like(eta_s, 0.2)), 1e-12, 1.0 - 1e-12)
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
+    g_s = torch.clamp(_fill(extra["g"], valid_mask, 0.2), 1e-12, 1.0 - 1e-12)
     log_1mg = torch.log1p(-g_s)
     log_p1 = torch.logaddexp(torch.log(g_s), log_1mg - F.softplus(-eta_s))
     log_p0 = log_1mg - F.softplus(eta_s)
@@ -719,59 +635,56 @@ def _out_3pl(y, eta, valid_mask, link, extra):
 
 @register_outcome("bernoulli_4pl")
 def _out_4pl(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    g_s = torch.clamp(torch.where(valid_mask, extra["g"], torch.full_like(eta_s, 0.2)), 1e-12, 1.0 - 1e-12)
-    u_s = torch.clamp(torch.where(valid_mask, extra["u"], torch.full_like(eta_s, 0.9)), 1e-12, 1.0 - 1e-12)
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
+    g_s = torch.clamp(_fill(extra["g"], valid_mask, 0.2), 1e-12, 1.0 - 1e-12)
+    u_s = torch.clamp(_fill(extra["u"], valid_mask, 0.9), 1e-12, 1.0 - 1e-12)
     p = torch.clamp(g_s + (u_s - g_s) * torch.sigmoid(eta_s), 1e-12, 1.0 - 1e-12)
     return y_s * torch.log(p) + (1.0 - y_s) * torch.log1p(-p)
 
 
 @register_outcome("normal")
 def _out_normal(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    sd_s = torch.clamp(torch.where(valid_mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
+    sd_s = torch.clamp(_fill(extra["sd"], valid_mask, 1.0), min=1e-12)
     return normal_loglik(y_s, eta_s, sd_s)
 
 
 @register_outcome("lognormal")
 def _out_lognormal(y, eta, valid_mask, link, extra):
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    y_pos = torch.clamp(torch.where(valid_mask, y.to(torch.float64), torch.ones_like(eta_s)), min=1e-15)
-    sd_s = torch.clamp(torch.where(valid_mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
-    ly = torch.log(y_pos)
-    return -0.5 * ((ly - eta_s) / sd_s) ** 2 - ly - torch.log(sd_s) - 0.5 * _LOG_2PI
+    sd = torch.clamp(_fill(extra["sd"], valid_mask, 1.0), min=1e-12)
+    return td.LogNormal(_fill(eta, valid_mask, 0.0), sd, validate_args=False).log_prob(torch.clamp(_fill(y, valid_mask, 1.0), min=1e-15))
 
 
 @register_outcome("poisson")
 def _out_poisson(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
     log_lam = eta_s if link == "log" else torch.log(torch.clamp(eta_s, min=1e-12))
     return poisson_log_loglik(y_s, log_lam)
 
 
 @register_outcome("negative_binomial", "neg_binomial")
 def _out_neg_binomial(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    y_s = _fill(y, valid_mask, 0.0)
+    eta_s = _fill(eta, valid_mask, 0.0)
     log_mu = eta_s if link == "log" else torch.log(torch.clamp(eta_s, min=1e-12))
     phi_raw = extra.get("phi", extra.get("size"))
-    phi_s = torch.clamp(torch.where(valid_mask, phi_raw, torch.ones_like(eta_s)), min=1e-8)
+    phi_s = torch.clamp(_fill(phi_raw, valid_mask, 1.0), min=1e-8)
     return neg_binomial_log_loglik(y_s, log_mu, phi_s)
 
 
 @register_outcome("ordered_logistic", "ordlogit")
 def _out_ordlogit(y, eta, valid_mask, link, extra):
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    y_safe = torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64))
+    eta_s = _fill(eta, valid_mask, 0.0)
+    y_safe = _fill(y, valid_mask, 1.0)
     return ordered_logistic_loglik(y_safe, eta_s, extra["cut"])
 
 
 @register_outcome("ordered_probit", "ordprobit")
 def _out_ordprobit(y, eta, valid_mask, link, extra):
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    eta_s = _fill(eta, valid_mask, 0.0)
     cut = extra["cut"]
     while cut.ndim < eta_s.ndim + 1:
         cut = cut.unsqueeze(0)
@@ -788,23 +701,20 @@ def _out_ordprobit(y, eta, valid_mask, link, extra):
         p_hi = torch.where(pos_a, torch.special.ndtr(-a_k), torch.special.ndtr(b_k))
         mids.append(torch.log(torch.clamp(p_hi - p_lo, min=1e-300)))
     log_probs = torch.stack([lp_first, *mids, lp_last], dim=-1)
-    y_idx = torch.clamp(
-        torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64)).long() - 1,
-        0, K_m1,
-    )
+    y_idx = torch.clamp(_fill(y, valid_mask, 1.0).long() - 1, 0, K_m1)
     return torch.gather(log_probs, dim=-1, index=y_idx.expand(log_probs.shape[:-1]).unsqueeze(-1)).squeeze(-1)
 
 
 @register_outcome("partial_credit", "pcm", "gpcm")
 def _out_pcm(y, eta, valid_mask, link, extra):
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    y_safe = torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64))
+    eta_s = _fill(eta, valid_mask, 0.0)
+    y_safe = _fill(y, valid_mask, 1.0)
     disc_t = extra.get("disc")
     if disc_t is not None:
         if disc_t.ndim == eta_s.ndim + 1:
             disc_s = torch.where(valid_mask.unsqueeze(-1), disc_t, torch.ones_like(disc_t))
         else:
-            disc_s = torch.where(valid_mask, disc_t, torch.ones_like(eta_s))
+            disc_s = _fill(disc_t, valid_mask, 1.0)
     else:
         disc_s = None
     return partial_credit_loglik(y_safe, eta_s, extra["cut"], disc=disc_s)
@@ -814,10 +724,7 @@ def _out_pcm(y, eta, valid_mask, link, extra):
 def _out_cat(y, eta, valid_mask, link, extra):
     log_probs = F.log_softmax(eta, dim=-1) if link == "logit" else torch.log(torch.clamp(eta, min=1e-15))
     K_m1 = log_probs.shape[-1] - 1
-    y_idx = torch.clamp(
-        torch.where(valid_mask, y.to(torch.float64), torch.ones_like(y, dtype=torch.float64)).long() - 1,
-        0, K_m1,
-    )
+    y_idx = torch.clamp(_fill(y, valid_mask, 1.0).long() - 1, 0, K_m1)
     prefix = torch.broadcast_shapes(y_idx.shape, log_probs.shape[:-1])
     lp_b = log_probs.expand(*prefix, log_probs.shape[-1])
     return torch.gather(lp_b, dim=-1, index=y_idx.expand(prefix).unsqueeze(-1)).squeeze(-1)
@@ -825,20 +732,16 @@ def _out_cat(y, eta, valid_mask, link, extra):
 
 @register_outcome("binomial", "binom")
 def _out_binomial(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    n_s = torch.clamp(torch.where(valid_mask, extra["size"].to(torch.float64), torch.ones_like(eta_s)), min=1.0)
-    log_choose = torch.lgamma(n_s + 1.0) - torch.lgamma(y_s + 1.0) - torch.lgamma(torch.clamp(n_s - y_s + 1.0, min=1.0))
-    if link == "logit":
-        return log_choose + y_s * eta_s - n_s * F.softplus(eta_s)
-    p = torch.clamp(eta_s, 1e-12, 1.0 - 1e-12)
-    return log_choose + y_s * torch.log(p) + (n_s - y_s) * torch.log1p(-p)
+    eta_s = _fill(eta, valid_mask, 0.0)
+    size = torch.clamp(_fill(extra["size"], valid_mask, 1.0), min=1.0)
+    p = dict(logits=eta_s) if link == "logit" else dict(probs=torch.clamp(eta_s, 1e-12, 1.0 - 1e-12))
+    return td.Binomial(size, **p, validate_args=False).log_prob(_fill(y, valid_mask, 0.0))
 
 
 @register_outcome("exponential", "exp")
 def _out_exponential(y, eta, valid_mask, link, extra):
-    y_pos = torch.clamp(torch.where(valid_mask, y.to(torch.float64), torch.ones_like(eta)), min=1e-15)
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
+    y_pos = torch.clamp(_fill(y, valid_mask, 1.0), min=1e-15)
+    eta_s = _fill(eta, valid_mask, 0.0)
     if link == "log":
         return eta_s - torch.exp(torch.clamp(eta_s, max=30.0)) * y_pos
     rate = torch.clamp(eta_s, min=1e-12)
@@ -847,63 +750,30 @@ def _out_exponential(y, eta, valid_mask, link, extra):
 
 @register_outcome("gamma")
 def _out_gamma(y, eta, valid_mask, link, extra):
-    y_pos = torch.clamp(torch.where(valid_mask, y.to(torch.float64), torch.ones_like(eta)), min=1e-15)
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    shape_s = torch.clamp(torch.where(valid_mask, extra["shape"], torch.ones_like(eta_s)), min=1e-8)
+    """Shape and mean; the mean is exp(eta) or eta, unless the model states the rate."""
+    eta_s = _fill(eta, valid_mask, 0.0)
+    shape = torch.clamp(_fill(extra["shape"], valid_mask, 1.0), min=1e-8)
     if link == "log":
-        # eta = log(mean), rate = shape / mean = shape * exp(-eta)
-        log_rate = torch.log(shape_s) - eta_s
-        rate = shape_s * torch.exp(torch.clamp(-eta_s, max=30.0))
+        rate = shape * torch.exp(torch.clamp(-eta_s, max=30.0))
     else:
-        rate = torch.clamp(extra["rate"] if "rate" in extra else shape_s / torch.clamp(eta_s, min=1e-12), min=1e-12)
-        log_rate = torch.log(rate)
-    return shape_s * log_rate - torch.lgamma(shape_s) + (shape_s - 1.0) * torch.log(y_pos) - rate * y_pos
+        rate = torch.clamp(extra["rate"] if "rate" in extra else shape / torch.clamp(eta_s, min=1e-12), min=1e-12)
+    return td.Gamma(shape, rate, validate_args=False).log_prob(torch.clamp(_fill(y, valid_mask, 1.0), min=1e-15))
 
 
 @register_outcome("beta")
 def _out_beta(y, eta, valid_mask, link, extra):
-    y_s = torch.clamp(torch.where(valid_mask, y.to(torch.float64), torch.full_like(eta, 0.5)), 1e-12, 1.0 - 1e-12)
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    phi_s = torch.clamp(torch.where(valid_mask, extra["phi"], torch.full_like(eta_s, 2.0)), min=1e-6)
+    eta_s = _fill(eta, valid_mask, 0.0)
+    phi = torch.clamp(_fill(extra["phi"], valid_mask, 2.0), min=1e-6)
     mu = torch.sigmoid(eta_s) if link == "logit" else torch.clamp(eta_s, 1e-12, 1.0 - 1e-12)
-    a = torch.clamp(mu * phi_s, min=1e-8)
-    b = torch.clamp((1.0 - mu) * phi_s, min=1e-8)
-    return torch.lgamma(a + b) - torch.lgamma(a) - torch.lgamma(b) + (a - 1.0) * torch.log(y_s) + (b - 1.0) * torch.log1p(-y_s)
+    a, b = torch.clamp(mu * phi, min=1e-8), torch.clamp((1.0 - mu) * phi, min=1e-8)
+    return td.Beta(a, b, validate_args=False).log_prob(torch.clamp(_fill(y, valid_mask, 0.5), 1e-12, 1.0 - 1e-12))
 
 
 @register_outcome("student_t", "t")
 def _out_student_t(y, eta, valid_mask, link, extra):
-    y_s = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(y, dtype=torch.float64))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    df_s = torch.clamp(torch.where(valid_mask, extra["df"], torch.full_like(eta_s, 3.0)), min=1e-4)
-    sd_s = torch.clamp(torch.where(valid_mask, extra["sd"], torch.ones_like(eta_s)), min=1e-12)
-    return (
-        torch.lgamma(0.5 * (df_s + 1.0)) - torch.lgamma(0.5 * df_s)
-        - 0.5 * torch.log(df_s * math.pi) - torch.log(sd_s)
-        - 0.5 * (df_s + 1.0) * torch.log1p(((y_s - eta_s) / sd_s) ** 2 / df_s)
-    )
-
-
-def _compiled_bernoulli_logit(y: torch.Tensor, eta: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
-    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    return (y_f * eta_s - F.softplus(eta_s)) * valid_mask.to(torch.float64)
-
-
-def _compiled_normal_identity(
-    y: torch.Tensor, eta: torch.Tensor, sd: torch.Tensor, valid_mask: torch.Tensor
-) -> torch.Tensor:
-    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
-    eta_s = torch.where(valid_mask, eta, torch.zeros_like(eta))
-    sd_s = torch.clamp(torch.where(valid_mask, sd, torch.ones_like(eta_s)), min=1e-12)
-    z = (y_f - eta_s) / sd_s
-    return (-0.5 * _LOG_2PI - torch.log(sd_s) - 0.5 * z * z) * valid_mask.to(torch.float64)
-
-
-def _compiled_poisson_log(y: torch.Tensor, eta: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
-    y_f = torch.where(valid_mask, y.to(torch.float64), torch.zeros_like(eta))
-    eta_s = torch.clamp(torch.where(valid_mask, eta, torch.zeros_like(eta)), min=-30.0, max=30.0)
-    return (y_f * eta_s - torch.exp(eta_s) - torch.lgamma(y_f + 1.0)) * valid_mask.to(torch.float64)
+    df = torch.clamp(_fill(extra["df"], valid_mask, 3.0), min=1e-4)
+    sd = torch.clamp(_fill(extra["sd"], valid_mask, 1.0), min=1e-12)
+    return td.StudentT(df, _fill(eta, valid_mask, 0.0), sd, validate_args=False).log_prob(_fill(y, valid_mask, 0.0))
 
 
 def outcome_loglik_safe(
@@ -917,29 +787,15 @@ def outcome_loglik_safe(
     global _COMPILE_RUNTIME_OK
     if dist not in OUTCOME_REGISTRY:
         raise ValueError(f"Unsupported outcome distribution '{dist}'. Registered: {sorted(OUTCOME_REGISTRY)}")
-    if _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False and not torch.is_grad_enabled() or (
-        _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False
-    ):
-        ckey = (dist, link)
-        if ckey in (("bernoulli", "logit"), ("bern", "logit"), ("normal", "identity"), ("poisson", "log"), ("pois", "log")):
-            try:
-                fn_c = _COMPILED_OUTCOME_CACHE.get(ckey)
-                if fn_c is None:
-                    base_fn = (
-                        _compiled_bernoulli_logit
-                        if ckey[0] in ("bernoulli", "bern")
-                        else (_compiled_normal_identity if ckey[0] == "normal" else _compiled_poisson_log)
-                    )
-                    fn_c = torch.compile(base_fn, dynamic=True)
-                    _COMPILED_OUTCOME_CACHE[ckey] = fn_c
-                vm_b = valid_mask.to(torch.bool)
-                if ckey[0] == "normal":
-                    return fn_c(y, eta, extra["sd"], vm_b)
-                return fn_c(y, eta, vm_b)
-            except Exception:
-                _COMPILE_RUNTIME_OK = False
-    ll = OUTCOME_REGISTRY[dist](y, eta, valid_mask, link, extra)
-    return ll * valid_mask.to(torch.float64)
+    fn = OUTCOME_REGISTRY[dist]
+    if _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False and (dist, link) in _COMPILED_OUTCOMES:
+        try:
+            if fn not in _COMPILED_OUTCOME_CACHE:
+                _COMPILED_OUTCOME_CACHE[fn] = torch.compile(fn, dynamic=True)
+            return _COMPILED_OUTCOME_CACHE[fn](y, eta, valid_mask, link, extra) * valid_mask.to(torch.float64)
+        except Exception:
+            _COMPILE_RUNTIME_OK = False
+    return fn(y, eta, valid_mask, link, extra) * valid_mask.to(torch.float64)
 
 
 # ---------------------------------------------------------------------------
