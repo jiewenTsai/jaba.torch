@@ -28,6 +28,7 @@ CORE_FILES=(
   "ast_eval.py"
   "engine.py"
   "ops.py"
+  "shared_nodes.py"
   "plugin.py"
   "solvers_cvb.py"
   "solvers_vi.py"

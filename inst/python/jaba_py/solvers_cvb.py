@@ -103,6 +103,8 @@ class NormalLayer:
             res = optimize.minimize(loss, x, method="L-BFGS-B", jac=True, options={"ftol": 1e-15, "gtol": 1e-6, "maxiter": max_iter})
             x, value, ok = res.x, float(res.fun), bool(res.success)
         u, z = to_u(x), self.z
+        if eng.refine_nodes(u, h):
+            return self.mode(h, u, max_iter, curvature)
         new, logdet, meta = self.factor_at(u, h, z, curvature)
         if meta["damping_added"] == 0.0:
             self.factor = new
@@ -347,6 +349,7 @@ def solve_cvb(
             "q_u": eng.q_u,
             "dim_h": eng.dim_h,
             "n_colors": eng.n_colors,
+            "shared_nodes": eng._shared.n_nodes if eng._shared is not None else None,
             **info,
             "mean_corrected": bool((mean != peak.u).any()),
             **layer.meta,
