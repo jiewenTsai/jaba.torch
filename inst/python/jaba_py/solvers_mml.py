@@ -45,6 +45,9 @@ def solve_mml(eng: GLLVAMPyTorchEngine, max_iter: Optional[int] = None, draws: i
         return value + lp, np.concatenate([g_u, g_h]) + g
 
     def curvature(x: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
+        core = eng.core_at(x[:q], x[q:])
+        if core is not None:
+            return core.curvature(x, prior=False), {}
         H = np.zeros((q + m, q + m))
         if q > 0:
             H[:q, :q] = eng._hessian_u(x[:q], x[q:], z) - eng._prior_hessian_u(x[:q], x[q:])

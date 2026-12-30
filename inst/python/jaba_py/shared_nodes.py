@@ -71,6 +71,7 @@ class SharedNodes:
         i, k = np.nonzero(cells >= 0)
         self._at, self._full = (i, cells[i, k]), 20 * len(i) >= eng.n_units * n_cells
         self.spacing = np.inf
+        self.rows: Any = False  # the rows of `rows.py`; False until they are asked for
         self._place(np.inf)
 
     @staticmethod
@@ -87,7 +88,7 @@ class SharedNodes:
 
         latents = {str(s["var"]) for s in [*eng.l1_cont, *eng.l1_disc]}
         vectors = {str(blk["var"]): torch.empty(shp) for blk, _, _, shp in [*eng.u_slices, *eng.h_slices] if int(np.prod(shp)) > 1}
-        blocks, packs, start = [], {}, 0
+        blocks, packs, reads, start = [], {}, {}, 0
         if eng.l1_disc:  # the class probability is a cell that every unit has once
             blocks.append(np.where(eng.has_obs_unit.cpu().numpy(), 0, -1)[:, None])
             start = 1
@@ -111,8 +112,11 @@ class SharedNodes:
             at = (torch.as_tensor(i[first], device=eng.device), torch.as_tensor(k[first], device=eng.device))
             for c in columns:
                 env[c] = pk["env"][c][:, 0][at].unsqueeze(0).unsqueeze(0)
+            reads[y] = np.hstack([v for c, v in zip(sorted(read | {y}), values) if c != y] + [np.zeros((len(i), 1))])[first]
             packs[y] = {**pk, "env": env, "mask": torch.ones((1, 1, len(first)), dtype=torch.bool, device=eng.device)}
-        return SharedNodes(eng, np.hstack(blocks), packs, start)
+        nodes = SharedNodes(eng, np.hstack(blocks), packs, start)
+        nodes.reads = reads  # what each cell reads besides y
+        return nodes
 
     def _place(self, spacing: float) -> None:
         d, dev = self.eng.d_theta, self.eng.device

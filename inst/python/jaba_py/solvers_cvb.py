@@ -243,7 +243,23 @@ def _find_h(layer: NormalLayer, u: np.ndarray, h: np.ndarray, curvature: Optiona
     """(the peak at the mode of h, the curvature of -log p(h | y) there, converged)."""
     eng = layer.eng
     last = max(180, 3 * eng.q_u)
-    if eng.n_colors > 24 and eng.q_u > 0 and eng.d_theta > 0 and not eng.h_in_l2_prior:
+    if eng.q_u > 0 and eng.core_at(u, h) is not None:
+        # The core differentiates -log p(h | y), log determinant and moving modes included
+        at = {"u": u.copy()}
+
+        def exact(h_vec: np.ndarray) -> Tuple[float, np.ndarray]:
+            p = layer.mode(h_vec, at["u"], max(120, 2 * eng.q_u), curvature)
+            core = eng.core_at(p.u, h_vec) if np.isfinite(p.u).all() else None
+            if core is None:
+                return np.inf, np.zeros_like(h_vec)
+            at["u"] = p.u
+            return -p.log_prob, core.profile(np.concatenate([p.u, h_vec]))
+
+        res = optimize.minimize(exact, h, method="BFGS", jac=True, options={"gtol": 5e-3, "maxiter": 25})
+        peak = layer.mode(res.x, at["u"], last, curvature)
+        H_h = eng.core_at(peak.u, peak.h).profile(np.concatenate([peak.u, peak.h]), hessian=True)
+        H_h[np.diag_indices_from(H_h)] = np.maximum(np.diag(H_h), 0.25)
+    elif eng.n_colors > 24 and eng.q_u > 0 and eng.d_theta > 0 and not eng.h_in_l2_prior:
         # Many colors make every curvature of u expensive: search over (u, h) together and profile u for the curvature of h
         def joint(x: np.ndarray) -> Tuple[float, np.ndarray]:
             value, g_u, g_h, layer.z = eng.eval_neg_log_post(x[: eng.q_u], x[eng.q_u :], z_cache=layer.z, need_grad=True)

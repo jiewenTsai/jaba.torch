@@ -42,6 +42,7 @@ from .ops import (
     resolve_compile_flag,
     resolve_device,
 )
+from .rows import Rows
 from .shared_nodes import POSTERIOR_REACH, SharedNodes
 from .sparse_hess import (
     BandedCholeskyFactor,
@@ -252,6 +253,7 @@ class GLLVAMPyTorchEngine:
         validate_spec(spec)
         self.device = resolve_device(device)
         self.spec = spec
+        self.use_compile = False  # `fit()` decides
         self.n_points = int(n_points)
         self.counts = spec["counts"]
         self.d_theta = int(self.counts["d_theta"])
@@ -1218,10 +1220,24 @@ class GLLVAMPyTorchEngine:
         H -= cov.cpu().numpy()
         return 0.5 * (H + H.T)
 
+    def core_at(self, u: np.ndarray, h: np.ndarray) -> Optional[Rows]:
+        """The rows of the model for the compiled core (`core.py`), with nodes that fit (u, h); None when it is not covered."""
+        if self._shared is None:
+            return None
+        with torch.no_grad():
+            env, _, _ = self._unpack_env(torch.as_tensor(u, device=self.device), torch.as_tensor(h, device=self.device))
+        nodes = self._shared_nodes(env)
+        if nodes is not None and nodes.rows is False:
+            nodes.rows = Rows.build(self)
+        return None if nodes is None else nodes.rows
+
     @compiled_kernels(False)  # torch.compile has no second derivatives
     def _hessian_u(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
         if self.q_u == 0:
             return np.zeros((0, 0), dtype=np.float64)
+        core = self.core_at(u, h)
+        if core is not None:
+            return core.curvature(np.concatenate([u, h]))[: self.q_u, : self.q_u]
         if self.d_theta > 0 or self.C_classes > 1:
             return self._louis_hessian(u, h, z_cache)
         _, g0, _, z_ref = self.eval_neg_log_post(u, h, z_cache=z_cache, need_grad=True, newton_steps=2)

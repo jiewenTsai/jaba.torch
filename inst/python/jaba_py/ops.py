@@ -511,7 +511,7 @@ def _prior_inv_wishart(x, nat, log_jac, args, aux_chol):
     d = L.shape[0]
     if Psi.ndim == 0:
         Psi = Psi * torch.eye(d, dtype=torch.float64, device=nat.device)
-    prec = td.Wishart(nu, precision_matrix=Psi, validate_args=False).log_prob(torch.cholesky_inverse(L))
+    prec = td.Wishart(nu, precision_matrix=Psi, validate_args=False).log_prob(torch.cholesky_solve(torch.eye(L.shape[-1], dtype=L.dtype, device=L.device), L))
     return prec - 2.0 * (d + 1) * torch.log(torch.diagonal(L)).sum() + log_jac
 
 
