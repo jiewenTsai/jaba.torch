@@ -61,9 +61,11 @@ from .ops import (
 )
 from .sparse_hess import (
     eval_colored_hessian,
+    grad_rows,
     greedy_distance2_coloring,
     rcm_cholesky,
     sample_from_rcm_cholesky,
+    unit_hessian,
 )
 
 _INDEP_PRIORS = {
@@ -560,16 +562,12 @@ def _compute_schur_vcov_impl(
         B_2d = B_flat.permute(0, 2, 1).reshape(B_n * r, p)
         return W_2d.T @ B_2d
 
+    eye_p = torch.eye(p, dtype=torch.float64, device=eng.device)
+
     def _prior_hess_psi(psi_t: torch.Tensor) -> torch.Tensor:
-        H_pr = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
         _, lp_u0, lp_h0 = eng._unpack_env(psi_t[: eng.q_u], psi_t[eng.q_u :])
         g_pr = torch.autograd.grad(-(lp_u0 + lp_h0), psi_t, create_graph=True, allow_unused=True)[0]
-        if g_pr is not None:
-            for m in range(p):
-                rp = torch.autograd.grad(g_pr[m], psi_t, retain_graph=(m < p - 1), allow_unused=True)[0]
-                if rp is not None:
-                    H_pr[m] = rp.detach()
-        return H_pr
+        return grad_rows(g_pr, psi_t, eye_p, p)
 
     item_plan = (
         _detect_item_sliced_schur(eng)
@@ -607,25 +605,15 @@ def _compute_schur_vcov_impl(
             nll_c = -torch.where(eng.has_obs_unit[idx], u_elbo, torch.zeros_like(u_elbo)).sum()
             g_psi_c, g_phi_c = torch.autograd.grad(nll_c, (psi_t, phi_c), create_graph=True)
 
-            H_pp = torch.zeros((B_c, r, r), dtype=torch.float64, device=eng.device)
-            for k in range(r):
-                gk = torch.autograd.grad(g_phi_c[:, k].sum(), phi_c, retain_graph=True, allow_unused=True)[0]
-                if gk is not None:
-                    H_pp[:, :, k] = gk.detach()
+            H_pp = unit_hessian(g_phi_c, phi_c)
             H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
             ev_p, evec_p = torch.linalg.eigh(H_pp)
             min_eig_phi = min(min_eig_phi, float(ev_p.min().item()))
             H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
 
             B_mat_c = torch.zeros((p, B_c, r), dtype=torch.float64, device=eng.device)
-            for ki, m in enumerate(global_psi_idx):
-                rp, rph = torch.autograd.grad(
-                    g_psi_c[m], (psi_t, phi_c), retain_graph=(ki + 1 < len(global_psi_idx)), allow_unused=True
-                )
-                if rp is not None:
-                    H_psi_total[m] += rp.detach()
-                if rph is not None:
-                    B_mat_c[m] = rph.detach()
+            rp, B_mat_c[global_psi_idx] = grad_rows(g_psi_c, (psi_t, phi_c), eye_p[global_psi_idx], B_c * q_gh * J_plate)
+            H_psi_total[global_psi_idx] += rp
             del g_psi_c, g_phi_c, nll_c, u_elbo, p_e, mu_e, lsd_e, L_e
 
             # Item-sliced exact 2nd derivatives (1/J graph size per item!)
@@ -659,12 +647,8 @@ def _compute_schur_vcov_impl(
                 ll_j = (outcome_loglik_safe(y_j, eta_gh, vmask_j, ov["dist"], ov["link"], extra_j) * gh_w_v).sum(dim=(1, 2))
                 nll_j = -torch.where(obs_m, ll_j, torch.zeros_like(ll_j)).sum()
                 g_j = torch.autograd.grad(nll_j, psi_t, create_graph=True, retain_graph=True)[0]
-                for m in m_list:
-                    rp, rph = torch.autograd.grad(g_j[m], (psi_t, phi_c), retain_graph=True, allow_unused=True)
-                    if rp is not None:
-                        H_psi_total[m] += rp.detach()
-                    if rph is not None:
-                        B_mat_c[m] = rph.detach()
+                rp, B_mat_c[m_list] = grad_rows(g_j, (psi_t, phi_c), eye_p[m_list], B_c * q_gh)
+                H_psi_total[m_list] += rp
                 del g_j, nll_j, ll_j, eta_gh, eta_b, extra_j
 
             S_corr_total += _gemm_schur_accum(B_mat_c, H_pp_inv)
@@ -693,25 +677,14 @@ def _compute_schur_vcov_impl(
             nll_c = unit_obj_fn(psi_t, phi_c, idx)
             g_psi_c, g_phi_c = torch.autograd.grad(nll_c, (psi_t, phi_c), create_graph=True)
 
-            H_pp = torch.zeros((B_c, r, r), dtype=torch.float64, device=eng.device)
-            for k in range(r):
-                gk = torch.autograd.grad(g_phi_c[:, k].sum(), phi_c, retain_graph=True, allow_unused=True)[0]
-                if gk is not None:
-                    H_pp[:, :, k] = gk.detach()
+            H_pp = unit_hessian(g_phi_c, phi_c)
             H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
             ev_p, evec_p = torch.linalg.eigh(H_pp)
             min_eig_phi = min(min_eig_phi, float(ev_p.min().item()))
             H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
 
-            B_mat_c = torch.zeros((p, B_c, r), dtype=torch.float64, device=eng.device)
-            for m in range(p):
-                rp, rph = torch.autograd.grad(
-                    g_psi_c[m], (psi_t, phi_c), retain_graph=(m < p - 1), allow_unused=True
-                )
-                if rp is not None:
-                    H_psi_total[m] += rp.detach()
-                if rph is not None:
-                    B_mat_c[m] = rph.detach()
+            rp, B_mat_c = grad_rows(g_psi_c, (psi_t, phi_c), eye_p, B_c * 15 * eng._max_r_ov)
+            H_psi_total += rp
 
             S_corr_total += _gemm_schur_accum(B_mat_c, H_pp_inv)
             del B_mat_c, H_pp, H_pp_inv, g_psi_c, g_phi_c, nll_c
@@ -725,27 +698,13 @@ def _compute_schur_vcov_impl(
         nll = neg_obj_fn(psi_t, phi_t)
         g_psi, g_phi = torch.autograd.grad(nll, (psi_t, phi_t), create_graph=True)
 
-        H_pp = torch.zeros((N, r, r), dtype=torch.float64, device=eng.device)
-        for k in range(r):
-            gk = torch.autograd.grad(g_phi[:, k].sum(), phi_t, retain_graph=True, allow_unused=True)[0]
-            if gk is not None:
-                H_pp[:, :, k] = gk.detach()
+        H_pp = unit_hessian(g_phi, phi_t)
         H_pp = 0.5 * (H_pp + H_pp.transpose(1, 2))
         ev_p, evec_p = torch.linalg.eigh(H_pp)
         min_eig_phi = float(ev_p.min().item())
         H_pp_inv = torch.einsum("nij,nj,nkj->nik", evec_p, 1.0 / torch.clamp(ev_p, min=1e-4), evec_p)
 
-        H_psi_psi = torch.zeros((p, p), dtype=torch.float64, device=eng.device)
-        B_mat = torch.zeros((p, N, r), dtype=torch.float64, device=eng.device)
-        for m in range(p):
-            is_last = (m == p - 1)
-            row_psi, row_phi = torch.autograd.grad(
-                g_psi[m], (psi_t, phi_t), retain_graph=(not is_last), allow_unused=True
-            )
-            if row_psi is not None:
-                H_psi_psi[m] = row_psi.detach()
-            if row_phi is not None:
-                B_mat[m] = row_phi.detach()
+        H_psi_psi, B_mat = grad_rows(g_psi, (psi_t, phi_t), eye_p, N * 15 * eng._max_r_ov)
 
         S_corr = _gemm_schur_accum(B_mat, H_pp_inv)
         H_schur = (0.5 * ((H_psi_psi - S_corr) + (H_psi_psi - S_corr).T)).cpu().numpy()

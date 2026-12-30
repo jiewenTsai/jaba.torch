@@ -5,11 +5,40 @@ probing, and single-pass Reverse Cuthill-McKee Cholesky factorization + sampling
 
 from __future__ import annotations
 
-from typing import Callable, List, Optional, Tuple, Union
+from typing import Any, Callable, List, Optional, Tuple, Union
 
 import numpy as np
+import torch
 from scipy import linalg, sparse
 from scipy.sparse.csgraph import reverse_cuthill_mckee
+
+
+def grad_rows(out: Optional[torch.Tensor], inputs: Any, seeds: torch.Tensor, size: int = 1) -> Any:
+    """`seeds[m]` times d out / d inputs for every m, by batched backward passes of torch.autograd.
+
+    `size` is the number of elements in the graph; it limits how many rows go into one pass, and so the memory.
+    """
+    one = isinstance(inputs, torch.Tensor)
+    xs = (inputs,) if one else tuple(inputs)
+    grads: List[Any] = []
+    if out is not None and out.requires_grad and len(seeds) > 0:
+        step = max(1, int(4_000_000 // max(1, size)))
+        grads = [
+            torch.autograd.grad(out, xs, sd, retain_graph=True, allow_unused=True, is_grads_batched=True)
+            for sd in seeds.split(step)
+        ]
+    rows = [
+        torch.cat([g[k] for g in grads]).detach() if grads and grads[0][k] is not None else x.new_zeros((len(seeds), *x.shape))
+        for k, x in enumerate(xs)
+    ]
+    return rows[0] if one else rows
+
+
+def unit_hessian(g: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """[N, r, r] second derivatives for a gradient g [N, r] at x [N, r] whose units do not share anything."""
+    r = x.shape[1]
+    seeds = torch.eye(r, dtype=torch.float64, device=x.device).unsqueeze(1).expand(r, x.shape[0], r)
+    return grad_rows(g, x, seeds).permute(1, 2, 0)
 
 
 def greedy_distance2_coloring(

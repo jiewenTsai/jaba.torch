@@ -45,8 +45,10 @@ from .ops import (
 from .sparse_hess import (
     BandedCholeskyFactor,
     eval_colored_hessian,
+    grad_rows,
     greedy_distance2_coloring,
     star_coloring,
+    unit_hessian,
     half_logdet,
     probe_hessian_sparsity,
     quad_form_from_rcm_cholesky,
@@ -808,11 +810,7 @@ class GLLVAMPyTorchEngine:
                 disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
             ).squeeze(1)
             g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
-            h_cols = [
-                torch.autograd.grad(g[:, k].sum(), z_v, retain_graph=(k + 1 < self.d_theta))[0]
-                for k in range(self.d_theta)
-            ]
-            H_last = torch.stack(h_cols, dim=-1).detach()
+            H_last = unit_hessian(g, z_v)
             with torch.no_grad():
                 negH = -0.5 * (H_last + H_last.transpose(1, 2))
                 evals, evecs = torch.linalg.eigh(negH)
@@ -831,11 +829,7 @@ class GLLVAMPyTorchEngine:
                 disc_state=disc_state, disc_spec=disc_spec, disc_c_idx=disc_c_idx, disc_A_t=disc_A_t,
             ).squeeze(1)
             g = torch.autograd.grad(lj.sum(), z_v, create_graph=True)[0]
-            h_cols = [
-                torch.autograd.grad(g[:, k].sum(), z_v, retain_graph=(k + 1 < self.d_theta))[0]
-                for k in range(self.d_theta)
-            ]
-            H_last = torch.stack(h_cols, dim=-1).detach()
+            H_last = unit_hessian(g, z_v)
         with torch.no_grad():
             negH = -0.5 * (H_last + H_last.transpose(1, 2))
             evals, evecs = torch.linalg.eigh(negH)
@@ -1115,7 +1109,7 @@ class GLLVAMPyTorchEngine:
             z1 = torch.as_tensor(rng.normal(size=(self.n_units, 1, z.shape[2])), device=self.device)
             el = torch.cat(self._unit_elements(z1, env, **kw), dim=2)[:, 0, :]
             w, g = self._prepare_double_reverse(el, u_t)
-            t = torch.stack([torch.autograd.grad(g, w, e, retain_graph=True)[0] != 0.0 for e in torch.eye(q, dtype=torch.float64, device=self.device)])
+            t = grad_rows(g, w, torch.eye(q, dtype=torch.float64, device=self.device), el.numel()) != 0.0
             touched = t if touched is None else touched | t
         owner: List[torch.Tensor] = []
         for j in range(q):
@@ -1129,8 +1123,7 @@ class GLLVAMPyTorchEngine:
         flat = touched.reshape(q, -1).to(torch.float32)
         link = ((flat @ flat.T) > 0).cpu().numpy()
         gp = torch.autograd.grad(lp_u, u_t, create_graph=True)[0]
-        if gp.requires_grad:
-            link |= np.stack([torch.autograd.grad(gp, u_t, e, retain_graph=True)[0].cpu().numpy() != 0.0 for e in torch.eye(q, dtype=torch.float64, device=self.device)])
+        link |= grad_rows(gp, u_t, torch.eye(q, dtype=torch.float64, device=self.device), q).cpu().numpy() != 0.0
         self._groups_cache = (owner, star_coloring(link), link)
         return self._groups_cache
 
@@ -1149,6 +1142,7 @@ class GLLVAMPyTorchEngine:
         for c, grp in enumerate(groups):
             seeds[c, grp] = 1.0
         v = torch.as_tensor(np.random.default_rng(1).normal(size=q), device=self.device)
+        picks = torch.stack([*(torch.bincount(o[o >= 0], minlength=q).clamp(max=1).to(torch.float64) for o in owner), v])
         size = sum(z.shape[1] for z, _, _ in grids) * owner[0].shape[1] if owner else 1
         chunk = max(32, int(1_500_000 // max(1, size)))
         for i0 in range(0, self.n_units, chunk):
@@ -1165,15 +1159,12 @@ class GLLVAMPyTorchEngine:
                 w, g = self._prepare_double_reverse(el, u_t)
                 G = torch.zeros((q * B, S), dtype=torch.float64, device=self.device)
                 rows = torch.arange(B, device=self.device).unsqueeze(1).expand(B, K)
-                for o in owner:
-                    o_b = o[idx]
-                    use = o_b >= 0
-                    pick = torch.zeros(q, dtype=torch.float64, device=self.device)
-                    pick[o[o >= 0]] = 1.0
-                    d = torch.autograd.grad(g, w, pick, retain_graph=True)[0]
-                    G.index_add_(0, (o_b * B + rows)[use], d.transpose(1, 2)[use])
+                scores = grad_rows(g, w, picks, el.numel())
+                for o, d in zip(owner, scores):
+                    use = o[idx] >= 0
+                    G.index_add_(0, (o[idx] * B + rows)[use], d.transpose(1, 2)[use])
                 G = G.reshape(q, B, S)
-                dv = torch.autograd.grad(g, w, v, retain_graph=True)[0].sum(dim=2)
+                dv = scores[-1].sum(dim=2)
                 if not torch.allclose(torch.einsum("qbs,q->bs", G, v), dv, rtol=1e-7, atol=1e-7):
                     return None
                 mean += (G * r_b).sum(dim=2)
@@ -1181,9 +1172,9 @@ class GLLVAMPyTorchEngine:
                 cov += G @ G.T
             cov -= mean @ mean.T
             g = torch.autograd.grad(loss, u_t, create_graph=True)[0]
-            for c in range(len(groups)):
-                A[:, c] += torch.autograd.grad(g, u_t, seeds[c], retain_graph=True)[0].cpu().numpy()
-            Av += torch.autograd.grad(g, u_t, v)[0].cpu().numpy()
+            rows_g = grad_rows(g, u_t, torch.cat([seeds, v.unsqueeze(0)]), size * B).cpu().numpy()
+            A += rows_g[:-1].T
+            Av += rows_g[-1]
         H = np.zeros((q, q))
         for c, grp in enumerate(groups):
             for j in grp:
@@ -1936,6 +1927,7 @@ class GLLVAMPyTorchEngine:
                     return torch.zeros_like(u_t) if pb is None else pb
                 H_acc = H_acc + self._assemble_colored_matvec(mv_mc, as_sparse=as_sparse)
             else:
+                # one column at a time: here batched passes took 2 to 4 times as long
                 cols = []
                 for j in range(self.q_u):
                     cj = torch.autograd.grad(g_u[j], w_dummy, retain_graph=(j + 1 < self.q_u), allow_unused=True)[0]
@@ -2187,22 +2179,13 @@ class GLLVAMPyTorchEngine:
             if q == 0 or M == 0:
                 var_eta = np.zeros(out_shape, dtype=np.float64)
             else:
-                if M <= q and M <= 512:
-                    J_t = torch.func.jacrev(lambda uv: eta_of_u(uv).reshape(-1))(u_t).detach()
-                    J_2d = J_t.cpu().numpy().reshape(M, q)
+                u_v = u_t.clone().requires_grad_(True)
+                y_flat = eta_of_u(u_v).reshape(-1)
+                if M <= q:
+                    J_2d = grad_rows(y_flat, u_v, torch.eye(M, dtype=torch.float64, device=self.device), M).cpu().numpy()
                 else:
-                    u_v = u_t.clone().requires_grad_(True)
-                    y_flat = eta_of_u(u_v).reshape(-1)
-                    w_d = torch.zeros_like(y_flat, requires_grad=True)
-                    g_u = torch.autograd.grad(y_flat, u_v, grad_outputs=w_d, create_graph=True, allow_unused=True)[0]
-                    if g_u is None:
-                        J_2d = np.zeros((M, q), dtype=np.float64)
-                    else:
-                        cols: List[np.ndarray] = []
-                        for k_c in range(q):
-                            ck = torch.autograd.grad(g_u[k_c], w_d, retain_graph=(k_c + 1 < q), allow_unused=True)[0]
-                            cols.append(np.zeros(M, dtype=np.float64) if ck is None else ck.detach().cpu().numpy())
-                        J_2d = np.stack(cols, axis=1)
+                    w_d, g_u = self._prepare_double_reverse(y_flat, u_v)
+                    J_2d = grad_rows(g_u, w_d, torch.eye(q, dtype=torch.float64, device=self.device), M).cpu().numpy().T
                 var_1d = quad_form_from_rcm_cholesky(L_perm, perm, J_2d)
                 var_eta = np.maximum(var_1d.reshape(out_shape), 0.0)
 
