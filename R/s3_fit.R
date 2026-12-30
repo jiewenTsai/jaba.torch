@@ -158,7 +158,8 @@ fit_worlds.jaba_torch_fit <- function(f) {
   list(n = 1L, weight = NULL, values = function(i) one)
 }
 
-fit_scores.jaba_torch_fit <- function(f, v) {
+fit_scores.jaba_torch_fit <- function(f, v, method = "mean") {
+  if (method != "mean") return(NULL)
   us <- f$unit_scores
   if (is.null(us) || is.null(f$l1_cont_specs)) return(NULL)
   col_at <- 1L
