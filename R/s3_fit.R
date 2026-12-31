@@ -17,13 +17,19 @@ torch_problem <- function(spec) {
   names_in <- function(x) if (is.list(x)) unique(unlist(lapply(x, names_in), use.names = FALSE)) else if (is.character(x)) x
   layers <- list(theta = c(spec$layer1_cont, spec$layer1_disc), parameters = spec$layer2_u, hyper = spec$layer3_h)
   vars <- unlist(lapply(layers, \(l) vapply(l, \(b) b$var, "")), use.names = FALSE)
-  part <- function(name, dist, asts) {
-    reads <- intersect(vars, names_in(unname(asts)))
-    sprintf("%s(%s%s)", dist, name, if (length(reads) > 0L) paste(" |", paste(reads, collapse = ", ")) else "")
+  part <- function(name, dist, given) sprintf("%s(%s%s)", dist, name, if (length(given) > 0L) paste(" |", paste(given, collapse = ", ")) else "")
+  # What a prior is given: its fixed numbers, and the names of the unknowns that it reads
+  given <- function(x) {
+    if (identical(x$kind, "const")) return(format(x$val))
+    reads <- intersect(vars, names_in(x))
+    if (length(reads) > 0L) reads else if (identical(x$kind, "var")) x$name else "..."
   }
-  prior <- function(b) part(b$var, b$dist, b[grep("ast", names(b))])
+  prior <- function(b) {
+    asts <- Filter(Negate(is.null), if (is.null(b$arg_asts)) unname(b[grep("ast", names(b))]) else b$arg_asts)
+    part(b$var, b$dist, unlist(lapply(asts, given)))
+  }
   list(
-    likelihood = vapply(spec$outcomes, \(o) part(o$name, o$dist, list(o$eta_ast, o$extra_asts)), ""),
+    likelihood = vapply(spec$outcomes, \(o) part(o$name, o$dist, intersect(vars, names_in(list(o$eta_ast, unname(o$extra_asts))))), ""),
     priors = lapply(layers, \(l) vapply(l, prior, "")),
     vars = lapply(layers, \(l) vapply(l, \(b) b$var, "")),
     numbers = vapply(layers, \(l) sum(vapply(l, \(b) prod(unlist(b$dim)), 1)), 1),
