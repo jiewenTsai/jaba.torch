@@ -312,8 +312,7 @@ def solve_cvb(
     sparse_curvature: Any = "auto",
 ) -> FitResult:
     """Integrate theta, a normal distribution for u, integrate h."""
-    if eng.d_theta > 0 and eng.n_points < 3:  # the nodes are held in the gradient, which is right only when the rule is accurate
-        raise ValueError(f"theta = 'exact' with parameters = 'normal' needs at least 3 quadrature points per latent dimension (got {eng.n_points}); 7 or more is advised.")
+    eng.check_nodes()
     t0 = time.perf_counter()
     draws = max(2, int(draws))
     rng = np.random.default_rng(int(seed))

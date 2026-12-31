@@ -25,7 +25,7 @@ test_that("the graph fills in the families, and the print shows both ways to rea
   expect_match(out, "bernoulli\\(y \\| th, a, b\\)")
   expect_match(out, "loss of 1,800 responses \\+ distance from the priors")
   expect_match(out, "th +300 units +all distributions \\([0-9]+ shared nodes\\)")
-  expect_match(out, "converged, 0.00 sd from the optimum")
+  expect_match(out, "converged, 0.00 sd from the mode")
 })
 
 test_that("one point is the posterior mode of ecm(), and prior = FALSE the maximum of the likelihood", {

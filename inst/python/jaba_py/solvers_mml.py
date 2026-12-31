@@ -31,6 +31,7 @@ def solve_mml(
     densities on their own scale. `log_evidence` is the log-likelihood there, without the priors. `normal`: more parameters that get
     a normal distribution, like random effects.
     """
+    eng.check_nodes()
     t0 = time.perf_counter()
     eng = eng.one_point(normal)
     q, m = eng.q_u, eng.dim_h

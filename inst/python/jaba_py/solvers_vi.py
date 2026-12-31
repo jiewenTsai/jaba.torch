@@ -91,7 +91,7 @@ def unpack_variational(
     """Unpack [B, r] variational parameters into (mu_z [B, d], log_sd_z [B, d], L_z [B, d, d])."""
     B = phi_t.shape[0]
     mu_z = phi_t[:, :d_theta]
-    lsd_z = torch.clamp(phi_t[:, d_theta : 2 * d_theta], -5.0, 2.5)
+    lsd_z = torch.clamp(phi_t[:, d_theta : 2 * d_theta], -15.0, 8.0)  # keeps exp() finite in a line search
     sd_z = torch.exp(lsd_z)
     L_z = torch.diag_embed(sd_z)
     if full_cov and d_theta > 1:
@@ -396,7 +396,7 @@ def settle(layer: Layer, x: np.ndarray, max_iter: int = 500, search: Optional[Ca
             x, fit = search(fg, x, max_iter)
         return x, {**fit, "saddles_left": 0}, None
     steps = getattr(layer, "rough", None) or curvature
-    H, saddles, nit, nfev = steps(x), 0, 0, 0
+    H, saddles, nit, nfev, before = steps(x), 0, 0, 0, np.inf
     while True:
         ev, U = np.linalg.eigh(H)
         W = U / np.sqrt(np.maximum(np.abs(ev), 1e-6 * max(1.0, abs(ev[-1]))))
@@ -419,12 +419,16 @@ def settle(layer: Layer, x: np.ndarray, max_iter: int = 500, search: Optional[Ca
         H = steps(x)
         if again:
             continue
-        if steps is not curvature and (nit >= max_iter or not y.any() or newton_step(H, fit["grad"])[0] <= 1e-8):
+        left, away = newton_step(H, fit["grad"])
+        # Near enough, and this round changed nothing: a direction that flattens without end, such as an sd that goes to 0
+        slow = away < 0.05 and abs(left - before) < 0.1 * before
+        before = left
+        if steps is not curvature and (nit >= max_iter or not y.any() or left <= 1e-8 or slow):
             H = curvature(x)
         ev = np.linalg.eigvalsh(H)
         fit["min_curvature"] = float(ev[0])
         fit["newton_decrease"], fit["distance_sd"] = newton_step(H, fit["grad"])
-        if fit["newton_decrease"] > 1e-8 and fit["nit"] < max_iter and y.any():
+        if fit["newton_decrease"] > 1e-8 and fit["nit"] < max_iter and y.any() and not slow:
             continue
         v = downhill(H)
         if v is None or saddles == 3:
@@ -460,7 +464,7 @@ def pack_fit_result(
         draws_u, draws_h = psi[:, : eng.q_u], psi[:, eng.q_u :]
     x = eng._to_natural_batch(draws_u, draws_h)
     p = x.shape[1]
-    vcov = np.zeros((p, p)) if point or p == 0 else np.atleast_2d(np.cov(x, rowvar=False))
+    vcov = np.full((p, p), np.nan if point else 0.0) if point or p == 0 else np.atleast_2d(np.cov(x, rowvar=False))
     return FitResult(
         par_names=eng.par_names,
         estimate=x[0].copy() if point else x.mean(axis=0),
@@ -676,7 +680,7 @@ class _Variational:
             x, meta = _compute_schur_vcov(self.eng, loss, psi, phi, draws, self.rng, curvature=H)
             if H is not None and loss is not None:
                 g = self._value_and_grad(loss, psi, phi, chunks, free_phi=False)[1]
-                meta["distance_sd"] = _distance([rcm_cholesky(H[0])[:2]], [g])
+                meta["distance_sd"] = newton_step(H[0], g)[1]
         elif self.p_psi > 0 and se != "none":
             x, damping = self._hessian_draws(loss, psi, phi, chunks, coloring, draws)
             meta = {"se_method": se, "distance_sd": self.distance, "damping_added": damping, "n_colors": len(coloring[2]), "n_colors_cond": len(coloring[2])}

@@ -152,6 +152,7 @@ class VariationalContext:
         self._gen = torch_gen
         self._crn_cache = crn_cache
         self._gh_cache = gh_cache if gh_cache is not None else {}
+        self._n_samples = 0
 
         self.params, self.log_prior_u, self.log_prior_h = unpack_params(eng, psi_t)
         self.log_prior = self.log_prior_u + self.log_prior_h
@@ -168,7 +169,8 @@ class VariationalContext:
         K_i = max(1, int(K))
         shape = (self.n_units, K_i, self.d_theta)
         if self._crn_cache is not None:
-            key = ("eps", shape)
+            key = ("eps", shape, self._n_samples)  # each call in one objective has its own draws
+            self._n_samples += 1
             eps = self._crn_cache.get(key)
             if eps is None:
                 eps = torch.randn(shape, generator=self._gen, dtype=torch.float64, device=self.device)
@@ -308,7 +310,7 @@ class VariationalProblem(_Variational):
         psi: Any,
         phi: Any,
         log_evidence: float,
-        converged: bool = True,
+        converged: Optional[bool] = None,
         se: str = "schur",
         neg_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None,
         draws: int = 1000,
@@ -316,7 +318,14 @@ class VariationalProblem(_Variational):
         curvature: Optional[np.ndarray] = None,
     ) -> FitResult:
         """Person scores and a complete FitResult. Standard errors come from `curvature` in psi, for example that of `settle()`, or
-        with `se="schur"` from `neg_obj_fn`."""
+        with `se="schur"` from `neg_obj_fn`; without either they are NaN. Say whether the search `converged`."""
+        if converged is None:
+            raise TypeError("finish(): say converged = True or False, for example fit['converged'] of settle().")
+        if se not in ("schur", "none"):
+            raise ValueError(f"finish(): se is 'schur' or 'none' (got {se!r}).")
+        want = phi_dim(self.d_theta, self.full_cov)
+        if _array(phi).size != self.eng.n_units * want:
+            raise ValueError(f"finish(): phi has {_array(phi).size} numbers; a normal distribution for each of {self.eng.n_units} units has {want} per unit.")
         if curvature is not None:
             return self._finish(
                 _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {}, se="schur", curvature=(curvature, {"se_method": "given"}),
@@ -366,6 +375,9 @@ def variational_objective(
             if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
         ]
         user_arg_names = set(fn_param_names[1:]) if fn_param_names else set()
+        taken = sorted(user_arg_names & {"max_iter", "draws", "seed", "cov", "se", "use_prior", "ridge", "optimizer"})
+        if taken:
+            raise TypeError(f"{name}(): the fit has an argument `{taken[0]}` of its own; give that of your objective another name.")
 
         def _wrapped_solver(
             eng: GLLVAMPyTorchEngine,

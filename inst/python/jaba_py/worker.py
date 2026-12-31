@@ -128,7 +128,7 @@ def _load_external_solver_file(solver_file: str) -> None:
     if not os.path.isfile(abs_path):
         raise FileNotFoundError(f"External solver file not found: {abs_path}")
     mtime = os.path.getmtime(abs_path)
-    if _LOADED_SOLVER_FILES.get(abs_path) == mtime:
+    if _LOADED_SOLVER_FILES == {abs_path: mtime}:  # another file may have registered the same name since
         return
     mod_name = f"jaba_py_plugin_{abs(hash((abs_path, mtime)))}"
     spec = importlib.util.spec_from_file_location(mod_name, abs_path)
@@ -137,6 +137,7 @@ def _load_external_solver_file(solver_file: str) -> None:
     mod = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = mod
     spec.loader.exec_module(mod)
+    _LOADED_SOLVER_FILES.clear()
     _LOADED_SOLVER_FILES[abs_path] = mtime
 
 

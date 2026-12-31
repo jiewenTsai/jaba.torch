@@ -46,7 +46,7 @@ torch_ways <- function(d) {
   c(
     theta = if (how[["theta"]] == "exact") paste0("all distributions", if (!is.null(d$shared_nodes)) sprintf(" (%d shared nodes)", d$shared_nodes))
       else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
-    parameters = if (how[["parameters"]] == "normal") "normal distributions" else
+    parameters = if (how[["parameters"]] == "normal") paste0("normal distributions", if (isFALSE(d$mean_corrected)) " around the mode") else
       paste0(if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
         if (length(d$normal) > 0L) sprintf("; %s: normal distributions", paste(unlist(d$normal), collapse = ", "))),
     hyper = if (how[["hyper"]] == "exact") paste0("all distributions (", if (identical(d$outer_method, "psis")) "weighted points" else "a grid", ")") else "one point"
@@ -86,8 +86,8 @@ torch_print_problem <- function(x) {
   size <- ifelse(used == "theta", sprintf("%s units", format(p$counts$n_units, big.mark = ",")), sprintf("%s number%s", format(p$numbers[used], big.mark = ",", trim = TRUE), ifelse(p$numbers[used] == 1, "", "s")))
   cat(sprintf("  %s  %s  %s\n", format(vars), format(size), torch_ways(d)[used]), sep = "")
   cat(sprintf("%s%s; %s %.4f\n", if (x$converged) "converged" else "NOT converged",
-    if (!is.null(d$distance_sd)) sprintf(", %.2f sd from the optimum", d$distance_sd) else "",
-    if (how[["parameters"]] == "normal") "log p(y)" else if (how[["theta"]] == "normal" && !ml) "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
+    if (!is.null(d$distance_sd)) sprintf(", %.2f sd from the %s", d$distance_sd, if (how[["parameters"]] == "normal") "mode" else "optimum") else "",
+    if (how[["parameters"]] == "normal") "estimate of log p(y)" else if (how[["theta"]] == "normal" && !ml) "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
 }
 
 #' @export
@@ -148,7 +148,9 @@ confint.jaba_torch_fit <- function(object, parm, level = 0.95, ...) {
 logLik.jaba_torch_fit <- function(object, ...) {
   # Count only non-integrated parameters for df when graph is attached
   g <- attr(object, "jaba_graph")
-  df_val <- if (!is.null(g)) {
+  df_val <- if (!is.null(object$diagnostics$n_free)) {
+    object$diagnostics$n_free  # free numbers of the search: without fixed elements, and K - 1 for a probability vector
+  } else if (!is.null(g)) {
     int_v <- jaba.graph::graph_with(g, "integrate_out")
     base_nms <- sub("\\[.*$", "", names(object$estimate))
     sum(!(base_nms %in% int_v))
@@ -169,7 +171,7 @@ smooth_curve.jaba_torch_fit <- function(fit, basis, slope = "slope", w = "w", at
 
 # Reconstruct a named list of natural-scale parameter arrays (respecting 2D+ column-major shapes)
 torch_flat_to_list <- function(vec, par_shapes = NULL, unit_scores = NULL, l1_cont_specs = NULL,
-                               sample_units = FALSE) {
+                               sample_units = FALSE, z = NULL) {
   out <- list()
   nms <- names(vec)
   base_nms <- sub("\\[.*$", "", nms)
@@ -197,6 +199,8 @@ torch_flat_to_list <- function(vec, par_shapes = NULL, unit_scores = NULL, l1_co
       s_sub <- sd_mat[, cols, drop = FALSE]
       draw_mat <- if (isTRUE(sample_units)) {
         m_sub + matrix(stats::rnorm(length(m_sub)), nrow(m_sub), ncol(m_sub)) * s_sub
+      } else if (!is.null(z)) {
+        m_sub + rep(z[cols], each = nrow(m_sub)) * s_sub
       } else {
         m_sub
       }
@@ -207,8 +211,14 @@ torch_flat_to_list <- function(vec, par_shapes = NULL, unit_scores = NULL, l1_co
   out
 }
 
+# One point: every set of values has the parameters at the estimate, and only the units vary
+at_one_point <- function(f) identical(f$diagnostics$parameters, "point")
+
 fit_values.jaba_torch_fit <- function(f, n = 1) {
   n <- as.integer(n)
+  if (at_one_point(f)) {
+    return(lapply(seq_len(n), \(i) torch_flat_to_list(f$estimate, f$par_shapes, f$unit_scores, f$l1_cont_specs, sample_units = TRUE)))
+  }
   if (!is.null(f$draws) && nrow(f$draws) >= 1L) {
     idx <- sample.int(nrow(f$draws), n, replace = n > nrow(f$draws))
     return(lapply(idx, function(i) {
@@ -219,6 +229,15 @@ fit_values.jaba_torch_fit <- function(f, n = 1) {
 }
 
 fit_worlds.jaba_torch_fit <- function(f) {
+  if (at_one_point(f)) {
+    # The same 200 points of each unit's distribution every time: fractions that fill the unit cube evenly
+    d <- if (is.null(f$unit_scores)) 1L else ncol(as.matrix(f$unit_scores$mean))
+    z <- stats::qnorm(outer(seq_len(200L) - 0.5, sqrt(c(2, 3, 5, 7, 11, 13, 17, 19, 23, 29))[(seq_len(d) - 1L) %% 10L + 1L]) %% 1)
+    if (d == 1L) z[, 1L] <- stats::qnorm((seq_len(200L) - 0.5) / 200)
+    return(list(n = 200L, weight = NULL, values = function(i) {
+      torch_flat_to_list(f$estimate, f$par_shapes, f$unit_scores, f$l1_cont_specs, z = z[i, ])
+    }))
+  }
   if (!is.null(f$draws) && nrow(f$draws) >= 1L) {
     keep <- unique(round(seq(1, nrow(f$draws), length.out = min(200L, nrow(f$draws)))))
     # Pre-draw Layer 1 latent values per world so repeated values(i) calls are consistent

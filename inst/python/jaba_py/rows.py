@@ -95,9 +95,8 @@ class Rows(Marginal):
 
     def _place(self, x: torch.Tensor) -> None:
         """The units in chunks of neighbours, each with the nodes that hold more than 1e-15 of one of them. Done anew at every x."""
-        if self.use is None:  # the numbers that the parameters move at all; the others stay out of the products
-            J = torch.func.jacfwd(lambda x: self.numbers(x)[0].reshape(-1))(x)
-            self.use = torch.nonzero((J != 0).any(dim=1)).reshape(-1)
+        if self.use is None:  # all numbers: whether one moves cannot be seen from its derivative at one point
+            self.use = torch.arange(self.numbers(x)[0].numel(), device=x.device)
         z, log_w = self.nodes.z[0], self.nodes.log_w
         r = torch.softmax(self.W @ self._tables(x)[0].T + log_w, dim=1)
         order = torch.argsort((r @ z)[:, 0])

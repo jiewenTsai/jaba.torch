@@ -2065,6 +2065,11 @@ class GLLVAMPyTorchEngine:
             return None
         return None
 
+    def check_nodes(self) -> None:
+        """The nodes are held in the gradient, which is right only when the rule is accurate."""
+        if self.d_theta > 0 and self.n_points < 3:
+            raise ValueError(f"theta = 'exact' needs at least 3 quadrature points per latent dimension (got {self.n_points}); 7 or more is advised.")
+
     def _smart_init(self) -> Tuple[np.ndarray, np.ndarray]:
         """Deterministic well-conditioned unconstrained starting values (with class & factor symmetry breaking)."""
         u0 = np.zeros(self.q_u, dtype=np.float64)
