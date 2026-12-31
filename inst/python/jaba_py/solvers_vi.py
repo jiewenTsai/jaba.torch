@@ -373,10 +373,13 @@ class Layer:
     rough: Optional[Callable[[np.ndarray], np.ndarray]] = None
 
 
-def _decrease(H: np.ndarray, g: np.ndarray) -> float:
-    """How much a Newton step would lower a loss with gradient g and curvature H."""
+def newton_step(H: np.ndarray, g: np.ndarray) -> Tuple[float, float]:
+    """What a Newton step would do to a loss with gradient g and curvature H: how much it lowers the loss, and the most that it moves
+    one coordinate, in sds of that coordinate."""
     ev, U = np.linalg.eigh(H)
-    return float(np.sum((U.T @ g) ** 2 / np.maximum(ev, 1e-6)) / 2.0)
+    ev = np.maximum(ev, 1e-6)
+    a = U.T @ g
+    return float(np.sum(a**2 / ev) / 2.0), float(np.max(np.abs(U @ (a / ev)) / np.sqrt(U**2 @ (1.0 / ev))))
 
 
 def settle(layer: Layer, x: np.ndarray, max_iter: int = 500, search: Optional[Callable[..., Any]] = None) -> Tuple[np.ndarray, Dict[str, Any], Optional[np.ndarray]]:
@@ -416,19 +419,18 @@ def settle(layer: Layer, x: np.ndarray, max_iter: int = 500, search: Optional[Ca
         H = steps(x)
         if again:
             continue
-        if steps is not curvature and (nit >= max_iter or not y.any() or _decrease(H, fit["grad"]) <= 1e-8):
+        if steps is not curvature and (nit >= max_iter or not y.any() or newton_step(H, fit["grad"])[0] <= 1e-8):
             H = curvature(x)
         ev = np.linalg.eigvalsh(H)
         fit["min_curvature"] = float(ev[0])
-        fit["newton_decrease"] = _decrease(H, fit["grad"])
-        fit["distance_sd"] = math.sqrt(2.0 * fit["newton_decrease"] / len(x))
+        fit["newton_decrease"], fit["distance_sd"] = newton_step(H, fit["grad"])
         if fit["newton_decrease"] > 1e-8 and fit["nit"] < max_iter and y.any():
             continue
         v = downhill(H)
         if v is None or saddles == 3:
             # A minimum: it does not bend down, no direction is flat (a parameter that runs off, or a rotation), and a Newton
-            # step would lower the loss by less than 1e-3
-            fit["converged"] = bool(v is None and ev[0] > 1e-6 and fit["newton_decrease"] < 1e-3)
+            # step would move no coordinate by more than 0.05 of its sd
+            fit["converged"] = bool(v is None and ev[0] > 1e-6 and fit["distance_sd"] < 0.05)
             fit["hit_max_iter"] = bool(fit["hit_max_iter"] and not fit["converged"])
             return x, fit, H
         x, saddles = x + 0.5 * v, saddles + 1

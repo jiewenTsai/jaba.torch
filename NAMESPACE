@@ -23,6 +23,7 @@ S3method(jaba.graph::fit_graph, jaba_method_torch_solver)
 
 S3method(jaba.graph::fit_scores, jaba_torch_fit)
 S3method(jaba.graph::fit_values, jaba_torch_fit)
+S3method(jaba.graph::fit_layers, jaba_torch_fit)
 S3method(jaba.graph::fit_worlds, jaba_torch_fit)
 S3method(jaba.graph::smooth_curve, jaba_torch_fit)
 

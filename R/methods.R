@@ -529,6 +529,10 @@ torch_fit_graph_core <- function(method, g) {
   }
 
   res <- jsonlite::fromJSON(out_json, simplifyVector = TRUE)
+  if (length(res$diagnostics$at_bound) > 0L) {
+    message(sprintf("%s ran to a bound of its range: the data do not ask for more. It has no standard error.",
+      paste(sprintf("`%s`", res$diagnostics$at_bound), collapse = ", ")))
+  }
   if (isTRUE(res$diagnostics$hit_max_iter)) {
     warning(
       sprintf(

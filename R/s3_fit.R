@@ -37,12 +37,41 @@ torch_problem <- function(spec) {
   )
 }
 
+# How each layer was solved, in words. NULL for a method without layers
+torch_ways <- function(d) {
+  how <- c(theta = d$theta, parameters = d$parameters, hyper = d$hyper)
+  if (length(how) < 3L) return()
+  ml <- identical(d$prior, FALSE)
+  K <- d$K %||% 1L
+  c(
+    theta = if (how[["theta"]] == "exact") paste0("all distributions", if (!is.null(d$shared_nodes)) sprintf(" (%d shared nodes)", d$shared_nodes))
+      else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
+    parameters = if (how[["parameters"]] == "normal") "normal distributions" else
+      paste0(if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
+        if (length(d$normal) > 0L) sprintf("; %s: normal distributions", paste(unlist(d$normal), collapse = ", "))),
+    hyper = if (how[["hyper"]] == "exact") paste0("all distributions (", if (identical(d$outer_method, "psis")) "weighted points" else "a grid", ")") else "one point"
+  )
+}
+
+#' @exportS3Method jaba.graph::fit_layers
+fit_layers.jaba_torch_fit <- function(f) {
+  d <- f$diagnostics
+  ways <- torch_ways(d)
+  if (is.null(ways)) return()
+  vars <- f$problem$vars
+  out <- data.frame(var = unlist(vars, use.names = FALSE), layer = rep(names(vars), lengths(vars)))
+  out$how <- sub(";.*", "", ways[out$layer])
+  out$how[out$layer == "parameters" & out$var %in% unlist(d$normal)] <- "normal distributions"
+  out$how <- paste("solved:", out$how)
+  out
+}
+
 # The same fit in two ways: as Bayes' theorem, and as the problem that was solved
 torch_print_problem <- function(x) {
   p <- x$problem
   d <- x$diagnostics
   how <- c(theta = d$theta, parameters = d$parameters, hyper = d$hyper)
-  if (length(how) < 3L) {
+  if (is.null(torch_ways(d))) {
     cat(sprintf("jaba.torch %s() fit (converged = %s, logLik = %.4f)\n", x$method, x$converged, x$log_lik))
     return(invisible())
   }
@@ -52,19 +81,10 @@ torch_print_problem <- function(x) {
   priors <- if (ml) p$priors$theta else unlist(p$priors, use.names = FALSE)
   cat(strwrap(paste0(if (ml) "likelihood = " else if (utf8) "posterior \u221d " else "posterior is proportional to ", paste(c(p$likelihood, priors), collapse = times)), exdent = 2L), sep = "\n")
   cat(sprintf("minimised: loss of %s responses%s\n", format(p$counts$n_obs, big.mark = ","), if (ml) "" else " + distance from the priors"))
-  K <- d$K %||% 1L
-  what <- c(
-    theta = if (how[["theta"]] == "exact") paste0("all distributions", if (!is.null(d$shared_nodes)) sprintf(" (%d shared nodes)", d$shared_nodes))
-      else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
-    parameters = if (how[["parameters"]] == "normal") "normal distributions" else
-      paste0(if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
-        if (length(d$normal) > 0L) sprintf("; %s: normal distributions", paste(unlist(d$normal), collapse = ", "))),
-    hyper = if (how[["hyper"]] == "exact") paste0("all distributions (", if (identical(d$outer_method, "psis")) "weighted points" else "a grid", ")") else "one point"
-  )
   used <- names(p$vars)[lengths(p$vars) > 0L]
   vars <- vapply(p$vars[used], paste, "", collapse = ", ")
   size <- ifelse(used == "theta", sprintf("%s units", format(p$counts$n_units, big.mark = ",")), sprintf("%s number%s", format(p$numbers[used], big.mark = ",", trim = TRUE), ifelse(p$numbers[used] == 1, "", "s")))
-  cat(sprintf("  %s  %s  %s\n", format(vars), format(size), what[used]), sep = "")
+  cat(sprintf("  %s  %s  %s\n", format(vars), format(size), torch_ways(d)[used]), sep = "")
   cat(sprintf("%s%s; %s %.4f\n", if (x$converged) "converged" else "NOT converged",
     if (!is.null(d$distance_sd)) sprintf(", %.2f sd from the optimum", d$distance_sd) else "",
     if (how[["parameters"]] == "normal") "log p(y)" else if (how[["theta"]] == "normal" && !ml) "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
