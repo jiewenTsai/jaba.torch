@@ -56,14 +56,6 @@ class Core(torch.nn.Module):
         F = torch.cat([torch.cat([top, side], dim=3), torch.cat([side.transpose(2, 3), H[:, :, 1:, 1:]], dim=3)], dim=2)
         return T, G.permute(2, 1, 0).contiguous(), F.transpose(0, 1).contiguous()
 
-    def contracted_curvature(self, F, row, use, n_rows, Q) -> torch.Tensor:
-        """k [M, S] with <k, counts> = <Q, `curvature()`>."""
-        P = F.shape[2]
-        p, i = use // n_rows, use % n_rows
-        full = torch.zeros((n_rows, P, P), dtype=F.dtype, device=F.device)
-        block = full.index_put((i.unsqueeze(1), p.unsqueeze(1), p), Q * (i.unsqueeze(1) == i), accumulate=True)
-        return -(F * block[row].unsqueeze(1)).sum(dim=(2, 3))
-
     def louis(self, F, counts, A, second, mean2, row, use, n_rows) -> torch.Tensor:
         """The Hessian [U, U] of -log-likelihood in the numbers: E[complete-data curvature] - Cov(score) (Louis' identity)."""
         P = F.shape[2]

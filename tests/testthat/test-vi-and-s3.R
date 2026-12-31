@@ -41,8 +41,8 @@ test_that("variational(theta = 'normal') works on 2PL and scale to 4D MIRT (d_th
   expect_true(all(is.finite(diag(vcov(fg)))))
   expect_true(all(is.finite(diag(vcov(fi)))))
 
-  # variational(theta = "normal", K > 1, rule = "gh") refuses d_theta = 4 > 3 cleanly; 1D-GH variational(theta = "normal", K = 1) scales to d_theta = 4!
-  expect_error(jaba.graph::fit(g4d, variational(theta = "normal", K = 16L, rule = "gh")), "d_theta <= 3")
+  # variational(theta = "normal", K > 1, rule = "gh") sends you to theta = "exact"; 1D-GH variational(theta = "normal", K = 1) scales to d_theta = 4!
+  expect_error(jaba.graph::fit(g4d, variational(theta = "normal", K = 16L, rule = "gh")), "theta = 'exact'")
   fq4 <- jaba.graph::fit(g4d, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 707L))
   expect_gt(cor(coef(fq4), b_t), 0.85)
 })
@@ -64,21 +64,19 @@ test_that("variational(theta = 'normal', rule = 'gh') match variational() tightl
   fc  <- jaba.graph::fit(g, variational(n_points = 11L, draws = 200L, seed = 1L))
   fq1 <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 1L))
   fq2 <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 999L))
-  fq_iw <- jaba.graph::fit(g, variational(theta = "normal", K = 16L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 1L))
+  fq_iw <- jaba.graph::fit(g, variational(theta = "normal", K = 64L, draws = 200L, seed = 1L))
 
   expect_true(fq1$converged)
   expect_true(fq_iw$converged)
   expect_identical(fq1$diagnostics$objective, "gvaq")
   expect_identical(fq2$diagnostics$objective, "gvaq")
-  expect_identical(fq_iw$diagnostics$objective, "iwvi_gh")
   expect_identical(fq1$diagnostics$optimizer, "natural gradient")
   expect_equal(fq1$log_lik, fq2$log_lik, tolerance = 1e-6)
-  expect_gte(fq_iw$log_lik, fq1$log_lik - 1e-4)
   expect_error(stats::logLik(fq1), "variational")
   expect_gt(cor(coef(fq1), coef(fc)), 0.995)
   expect_gt(cor(coef(fq_iw), coef(fc)), 0.995)
 
-  # 2PL regression check: variational-anchored variational(theta = "normal", K>1, rule='gh') stays locked to variational() at 200 & 600 steps
+  # 2PL: importance weights at one point, against the posterior means
   set.seed(710)
   N2 <- 150L; J2 <- 8L
   p2 <- rep(seq_len(N2), each = J2); i2 <- rep(seq_len(J2), N2)
@@ -92,7 +90,7 @@ test_that("variational(theta = 'normal', rule = 'gh') match variational() tightl
   })
   g2 <- jaba.graph::jaba_graph(m2, list(y = y2, person = p2, item = i2, N = N2, J = J2))
   fc2 <- jaba.graph::fit(g2, variational(n_points = 11L, draws = 200L, seed = 1L))
-  fw2 <- jaba.graph::fit(g2, variational(theta = "normal", K = 16L, rule = "gh", n_points = 11L, max_iter = 400L, draws = 200L, seed = 1L))
+  fw2 <- jaba.graph::fit(g2, variational(theta = "normal", K = 64L, draws = 200L, seed = 1L))
   expect_true(fw2$converged)
   expect_gt(cor(coef(fw2), coef(fc2)), 0.995)
   expect_lt(max(abs(coef(fw2) - coef(fc2))), 0.15)

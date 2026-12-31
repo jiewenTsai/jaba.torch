@@ -107,7 +107,7 @@ For \code{theta = "normal"}:
 \itemize{
 \item \code{K}: importance samples per unit, 64 by default. With \code{K = 1} and a predictor that is linear in the latent variables, all
 integrals are one-dimensional quadrature.
-\item \code{rule}: \code{"mc"} (quasi-random nodes) or \code{"gh"} (Gauss-Hermite nodes; with \code{K > 1} for at most 3 latent variables).
+\item \code{rule}: \code{"mc"} (quasi-random nodes) or \code{"gh"} (Gauss-Hermite nodes, with \code{K = 1}).
 \item \code{cov}: \code{"full"} or \code{"diag"}, the covariance matrix of a unit. \code{se}: \code{"schur"}, \code{"cond"} (holds the distributions of the
 units) or \code{"qmc"}. \code{max_iter}.
 \item \code{batch_size}, \code{lr}: use Adam, with this many units per step (0 is all). It is the way for a nonlinear predictor.

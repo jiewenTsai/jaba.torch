@@ -77,11 +77,9 @@ def solve_mml(
             **{k: fit[k] for k in ("nit", "nfev", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease", "distance_sd") if k in fit},
         },
     )
-    # The estimates are the maximum, and their covariance comes from it by the delta method, not from the draws
-    res.estimate = eng._to_natural_batch(x[None, :q], x[None, q:])[0]
-    if H_h is not None:
-        J = eng.natural_jacobian(x)
-        res.vcov = J @ np.linalg.solve(P + damping * np.eye(q + m), J.T)
-        res.sd = np.sqrt(np.maximum(np.diag(res.vcov), 0.0))
-        res.sd[(J[:, q:][:, bound] != 0).any(axis=1)] = np.nan
+    if H_h is None:
+        res.estimate = eng._to_natural_batch(x[None, :q], x[None, q:])[0]
+        return res
+    res = eng.at_point(res, x, P + damping * np.eye(q + m))
+    res.sd[(eng.natural_jacobian(x)[:, q:][:, bound] != 0).any(axis=1)] = np.nan
     return res

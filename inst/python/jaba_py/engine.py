@@ -477,6 +477,8 @@ class GLLVAMPyTorchEngine:
         eng._set_layers(self.l2_blocks, self.l3_blocks)
         return eng
 
+    jacobian = True  # see `_unpack_env()`
+
     def one_point(self, normal: Sequence[str] = ()) -> "GLLVAMPyTorchEngine":
         """The same model with only the random effects in u, the variables whose prior reads another parameter, and those in `normal`.
 
@@ -652,9 +654,11 @@ class GLLVAMPyTorchEngine:
         return link
 
     def _unpack_env(
-        self, u_t: torch.Tensor, h_t: torch.Tensor, jacobian: bool = True
+        self, u_t: torch.Tensor, h_t: torch.Tensor, jacobian: Optional[bool] = None
     ) -> Tuple[Dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
-        """The parameters on their own scale, log p(u | h) and log p(h). Without `jacobian`, as densities on that scale."""
+        """The parameters on their own scale, log p(u | h) and log p(h). Without `jacobian`, as densities on that scale:
+        a distribution of the parameters needs it, one point does not (it is then the mode on their own scale)."""
+        jacobian = self.jacobian if jacobian is None else jacobian
         param_env = dict(self.raw_tensors)
         lp_h = torch.tensor(0.0, dtype=torch.float64, device=self.device)
         lp_u = torch.tensor(0.0, dtype=torch.float64, device=self.device)
@@ -692,6 +696,14 @@ class GLLVAMPyTorchEngine:
         values = [env[blk["var"]] for blk, *_ in [*self.h_slices, *self.u_slices]]
         flat = torch.cat([(v.permute(*range(v.ndim - 1, -1, -1)) if v.ndim > 1 else v).reshape(-1) for v in values])  # column-major, as in R
         return grad_rows(flat, x_t, torch.eye(len(flat), device=self.device), len(flat)).cpu().numpy()
+
+    def at_point(self, res: "FitResult", x: np.ndarray, P: np.ndarray) -> "FitResult":
+        """One point: the estimates are those of x itself, and their covariance comes from its precision P by the delta method."""
+        res.estimate = self._to_natural_batch(x[None, : self.q_u], x[None, self.q_u :])[0]
+        J = self.natural_jacobian(x)
+        res.vcov = J @ np.linalg.solve(P, J.T)
+        res.sd = np.sqrt(np.maximum(np.diag(res.vcov), 0.0))
+        return res
 
     def _to_natural_batch(self, draws_u: np.ndarray, draws_h: np.ndarray) -> np.ndarray:
         """
@@ -2135,7 +2147,7 @@ class GLLVAMPyTorchEngine:
         n_obs = sum(int(ov.get("n_obs", 0)) for ov in self.outcomes)
         self.use_compile = resolve_compile_flag(compile, n_obs=n_obs, device=self.device)
         with compiled_kernels(self.use_compile):
-            res = solver(self, **kwargs)
+            res = solver(copy.copy(self), **kwargs)  # a solver may set `jacobian`
         res.diagnostics.update(torch_version=str(torch.__version__), torch_compile=self.use_compile)
         return res
 

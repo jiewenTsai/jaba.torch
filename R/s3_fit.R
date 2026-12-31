@@ -140,7 +140,16 @@ confint.jaba_torch_fit <- function(object, parm, level = 0.95, ...) {
   }
   rownames(ci) <- names(object$estimate)
   colnames(ci) <- sprintf("%.1f %%", 100 * probs)
-  if (!missing(parm)) ci <- ci[parm, , drop = FALSE]
+  if (missing(parm)) return(ci)
+  if (is.character(parm)) {  # the name of a variable stands for all its elements
+    all_names <- rownames(ci)
+    hit <- lapply(parm, \(v) which(all_names == v | sub("\\[.*$", "", all_names) == v))
+    if (any(lengths(hit) == 0L)) {
+      stop(sprintf("confint(): no parameter `%s`; the names are %s, ...", parm[lengths(hit) == 0L][1L], paste(utils::head(all_names, 3L), collapse = ", ")), call. = FALSE)
+    }
+    parm <- unlist(hit)
+  }
+  ci <- ci[parm, , drop = FALSE]
   ci
 }
 

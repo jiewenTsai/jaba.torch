@@ -50,7 +50,7 @@ test_that("A1: variational(theta = 'normal', K = 1, rule = 'gh') refuses a nonli
   })
   g <- jaba.graph::jaba_graph(m, d)
   expect_error(jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L)), "linear in the latent")
-  expect_true(jaba.graph::fit(g, variational(theta = "normal", K = 8L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L))$converged)
+  expect_true(jaba.graph::fit(g, variational(parameters = "point", n_points = 9L, draws = 100L, seed = 1L))$converged)
 })
 
 test_that("A2 + B2 + B4: variational(theta = 'normal', amortized=TRUE), QMC marginal SE, and variational(align=TRUE) work cleanly", {

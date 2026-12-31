@@ -22,6 +22,7 @@ Four complete plugins, from one line to a neural encoder: examples/plugins/.
 from __future__ import annotations
 
 import inspect
+import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -56,11 +57,6 @@ from .solvers_vi import (
 
 # Clean public alias for decorator registration
 solver = register_solver
-
-
-def init_params(eng: GLLVAMPyTorchEngine) -> Tuple[np.ndarray, np.ndarray]:
-    """Return smart unconstrained initial vectors (u0, h0) for Layer 2 & Layer 3."""
-    return eng._smart_init()
 
 
 def unpack_params(
@@ -142,6 +138,8 @@ class VariationalContext:
         torch_gen: Optional[torch.Generator] = None,
         crn_cache: Optional[Dict[Any, torch.Tensor]] = None,
         gh_cache: Optional[Dict[int, Tuple[torch.Tensor, torch.Tensor]]] = None,
+        q: Optional[Callable[[torch.Tensor], torch.distributions.Distribution]] = None,
+        seed: int = 1,
     ) -> None:
         self.eng = eng
         self.device = eng.device
@@ -156,10 +154,17 @@ class VariationalContext:
 
         self.params, self.log_prior_u, self.log_prior_h = unpack_params(eng, psi_t)
         self.log_prior = self.log_prior_u + self.log_prior_h
-        self.mu, self.log_sd, self.L = unpack_variational(phi_t, eng.d_theta, self.full_cov)
-        self.kl_neg = kl_neg_gaussian(self.mu, self.log_sd, self.L)
-        self.entropy = 0.5 * float(eng.d_theta) * (1.0 + _LOG_2PI) + self.log_sd.sum(dim=1)
+        self.q, self.seed = None if q is None else _own_q(q, phi_t, eng.d_theta), int(seed)
+        if q is None:
+            self.mu, self.log_sd, self.L = unpack_variational(phi_t, eng.d_theta, self.full_cov)
+            self.kl_neg = kl_neg_gaussian(self.mu, self.log_sd, self.L)
+            self.entropy = 0.5 * float(eng.d_theta) * (1.0 + _LOG_2PI) + self.log_sd.sum(dim=1)
         self.has_obs = eng.has_obs_unit[unit_idx] if unit_idx is not None else eng.has_obs_unit
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("mu", "log_sd", "L", "kl_neg", "entropy"):
+            raise AttributeError(f"ctx.{name} belongs to a normal q. With a q of your own use z, log_q = ctx.sample_z(K, return_log_q=True).")
+        raise AttributeError(name)
 
     def sample_z(self, K: int = 16, return_log_q: bool = False):
         """
@@ -167,6 +172,10 @@ class VariationalContext:
         Set `return_log_q=True` to receive `(z, log_q)` where `log_q` has shape [B, K] (for IWAE).
         """
         K_i = max(1, int(K))
+        if self.q is not None:
+            self._n_samples += 1
+            z = _draw(self.q, K_i, 1000 * self.seed + self._n_samples, self.device)
+            return (z.transpose(0, 1), self.q.log_prob(z).transpose(0, 1)) if return_log_q else z.transpose(0, 1)
         shape = (self.n_units, K_i, self.d_theta)
         if self._crn_cache is not None:
             key = ("eps", shape, self._n_samples)  # each call in one objective has its own draws
@@ -220,6 +229,42 @@ class VariationalContext:
         return tot + self.log_prior if include_prior else tot
 
 
+def _own_q(q: Callable[[torch.Tensor], Any], phi: torch.Tensor, d: int) -> torch.distributions.Distribution:
+    """The distribution of theta that a plugin gives: one for each unit, over [d_theta] numbers."""
+    dist = q(phi)
+    if not isinstance(dist, torch.distributions.Distribution) or not dist.has_rsample:
+        raise TypeError("q(phi) must return a torch.distributions.Distribution that has rsample(), such as TransformedDistribution.")
+    if dist.batch_shape == (len(phi), d) and dist.event_shape == ():
+        dist = torch.distributions.Independent(dist, 1)
+    if (dist.batch_shape, dist.event_shape) != ((len(phi),), (d,)):
+        raise ValueError(
+            f"q(phi) has batch_shape {tuple(dist.batch_shape)} and event_shape {tuple(dist.event_shape)}; "
+            f"for {len(phi)} units and {d} latent dimension(s) they must be ({len(phi)},) and ({d},), or ({len(phi)}, {d}) and ()."
+        )
+    return dist
+
+
+def _has_quantiles(dist: torch.distributions.Distribution) -> bool:
+    if isinstance(dist, torch.distributions.TransformedDistribution):
+        return _has_quantiles(dist.base_dist)
+    return type(dist).icdf is not torch.distributions.Distribution.icdf
+
+
+def _draw(q: torch.distributions.Distribution, K: int, seed: int, device: Any) -> torch.Tensor:
+    """K draws [K, N, d], the same for the same seed. With quantiles they are evenly spread points, which need a far smaller K."""
+    N, d = q.batch_shape[0], q.event_shape[0]
+    if isinstance(q, torch.distributions.Independent) and _has_quantiles(q.base_dist):
+        shift = torch.rand(d, dtype=torch.float64, generator=torch.Generator().manual_seed(seed))
+        # A lattice with a random shift; in one dimension, the middles of K equal parts
+        step = torch.tensor([1.0 / math.sqrt(p) for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29)], dtype=torch.float64)[torch.arange(d) % 10]
+        k = torch.arange(K, dtype=torch.float64).unsqueeze(1)
+        u = (k + 0.5) / K if d == 1 else torch.remainder(k * step + shift, 1.0)
+        return q.base_dist.icdf(u.clamp(1e-9, 1.0 - 1e-9).unsqueeze(1).expand(K, N, d).to(device))
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        return q.rsample((K,))
+
+
 def _array(x: Any) -> np.ndarray:
     return np.array(x.detach().cpu().numpy() if isinstance(x, torch.Tensor) else x, dtype=np.float64)
 
@@ -232,9 +277,32 @@ class VariationalProblem(_Variational):
     Eliminates manual phi slicing, autograd L-BFGS glue, unit-score extraction, and FitResult packing.
     """
 
-    def __init__(self, eng: GLLVAMPyTorchEngine, cov: str = "auto", seed: int = 1) -> None:
+    def __init__(
+        self, eng: GLLVAMPyTorchEngine, cov: str = "auto", seed: int = 1,
+        q: Optional[Callable[[torch.Tensor], torch.distributions.Distribution]] = None, n_phi: int = 0,
+    ) -> None:
+        """`q(phi)`: a distribution of your own for theta, from `n_phi` free numbers for each unit [N, n_phi]. They start at 0."""
         super().__init__(eng, "VariationalProblem", cov, seed)
+        self.q = q
+        if q is not None:
+            if int(n_phi) < 1:
+                raise ValueError("Say how many numbers q needs for each unit: n_phi = ...")
+            self.r_phi = int(n_phi)
+            _own_q(q, torch.zeros((eng.n_units, self.r_phi), dtype=torch.float64, device=eng.device), eng.d_theta)
         self._gh_cache: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
+
+    def _start(self, log_sd: float = -0.35) -> Tuple[np.ndarray, np.ndarray]:
+        if self.q is None:
+            return super()._start(log_sd)
+        return np.concatenate(self.eng._smart_init()), np.zeros((self.n_units, self.r_phi))
+
+    def _own_scores(self, psi: np.ndarray, phi: np.ndarray, K: int = 2000) -> Tuple[np.ndarray, np.ndarray]:
+        """Mean and sd of the latents of each unit on their own scale, from draws of your q."""
+        with torch.no_grad():
+            ctx = self.eval_context(self._tensor(psi), self._tensor(phi))
+            t = self.eng._build_l1_cont_tensors(ctx.sample_z(K), ctx.params)
+            t = torch.cat([t[sc["var"]] for sc in self.eng.l1_cont], dim=-1)
+        return t.mean(dim=1).cpu().numpy(), t.std(dim=1).cpu().numpy()
 
     def adaptive_max_iter(self) -> int:
         return adaptive_max_iter(self.eng, self.full_cov)
@@ -262,7 +330,7 @@ class VariationalProblem(_Variational):
         return VariationalContext(
             self.eng, psi_t, phi_t, self.full_cov,
             unit_idx=unit_idx, torch_gen=self.torch_gen,
-            crn_cache=crn_cache, gh_cache=self._gh_cache,
+            crn_cache=crn_cache, gh_cache=self._gh_cache, q=self.q, seed=self.seed,
         )
 
     def normal_units(self, neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor], curvature: bool = True) -> NormalUnits:
@@ -323,17 +391,17 @@ class VariationalProblem(_Variational):
             raise TypeError("finish(): say converged = True or False, for example fit['converged'] of settle().")
         if se not in ("schur", "none"):
             raise ValueError(f"finish(): se is 'schur' or 'none' (got {se!r}).")
-        want = phi_dim(self.d_theta, self.full_cov)
-        if _array(phi).size != self.eng.n_units * want:
-            raise ValueError(f"finish(): phi has {_array(phi).size} numbers; a normal distribution for each of {self.eng.n_units} units has {want} per unit.")
+        if _array(phi).size != self.eng.n_units * self.r_phi:
+            raise ValueError(f"finish(): phi has {_array(phi).size} numbers; the distribution of each of {self.eng.n_units} units has {self.r_phi} per unit.")
+        units = None if self.q is None else self._own_scores(_array(psi), _array(phi))
         if curvature is not None:
             return self._finish(
-                _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {}, se="schur", curvature=(curvature, {"se_method": "given"}),
+                _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {}, se="schur", curvature=(curvature, {"se_method": "given"}), units=units,
             )
         schur = se == "schur" and neg_obj_fn is not None
         return self._finish(
             _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {},
-            se="schur" if schur else "none", loss=_whole(neg_obj_fn), chunked=False,
+            se="schur" if schur else "none", loss=_whole(neg_obj_fn), chunked=False, units=units,
         )
 
 
@@ -343,7 +411,9 @@ def variational_objective(
     use_prior: bool = True,
     cov: str = "auto",
     ridge: float = 0.0,
-    optimizer: str = "natural",
+    optimizer: Optional[str] = None,
+    q: Optional[Callable[[torch.Tensor], torch.distributions.Distribution]] = None,
+    n_phi: int = 0,
 ) -> Callable:
     """
     Tier-1 decorator: write ONLY the per-unit variational objective `fn(ctx, ...) -> Tensor[N]`.
@@ -352,6 +422,11 @@ def variational_objective(
 
     `optimizer`: "natural" solves each unit, then takes natural gradient steps in the parameters (`normal_units()` and
     `settle()`). "lbfgs" searches over everything together, for an objective that has no maximum in the distribution of a unit.
+
+    `q`: a distribution of your own for theta in place of the normal one. `q(phi)` takes `n_phi` free numbers for each unit, a tensor
+    [N, n_phi] that starts at 0, and returns a `torch.distributions` object. The objective then uses `ctx.sample_z(K, return_log_q=True)`,
+    and the search is "lbfgs". The draws are the same at every step of the search. When `torch.distributions` has the quantiles of q
+    (`icdf()`), they are evenly spread points and K = 64 is enough; otherwise they are random, and need a large K.
 
     Example
     -------
@@ -366,7 +441,7 @@ def variational_objective(
     default_use_prior = bool(use_prior)
     default_cov = str(cov)
     default_ridge = float(ridge)
-    default_optimizer = str(optimizer)
+    default_optimizer = str(optimizer or ("natural" if q is None else "lbfgs"))
 
     def _decorator(fn: Callable) -> Callable:
         sig = inspect.signature(fn)
@@ -396,7 +471,7 @@ def variational_objective(
             prior_use = bool(kwargs.get("use_prior", default_use_prior))
             ridge_use = float(kwargs.get("ridge", default_ridge))
 
-            prob = VariationalProblem(eng, cov=cov_use, seed=int(seed))
+            prob = VariationalProblem(eng, cov=cov_use, seed=int(seed), q=q, n_phi=n_phi)
             crn_cache: Dict[Any, torch.Tensor] = {}
             fn_kwargs = {k: kwargs[k] for k in user_arg_names if k in kwargs}
 
@@ -409,15 +484,23 @@ def variational_objective(
                 return -obj
 
             how = str(kwargs.get("optimizer", default_optimizer))
+            if how == "natural" and q is not None:
+                raise ValueError(f"{name}(): natural gradient steps are for a normal q; use optimizer = 'lbfgs'.")
             if how == "natural":
                 opt_res = prob.settle(prob.normal_units(neg_obj), max_iter=max_iter)
             elif how == "lbfgs":
                 opt_res = prob.minimize_lbfgs(neg_obj, max_iter=max_iter)
             else:
                 raise ValueError(f"{name}(): `optimizer` is 'natural' or 'lbfgs'.")
+            value = -opt_res["loss"]
+            if q is not None:  # on new draws: the numbers of each unit fit the error of the draws of the search
+                prob.seed += 1
+                with torch.no_grad():
+                    value = -float(neg_obj(prob._tensor(opt_res["psi"]), prob._tensor(opt_res["phi"])))
+                prob.seed -= 1
             return prob.finish(
                 opt_res["psi"], opt_res["phi"],
-                log_evidence=-opt_res["loss"],
+                log_evidence=value,
                 converged=opt_res["converged"],
                 se=se_use,
                 neg_obj_fn=neg_obj if se_use == "schur" else None,
@@ -456,7 +539,6 @@ __all__ = [
     "adaptive_max_iter",
     "elbo_1d_gh",
     "gh_1d",
-    "init_params",
     "kl_neg_gaussian",
     "layer1_cov_cholesky",
     "linear_predictor_moments",

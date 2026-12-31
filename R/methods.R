@@ -53,7 +53,7 @@
 #' For `theta = "normal"`:
 #' * `K`: importance samples per unit, 64 by default. With `K = 1` and a predictor that is linear in the latent variables, all
 #'   integrals are one-dimensional quadrature.
-#' * `rule`: `"mc"` (quasi-random nodes) or `"gh"` (Gauss-Hermite nodes; with `K > 1` for at most 3 latent variables).
+#' * `rule`: `"mc"` (quasi-random nodes) or `"gh"` (Gauss-Hermite nodes, with `K = 1`).
 #' * `cov`: `"full"` or `"diag"`, the covariance matrix of a unit. `se`: `"schur"`, `"cond"` (holds the distributions of the
 #'   units) or `"qmc"`. `max_iter`.
 #' * `batch_size`, `lr`: use Adam, with this many units per step (0 is all). It is the way for a nonlinear predictor.
@@ -160,7 +160,7 @@ method_for_graph.jaba_method_variational <- function(method, g) {
   } else if (exact || !a$prior) {
     caps <- list(mode = "point", prior_argument = TRUE, max_d_theta = if (exact) 3L else Inf)
   } else {
-    caps <- list(mode = "vi", has_marginal_lik = FALSE, max_d_theta = if (identical(a$rule, "gh") && !identical(a$K, 1L)) 3L else Inf)
+    caps <- list(mode = "vi", has_marginal_lik = FALSE, max_d_theta = Inf)
     method$objective <- NULL
   }
   if (!exact) caps$max_C <- 1L
@@ -547,8 +547,16 @@ torch_fit_graph_core <- function(method, g) {
     )
   }
   arrays <- read_result_bin(out_bin, res$result_manifest)
-  par_names <- as.character(res$par_names %||% character(0))
+  # The names and the order that all methods share
+  named <- jaba.graph::graph_name_elements(g, as.character(res$par_names %||% character(0)))
+  par_names <- named$name
   p <- length(par_names)
+  if (p > 0L) {
+    arrays$estimate <- as.numeric(arrays$estimate)[named$at]
+    arrays$sd <- as.numeric(arrays$sd)[named$at]
+    arrays$vcov <- matrix(as.numeric(arrays$vcov), p, p)[named$at, named$at, drop = FALSE]
+    arrays$draws <- matrix(as.numeric(arrays$draws), ncol = p)[, named$at, drop = FALSE]
+  }
 
   est <- if (p > 0L) stats::setNames(as.numeric(arrays$estimate), par_names) else stats::setNames(numeric(0), character(0))
   sd_v <- if (p > 0L) stats::setNames(as.numeric(arrays$sd), par_names) else stats::setNames(numeric(0), character(0))
@@ -570,13 +578,17 @@ torch_fit_graph_core <- function(method, g) {
 
   align_info <- NULL
   if (isTRUE(a$align) && p > 0L && nrow(draws) > 1L) {
-    al <- tryCatch(jaba.graph::align_draws(g, draws, chains = 1L), error = function(e) NULL)
+    # One point is aligned as one more draw, and stays that point
+    point <- identical(res$diagnostics$parameters, "point")
+    al <- tryCatch(jaba.graph::align_draws(g, if (point) rbind(draws, est) else draws, chains = 1L), error = function(e) NULL)
     if (is.matrix(al)) {
       al_attr <- attr(al, "alignment")
       attr(al, "alignment") <- NULL
-      draws <- al
-      est <- stats::setNames(colMeans(draws), par_names)
-      vc <- stats::cov(draws)
+      moved <- if (point) !isTRUE(all.equal(unname(al[nrow(al), ]), unname(est))) else TRUE
+      est <- stats::setNames(if (point) al[nrow(al), ] else colMeans(al), par_names)
+      draws <- if (point) al[-nrow(al), , drop = FALSE] else al
+      dimnames(draws) <- list(NULL, par_names)
+      if (moved) vc <- stats::cov(draws)
       if (!is.matrix(vc)) vc <- matrix(as.numeric(vc), nrow = p, ncol = p)
       rownames(vc) <- colnames(vc) <- par_names
       sd_v <- stats::setNames(sqrt(pmax(diag(vc), 0)), par_names)

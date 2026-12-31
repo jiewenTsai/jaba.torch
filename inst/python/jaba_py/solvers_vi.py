@@ -539,6 +539,7 @@ class _Variational:
         if eng.C_classes > 1:
             raise ValueError(f"{method}() does not support discrete Layer 1 latents (C_classes = {eng.C_classes}); use theta = 'exact'.")
         self.t0 = time.perf_counter()
+        eng.jacobian = False  # psi is one point: the mode on the scale of the model
         self.eng = eng
         self.method = method
         self.device = eng.device
@@ -687,7 +688,7 @@ class _Variational:
         if units is None:
             mu, _, L = unpack_variational(self._tensor(phi), self.d_theta, self.full_cov)
             units = unit_scores(self.eng, mu, L, *self._tensor(psi).split([self.q_u, self.dim_h]))
-        return pack_fit_result(
+        res = pack_fit_result(
             self.eng, psi, log_evidence, converged and meta.get("damping_added", 0.0) <= 1e-3  # a mode has positive curvature
             and meta.get("distance_sd", 0.0) <= 0.25,  # and Adam can stop before it
             draws_u=None if x is None else x[:, : self.q_u], draws_h=None if x is None else x[:, self.q_u :],
@@ -707,6 +708,11 @@ class _Variational:
                 **diagnostics,
             },
         )
+        if se == "schur" and H is not None:
+            res = self.eng.at_point(res, psi, np.asarray(H[0]) + meta.get("damping_added", 0.0) * np.eye(self.p_psi))
+        else:
+            res.estimate = self.eng._to_natural_batch(psi[None, : self.q_u], psi[None, self.q_u :])[0]
+        return res
 
 
 def _posterior_moments(
@@ -851,59 +857,6 @@ def _solve_iwvi_mc(
     )
 
 
-def _solve_iwvi_gh(
-    eng: GLLVAMPyTorchEngine, max_iter: Optional[int], draws: int, seed: int, cov: str,
-) -> FitResult:
-    """
-    Importance-weighted Gauss-Hermite VI (d_theta <= 3), in two stages so that q cannot exploit the error of the quadrature:
-      1. (psi, phi) maximise the ELBO on the product grid. The expectation is outside the log, so it stays a lower bound.
-      2. psi alone maximises the importance-weighted marginal likelihood on the nodes of the held q. Up to two times,
-         q moves to the posterior mean and covariance and the search starts again.
-    """
-    prob = _Variational(eng, "iwvi", cov, seed)
-    d = eng.d_theta
-    if d > 3:
-        raise ValueError(f"K > 1 with rule = 'gh' needs d_theta <= 3 (got {d}); use rule = 'mc', or K = 1.")
-    Z, log_w = (prob._tensor(x) for x in gh_grid_nd(d, eng.n_points))
-    log_w = log_w - torch.logsumexp(log_w, dim=0)
-    nodes = lambda idx, B: (Z, log_w)
-    chunks = _unit_chunks(eng, len(log_w))
-    elbo, marginal = (partial(prob._loss, partial(f, eng, nodes)) for f in (_node_elbo, _iw_bound))
-
-    posterior_moments = lambda values: _posterior_moments(prob, nodes, psi, phi, chunks, values)
-    psi, phi = prob._start()
-    max_iter = 400 if max_iter is None else max_iter
-    fit = prob._lbfgs(elbo, psi, phi, max_iter, chunks, ftol=1e-10, gtol=1e-4)
-    psi, phi, stage1_nit, stage2_nit, n_reanchor = fit["psi"], fit["phi"], fit["nit"], 0, 0
-    while prob.p_psi > 0:
-        before = psi
-        fit = prob._lbfgs(marginal, psi, phi, min(200, max_iter), chunks, free_phi=False)
-        psi, stage2_nit = fit["psi"], stage2_nit + fit["nit"]
-        if n_reanchor == 2 or np.max(np.abs(psi - before)) <= 1e-3:
-            break
-        n_reanchor += 1
-        mean, cov_z = posterior_moments(lambda z, env, idx: z)
-        if prob.full_cov:
-            L = torch.linalg.cholesky(cov_z + 1e-4 * torch.eye(d, dtype=torch.float64, device=eng.device))
-        else:
-            L = torch.diag_embed(torch.sqrt(cov_z.diagonal(dim1=1, dim2=2).clamp(min=2.5e-3, max=9.0)))
-        i, j = torch.tril_indices(d, d, offset=-1)
-        new = torch.cat([mean, L.diagonal(dim1=1, dim2=2).log(), L[:, i, j]], dim=1)[:, : prob.r_phi]
-        phi = np.where(eng.has_obs_unit.cpu().numpy()[:, None], new.cpu().numpy(), phi)
-
-    log_evidence = -fit["loss"] if prob.p_psi > 0 else -prob._value_and_grad(marginal, psi, phi, chunks)[0]
-
-    return prob._finish(
-        psi, phi, log_evidence, fit["converged"] and np.isfinite(log_evidence), draws,
-        {
-            "rule": "gh", "objective": "iwvi_gh", "optimizer": "lbfgs", "n_points": eng.n_points,
-            "nit": stage2_nit, "stage1_nit": stage1_nit, "n_reanchor": n_reanchor,
-        },
-        se="marginal_gh_hess", loss=marginal, chunks=chunks, coloring=eng.coloring,
-        units=_weighted_scores(prob, nodes, psi, phi, chunks),
-    )
-
-
 def solve_iwvi(
     eng: GLLVAMPyTorchEngine,
     K: Optional[int] = None,
@@ -925,7 +878,7 @@ def solve_iwvi(
 
     `rule="mc"` (default) with a predictor that is linear in the latents: q from natural gradient steps, then psi on K = 64
     quasi-random nodes. For another predictor, or when `batch_size` or `lr` is given, Adam with K = 16 new nodes in every step.
-    `rule="gh"` uses quadrature, for K = 1 and any d_theta, or K > 1 and d_theta <= 3.
+    `rule="gh"` uses quadrature, for K = 1. For quadrature over theta itself there is theta = "exact".
     `amortized=True`: a network returns q; this is the bound of `rule="gh"` with K = 1.
     None takes the default. An argument that the chosen way does not use is an error.
     """
@@ -944,18 +897,20 @@ def solve_iwvi(
         raise ValueError("amortized = True has one way: rule = 'gh' with K = 1.")
     if rule == "gh" and eng.n_points < 5:
         raise ValueError(f"{way} needs n_points of at least 5 (got {eng.n_points}).")
+    if rule == "gh" and K > 1:
+        raise ValueError("rule = 'gh' is for K = 1. Use theta = 'exact' for quadrature over theta (d_theta <= 3), or K > 1 with rule = 'mc'.")
     network = {"polish": polish, "hidden": hidden}
     unused = [k for k, v in {**({} if amortized or rule == "mc" else adam), **({} if amortized else network)}.items() if v is not None]
     if unused:
         raise ValueError(f"{way} does not use `{unused[0]}`.")
-    known = ("auto", "qmc", "cond") if rule == "mc" and K > 1 else ("auto",) if K > 1 else ("auto", "schur", "cond")
+    known = ("auto", "qmc", "cond") if rule == "mc" and K > 1 else ("auto", "schur", "cond")
     if se not in known:
         raise ValueError(f"{way} has no standard errors of type se = '{se}'; use one of {', '.join(known)}.")
 
     draws = max(2, int(draws))
     max_iter = None if max_iter is None else max(1, int(max_iter))
     if rule == "gh" and not amortized:
-        return _solve_iwvi_gh(eng, max_iter, draws, seed, cov) if K > 1 else solve_gvaq(eng, max_iter, draws, seed, cov, se)
+        return solve_gvaq(eng, max_iter, draws, seed, cov, se)
     if in_layers and K > 1:
         return _solve_iwvi_layers(eng, K, max_iter, draws, seed, cov)
     how = dict(
