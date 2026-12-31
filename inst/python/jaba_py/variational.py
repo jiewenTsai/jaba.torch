@@ -10,7 +10,7 @@ is the posterior when the family has every distribution, and the nearest member 
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple, Union
 
 from .engine import register_solver
 from .solvers_cvb import solve_cvb
@@ -25,6 +25,7 @@ WAYS: Dict[Tuple[str, str, str], Callable[..., "FitResult"]] = {
     ("exact", "normal", "exact"): solve_cvb,
     ("exact", "point", "point"): solve_mml,
     ("normal", "point", "point"): solve_iwvi,
+    ("normal", "normal", "exact"): solve_cvb,
 }
 
 
@@ -41,19 +42,31 @@ def choose_way(d_theta: int, theta: Optional[str] = None, parameters: Optional[s
 
 @register_solver("variational")
 def solve_variational(
-    eng: GLLVAMPyTorchEngine, theta: Optional[str] = None, parameters: Optional[str] = None, hyper: Optional[str] = None,
+    eng: GLLVAMPyTorchEngine, theta: Optional[str] = None, parameters: Union[None, str, Dict[str, str]] = None, hyper: Optional[str] = None,
     prior: bool = True, **settings: Any,
 ) -> FitResult:
     """Fit with one family for each layer: "exact" (every distribution: the layer is integrated out), "normal" or "point".
 
-    `prior=False`, for `theta="exact", parameters="point"` only, leaves the priors of the parameters out: maximum likelihood.
+    `parameters` can name variables: {"b": "normal"} gives b a normal distribution and all others one point. Random effects, whose
+    prior reads another parameter, always get one. `prior=False`, for parameters at one point, leaves their priors out: maximum
+    likelihood.
     """
-    way = choose_way(eng.d_theta, theta, parameters, hyper)
+    named = dict(parameters) if isinstance(parameters, dict) else {}
+    if any(v not in ("normal", "point") for v in named.values()):
+        raise ValueError('variational(): each of `parameters` is "normal" or "point".')
+    way = choose_way(eng.d_theta, theta, "point" if named else parameters, hyper)
     solver = WAYS[way]
+    if way[1] == "normal" and not prior:
+        raise ValueError('variational(prior = False) needs parameters = "point".')
+    normal = [k for k, v in named.items() if v == "normal"]
+    if way[0] == "normal" and (way[1] == "normal" or normal or not prior or any(eng.unknown_scale_vars)):
+        # Nodes for each unit in place of the quadrature; the layers above are the same
+        K = int(settings.pop("K", None) or 64)
+        if K < 2:
+            raise ValueError("variational(K = 1) has one point for all parameters, with their priors, and no random effects.")
+        eng, solver = eng.sample_nodes(K, int(settings.get("seed", 1))), solve_cvb if way[1] == "normal" else solve_mml
     if solver is solve_mml:
-        settings["prior"] = bool(prior)
-    elif not prior:
-        raise ValueError('variational(prior = False) needs theta = "exact" and parameters = "point".')
+        settings.update(prior=bool(prior), normal=normal)
     known = [k for k in inspect.signature(solver).parameters if k != "eng"]
     for k in settings:
         if k not in known:

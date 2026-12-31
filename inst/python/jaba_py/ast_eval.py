@@ -97,8 +97,9 @@ def _op_cosh(x): return torch.cosh(x)
 
 @register_op("log_cosh")
 def _op_log_cosh(x):
-    ax = torch.abs(x)
-    return ax + F.softplus(-2.0 * ax) - math.log(2.0)
+    # Smooth at 0: |x| + softplus(-2|x|) has the right value there but loses its second derivative
+    return torch.logaddexp(x, -x) - math.log(2.0)
+
 
 @register_op("asinh")
 def _op_asinh(x): return torch.asinh(x)

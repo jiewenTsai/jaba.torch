@@ -42,15 +42,39 @@ test_that("variational(parameters = 'point', prior = FALSE) gives the maximum of
   expect_equal(sqrt(diag(vcov(f))), sqrt(diag(vcov(e)))[names(coef(f))], tolerance = 1e-3)
 })
 
-test_that("variational(parameters = 'point', prior = FALSE) refuses a hierarchical prior", {
+test_that("random effects keep a distribution when the other parameters are one point", {
   skip_if_no_jaba_py()
+  set.seed(4)
+  N <- 200; J <- 20
+  d <- list(N = N, J = J, p = rep(1:N, J), i = rep(1:J, each = N))
+  d$y <- rbinom(N * J, 1, plogis(rnorm(N)[d$p] - rnorm(J, 0.3, 0.8)[d$i]))
   m <- jaba.graph::jaba_model({
-    tau ~ half_normal(1)
-    b ~ normal(0, tau, dim = J)
-    th ~ normal(0, 1, dim = N)
+    mu ~ normal(0, 2)
+    tau ~ half_normal(2)
+    s ~ half_normal(2)
+    b ~ normal(mu, tau, dim = J)
+    th ~ normal(0, s, dim = N)
     y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
   })
-  expect_error(fit_with(m, two_pl(), variational(parameters = "point", prior = FALSE)), "does not say how to treat `b`.*integrate_out\\(th, b\\), variational\\(\\)")
+  how <- variational(parameters = "point", prior = FALSE)
+  expect_error(fit_with(m, d, how), "integrate_out\\(th, b\\), variational\\(parameters = \"point\", prior = FALSE\\)")
+  f <- suppressMessages(jaba.graph::fit(jaba.graph::integrate_out(jaba.graph::jaba_graph(m, d), th, b), how))
+  expect_true(f$converged)
+  expect_equal(attr(logLik(f), "df"), 3)
+  expect_match(paste(capture.output(print(f)), collapse = " "), "b: normal distributions")
+  skip_if_not_installed("lme4")
+  l <- lme4::glmer(y ~ 1 + (1 | p) + (1 | i), data = as.data.frame(d[c("y", "p", "i")]), family = binomial)
+  v <- as.data.frame(lme4::VarCorr(l))
+  expect_equal(unname(coef(f)[c("mu", "tau", "s")]), c(-lme4::fixef(l)[[1]], v$sdcor[v$grp == "i"], v$sdcor[v$grp == "p"]), tolerance = 0.03)
+})
+
+test_that("a family can be asked for one parameter", {
+  skip_if_no_jaba_py()
+  d <- two_pl()
+  f <- fit_with(m_2pl, d, variational(parameters = c(b = "normal")))
+  expect_equal(unlist(f$diagnostics$normal), "b")
+  expect_true(f$converged)
+  expect_error(variational(parameters = c(b = "exact")), "`parameters` is")
 })
 
 test_that("variational(theta = 'normal', K = 1) works with ten latent dimensions", {

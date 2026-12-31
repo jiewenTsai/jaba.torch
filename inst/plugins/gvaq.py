@@ -1,4 +1,4 @@
-"""Plugin 1 of 3: `gvaq`, Gaussian variational approximation with quadrature.
+"""Plugin 1 of 4: `gvaq`, Gaussian variational approximation with quadrature.
 
 You write the objective of ONE unit; the framework does the rest.
 

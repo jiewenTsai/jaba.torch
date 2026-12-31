@@ -16,7 +16,7 @@ Example
     def solve_mine(eng, max_iter=200, draws=1000, seed=1):
         ...
 
-Three complete plugins, from one line to a neural encoder: examples/plugins/.
+Four complete plugins, from one line to a neural encoder: examples/plugins/.
 """
 
 from __future__ import annotations
@@ -30,7 +30,15 @@ import torch
 from .ast_eval import eval_ast
 from .ops import _LOG_2PI
 from .engine import FitResult, GLLVAMPyTorchEngine, SOLVER_REGISTRY, register_solver
+from .marginal import Marginal, Units
+from .solvers_cvb import HyperLayer, NormalLayer
 from .solvers_vi import (
+    Layer,
+    LinearUnits,
+    NormalUnits,
+    _setup_1d,
+    minimise,
+    settle,
     _Variational,
     _build_encoder_features,
     _compute_schur_vcov,
@@ -255,6 +263,32 @@ class VariationalProblem(_Variational):
             crn_cache=crn_cache, gh_cache=self._gh_cache,
         )
 
+    def normal_units(self, neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor], curvature: bool = True) -> NormalUnits:
+        """The layer of theta: a normal distribution for each unit, by natural gradient steps on your objective.
+
+        It is what `settle()` needs: value, gradient and curvature in psi, the units solved at every psi. `layer(psi)` gives phi.
+        The objective must be a sum over the units, and have a maximum in the mean and covariance of each.
+        """
+        return NormalUnits(self, _whole(neg_obj_fn), curvature=curvature)
+
+    def linear_units(self, se: str = "schur") -> LinearUnits:
+        """`normal_units()` for `ctx.elbo_1d_gh()` with a linear predictor, faster: it knows the form of that objective."""
+        return LinearUnits(self, _setup_1d(self.eng, "full" if self.full_cov else "diag", self.seed, se)[2])
+
+    def settle(
+        self, layer: Any, psi_init: Optional[Any] = None, max_iter: Optional[int] = None, search: Optional[Callable[..., Any]] = None,
+    ) -> Dict[str, Any]:
+        """The optimiser: natural gradient steps in psi on a layer, off saddle points, until the distance to the optimum is 0.
+
+        `layer` is `normal_units()`, or a `Layer` of your own. `search(value_grad, x, max_iter)` takes the place of L-BFGS-B
+        between two curvatures; it returns (x, info) as `minimise()` does.
+        """
+        psi, fit, H = settle(layer, self._start()[0] if psi_init is None else _array(psi_init), max_iter or 500, search)
+        out = {**fit, "psi": psi, "curvature": H}
+        if isinstance(layer, NormalUnits):
+            out.update(phi=layer(psi), converged=bool(fit["converged"] and layer.solved), inner_steps=layer.steps)
+        return out
+
     def minimize_lbfgs(
         self,
         neg_obj_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
@@ -279,8 +313,14 @@ class VariationalProblem(_Variational):
         neg_obj_fn: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None,
         draws: int = 1000,
         diagnostics: Optional[Dict[str, Any]] = None,
+        curvature: Optional[np.ndarray] = None,
     ) -> FitResult:
-        """Compute optional Schur SEs + person scores and return a complete FitResult."""
+        """Person scores and a complete FitResult. Standard errors come from `curvature` in psi, for example that of `settle()`, or
+        with `se="schur"` from `neg_obj_fn`."""
+        if curvature is not None:
+            return self._finish(
+                _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {}, se="schur", curvature=(curvature, {"se_method": "given"}),
+            )
         schur = se == "schur" and neg_obj_fn is not None
         return self._finish(
             _array(psi), _array(phi), log_evidence, converged, draws, diagnostics or {},
@@ -294,11 +334,15 @@ def variational_objective(
     use_prior: bool = True,
     cov: str = "auto",
     ridge: float = 0.0,
+    optimizer: str = "natural",
 ) -> Callable:
     """
     Tier-1 decorator: write ONLY the per-unit variational objective `fn(ctx, ...) -> Tensor[N]`.
-    Automatically handles initialization, full-Cholesky q_i packing, adaptive L-BFGS-B,
+    Automatically handles initialization, full-Cholesky q_i packing, the optimisation,
     exact batched Schur-complement SEs, person scores, and FitResult packaging.
+
+    `optimizer`: "natural" solves each unit, then takes natural gradient steps in the parameters (`normal_units()` and
+    `settle()`). "lbfgs" searches over everything together, for an objective that has no maximum in the distribution of a unit.
 
     Example
     -------
@@ -313,6 +357,7 @@ def variational_objective(
     default_use_prior = bool(use_prior)
     default_cov = str(cov)
     default_ridge = float(ridge)
+    default_optimizer = str(optimizer)
 
     def _decorator(fn: Callable) -> Callable:
         sig = inspect.signature(fn)
@@ -329,7 +374,7 @@ def variational_objective(
             seed: int = 1,
             **kwargs: Any,
         ) -> FitResult:
-            unknown = sorted(set(kwargs) - user_arg_names - {"cov", "se", "use_prior", "ridge"})
+            unknown = sorted(set(kwargs) - user_arg_names - {"cov", "se", "use_prior", "ridge", "optimizer"})
             if unknown:
                 raise TypeError(f"{name}(): unknown argument `{unknown[0]}`")
             cov_in = kwargs.get("cov")
@@ -351,7 +396,13 @@ def variational_objective(
                     obj = obj - ridge_use * (psi_t ** 2).sum()
                 return -obj
 
-            opt_res = prob.minimize_lbfgs(neg_obj, max_iter=max_iter)
+            how = str(kwargs.get("optimizer", default_optimizer))
+            if how == "natural":
+                opt_res = prob.settle(prob.normal_units(neg_obj), max_iter=max_iter)
+            elif how == "lbfgs":
+                opt_res = prob.minimize_lbfgs(neg_obj, max_iter=max_iter)
+            else:
+                raise ValueError(f"{name}(): `optimizer` is 'natural' or 'lbfgs'.")
             return prob.finish(
                 opt_res["psi"], opt_res["phi"],
                 log_evidence=-opt_res["loss"],
@@ -361,6 +412,8 @@ def variational_objective(
                 draws=int(draws),
                 diagnostics={
                     "method": name,
+                    "optimizer": how,
+                    **{k: opt_res[k] for k in ("distance_sd", "inner_steps") if k in opt_res},
                     "nit": opt_res["nit"],
                     "max_iter_used": opt_res["max_iter_used"],
                     "hit_max_iter": opt_res["hit_max_iter"],
@@ -378,7 +431,14 @@ def variational_objective(
 __all__ = [
     "FitResult",
     "GLLVAMPyTorchEngine",
+    "HyperLayer",
+    "Layer",
+    "LinearUnits",
+    "Marginal",
+    "NormalLayer",
+    "NormalUnits",
     "SOLVER_REGISTRY",
+    "Units",
     "VariationalContext",
     "VariationalProblem",
     "adaptive_max_iter",
@@ -388,10 +448,12 @@ __all__ = [
     "kl_neg_gaussian",
     "layer1_cov_cholesky",
     "linear_predictor_moments",
+    "minimise",
     "pack_fit_result",
     "phi_dim",
     "register_solver",
     "schur_vcov",
+    "settle",
     "solver",
     "unit_log_joint",
     "unit_scores",

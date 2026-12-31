@@ -14,14 +14,14 @@ rasch_hier <- function() {
   jaba.graph::integrate_out(jaba.graph::jaba_graph(m, d), b)
 }
 
-test_that("hyperparameter draws are continuous, and VI refuses an unknown prior scale", {
+test_that("hyperparameter draws are continuous, and a random effect is never one point", {
   skip_if_not(jaba.torch::jaba_py_available())
   g <- rasch_hier()
   f <- jaba.graph::fit(g, variational(draws = 1000L, seed = 1L))
   expect_gt(length(unique(f$draws[, "tau_b"])), 500L)
-  for (m in list(variational(theta = "normal", seed = 1L), variational(theta = "normal", rule = "gh", seed = 1L), variational(theta = "normal", K = 1L, rule = "gh", seed = 1L), variational(theta = "normal", amortized = TRUE, seed = 1L))) {
-    expect_error(jaba.graph::fit(g, m), "unknown scale")
-  }
+  expect_true(suppressMessages(jaba.graph::fit(g, variational(theta = "normal", seed = 1L)))$converged)  # the scale is one point, b is not
+  expect_error(jaba.graph::fit(g, variational(theta = "normal", K = 1L, seed = 1L)), "no random effects")
+  expect_error(jaba.graph::fit(g, variational(theta = "normal", amortized = TRUE, seed = 1L)), "does not use `amortized`")
 })
 
 test_that("a zero-mean slope prior does not stop at the saddle", {

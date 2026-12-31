@@ -19,8 +19,8 @@ import torch
 from scipy import linalg, optimize, stats
 
 from .engine import FitResult, GLLVAMPyTorchEngine, register_solver
-from .ops import _LOG_2PI, _lagrange_weights, finite_diff_hessian, gh_grid_nd, psis_smooth_log_weights
-from .solvers_vi import _distance, pack_fit_result
+from .ops import _LOG_2PI, _lagrange_weights, gh_grid_nd, psis_smooth_log_weights
+from .solvers_vi import _distance, pack_fit_result, settle
 from .sparse_hess import (
     BandedCholeskyFactor,
     half_logdet,
@@ -130,7 +130,10 @@ class NormalLayer:
         length, loss_mode = np.inf, None
         draws = self._pairs(peak.factor)
         for _ in range(2):
-            ev = [self.eng.eval_neg_log_post(peak.u + shift + e, peak.h, z_cache=peak.z, newton_steps=3) for e in draws]
+            try:
+                ev = [self.eng.eval_neg_log_post(peak.u + shift + e, peak.h, z_cache=peak.z, newton_steps=3) for e in draws]
+            except torch.linalg.LinAlgError:  # a draw where a unit has no posterior: too weakly identified for the steps
+                return np.zeros(self.eng.q_u), 0.0
             loss_mode = float(np.mean([v[0] for v in ev])) if loss_mode is None else loss_mode
             g = np.mean([v[1] for v in ev], axis=0)
             step = solve_from_rcm_cholesky(*peak.factor, g)
@@ -237,75 +240,61 @@ def integrate_h(
     return draws_u, draws_h, float(log_ev), info
 
 
-# --- Where p(h | y) lies ---
+class HyperLayer:
+    """-log p(y, h) with theta integrated out and u normal (Laplace): the layer of h. Without u, theta alone is integrated out.
 
-def _find_h(layer: NormalLayer, u: np.ndarray, h: np.ndarray, curvature: Optional[str]) -> Tuple[Peak, np.ndarray, bool]:
-    """(the peak at the mode of h, the curvature of -log p(h | y) there, converged)."""
-    eng = layer.eng
-    last = max(180, 3 * eng.q_u)
-    if eng.q_u > 0 and eng.core_at(u, h) is not None:
-        # The core differentiates -log p(h | y), log determinant and moving modes included
-        at = {"u": u.copy()}
+    `prior` of h: "free", its density on the free scale; "natural", on the scale of the parameters themselves; "none".
+    With `exact = False` the curvature is `rough()` where that is positive: enough to place nodes, not for standard errors.
+    """
 
-        def exact(h_vec: np.ndarray) -> Tuple[float, np.ndarray]:
-            p = layer.mode(h_vec, at["u"], max(120, 2 * eng.q_u), curvature)
-            core = eng.core_at(p.u, h_vec) if np.isfinite(p.u).all() else None
-            if core is None:
-                return np.inf, np.zeros_like(h_vec)
-            at["u"] = p.u
-            return -p.log_prob, core.profile(np.concatenate([p.u, h_vec]))
+    def __init__(self, inside: NormalLayer, u: np.ndarray, prior: str = "free", exact: bool = True) -> None:
+        self.eng, self.inside, self.u, self.prior, self.exact = inside.eng, inside, u.copy(), prior, exact
 
-        res = optimize.minimize(exact, h, method="BFGS", jac=True, options={"gtol": 5e-3, "maxiter": 25})
-        peak = layer.mode(res.x, at["u"], last, curvature)
-        H_h = eng.core_at(peak.u, peak.h).profile(np.concatenate([peak.u, peak.h]), hessian=True)
-        H_h[np.diag_indices_from(H_h)] = np.maximum(np.diag(H_h), 0.25)
-    elif eng.n_colors > 24 and eng.q_u > 0 and eng.d_theta > 0 and not eng.h_in_l2_prior:
-        # Many colors make every curvature of u expensive: search over (u, h) together and profile u for the curvature of h
-        def joint(x: np.ndarray) -> Tuple[float, np.ndarray]:
-            value, g_u, g_h, layer.z = eng.eval_neg_log_post(x[: eng.q_u], x[eng.q_u :], z_cache=layer.z, need_grad=True)
-            return value, np.concatenate([g_u, g_h])
+    def mode(self, h: np.ndarray, curvature: Optional[str] = "hessian") -> Peak:
+        p = self.inside.mode(h, self.u, max(180, 3 * self.eng.q_u), curvature)
+        if np.isfinite(p.u).all():
+            self.u = p.u
+        return p
 
-        res = optimize.minimize(
-            joint, np.concatenate([u, h]), method="L-BFGS-B", jac=True, options={"ftol": 1e-9, "gtol": 1e-4, "maxiter": max(150, 2 * eng.q_u)},
-        )
-        peak = layer.mode(res.x[eng.q_u :].copy(), res.x[: eng.q_u].copy(), last, curvature)
+    def _less(self, h_t: torch.Tensor) -> torch.Tensor:
+        """What the engine counts of the prior of h, on the free scale, and this layer does not."""
+        at = lambda jacobian: self.eng._unpack_env(torch.as_tensor(self.u, device=h_t.device), h_t, jacobian)[2]
+        return 0.0 * h_t.sum() if self.prior == "free" else at(True) - (at(False) if self.prior == "natural" else 0.0)
 
-        def profile(h_vec: np.ndarray) -> float:
-            z = [peak.z]
+    def value_grad(self, h: np.ndarray) -> Tuple[float, np.ndarray]:
+        h_t = torch.tensor(h, dtype=torch.float64, device=self.eng.device)
+        g, less = torch.func.grad_and_value(self._less)(h_t)
+        if self.eng.q_u == 0:
+            value, _, own, self.inside.z = self.eng.eval_neg_log_post(self.u, h, z_cache=self.inside.z)
+        else:
+            p = self.mode(h)
+            if not (np.isfinite(p.log_prob) and np.isfinite(p.u).all()):
+                return np.inf, np.zeros_like(h)
+            value, own = -p.log_prob, self.eng.marginal(p.u, h).profile(np.concatenate([p.u, h]))
+        return value + float(less), own + g.cpu().numpy()
 
-            def loss(u_vec: np.ndarray) -> Tuple[float, np.ndarray]:
-                value, g, _, z[0] = eng.eval_neg_log_post(u_vec, h_vec, z_cache=z[0], need_grad=True)
-                return value, g
+    def curvature(self, h: np.ndarray) -> np.ndarray:
+        h_t = torch.tensor(h, dtype=torch.float64, device=self.eng.device)
+        if self.eng.q_u == 0:
+            H = self.eng.marginal(self.u, h).curvature(h)
+        elif not self.exact and np.linalg.eigvalsh(R := self.rough(h))[0] > 1e-6:
+            return R
+        else:
+            u = self.mode(h).u
+            H = self.eng.marginal(u, h).profile(np.concatenate([u, h]), hessian=True)
+        return H + torch.func.hessian(self._less)(h_t).cpu().numpy()
 
-            return float(optimize.minimize(
-                loss, peak.u.copy(), method="L-BFGS-B", jac=True, options={"ftol": 1e-9, "gtol": 1e-5, "maxiter": 60},
-            ).fun)
+    def rough(self, h: np.ndarray) -> np.ndarray:
+        """`curvature()` without the part of log|H_uu|: enough for the steps, and no third derivatives."""
+        if self.eng.q_u == 0:
+            return self.curvature(h)
+        q, h_t = self.eng.q_u, torch.tensor(h, dtype=torch.float64, device=self.eng.device)
+        u = self.mode(h).u
+        H = self.eng.marginal(u, h).curvature(np.concatenate([u, h]))
+        return H[q:, q:] - H[q:, :q] @ np.linalg.solve(H[:q, :q], H[:q, q:]) + torch.func.hessian(self._less)(h_t).cpu().numpy()
 
-        H_h = finite_diff_hessian(peak.h, profile(peak.h), profile, eps=5e-3, min_diag=0.25)
-    else:
-        start = [u.copy()]
-        inner = max(120, 2 * eng.q_u)
-
-        def marginal(h_vec: np.ndarray) -> float:
-            p = layer.mode(h_vec, start[0], inner, curvature)
-            if np.all(np.isfinite(p.u)):
-                start[0] = p.u
-            return -p.log_prob
-
-        # Central differences: the bias of a forward difference grows with the data and the search would never stop
-        steps = 1e-3 * np.eye(eng.dim_h)
-        res = optimize.minimize(
-            marginal, h, method="BFGS", jac=lambda x: np.array([marginal(x + e) - marginal(x - e) for e in steps]) / 2e-3,
-            options={"gtol": 5e-3, "maxiter": 25},
-        )
-        peak = layer.mode(res.x, start[0], last, curvature)
-        H_h = finite_diff_hessian(
-            peak.h, -peak.log_prob, lambda x: -layer.mode(x, peak.u, inner, curvature).log_prob, eps=3e-3, min_diag=0.25
-        )
-    # What is left of the gradient, in posterior sds: g' H^-1 g is the squared distance to the mode
-    g = np.asarray(res.jac, dtype=np.float64)[-eng.dim_h :]
-    ok = bool((res.success or g @ np.linalg.solve(H_h, g) < 0.05) and np.linalg.eigvalsh(H_h)[0] > 0.0)
-    return peak, H_h, ok
+    def moved(self, h: np.ndarray) -> bool:
+        return self.eng.q_u == 0 and self.eng.refine_nodes(self.u, h)
 
 
 @register_solver("cvb")
@@ -339,8 +328,11 @@ def solve_cvb(
         draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
-        # Fisher Monte Carlo is piecewise constant in h: a smooth curvature finds the place, the nodes use the one asked for
-        peak, H_h, ok = _find_h(layer, u, h, "louis_ggn" if str(curvature).lower() == "fisher_mc" else None)
+        over = HyperLayer(layer, u, exact=False)
+        h_hat, found, H_h = settle(over, h, 50)
+        ok = H_h is not None and found["converged"]
+        peak = over.mode(h_hat, None)
+        H_h = np.eye(eng.dim_h) if H_h is None else H_h
         mean = layer.mean(peak, *layer.mean_shift(peak))[0]
         shift = mean - peak.u
 
@@ -368,6 +360,7 @@ def solve_cvb(
             "n_colors": eng.n_colors,
             "shared_nodes": eng._shared.n_nodes if eng._shared is not None else None,
             **info,
+            **eng.node_quality(mean, peak.h, peak.z),
             "distance_sd": distance,
             "mean_corrected": bool((mean != peak.u).any()),
             **layer.meta,

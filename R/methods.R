@@ -25,13 +25,16 @@
 #' | `"exact"` | `"normal"` | `"exact"` | normal approximation after the latent variables are integrated out |
 #' | `"exact"` | `"point"` | `"point"` | posterior mode; with `prior = FALSE` marginal maximum likelihood |
 #' | `"normal"` | `"point"` | `"point"` | Gaussian variational approximation (`K = 1`); importance weighted (`K > 1`) |
+#' | `"normal"` | `"normal"` | `"exact"` | as the first row, for any number of latent variables: `K` weighted points for each unit |
 #'
 #' `$variational()` of cmdstanr has the same name and another content: it uses a normal distribution for the latent variables
 #' too, and one family for all unknowns.
 #'
 #' With `parameters = "point"` the standard errors come from the curvature at that point. With `theta = "exact"` it is the mode in
-#' the scale of the model, as that of `ecm()`; with `theta = "normal"` in the unconstrained scale, such as the log of a slope. A model in which one parameter is the
-#' mean or the sd of another one has no such point when `theta` is `"exact"`: use `"normal"`.
+#' the scale of the model, as that of `ecm()`; with `theta = "normal"` in the unconstrained scale, such as the log of a slope.
+#'
+#' Random effects, the parameters whose mean or sd is another parameter, have no such point. They keep a normal distribution, and
+#' only the others are one point. `parameters = c(b = "normal")` does the same for a variable that you name.
 #'
 #' To add a method of your own, see [register_torch_solver()] and the commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
@@ -56,8 +59,9 @@
 #' * `batch_size`, `lr`: use Adam, with this many units per step (0 is all). It is the way for a nonlinear predictor.
 #' * `amortized = TRUE`: a network gives the distribution of each unit, with `hidden` and `polish`.
 #'
-#' @param theta,parameters,hyper The family of each layer; see Details.
-#' @param prior With `theta = "exact"`, `parameters = "point"` only: `FALSE` leaves out the priors of the parameters, so the
+#' @param theta,parameters,hyper The family of each layer; see Details. `parameters` can also name variables, such as
+#'   `c(b = "normal")`; those that it leaves out are one point.
+#' @param prior With `parameters = "point"` only: `FALSE` leaves out the priors of the parameters, so the
 #'   answer is the maximum likelihood estimate, not a posterior. Then `AIC()`, `BIC()` and `anova()` work.
 #' @param ... Further settings; see below.
 #' @param n_points Quadrature points per latent variable (11 by default).
@@ -108,7 +112,8 @@ variational <- function(theta = NULL, parameters = NULL, hyper = NULL, prior = T
     args = c(
       list(
         theta = family(theta, "theta", c("exact", "normal")),
-        parameters = family(parameters, "parameters", c("normal", "point")),
+        parameters = if (is.null(names(parameters))) family(parameters, "parameters", c("normal", "point")) else
+          lapply(as.list(parameters), family, "parameters", c("normal", "point")),
         hyper = family(hyper, "hyper", c("exact", "point")),
         prior = isTRUE(prior)
       ),
@@ -142,20 +147,23 @@ method_for_graph.jaba_method_variational <- function(method, g) {
   a <- method$args
   if (is.null(a$theta)) a$theta <- if (jaba.graph::graph_gllvam_view(g)$counts$d_theta <= 3L) "exact" else "normal"
   exact <- a$theta == "exact"
-  if (is.null(a$parameters)) a$parameters <- if (exact && !identical(a$hyper, "point")) "normal" else "point"
-  if (is.null(a$hyper)) a$hyper <- if (exact && a$parameters == "normal") "exact" else "point"
+  if (is.null(a$parameters)) a$parameters <- if ((exact && !identical(a$hyper, "point")) || identical(a$hyper, "exact")) "normal" else "point"
+  normal <- identical(a$parameters, "normal")
+  if (is.null(a$hyper)) a$hyper <- if (normal) "exact" else "point"
   method$args <- utils::modifyList(a, a[c("theta", "parameters", "hyper")])
-  if (exact && a$parameters == "point") {
-    method$objective <- if (a$prior) "map" else "ml"
-    caps <- list(mode = "point", prior_argument = TRUE, max_d_theta = 3L)
-  } else if (exact) {
-    caps <- list(max_d_theta = 3L, max_dim_h = 15L)
-  } else {
-    if (!is.null(a$n_points) && !identical(a$K, 1L) && !identical(a$rule, "gh") && !isTRUE(a$amortized)) {
-      stop("variational(theta = \"normal\") uses `n_points` with `K = 1` or `rule = \"gh\"` only.", call. = FALSE)
-    }
-    caps <- list(mode = "vi", max_C = 1L, has_marginal_lik = FALSE, max_d_theta = if (identical(a$rule, "gh") && !identical(a$K, 1L)) 3L else Inf)
+  if (!normal) method$objective <- if (a$prior) "map" else "ml"
+  if (!exact && !is.null(a$n_points) && !identical(a$K, 1L) && !identical(a$rule, "gh") && !isTRUE(a$amortized)) {
+    stop("variational(theta = \"normal\") uses `n_points` with `K = 1` or `rule = \"gh\"` only.", call. = FALSE)
   }
+  if (normal) {
+    caps <- list(max_d_theta = if (exact) 3L else Inf, max_dim_h = 15L)
+  } else if (exact || !a$prior) {
+    caps <- list(mode = "point", prior_argument = TRUE, max_d_theta = if (exact) 3L else Inf)
+  } else {
+    caps <- list(mode = "vi", has_marginal_lik = FALSE, max_d_theta = if (identical(a$rule, "gh") && !identical(a$K, 1L)) 3L else Inf)
+    method$objective <- NULL
+  }
+  if (!exact) caps$max_C <- 1L
   method$capabilities <- utils::modifyList(method$capabilities, caps)
   method
 }

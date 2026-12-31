@@ -14,12 +14,13 @@ Supports:
 
 from __future__ import annotations
 
+import copy
 import inspect
 import math
 import time
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Sequence
 
 import numpy as np
 import torch
@@ -42,11 +43,11 @@ from .ops import (
     resolve_compile_flag,
     resolve_device,
 )
+from .marginal import Marginal, Units
 from .rows import Rows
 from .shared_nodes import POSTERIOR_REACH, SharedNodes
 from .sparse_hess import (
     BandedCholeskyFactor,
-    eval_colored_hessian,
     grad_rows,
     distance2_coloring,
     from_groups,
@@ -258,8 +259,6 @@ class GLLVAMPyTorchEngine:
         self.counts = spec["counts"]
         self.d_theta = int(self.counts["d_theta"])
         self.C_classes = int(self.counts["C_classes"])
-        self.dim_h = int(self.counts["dim_h"])
-        self.q_u = int(self.counts["q_u"])
         self.n_units = int(self.counts["n_units"])
         self.n_obs = int(self.counts["n_obs"])
         self.primary_plate = spec.get("primary_plate")
@@ -267,8 +266,6 @@ class GLLVAMPyTorchEngine:
         self.outcomes = spec["outcomes"]
         self.l1_cont = spec["layer1_cont"]
         self.l1_disc = spec["layer1_disc"]
-        self.l2_blocks = spec["layer2_u"]
-        self.l3_blocks = spec["layer3_h"]
 
         if len(self.l1_disc) > 1:
             raise NotImplementedError(
@@ -276,38 +273,7 @@ class GLLVAMPyTorchEngine:
                 "encode attributes into one categorical latent c or use jaba.rcpp::gibbs()."
             )
 
-        self.h_slices: List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]] = []
-        off = 0
-        for blk in self.l3_blocks:
-            d = int(blk["unc_dim"])
-            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
-            self.h_slices.append((blk, off, off + d, shp))
-            off += d
-
-        self.u_slices: List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]] = []
-        off = 0
-        for blk in self.l2_blocks:
-            d = int(blk["unc_dim"])
-            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
-            self.u_slices.append((blk, off, off + d, shp))
-            off += d
-
-        # Natural parameter names in Fortran column-major order (matching jaba.graph)
-        self.par_names: List[str] = []
-        for blk in self.l3_blocks + self.l2_blocks:
-            v = blk["var"]
-            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
-            d_nat = int(blk["dim"])
-            if d_nat == 1 and len(shp) == 1:
-                self.par_names.append(v)
-            elif len(shp) == 1:
-                self.par_names.extend([f"{v}[{i}]" for i in range(1, d_nat + 1)])
-            else:
-                for flat_idx in range(d_nat):
-                    coords = np.unravel_index(flat_idx, shp, order="F")
-                    coord_str = ",".join(str(c + 1) for c in coords)
-                    self.par_names.append(f"{v}[{coord_str}]")
-
+        self._set_layers(spec["layer2_u"], spec["layer3_h"])
         manifest = spec.get("data_manifest", {}) or {}
         index_cols = set(spec.get("index_cols", []) or [])
 
@@ -334,23 +300,6 @@ class GLLVAMPyTorchEngine:
         ]
         latents = {str(sc["var"]) for sc in self.l1_cont}
         self.loading_vars = set().union(*(_loading_names(ov["eta_ast"], latents) for ov in self.outcomes))
-        h_names = {str(blk["var"]) for blk in self.l3_blocks}
-        # Extra log-prior factors log f(u, h), beyond the one-block priors
-        self.prior_factors = spec.get("prior_factors") or []
-        h_in_factor = any(ast_names(a) & h_names for a in self.prior_factors)
-        self.h_in_l2_prior = h_in_factor or any(
-            ast_names(a) & h_names for blk in self.l2_blocks for a in (blk.get("arg_asts") or [])
-        )
-        # Edges scale -> u: p(u | scale) is unbounded at scale = 0, so (u, scale) has no joint mode
-        par_names = h_names | {str(blk["var"]) for blk in self.l2_blocks}
-        self.unknown_scale_vars = [
-            str(blk["var"]) for blk in self.l2_blocks
-            if any(
-                ast_names(a) & par_names
-                for a in (blk.get("arg_asts") or [])[1 if blk["dist"] in ("normal", "lognormal") else 0:]
-            )
-        ] + (["prior factor"] if h_in_factor else [])
-
         # Pack each outcome independently into [N, 1, R_ov] (supports differing lengths across outcomes)
         self.outcome_packs: Dict[str, Dict[str, Any]] = {}
         self._has_neural_ops: bool = any(
@@ -445,6 +394,7 @@ class GLLVAMPyTorchEngine:
         self.has_obs_unit = torch.as_tensor(has_any_obs[: self.n_units], dtype=torch.bool, device=self.device)
         self._max_r_ov = max((int(pk["r_max"]) for pk in self.outcome_packs.values()), default=1)
 
+        self.sampled = 0  # nodes of `sample_nodes()`
         if 1 <= self.d_theta <= 3:
             Z_np, lw_np = gh_grid_nd(self.d_theta, self.n_points)
             log_phi_np = -0.5 * np.sum(Z_np**2, axis=1) - 0.5 * self.d_theta * _LOG_2PI
@@ -454,8 +404,97 @@ class GLLVAMPyTorchEngine:
             self.Z_t = None
             self.lw_adj_t = None
 
-        self._groups_cache: Any = None
         self.compile_sec = time.perf_counter() - t0
+
+    def _set_layers(self, l2_blocks: List[Dict[str, Any]], l3_blocks: List[Dict[str, Any]]) -> None:
+        """Which variables are u and which are h, and where their numbers are."""
+        self.l2_blocks, self.l3_blocks = l2_blocks, l3_blocks
+        self.q_u, self.dim_h = (sum(int(blk["unc_dim"]) for blk in blks) for blks in (l2_blocks, l3_blocks))
+        self.h_slices: List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]] = []
+        off = 0
+        for blk in self.l3_blocks:
+            d = int(blk["unc_dim"])
+            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
+            self.h_slices.append((blk, off, off + d, shp))
+            off += d
+
+        self.u_slices: List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]] = []
+        off = 0
+        for blk in self.l2_blocks:
+            d = int(blk["unc_dim"])
+            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
+            self.u_slices.append((blk, off, off + d, shp))
+            off += d
+
+        # Natural parameter names in Fortran column-major order (matching jaba.graph)
+        self.par_names: List[str] = []
+        for blk in self.l3_blocks + self.l2_blocks:
+            v = blk["var"]
+            shp = tuple(int(s) for s in (blk["shape"] if isinstance(blk.get("shape"), list) else [blk["dim"]]))
+            d_nat = int(blk["dim"])
+            if d_nat == 1 and len(shp) == 1:
+                self.par_names.append(v)
+            elif len(shp) == 1:
+                self.par_names.extend([f"{v}[{i}]" for i in range(1, d_nat + 1)])
+            else:
+                for flat_idx in range(d_nat):
+                    coords = np.unravel_index(flat_idx, shp, order="F")
+                    coord_str = ",".join(str(c + 1) for c in coords)
+                    self.par_names.append(f"{v}[{coord_str}]")
+
+        h_names = {str(blk["var"]) for blk in self.l3_blocks}
+        # Extra log-prior factors log f(u, h), beyond the one-block priors
+        self.prior_factors = self.spec.get("prior_factors") or []
+        h_in_factor = any(ast_names(a) & h_names for a in self.prior_factors)
+        self.h_in_l2_prior = h_in_factor or any(
+            ast_names(a) & h_names for blk in self.l2_blocks for a in (blk.get("arg_asts") or [])
+        )
+        # Edges scale -> u: p(u | scale) is unbounded at scale = 0, so (u, scale) has no joint mode
+        par_names = h_names | {str(blk["var"]) for blk in self.l2_blocks}
+        self.unknown_scale_vars = [
+            str(blk["var"]) for blk in self.l2_blocks
+            if any(
+                ast_names(a) & par_names
+                for a in (blk.get("arg_asts") or [])[1 if blk["dist"] in ("normal", "lognormal") else 0:]
+            )
+        ] + (["prior factor"] if h_in_factor else [])
+        self._groups_cache: Any = None
+        for name in ("coloring", "_shared", "_units"):
+            self.__dict__.pop(name, None)
+
+    def sample_nodes(self, K: int, seed: int) -> "GLLVAMPyTorchEngine":
+        """The same model with K quasi-random nodes for each unit in place of a grid, for any number of latent variables.
+
+        They come from the normal distribution around the posterior mode of the unit and get importance weights, so all that is
+        built on `_own_nodes()` works as with quadrature. Each unit has its own shift of the points.
+        """
+        from .solvers_vi import _shifted_sobol
+
+        eng = copy.copy(self)
+        eng.sampled = 2 * max(1, (int(K) + 1) // 2)
+        eng.Z_t = _shifted_sobol(self.n_units, eng.sampled, self.d_theta, seed, self.device)
+        eng.lw_adj_t = 0.5 * (eng.Z_t ** 2).sum(dim=2) + 0.5 * self.d_theta * _LOG_2PI - math.log(eng.sampled)
+        eng._set_layers(self.l2_blocks, self.l3_blocks)
+        return eng
+
+    def one_point(self, normal: Sequence[str] = ()) -> "GLLVAMPyTorchEngine":
+        """The same model with only the random effects in u, the variables whose prior reads another parameter, and those in `normal`.
+
+        All others move to h, the outermost layer, which can be one point. A random effect has no joint mode with its own sd, so
+        it stays a distribution.
+        """
+        if self.prior_factors:
+            raise ValueError("One point for the parameters does not work with an extra prior factor. Use parameters = 'normal'.")
+        names = {str(blk["var"]) for blk in [*self.l2_blocks, *self.l3_blocks]}
+        unknown = sorted(set(normal) - {str(blk["var"]) for blk in self.l2_blocks})
+        if unknown:
+            raise ValueError(f"`{unknown[0]}` cannot get a normal distribution of its own; the parameters are {', '.join(str(b['var']) for b in self.l2_blocks)}.")
+        spread = [str(blk["var"]) in normal or any(ast_names(a) & names for a in (blk.get("arg_asts") or [])) for blk in self.l2_blocks]
+        eng = copy.copy(self)
+        eng._set_layers(
+            [blk for blk, r in zip(self.l2_blocks, spread) if r], [*self.l3_blocks, *(blk for blk, r in zip(self.l2_blocks, spread) if not r)],
+        )
+        return eng
 
     @cached_property
     def coloring(self) -> Coloring:
@@ -471,6 +510,10 @@ class GLLVAMPyTorchEngine:
     @property
     def n_colors(self) -> int:
         return len(self.coloring[2])
+
+    def _slices(self, with_h: bool) -> List[Tuple[Dict[str, Any], int, int, Tuple[int, ...]]]:
+        """(block, start, end, shape) in u, or in (u, h)."""
+        return self.u_slices + with_h * [(blk, a + self.q_u, b + self.q_u, shp) for blk, a, b, shp in self.h_slices]
 
     def _free_ids(self, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> Optional[torch.Tensor]:
         """[elements of the variable, m]: the positions in `u` that each element is made of (-1: none).
@@ -493,17 +536,18 @@ class GLLVAMPyTorchEngine:
             sets = np.moveaxis(steps, -2, int(ax) - 1).reshape(n, -1, order="F")
         return torch.as_tensor(sets, device=self.device)
 
-    def _response_reads(self, by_unit: bool = False) -> torch.Tensor:
+    def _response_reads(self, by_unit: bool = False, with_h: bool = False) -> torch.Tensor:
         """[q_u, N, K], bool: does the k-th term of `_unit_elements()` for unit i read the parameter?
 
-        With `by_unit`, [q_u, N, 1]: does any term?
+        With `by_unit`, [q_u, N, 1]: does any term? With `with_h`, [q_u + dim_h, N, K]: the numbers of h after those of u.
 
         It comes from the expressions: `a[item]` read with 1, 2, ... in place of `a` gives the element that each response
         uses. Without an index (a whole vector, a matrix product, a native function), every response reads all of it.
         """
-        q, N = self.q_u, self.n_units
-        spans = {str(blk["var"]): (a, b, shp, self._free_ids(blk, a, b, shp)) for blk, a, b, shp in self.u_slices}
-        parts = {str(blk["var"]): [x for x in (blk.get("arg_asts") or []) if blk["bijector"] == "interval"] for blk, *_ in self.u_slices}
+        slices, N = self._slices(with_h), self.n_units
+        q = self.q_u + with_h * self.dim_h
+        spans = {str(blk["var"]): (a, b, shp, self._free_ids(blk, a, b, shp)) for blk, a, b, shp in slices}
+        parts = {str(blk["var"]): [x for x in (blk.get("arg_asts") or []) if blk["bijector"] == "interval"] for blk, *_ in slices}
         latents = {
             str(sc["var"]): [sc[k] for k in ("mean_ast", "sd_ast", "cov_ast", "corr_ast") if sc.get(k) is not None] for sc in self.l1_cont
         }
@@ -1000,8 +1044,9 @@ class GLLVAMPyTorchEngine:
                 z0 = z_cache[c] if isinstance(z_cache, list) else z_cache
                 z0 = z0[unit_idx] if z0 is not None and unit_idx is not None else z0
                 z_hat, S_z = self._solve_unit_modes(env_det, z_init=z0, newton_steps=newton_steps, unit_idx=unit_idx, **kw)
-                z = z_hat.unsqueeze(1) + torch.einsum("nij,qj->nqi", S_z, self.Z_t)
-                lw = self.lw_adj_t + torch.log(torch.diagonal(S_z, dim1=1, dim2=2)).sum(dim=1, keepdim=True)
+                eps, lw = (x if x is None or x.shape[0] != self.n_units or unit_idx is None or self.sampled == 0 else x[unit_idx] for x in (self.Z_t, self.lw_adj_t))
+                z = z_hat.unsqueeze(1) + torch.einsum("nij,nqj->nqi" if self.sampled else "nij,qj->nqi", S_z, eps)
+                lw = lw + torch.log(torch.diagonal(S_z, dim1=1, dim2=2)).sum(dim=1, keepdim=True)
             grids.append((z, kw))
             log_w.append(lw)
             modes.append(z_hat)
@@ -1022,7 +1067,7 @@ class GLLVAMPyTorchEngine:
 
     @cached_property
     def _shared(self) -> Optional[SharedNodes]:
-        nodes = SharedNodes.build(self) if self.d_theta <= 3 else None
+        nodes = SharedNodes.build(self) if self.d_theta <= 3 and not self.sampled else None
         return nodes if nodes is None or self.d_theta > 0 or nodes.cheaper(1.0) else None
 
     def _refine(self, env_det: Dict[str, torch.Tensor]) -> bool:
@@ -1101,7 +1146,7 @@ class GLLVAMPyTorchEngine:
 
     def _unit_chunks(self) -> List[Optional[torch.Tensor]]:
         """Units to evaluate together, so that three dimensions or many units stay within the memory; [None] is all of them."""
-        size = max(1, (len(self.Z_t) if self.d_theta > 0 and self.Z_t is not None else 1) * self._max_r_ov)
+        size = max(1, (self.sampled or (len(self.Z_t) if self.d_theta > 0 and self.Z_t is not None else 1)) * self._max_r_ov)
         if self.d_theta == 0 or self.n_units <= 64 or self.n_units * size <= 1_500_000:
             return [None]
         return list(torch.arange(self.n_units, device=self.device).split(max(32, 1_500_000 // size)))
@@ -1121,6 +1166,14 @@ class GLLVAMPyTorchEngine:
         grids, log_w, _ = self._own_nodes(env, z_cache, 8 if z_cache is None else 4)
         with torch.no_grad():
             return grids, torch.softmax(self._unit_log_terms(env, grids, log_w), dim=1), False
+
+    def node_quality(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> Dict[str, Any]:
+        """For nodes of `sample_nodes()`: how many of the K count after weighting, for the worst unit and for the median one."""
+        if not self.sampled:
+            return {}
+        r = self._unit_posterior(u, h, z_cache, own=True)[1][self.has_obs_unit]
+        ess = 1.0 / (r ** 2).sum(dim=1)
+        return {"K": self.sampled, "ess_min": float(ess.min()), "ess_median": float(ess.median())}
 
     def _compute_unit_scores(
         self, u_np: np.ndarray, h_np: np.ndarray, z_cache: Any
@@ -1142,120 +1195,25 @@ class GLLVAMPyTorchEngine:
         weights = frozen["r_post"].chunk(len(frozen["grids"]), dim=1)
         return [(z, r, kw) for (z, kw), r in zip(frozen["grids"], weights)]
 
-    def _response_groups(self) -> Tuple[List[torch.Tensor], Tuple[List[np.ndarray], np.ndarray], np.ndarray]:
-        """Groups of parameters that no response shares, so one derivative serves the whole group.
-
-        Returns `owner` (for each group, the parameter [N, K] that each response depends on, or -1), the coloring of
-        the complete-data Hessian, and its links: two parameters are linked when a response or a prior reads both.
-        """
-        if self._groups_cache is None:
-            reads = self._response_reads()
-            owner: List[torch.Tensor] = []
-            for j, mine in enumerate(reads):
-                for o in owner:
-                    if bool((o[mine] < 0).all()):
-                        break
-                else:
-                    o = torch.full(mine.shape, -1, dtype=torch.long, device=self.device)
-                    owner.append(o)
-                o[mine] = j
-            flat = reads.reshape(self.q_u, -1).to(torch.float32)
-            link = ((flat @ flat.T) > 0).cpu().numpy() | self._prior_links()
-            self._groups_cache = (owner, star_coloring(link), link)
-        return self._groups_cache
-
-    @compiled_kernels(False)  # torch.compile has no second derivatives
-    def _louis_hessian(self, u: np.ndarray, h: np.ndarray, z_cache: Any = None, frozen: Optional[Dict[str, Any]] = None) -> np.ndarray:
-        """Exact Hessian by Louis' identity: E[complete-data Hessian] - sum_i Cov(score_i), over the Layer 1 posterior.
-
-        `frozen`: other nodes and weights than those of `_freeze_layer1_posterior()`.
-        """
-        q = self.q_u
-        h_t = torch.as_tensor(h, dtype=torch.float64, device=self.device)
-        frozen = frozen or self._freeze_layer1_posterior(u, h, z_cache=z_cache)
-        grids, table = self._layer1_grids(frozen), self._shared if frozen["shared"] else None
-        owner, (groups, hub), link = self._response_groups()
-        A = np.zeros((q, len(groups)))
-        cov = torch.zeros((q, q), dtype=torch.float64, device=self.device)
-        seeds = torch.as_tensor(group_seeds(q, groups), device=self.device)
-        picks = torch.stack([torch.bincount(o[o >= 0], minlength=q).clamp(max=1).to(torch.float64) for o in owner])
-        size = sum(z.shape[1] for z, _, _ in grids) * owner[0].shape[1] if owner else 1
-
-        def elements(idx: Optional[torch.Tensor], first: bool) -> Tuple[torch.Tensor, List[torch.Tensor]]:
-            """(expected complete-data loss, for each class the derivatives of its terms [groups, B, S, K])."""
-            u_t = torch.as_tensor(u, dtype=torch.float64, device=self.device).clone().requires_grad_(True)
-            env, lp_u, _ = self._unpack_env(u_t, h_t)
-            loss, slopes = -lp_u if first else 0.0 * lp_u, []
-            for z, r, kw in grids:
-                if table is None:
-                    el, w = torch.cat(self._unit_elements(z[idx], env, unit_idx=idx, **kw), dim=2), r[idx].unsqueeze(2)
-                else:  # the cells, with expected counts
-                    el = table.table(env, [(z, kw)]).unsqueeze(0)
-                    w = sum((torch.sparse.mm(W.T, r[i]).T if W.is_sparse else r[i].T @ W) for i, W in table.parts).unsqueeze(0)
-                loss = loss - (w * el).sum()
-                dummy, g = self._prepare_double_reverse(el, u_t)
-                slopes.append(torch.stack(list(grad_rows(g, dummy, picks, el.numel()))))
-            g = torch.autograd.grad(loss, u_t, create_graph=True)[0]
-            A[:] += grad_rows(g, u_t, seeds, size * (self.n_units if idx is None else len(idx))).cpu().numpy().T
-            return loss, slopes
-
-        shared_slopes = None if table is None else elements(None, True)[1]
-        chunk = max(32, (1_500_000 if table is None else 150_000) // max(1, size))
-        for i0 in range(0, self.n_units, chunk):
-            idx = torch.arange(i0, min(self.n_units, i0 + chunk), device=self.device)
-            B = len(idx)
-            slopes = shared_slopes if table is not None else elements(idx, i0 == 0)[1]
-            mean = torch.zeros((q, B), dtype=torch.float64, device=self.device)
-            for (_, r, _), D in zip(grids, slopes):
-                S, K, r_b = r.shape[1], owner[0].shape[1], r[idx]
-                rows = torch.arange(B, device=self.device).unsqueeze(1).expand(B, K)
-                G = torch.zeros((q * B, S), dtype=torch.float64, device=self.device)
-                for o, d in zip(owner, D):
-                    use = o[idx] >= 0
-                    if table is not None:
-                        use &= table.cells[idx] >= 0
-                    terms = d.transpose(1, 2)[use] if table is None else d[0].T[table.cells[idx][use]]
-                    G.index_add_(0, (o[idx] * B + rows)[use], terms)
-                G = G.reshape(q, B, S)
-                mean += (G * r_b).sum(dim=2)
-                G = (G * r_b.sqrt()).reshape(q, -1)
-                cov += G @ G.T
-            cov -= mean @ mean.T
-        H = np.zeros((q, q))
-        for c, grp in enumerate(groups):
-            for j in grp:
-                H[link[j], j] = A[link[j], c]
-        H[hub] = H[:, hub].T
-        H -= cov.cpu().numpy()
-        return 0.5 * (H + H.T)
-
-    def core_at(self, u: np.ndarray, h: np.ndarray) -> Optional[Rows]:
-        """The rows of the model for the compiled core (`core.py`), with nodes that fit (u, h); None when it is not covered."""
-        if self._shared is None:
-            return None
+    def marginal(self, u: np.ndarray, h: np.ndarray) -> Marginal:
+        """-log p(y, u, h) with theta integrated out, with nodes that fit (u, h): the table of `Rows` when it covers the model."""
         with torch.no_grad():
             env, _, _ = self._unpack_env(torch.as_tensor(u, device=self.device), torch.as_tensor(h, device=self.device))
-        nodes = self._shared_nodes(env)
-        if nodes is not None and nodes.rows is False:
-            nodes.rows = Rows.build(self)
-        return None if nodes is None else nodes.rows
+        nodes = self._shared_nodes(env) if self.d_theta > 0 or self.C_classes > 1 else None
+        if nodes is not None:
+            if nodes.rows is False:
+                nodes.rows = Rows.build(self) or Units(self)
+            return nodes.rows
+        if self._units is None:
+            self._units = Units(self)
+        return self._units
 
-    @compiled_kernels(False)  # torch.compile has no second derivatives
-    def _hessian_u(self, u: np.ndarray, h: np.ndarray, z_cache: Any) -> np.ndarray:
-        if self.q_u == 0:
-            return np.zeros((0, 0), dtype=np.float64)
-        core = self.core_at(u, h)
-        if core is not None:
-            return core.curvature(np.concatenate([u, h]))[: self.q_u, : self.q_u]
-        if self.d_theta > 0 or self.C_classes > 1:
-            return self._louis_hessian(u, h, z_cache)
-        _, g0, _, z_ref = self.eval_neg_log_post(u, h, z_cache=z_cache, need_grad=True, newton_steps=2)
+    @cached_property
+    def _units(self) -> Optional[Units]:
+        return None
 
-        def grad_u(u_vec: np.ndarray) -> np.ndarray:
-            _, gu, _, _ = self.eval_neg_log_post(u_vec, h, z_cache=z_ref, need_grad=True, newton_steps=2)
-            return gu
-
-        return eval_colored_hessian(grad_u, u, self.coloring, g0=g0)
+    def _hessian_u(self, u: np.ndarray, h: np.ndarray, z_cache: Any = None) -> np.ndarray:
+        return self.marginal(u, h).curvature(np.concatenate([u, h]))[: self.q_u, : self.q_u]
 
     def _resolve_sparse_curvature(self, sparse_curvature: Any = "auto") -> bool:
         if isinstance(sparse_curvature, bool):
@@ -2110,53 +2068,53 @@ class GLLVAMPyTorchEngine:
     def _smart_init(self) -> Tuple[np.ndarray, np.ndarray]:
         """Deterministic well-conditioned unconstrained starting values (with class & factor symmetry breaking)."""
         u0 = np.zeros(self.q_u, dtype=np.float64)
-        for blk, a, b, shp in self.u_slices:
-            d = b - a
-            if d == 0:
-                continue
-            ord_ax = blk.get("ordered_axis")
-            if blk.get("init") is not None:
-                u0[a:b] = blk["init"]
-            elif ord_ax is not None:
-                arr = np.full(shp, -0.2, dtype=np.float64)
-                arr_t = np.moveaxis(arr, int(ord_ax) - 1, -1)
-                arr_t[..., 0] = -0.8
-                u0[a:b] = np.moveaxis(arr_t, -1, int(ord_ax) - 1).ravel(order="F")
-            elif self.C_classes > 1 and len(shp) == 2 and (shp[1] == self.C_classes or shp[0] == self.C_classes) and blk.get("fix_vals") is None:
-                if shp[1] == self.C_classes:
-                    spread = np.linspace(-0.75, 0.75, shp[1])[None, :] + np.linspace(-0.15, 0.15, shp[0])[:, None]
-                else:
-                    spread = np.linspace(-0.75, 0.75, shp[0])[:, None] + np.linspace(-0.15, 0.15, shp[1])[None, :]
-                u0[a:b] = spread.ravel(order="F")
-            elif self.C_classes > 1 and len(shp) == 1 and shp[0] == self.C_classes and blk["bijector"] == "identity" and blk.get("fix_vals") is None:
-                base_m = self._try_eval_scalar(blk["arg_asts"][0]) if (blk["dist"] == "normal" and len(blk["arg_asts"]) >= 1) else 0.0
-                u0[a:b] = (base_m or 0.0) + np.linspace(-0.6, 0.6, self.C_classes)
-            elif blk["bijector"] in ("logit", "unit_interval"):
-                a_p = self._try_eval_scalar(blk["arg_asts"][0]) if len(blk["arg_asts"]) >= 1 else None
-                b_p = self._try_eval_scalar(blk["arg_asts"][1]) if len(blk["arg_asts"]) >= 2 else None
-                if a_p is not None and b_p is not None and (a_p + b_p) > 0:
-                    m_p = float(np.clip(a_p / max(a_p + b_p, 1e-6), 0.05, 0.95))
-                    u0[a:b] = math.log(m_p / (1.0 - m_p))
-                else:
-                    u0[a:b] = -1.2
-            elif blk["bijector"] == "identity":
-                loc = {"normal": blk["arg_asts"][0:1], "student_t": blk["arg_asts"][1:2]}.get(blk["dist"])
-                mu_p = (self._try_eval_scalar(loc[0]) if loc else None) or 0.0
-                if abs(mu_p) < 1e-8 and str(blk["var"]) in self.loading_vars:
-                    u0[a:b] = 0.5 + 0.1 * np.sin(np.arange(1, d + 1, dtype=np.float64))
-                else:
-                    u0[a:b] = mu_p
-
         h0 = np.zeros(self.dim_h, dtype=np.float64)
-        for blk, a, b, shp in self.h_slices:
-            d = b - a
-            if d == 0:
-                continue
-            if blk["bijector"] in ("log", "positive"):
-                h0[a:b] = -0.3
-            elif blk["bijector"] == "cov":
-                h0[a:b] = 0.0
+        own_h = {str(blk["var"]) for blk in self.spec["layer3_h"]}
+        for x, slices in ((u0, self.u_slices), (h0, self.h_slices)):
+            for blk, a, b, shp in slices:
+                if str(blk["var"]) not in own_h:
+                    self._start_block(x, blk, a, b, shp)
+                elif blk["bijector"] in ("log", "positive"):
+                    x[a:b] = -0.3
         return u0, h0
+
+    def _start_block(self, u0: np.ndarray, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> None:
+        """Starting values of one variable, into x[a:b]."""
+        d = b - a
+        if d == 0:
+            return
+        ord_ax = blk.get("ordered_axis")
+        if blk.get("init") is not None:
+            u0[a:b] = blk["init"]
+        elif ord_ax is not None:
+            arr = np.full(shp, -0.2, dtype=np.float64)
+            arr_t = np.moveaxis(arr, int(ord_ax) - 1, -1)
+            arr_t[..., 0] = -0.8
+            u0[a:b] = np.moveaxis(arr_t, -1, int(ord_ax) - 1).ravel(order="F")
+        elif self.C_classes > 1 and len(shp) == 2 and (shp[1] == self.C_classes or shp[0] == self.C_classes) and blk.get("fix_vals") is None:
+            if shp[1] == self.C_classes:
+                spread = np.linspace(-0.75, 0.75, shp[1])[None, :] + np.linspace(-0.15, 0.15, shp[0])[:, None]
+            else:
+                spread = np.linspace(-0.75, 0.75, shp[0])[:, None] + np.linspace(-0.15, 0.15, shp[1])[None, :]
+            u0[a:b] = spread.ravel(order="F")
+        elif self.C_classes > 1 and len(shp) == 1 and shp[0] == self.C_classes and blk["bijector"] == "identity" and blk.get("fix_vals") is None:
+            base_m = self._try_eval_scalar(blk["arg_asts"][0]) if (blk["dist"] == "normal" and len(blk["arg_asts"]) >= 1) else 0.0
+            u0[a:b] = (base_m or 0.0) + np.linspace(-0.6, 0.6, self.C_classes)
+        elif blk["bijector"] in ("logit", "unit_interval"):
+            a_p = self._try_eval_scalar(blk["arg_asts"][0]) if len(blk["arg_asts"]) >= 1 else None
+            b_p = self._try_eval_scalar(blk["arg_asts"][1]) if len(blk["arg_asts"]) >= 2 else None
+            if a_p is not None and b_p is not None and (a_p + b_p) > 0:
+                m_p = float(np.clip(a_p / max(a_p + b_p, 1e-6), 0.05, 0.95))
+                u0[a:b] = math.log(m_p / (1.0 - m_p))
+            else:
+                u0[a:b] = -1.2
+        elif blk["bijector"] == "identity":
+            loc = {"normal": blk["arg_asts"][0:1], "student_t": blk["arg_asts"][1:2]}.get(blk["dist"])
+            mu_p = (self._try_eval_scalar(loc[0]) if loc else None) or 0.0
+            if abs(mu_p) < 1e-8 and str(blk["var"]) in self.loading_vars:
+                u0[a:b] = 0.5 + 0.1 * np.sin(np.arange(1, d + 1, dtype=np.float64))
+            else:
+                u0[a:b] = mu_p
 
     def fit(self, method: str = "variational", compile: Any = "auto", **kwargs: Any) -> FitResult:
         """Run a solver of the registry; `kwargs` are its own arguments, and one it does not know is an error."""

@@ -47,5 +47,5 @@ test_that("settings of another way, missing ways and former names stop with a cl
   expect_error(variational(theta = "point"), "`theta` is \"exact\" or \"normal\"")
   skip_if_no_jaba_py()
   expect_error(jaba.graph::fit(g_ways(), variational(K = 4)), "does not use `K`")
-  expect_error(jaba.graph::fit(g_ways(), variational(theta = "normal", parameters = "normal")), "no way with")
+  expect_error(jaba.graph::fit(g_ways(), variational(theta = "normal", parameters = "normal", hyper = "point")), "no way with")
 })

@@ -92,19 +92,6 @@ def from_groups(coloring: Coloring, products: np.ndarray) -> sparse.csc_matrix:
     return 0.5 * (H + H.T)
 
 
-def eval_colored_hessian(
-    grad_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, coloring: Coloring,
-    eps: float = 1e-5, g0: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Hessian by forward differences of the gradient, one evaluation for each group."""
-    if len(x) == 0:
-        return np.zeros((0, 0))
-    g0 = np.asarray(grad_fn(x)) if g0 is None else g0
-    steps = [(np.asarray(grad_fn(x + eps * s)) - g0) / eps for s in group_seeds(len(x), coloring[2])]
-    return from_groups(coloring, np.stack(steps, axis=1)).toarray()
-
-
-
 class BandedCholeskyFactor:
     """Memory-efficient O(q * bw) lower-banded Cholesky factor for sparse RCM matrices."""
 

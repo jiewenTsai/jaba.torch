@@ -28,6 +28,7 @@ CORE_FILES=(
   "ast_eval.py"
   "core.py"
   "engine.py"
+  "marginal.py"
   "ops.py"
   "rows.py"
   "shared_nodes.py"

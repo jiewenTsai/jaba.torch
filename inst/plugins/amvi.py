@@ -1,4 +1,4 @@
-"""Plugin 3 of 3: `amvi`, amortized inference with a neural network.
+"""Plugin 3 of 4: `amvi`, amortized inference with a neural network.
 
 `gvaq` keeps separate numbers (mu_i, L_i) for every unit. Here one network reads the responses of a unit and returns
 them, so the number of parameters no longer grows with the number of units.

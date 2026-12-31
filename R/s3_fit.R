@@ -50,7 +50,9 @@ torch_print_problem <- function(x) {
   what <- c(
     theta = if (how[["theta"]] == "exact") paste0("all distributions (integrated out", if (!is.null(d$shared_nodes)) sprintf(", %d shared nodes", d$shared_nodes), ")")
       else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
-    parameters = if (how[["parameters"]] == "normal") "normal distributions" else if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
+    parameters = if (how[["parameters"]] == "normal") "normal distributions" else
+      paste0(if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
+        if (length(d$normal) > 0L) sprintf("; %s: normal distributions", paste(unlist(d$normal), collapse = ", "))),
     hyper = if (how[["hyper"]] == "exact") "all distributions (integrated out)" else "one point"
   )
   used <- names(p$vars)[lengths(p$vars) > 0L]
@@ -59,7 +61,7 @@ torch_print_problem <- function(x) {
   cat(sprintf("  %s  %s  %s\n", format(vars), format(size), what[used]), sep = "")
   cat(sprintf("%s%s; %s %.4f\n", if (x$converged) "converged" else "NOT converged",
     if (!is.null(d$distance_sd)) sprintf(", %.2f sd from the optimum", d$distance_sd) else "",
-    if (how[["parameters"]] == "normal") "log p(y)" else if (how[["theta"]] == "normal") "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
+    if (how[["parameters"]] == "normal") "log p(y)" else if (how[["theta"]] == "normal" && !ml) "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
 }
 
 #' @export

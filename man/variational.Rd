@@ -21,9 +21,10 @@ variational(
 )
 }
 \arguments{
-\item{theta, parameters, hyper}{The family of each layer; see Details.}
+\item{theta, parameters, hyper}{The family of each layer; see Details. \code{parameters} can also name variables, such as
+\code{c(b = "normal")}; those that it leaves out are one point.}
 
-\item{prior}{With \code{theta = "exact"}, \code{parameters = "point"} only: \code{FALSE} leaves out the priors of the parameters, so the
+\item{prior}{With \code{parameters = "point"} only: \code{FALSE} leaves out the priors of the parameters, so the
 answer is the maximum likelihood estimate, not a posterior. Then \code{AIC()}, \code{BIC()} and \code{anova()} work.}
 
 \item{...}{Further settings; see below.}
@@ -72,6 +73,7 @@ above that; \code{parameters} and \code{hyper} are then the first row of this ta
    \code{"exact"} \tab \code{"normal"} \tab \code{"exact"} \tab normal approximation after the latent variables are integrated out \cr
    \code{"exact"} \tab \code{"point"} \tab \code{"point"} \tab posterior mode; with \code{prior = FALSE} marginal maximum likelihood \cr
    \code{"normal"} \tab \code{"point"} \tab \code{"point"} \tab Gaussian variational approximation (\code{K = 1}); importance weighted (\code{K > 1}) \cr
+   \code{"normal"} \tab \code{"normal"} \tab \code{"exact"} \tab as the first row, for any number of latent variables: \code{K} weighted points for each unit \cr
 }
 
 
@@ -79,8 +81,10 @@ above that; \code{parameters} and \code{hyper} are then the first row of this ta
 too, and one family for all unknowns.
 
 With \code{parameters = "point"} the standard errors come from the curvature at that point. With \code{theta = "exact"} it is the mode in
-the scale of the model, as that of \code{ecm()}; with \code{theta = "normal"} in the unconstrained scale, such as the log of a slope. A model in which one parameter is the
-mean or the sd of another one has no such point when \code{theta} is \code{"exact"}: use \code{"normal"}.
+the scale of the model, as that of \code{ecm()}; with \code{theta = "normal"} in the unconstrained scale, such as the log of a slope.
+
+Random effects, the parameters whose mean or sd is another parameter, have no such point. They keep a normal distribution, and
+only the others are one point. \code{parameters = c(b = "normal")} does the same for a variable that you name.
 
 To add a method of your own, see \code{\link[=register_torch_solver]{register_torch_solver()}} and the commented plugins in
 \code{system.file("plugins", package = "jaba.torch")}.

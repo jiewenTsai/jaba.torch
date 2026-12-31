@@ -17,6 +17,9 @@ Version: 1.0.0. Status: under active development (not yet on CRAN).
 | `"exact"` | `"normal"` | `"exact"` | normal approximation after the latent variables are integrated out (default up to 3 latent variables) |
 | `"exact"` | `"point"` | `"point"` | posterior mode; with `prior = FALSE` marginal maximum likelihood |
 | `"normal"` | `"point"` | `"point"` | Gaussian variational approximation (`K = 1`), importance weighted (`K > 1`); default above 3 |
+| `"normal"` | `"normal"` | `"exact"` | as the first row, for any number of latent variables |
+
+Random effects (parameters whose mean or sd is unknown) always keep a distribution. `parameters = c(b = "normal")` asks for one for a single variable.
 
 - **Production-Hardened Persistent Python Worker**
   - Per-PID worker pool (`Sys.getpid()` keyed) safe under `parallel::mclapply()` and `SimDesign` / `future` simulation workflows.
@@ -105,12 +108,13 @@ gvaq <- register_torch_solver("gvaq", file = system.file("plugins/gvaq.py", pack
 fit(g, gvaq(n_points = 15L, seed = 1L))
 ```
 
-Three commented files in `system.file("plugins", package = "jaba.torch")` go from one line to a neural encoder:
+Four commented files in `system.file("plugins", package = "jaba.torch")` go from one line to a neural encoder:
 
 | File | Shows | Same answer from |
 |---|---|---|
 | `gvaq.py` | an objective in closed form plus quadrature | `variational(theta = "normal", K = 1)` |
 | `gva.py` | the same objective by Monte Carlo, for any predictor | the same, up to simulation error |
+| `parts.py` | putting the parts together: objective, layer of the units, optimiser | `variational(theta = "normal", K = 64)` |
 | `amvi.py` | your own training loop with a neural network | `variational(theta = "normal", amortized = TRUE)` |
 
 ## The `jaba` Big 5 Ecosystem

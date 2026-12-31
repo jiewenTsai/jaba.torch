@@ -1,4 +1,4 @@
-"""Plugin 2 of 3: `gva`, the same bound by Monte Carlo.
+"""Plugin 2 of 4: `gva`, the same bound by Monte Carlo.
 
 Use this when the predictor is NOT linear in the latents, so that no one-dimensional integral exists. We replace the
 expectation by an average over K draws of z:

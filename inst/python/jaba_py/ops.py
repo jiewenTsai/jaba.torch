@@ -538,8 +538,7 @@ def log_prior_block(
 # torch has the exponential families; the ordinal and the 3PL / 4PL models below are ours.
 
 def bernoulli_logit_loglik(y: torch.Tensor, eta: torch.Tensor) -> torch.Tensor:
-    y, eta = torch.broadcast_tensors(y.to(torch.float64), eta)
-    return -F.binary_cross_entropy_with_logits(eta, y, reduction="none")
+    return F.logsigmoid((2.0 * y.to(torch.float64) - 1.0) * eta)  # y is 0 or 1; can be differentiated any number of times
 
 
 def normal_loglik(y: torch.Tensor, mu: torch.Tensor, sd: torch.Tensor) -> torch.Tensor:
@@ -803,29 +802,3 @@ def outcome_loglik_safe(
 
 
 
-def finite_diff_hessian(
-    x0: np.ndarray,
-    f0: float,
-    fn: Callable[[np.ndarray], float],
-    eps: float = 3e-3,
-    min_diag: float = 0.25,
-) -> np.ndarray:
-    """Symmetric central finite-difference Hessian for low-dimensional outer hyperparameter mode."""
-    d = int(len(x0))
-    H = np.zeros((d, d), dtype=np.float64)
-    h_step = float(eps)
-    for i in range(d):
-        ei = np.zeros(d, dtype=np.float64)
-        ei[i] = h_step
-        fp = float(fn(x0 + ei))
-        fm = float(fn(x0 - ei))
-        H[i, i] = max((fp - 2.0 * float(f0) + fm) / (h_step ** 2), float(min_diag))
-        for j in range(i + 1, d):
-            ej = np.zeros(d, dtype=np.float64)
-            ej[j] = h_step
-            fpp = float(fn(x0 + ei + ej))
-            fpm = float(fn(x0 + ei - ej))
-            fmp = float(fn(x0 - ei + ej))
-            fmm = float(fn(x0 - ei - ej))
-            H[i, j] = H[j, i] = (fpp - fpm - fmp + fmm) / (4.0 * h_step ** 2)
-    return H
