@@ -103,3 +103,17 @@ test_that("variational(theta = 'normal', K = 1) works with ten latent dimensions
   expect_lt(abs(mean(est[sprintf("a[%d]", 1:J)] / a) - 1), 0.06)
   expect_gt(cor(est[sprintf("b[%d]", 1:J)], b), 0.95)
 })
+
+test_that("a Python that is not there stops, and what a plugin prints is seen", {
+  expect_error(jaba_py_python("/no/such/python"), "there is no Python at /no/such/python", fixed = TRUE)
+  skip_if_no_jaba_py()
+  file <- tempfile(fileext = ".py")
+  writeLines(c("from jaba_py.plugin import variational_objective", "@variational_objective('talks')", "def talks(ctx):",
+    "    if ctx.n_units and not hasattr(ctx.eng, 'said'):", "        ctx.eng.said = True", "        print('units:', ctx.n_units)", "    return ctx.elbo_1d_gh()"), file)
+  g <- jaba.graph::jaba_graph(jaba.graph::jaba_model({
+    b ~ normal(0, 2, dim = J)
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
+  }), jaba.graph::jaba_data(matrix(rep(c(0, 1, 1, 0, 1), 24), 40)))
+  expect_output(jaba.graph::fit(g, torch_solver("talks", file = file, seed = 1L)), "units: 40", fixed = TRUE)
+})

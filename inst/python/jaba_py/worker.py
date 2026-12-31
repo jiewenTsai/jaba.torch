@@ -12,9 +12,11 @@ Protections:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import gc
 import importlib.util
+import io
 import json
 import math
 import os
@@ -141,6 +143,8 @@ def _load_external_solver_file(solver_file: str) -> None:
     _LOADED_SOLVER_FILES[abs_path] = mtime
 
 
+_SAID = io.StringIO()  # stdout is the line to R, so what a plugin prints travels in the reply
+
 _FIT_CACHE: Dict[str, Any] = {}
 _FIT_COUNTER: int = 0
 
@@ -201,8 +205,11 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     method = str(req.get("method", "cvb"))
     args = req.get("args", {}) or {}
     solver_file = req.get("solver_file") or args.get("solver_file")
+    _SAID.seek(0)
+    _SAID.truncate()
     if solver_file:
-        _load_external_solver_file(str(solver_file))
+        with contextlib.redirect_stdout(_SAID):
+            _load_external_solver_file(str(solver_file))
 
     with open(spec_path, "r", encoding="utf-8") as sf:
         spec = json.load(sf)
@@ -212,7 +219,8 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
     args = {k: v for k, v in args.items() if v is not None and k not in ("python", "solver_file", "solver_name")}
     own = {k: args.pop(k) for k in ("n_points", "num_threads", "device") if k in args}
     eng = GLLVAMPyTorchEngine(spec, raw_data, **{"num_threads": default_threads, **own})
-    res = eng.fit(method=method, **args)
+    with contextlib.redirect_stdout(_SAID):
+        res = eng.fit(method=method, **args)
     fit_id = _cache_laplace_fit(eng, res)
     if fit_id is not None:
         res.diagnostics["fit_id"] = fit_id
@@ -245,6 +253,7 @@ def _handle_fit(req: Dict[str, Any], default_threads: int) -> Dict[str, Any]:
         "ok": True,
         "out": out_json_path,
         "out_bin": out_bin_path,
+        "printed": _SAID.getvalue(),
         "log_evidence": payload["log_evidence"],
         "converged": payload["converged"],
         "fit_sec": payload["diagnostics"].get("fit_sec"),
@@ -354,6 +363,7 @@ def main() -> None:
                 "ok": False,
                 "error": str(exc),
                 "traceback": traceback.format_exc(limit=8),
+                "printed": _SAID.getvalue(),
             })
             gc.collect()
 

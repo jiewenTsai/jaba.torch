@@ -51,6 +51,10 @@ jaba_py_python <- function(python = NULL) {
       if (.Platform$OS.type == "windows") "python.exe" else "python"
     )
   )
+  asked <- c(python, getOption("jaba.torch.python"), Filter(nzchar, Sys.getenv("JABA_PY_PYTHON", unset = "")))
+  if (length(asked) > 0L && !file.exists(asked[1L])) {
+    stop(sprintf("jaba.torch: there is no Python at %s, the place that you gave (`python =`, the option jaba.torch.python, or JABA_PY_PYTHON)", asked[1L]), call. = FALSE)
+  }
   for (p in cand) {
     if (is.character(p) && length(p) == 1L && nzchar(p) && file.exists(p)) return(p)
   }
@@ -445,6 +449,7 @@ worker_send_request <- function(req, num_threads = 1L, python = NULL,
     worker_kill_entry(key, entry, graceful = FALSE)
     stop("jaba.torch: worker response ID mismatch (stream desync); worker was reset", call. = FALSE)
   }
+  if (length(reply$printed) == 1L && nzchar(reply$printed)) cat(reply$printed)  # print() in a plugin
   if (!isTRUE(reply$ok)) {
     msg <- reply$error %||% "unknown Python worker error"
     tb <- reply$traceback %||% ""
