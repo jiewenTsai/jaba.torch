@@ -2095,6 +2095,23 @@ class GLLVAMPyTorchEngine:
                     x[a:b] = -0.3
         return u0, h0
 
+    def better_signs(self, u: np.ndarray, h: np.ndarray) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        """The loadings start positive, and one that is negative can stay behind 0. (u, h) with the loadings of a variable, or of one
+        column of it, in the other sign, when the loss is lower there; None when it is not."""
+        best, found = float(self.eval_neg_log_post(u, h, need_grad=False)[0]), None
+        for k, slices in enumerate((self.u_slices, self.h_slices)):
+            for blk, a, b, shp in slices:
+                if str(blk["var"]) not in self.loading_vars or blk["bijector"] != "identity" or b == a:
+                    continue
+                n = shp[0] if len(shp) == 2 and b - a == shp[0] * shp[1] and shp[1] > 1 else b - a
+                for i, j in {(a, b), *((c, c + n) for c in range(a, b, n))}:
+                    x = [np.array(v) for v in (found or (u, h))]
+                    x[k][i:j] *= -1.0
+                    value = float(self.eval_neg_log_post(*x, need_grad=False)[0])
+                    if value < best - 0.01:
+                        best, found = value, (x[0], x[1])
+        return found
+
     def _start_block(self, u0: np.ndarray, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> None:
         """Starting values of one variable, into x[a:b]."""
         d = b - a

@@ -38,6 +38,9 @@ def solve_mml(
     u, h = eng._smart_init()
     layer = HyperLayer(NormalLayer(eng, seed, "hessian"), u, "natural" if prior else "none")
     h, fit, H_h = settle(layer, h, max_iter or 500)
+    while (other := eng.better_signs(layer.u, h)) is not None:
+        layer = HyperLayer(NormalLayer(eng, seed, "hessian"), other[0], "natural" if prior else "none")
+        h, fit, H_h = settle(layer, other[1], max_iter or 500)
     u, z = layer.u, layer.inside.z
     x, damping, sample = np.concatenate([u, h]), 0.0, None
     bound = np.zeros(m, dtype=bool)

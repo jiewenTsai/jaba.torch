@@ -399,7 +399,7 @@ def settle(layer: Layer, x: np.ndarray, max_iter: int = 500, search: Optional[Ca
     H, saddles, nit, nfev, before = steps(x), 0, 0, 0, np.inf
     while True:
         ev, U = np.linalg.eigh(H)
-        W = U / np.sqrt(np.maximum(np.abs(ev), 1e-6 * max(1.0, abs(ev[-1]))))
+        W = U / np.sqrt(np.maximum(np.abs(ev), max(0.01, 1e-6 * abs(ev[-1]))))  # at most 10 units along a flat direction
         start = x
 
         def rounded(y: np.ndarray) -> Tuple[float, np.ndarray]:

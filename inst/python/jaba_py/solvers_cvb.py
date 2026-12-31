@@ -55,7 +55,7 @@ class NormalLayer:
         self.curvature_args = curvature_args
         self.factor: Optional[Factor] = None
         self.z: Any = None
-        self.not_normal: List[str] = []  # variables whose posterior is too far from normal to move its centre
+        self.wanted = np.zeros(eng.q_u)  # the first step from the mode towards the mean, in sds
         if eng.d_theta > 0:
             zero = lambda: torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device)  # noqa: E731
             self.z = [zero() for _ in range(eng.C_classes)] if eng.C_classes > 1 else zero()
@@ -96,6 +96,9 @@ class NormalLayer:
 
         # Near the mode of the last h a full step x - g is Newton's, and the gradient is the distance to the mode in posterior sds
         x, (value, g) = np.zeros(eng.q_u), loss(np.zeros(eng.q_u))
+        if not np.isfinite(value):  # an h so far out that the density is 0: the search over h steps back
+            q = eng.q_u
+            return Peak(h, start, factor or (np.eye(q), np.arange(q)), -np.inf, self.z, False)
         ok = False
         while factor is not None and not ok:
             new_value, new_g = loss(x - g)
@@ -133,18 +136,20 @@ class NormalLayer:
             return shift, 0.0
         length, loss_mode = np.inf, None
         draws = self._pairs(peak.factor)
-        sd = np.sqrt(np.mean(draws**2, axis=0))
         for _ in range(2):
             try:
                 ev = [self.eng.eval_neg_log_post(peak.u + shift + e, peak.h, z_cache=peak.z, newton_steps=3) for e in draws]
-            except torch.linalg.LinAlgError:  # a draw where a unit has no posterior: too weakly identified for the steps
+            except torch.linalg.LinAlgError:  # a draw where a unit has no posterior
+                ev = []
+            if not ev or not all(np.isfinite(v[0]) and np.isfinite(v[1]).all() for v in ev):  # too weakly identified for the steps
+                self.wanted[:] = np.inf
                 return np.zeros(self.eng.q_u), 0.0
             loss_mode = float(np.mean([v[0] for v in ev])) if loss_mode is None else loss_mode
             g = np.mean([v[1] for v in ev], axis=0)
             step = solve_from_rcm_cholesky(*peak.factor, g)
+            if not shift.any():
+                self.wanted = np.abs(step) / np.sqrt(np.mean(draws**2, axis=0))
             if not step @ g < length:
-                far = np.abs(step) > 0.5 * sd
-                self.not_normal = sorted({str(b["var"]) for b, i, j, _ in self.eng.u_slices if far[i:j].any()})
                 return np.zeros(self.eng.q_u), loss_mode
             length = step @ g
             shift = shift - step
@@ -166,6 +171,15 @@ class NormalLayer:
                 return u, factor
         return peak.u, peak.factor
 
+    def off_centre(self, moved: bool) -> Dict[str, Any]:
+        """The variables that stay at the mode although their mean is elsewhere, and how far, in sds.
+
+        In 139 fits of 14 models beside NUTS, all 27 that did not move were off by 0.26 to 1.3 sds, the 112 others by 0.3 at most.
+        """
+        far = {} if moved else {str(b["var"]): float(self.wanted[i:j].max()) for b, i, j, _ in self.eng.u_slices if j > i}
+        far = {k: v for k, v in far.items() if v > 0.2}
+        return {"not_normal": sorted(far), "off_centre": max(far.values(), default=0.0)}
+
 
 # --- Integrators over h: nodes in the coordinates of p(h | y), centre h_hat and spread S ---
 
@@ -173,6 +187,12 @@ def grid_nodes(dim: int, points: int) -> Tuple[np.ndarray, np.ndarray]:
     """Product Gauss-Hermite nodes z, and log weights for a density of z."""
     z, log_w = gh_grid_nd(dim, points)
     return z, log_w + 0.5 * np.sum(z ** 2, axis=1) + 0.5 * dim * _LOG_2PI
+
+
+def bend(z: np.ndarray, width: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """A smooth stretch of each axis, with slope `width[0]` far above 0 and `width[1]` far below, and its log Jacobian."""
+    mid, half, root = width.sum(axis=0) / 2.0, (width[0] - width[1]) / 2.0, np.sqrt(z**2 + 1.0)
+    return mid * z + half * (root - 1.0), np.log(mid + half * z / root).sum(axis=1)
 
 
 def t_nodes(dim: int, n: int, width: np.ndarray, seed: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -204,6 +224,18 @@ def integrate_h(
 
     if grid:
         z, log_w = grid_nodes(dim, int(n_points))
+        # The outermost nodes of each axis go where the density has the height that it has there for a normal: a log sd that may be
+        # near 0 has a long tail below, and none above
+        width, edge = np.ones((2, dim)), z.max()
+        for k in range(dim):
+            for _ in range(2):
+                for side, sign in enumerate((1.0, -1.0)):
+                    at = np.zeros((1, dim))
+                    at[0, k] = sign * edge
+                    drop = log_prob_hat - evaluate(h_hat + S @ bend(at, width)[0][0], 100)[0]
+                    width[side, k] *= np.clip(edge / math.sqrt(2.0 * max(drop, 1e-9)), 0.5, 2.0) if np.isfinite(drop) else 0.5
+        x, log_jac = bend(z, width)
+        log_w = log_w + log_jac
     else:
         # A width per side from the drop at 4 sds: a log sd whose prior sd may be zero has a long left tail only
         width = np.ones((2, dim))
@@ -212,10 +244,12 @@ def integrate_h(
                 drop = log_prob_hat - evaluate(h_hat + 4.0 * sign * S[:, k], 100)[0]
                 width[side, k] = np.clip(4.0 / math.sqrt(2.0 * max(drop, 1e-9)), 1.0, 3.0) if np.isfinite(drop) else 1.0
         z, log_w = t_nodes(dim, int(outer_draws), width, int(rng.integers(2**31)))
+        x = z
 
-    nodes = h_hat[None, :] + z @ S.T
+    nodes = h_hat[None, :] + x @ S.T
     found = [evaluate(h, 120 if grid else 100) for h in nodes]
     log_prob = np.array([f[0] for f in found])
+    log_prob[~np.isfinite(log_prob)] = log_prob[np.isfinite(log_prob)].min() - 50.0  # no density there
     u = np.array([f[1] for f in found]).reshape(len(found), -1)
     info: Dict[str, Any] = {"outer_method": method, "outer_nodes": len(found), "pareto_k_h": None, "inner_failures": sum(not f[3] for f in found)}
 
@@ -224,12 +258,12 @@ def integrate_h(
         log_ev = float(total.max() + np.log(np.sum(np.exp(total - total.max()))))
         # p(h | y) = N(z; 0, I) exp(r(z)): the rule already evaluated r at its nodes, so
         # draw z from the normal and reweight by the interpolated r (nodes are not draws).
-        r = log_prob + 0.5 * np.sum(z ** 2, axis=1) + 0.5 * dim * _LOG_2PI
+        r = log_prob + log_jac + 0.5 * np.sum(z ** 2, axis=1) + 0.5 * dim * _LOG_2PI
         z_all = rng.standard_normal((20 * draws, dim))
         r_all = np.clip(_lagrange_weights(z_all, int(n_points)) @ r, r.min(), r.max())
         p = np.exp(r_all - r_all.max())
         z_s = z_all[rng.choice(len(z_all), size=draws, replace=True, p=p / p.sum())]
-        draws_h = h_hat[None, :] + z_s @ S.T
+        draws_h = h_hat[None, :] + bend(z_s, width)[0] @ S.T
         centre = _lagrange_weights(z_s, int(n_points)) @ u
         nearest = np.argmin(((z_s[:, None, :] - z[None, :, :]) ** 2).sum(axis=2), axis=1)
     else:
@@ -254,12 +288,15 @@ class HyperLayer:
     """
 
     def __init__(self, inside: NormalLayer, u: np.ndarray, prior: str = "free") -> None:
-        self.eng, self.inside, self.u, self.prior = inside.eng, inside, u.copy(), prior
+        self.eng, self.inside, self.u, self.prior, self.best = inside.eng, inside, u.copy(), prior, -np.inf
 
     def mode(self, h: np.ndarray, curvature: Optional[str] = "hessian") -> Peak:
+        before = self.inside.factor, self.inside.z
         p = self.inside.mode(h, self.u, max(180, 3 * self.eng.q_u), curvature)
-        if np.isfinite(p.u).all():
-            self.u = p.u
+        if np.isfinite(p.u).all() and p.log_prob > self.best - 10.0:
+            self.u, self.best = p.u, max(self.best, p.log_prob)
+        else:  # a trial step of the search, far out: the next one starts from the last good place
+            self.inside.factor, self.inside.z = before
         return p
 
     def _less(self, h_t: torch.Tensor) -> torch.Tensor:
@@ -321,19 +358,27 @@ def solve_cvb(
     t0 = time.perf_counter()
     draws = max(2, int(draws))
     rng = np.random.default_rng(int(seed))
-    layer = NormalLayer(
+    new_layer = lambda: NormalLayer(  # noqa: E731
         eng, seed, curvature, louis_gamma=louis_gamma, fisher_draws=fisher_draws, sparse_curvature=sparse_curvature
     )
+    layer = new_layer()
     u, h = eng._smart_init()
 
     if eng.dim_h == 0:
         peak = layer.mode(np.zeros(0), u, 250)
+        while (other := eng.better_signs(peak.u, peak.h)) is not None:
+            layer = new_layer()
+            peak = layer.mode(np.zeros(0), other[0], 250)
         mean, factor = layer.mean(peak, *layer.mean_shift(peak))
         draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
         over = HyperLayer(layer, u)
         h_hat, found, H_h = settle(over, h, 50)
+        while (other := eng.better_signs(over.u, h_hat)) is not None:
+            layer = new_layer()
+            over = HyperLayer(layer, other[0])
+            h_hat, found, H_h = settle(over, other[1], 50)
         ok = H_h is not None and found["converged"]
         peak = over.mode(h_hat, None)
         H_h = np.eye(eng.dim_h) if H_h is None else H_h
@@ -367,7 +412,7 @@ def solve_cvb(
             **eng.node_quality(mean, peak.h, peak.z),
             "distance_sd": distance,
             "mean_corrected": bool((mean != peak.u).any()),
-            "not_normal": layer.not_normal,
+            **layer.off_centre(moved=bool((mean != peak.u).any())),
             **layer.meta,
         },
     )

@@ -40,6 +40,12 @@
 #' To add a method of your own, see [register_torch_solver()] and the commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
 #'
+#' @section Cutting feedback:
+#' After [cut_from()][jaba.graph::cut_from] there are two fits in a row, for a second outcome that one does not trust, such as response
+#' times. The first is the model without that outcome. The second is the whole model with the cut variables held at a value of
+#' the first, once for each of `cut_points` values (20 by default), so the uncertainty of the first goes into the second. Item
+#' parameters and latent variables can be cut. For a latent variable: `undo(g, theta) |> cut_from(theta, time)`.
+#'
 #' @section Further settings:
 #' These go in `...`. A setting that the chosen way does not use is an error.
 #'
@@ -95,7 +101,7 @@ variational <- function(theta = NULL, parameters = NULL, hyper = NULL, prior = T
     x
   }
   settings <- list(...)
-  integers <- c("K", "max_iter", "batch_size", "polish", "hidden", "outer_n_points", "outer_draws", "fisher_draws")
+  integers <- c("K", "max_iter", "batch_size", "polish", "hidden", "outer_n_points", "outer_draws", "fisher_draws", "cut_points")
   numbers <- c("lr", "k_stop", "louis_gamma")
   others <- c("rule", "cov", "se", "amortized", "curvature", "sparse_curvature", "outer_method")
   known <- c(integers, numbers, others)
@@ -132,7 +138,7 @@ variational <- function(theta = NULL, parameters = NULL, hyper = NULL, prior = T
     ),
     capabilities = list(
       mode = "bayes",
-      supports_actions = "integrate_out",
+      supports_actions = c("integrate_out", "cut_from"),
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
       supports_fix_integrated = TRUE,
@@ -550,8 +556,8 @@ torch_fit_graph_core <- function(method, g) {
   }
   far <- unlist(res$diagnostics$not_normal)
   if (length(far) > 0L) {
-    warning(sprintf("The posterior of %s is far from normal: the estimates are around the mode and can be off. Compare them with nuts().",
-      paste0("`", far, "`", collapse = " and ")), call. = FALSE)
+    warning(sprintf("The posterior of %s is far from normal. These estimates stay at the mode and can be off by %.1f sd or more; compare them with nuts().",
+      paste0("`", far, "`", collapse = " and "), max(0.3, res$diagnostics$off_centre)), call. = FALSE)
   }
   arrays <- read_result_bin(out_bin, res$result_manifest)
   # The names and the order that all methods share
@@ -713,5 +719,7 @@ predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
   read_result_bin(out_bin, meta$result_manifest)
 }
 
-fit_graph.jaba_method_variational <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_variational <- function(method, g) {
+  if (any(vapply(g$actions, \(a) a$do == "cut_from", NA))) torch_cut_fit(method, g) else torch_fit_graph_core(method, g)
+}
 fit_graph.jaba_method_torch_solver <- function(method, g) torch_fit_graph_core(method, g)

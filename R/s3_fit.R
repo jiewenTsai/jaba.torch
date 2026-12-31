@@ -71,6 +71,12 @@ torch_print_problem <- function(x) {
   p <- x$problem
   d <- x$diagnostics
   how <- c(theta = d$theta, parameters = d$parameters, hyper = d$hyper)
+  if (!is.null(cut <- d$cut)) {
+    who <- paste0("`", cut$vars, "`", collapse = ", ")
+    cat(sprintf("Two fits, not the posterior of the whole model:\n  1. %s, without `%s`\n  2. the rest, given %s at %d of its values\n%s\n",
+      who, cut$from, who, cut$points, if (x$converged) "converged" else "NOT converged"))
+    return(invisible())
+  }
   if (is.null(torch_ways(d))) {
     cat(sprintf("jaba.torch %s() fit (converged = %s, logLik = %.4f)\n", x$method, x$converged, x$log_lik))
     return(invisible())
