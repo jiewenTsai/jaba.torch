@@ -48,12 +48,12 @@ torch_print_problem <- function(x) {
   cat(sprintf("minimised: loss of %s responses%s\n", format(p$counts$n_obs, big.mark = ","), if (ml) "" else " + distance from the priors"))
   K <- d$K %||% 1L
   what <- c(
-    theta = if (how[["theta"]] == "exact") paste0("all distributions (integrated out", if (!is.null(d$shared_nodes)) sprintf(", %d shared nodes", d$shared_nodes), ")")
+    theta = if (how[["theta"]] == "exact") paste0("all distributions", if (!is.null(d$shared_nodes)) sprintf(" (%d shared nodes)", d$shared_nodes))
       else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
     parameters = if (how[["parameters"]] == "normal") "normal distributions" else
       paste0(if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
         if (length(d$normal) > 0L) sprintf("; %s: normal distributions", paste(unlist(d$normal), collapse = ", "))),
-    hyper = if (how[["hyper"]] == "exact") "all distributions (integrated out)" else "one point"
+    hyper = if (how[["hyper"]] == "exact") paste0("all distributions (", if (identical(d$outer_method, "psis")) "weighted points" else "a grid", ")") else "one point"
   )
   used <- names(p$vars)[lengths(p$vars) > 0L]
   vars <- vapply(p$vars[used], paste, "", collapse = ", ")
