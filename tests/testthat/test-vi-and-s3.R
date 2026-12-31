@@ -1,6 +1,6 @@
-# High-dim VI (`iwvi()`), full S3 contract (`predict`, `reliability`, `simulate`), and governance refusals
+# High-dim VI (`variational(theta = "normal")`), full S3 contract (`predict`, `reliability`, `simulate`), and governance refusals
 
-test_that("iwvi() works on 2PL and scale to 4D MIRT (d_theta = 4 > cvb cap)", {
+test_that("variational(theta = 'normal') works on 2PL and scale to 4D MIRT (d_theta = 4 > cvb cap)", {
   skip_if_no_jaba_py()
   set.seed(707)
   N <- 150L; J <- 8L
@@ -26,13 +26,13 @@ test_that("iwvi() works on 2PL and scale to 4D MIRT (d_theta = 4 > cvb cap)", {
   )
   g4d <- jaba.graph::jaba_graph(m4d, dat4d) |> jaba.graph::integrate_out(th1, th2, th3, th4)
 
-  # cvb() must refuse d_theta = 4 > 3 cleanly BEFORE spawning Python!
-  expect_error(jaba.graph::fit(g4d, cvb()), "d_theta <= 3")
+  # variational() must refuse d_theta = 4 > 3 cleanly BEFORE spawning Python!
+  expect_error(jaba.graph::fit(g4d, variational(theta = "exact")), "d_theta <= 3")
 
-  # iwvi() with one draw or several handles d_theta = 4 cleanly!
-  fg <- jaba.graph::fit(g4d, iwvi(K = 1L, max_iter = 250L, draws = 200L, seed = 707L))
-  fi <- jaba.graph::fit(g4d, iwvi(K = 8L, rule = "mc", batch_size = 100L, max_iter = 250L, draws = 200L, seed = 707L))
-  fi_k1 <- jaba.graph::fit(g4d, iwvi(K = 1L, rule = "mc", batch_size = 0L, max_iter = 250L, draws = 200L, seed = 707L))
+  # variational(theta = "normal") with one draw or several handles d_theta = 4 cleanly!
+  fg <- jaba.graph::fit(g4d, variational(theta = "normal", K = 1L, max_iter = 250L, draws = 200L, seed = 707L))
+  fi <- jaba.graph::fit(g4d, variational(theta = "normal", K = 8L, rule = "mc", batch_size = 100L, max_iter = 250L, draws = 200L, seed = 707L))
+  fi_k1 <- jaba.graph::fit(g4d, variational(theta = "normal", K = 1L, rule = "mc", batch_size = 0L, max_iter = 250L, draws = 200L, seed = 707L))
   expect_gt(cor(coef(fg), b_t), 0.85)
   expect_gt(cor(coef(fi), b_t), 0.85)
   expect_gt(cor(coef(fi_k1), b_t), 0.80)
@@ -41,13 +41,13 @@ test_that("iwvi() works on 2PL and scale to 4D MIRT (d_theta = 4 > cvb cap)", {
   expect_true(all(is.finite(diag(vcov(fg)))))
   expect_true(all(is.finite(diag(vcov(fi)))))
 
-  # iwvi(K > 1, rule = "gh") refuses d_theta = 4 > 3 cleanly; 1D-GH iwvi(K = 1) scales to d_theta = 4!
-  expect_error(jaba.graph::fit(g4d, iwvi(K = 16L, rule = "gh")), "d_theta <= 3")
-  fq4 <- jaba.graph::fit(g4d, iwvi(K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 707L))
+  # variational(theta = "normal", K > 1, rule = "gh") refuses d_theta = 4 > 3 cleanly; 1D-GH variational(theta = "normal", K = 1) scales to d_theta = 4!
+  expect_error(jaba.graph::fit(g4d, variational(theta = "normal", K = 16L, rule = "gh")), "d_theta <= 3")
+  fq4 <- jaba.graph::fit(g4d, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 707L))
   expect_gt(cor(coef(fq4), b_t), 0.85)
 })
 
-test_that("iwvi(rule = 'gh') match cvb() tightly and are seed-invariant", {
+test_that("variational(theta = 'normal', rule = 'gh') match variational() tightly and are seed-invariant", {
   skip_if_no_jaba_py()
   set.seed(709)
   N <- 100L; J <- 6L
@@ -61,10 +61,10 @@ test_that("iwvi(rule = 'gh') match cvb() tightly and are seed-invariant", {
   })
   g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J))
 
-  fc  <- jaba.graph::fit(g, cvb(n_points = 11L, draws = 200L, seed = 1L))
-  fq1 <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 1L))
-  fq2 <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 999L))
-  fq_iw <- jaba.graph::fit(g, iwvi(K = 16L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 1L))
+  fc  <- jaba.graph::fit(g, variational(n_points = 11L, draws = 200L, seed = 1L))
+  fq1 <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 200L, seed = 1L))
+  fq2 <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 999L))
+  fq_iw <- jaba.graph::fit(g, variational(theta = "normal", K = 16L, rule = "gh", n_points = 11L, max_iter = 200L, draws = 200L, seed = 1L))
 
   expect_true(fq1$converged)
   expect_true(fq_iw$converged)
@@ -74,11 +74,11 @@ test_that("iwvi(rule = 'gh') match cvb() tightly and are seed-invariant", {
   expect_identical(fq1$diagnostics$optimizer, "natural gradient, lbfgs")
   expect_equal(fq1$log_lik, fq2$log_lik, tolerance = 1e-6)
   expect_gte(fq_iw$log_lik, fq1$log_lik - 1e-4)
-  expect_error(stats::logLik(fq1), "iwvi")
+  expect_error(stats::logLik(fq1), "variational")
   expect_gt(cor(coef(fq1), coef(fc)), 0.995)
   expect_gt(cor(coef(fq_iw), coef(fc)), 0.995)
 
-  # 2PL regression check: variational-anchored iwvi(K>1, rule='gh') stays locked to cvb() at 200 & 600 steps
+  # 2PL regression check: variational-anchored variational(theta = "normal", K>1, rule='gh') stays locked to variational() at 200 & 600 steps
   set.seed(710)
   N2 <- 150L; J2 <- 8L
   p2 <- rep(seq_len(N2), each = J2); i2 <- rep(seq_len(J2), N2)
@@ -91,8 +91,8 @@ test_that("iwvi(rule = 'gh') match cvb() tightly and are seed-invariant", {
     y     ~ bernoulli(logit = a[item] * (theta[person] - b[item])) |> manifest()
   })
   g2 <- jaba.graph::jaba_graph(m2, list(y = y2, person = p2, item = i2, N = N2, J = J2))
-  fc2 <- jaba.graph::fit(g2, cvb(n_points = 11L, draws = 200L, seed = 1L))
-  fw2 <- jaba.graph::fit(g2, iwvi(K = 16L, rule = "gh", n_points = 11L, max_iter = 400L, draws = 200L, seed = 1L))
+  fc2 <- jaba.graph::fit(g2, variational(n_points = 11L, draws = 200L, seed = 1L))
+  fw2 <- jaba.graph::fit(g2, variational(theta = "normal", K = 16L, rule = "gh", n_points = 11L, max_iter = 400L, draws = 200L, seed = 1L))
   expect_true(fw2$converged)
   expect_gt(cor(coef(fw2), coef(fc2)), 0.995)
   expect_lt(max(abs(coef(fw2) - coef(fc2))), 0.15)
@@ -110,7 +110,7 @@ test_that("full jaba.graph S3 contract works: coef, vcov, confint, logLik, nobs,
     y ~ bernoulli(logit = theta[person] - b[item], observed = TRUE)
   })
   g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.graph::integrate_out(theta)
-  f <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 200L, seed = 808L))
+  f <- jaba.graph::fit(g, variational(n_points = 9L, draws = 200L, seed = 808L))
 
   expect_s3_class(f, "jaba_graph_fit")
   expect_s3_class(f, "jaba_torch_fit")
@@ -136,7 +136,7 @@ test_that("governance: zero elgm exports, zero *.jaba_graph_fit methods, and cle
   ns <- asNamespace("jaba.torch")
   expect_false(exists("elgm", envir = ns, inherits = FALSE))
   expect_false(any(grepl("\\.jaba_graph_fit$", ls(ns, all.names = TRUE))))
-  expect_error(cvb(objective = "ml"), "objective")
+  expect_error(variational(objective = "ml"), "objective")
 
   # Non-GLLVAM refusal runs purely offline without starting Python
   m_bad <- jaba.graph::jaba_model({
@@ -145,5 +145,5 @@ test_that("governance: zero elgm exports, zero *.jaba_graph_fit methods, and cle
   })
   g_bad <- jaba.graph::jaba_graph(m_bad, list(y = c(0L, 1L, 1L, 0L), person = c(1L, 1L, 2L, 2L), N = 2L)) |>
     jaba.graph::integrate_out(theta)
-  expect_error(jaba.graph::fit(g_bad, cvb()), "has_nonlinear_latent")
+  expect_error(jaba.graph::fit(g_bad, variational()), "has_nonlinear_latent")
 })

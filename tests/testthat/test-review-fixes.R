@@ -17,9 +17,9 @@ rasch_hier <- function() {
 test_that("hyperparameter draws are continuous, and VI refuses an unknown prior scale", {
   skip_if_not(jaba.torch::jaba_py_available())
   g <- rasch_hier()
-  f <- jaba.graph::fit(g, cvb(draws = 1000L, seed = 1L))
+  f <- jaba.graph::fit(g, variational(draws = 1000L, seed = 1L))
   expect_gt(length(unique(f$draws[, "tau_b"])), 500L)
-  for (m in list(iwvi(seed = 1L), iwvi(rule = "gh", seed = 1L), iwvi(K = 1L, rule = "gh", seed = 1L), iwvi(amortized = TRUE, seed = 1L))) {
+  for (m in list(variational(theta = "normal", seed = 1L), variational(theta = "normal", rule = "gh", seed = 1L), variational(theta = "normal", K = 1L, rule = "gh", seed = 1L), variational(theta = "normal", amortized = TRUE, seed = 1L))) {
     expect_error(jaba.graph::fit(g, m), "unknown scale")
   }
 })
@@ -35,7 +35,7 @@ test_that("a zero-mean slope prior does not stop at the saddle", {
     theta ~ normal(0, 1, dim = N) |> latent()
     y ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
   }), d)
-  f <- jaba.graph::fit(g, cvb(draws = 500L, seed = 1L))
+  f <- jaba.graph::fit(g, variational(draws = 500L, seed = 1L))
   expect_true(f$converged)
   expect_lt(max(f$sd), 1)
 })

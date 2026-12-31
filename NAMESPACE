@@ -1,5 +1,6 @@
 # Exports for jaba.torch v1.0.0 (persistent PyTorch worker, zero lumos / R torch dependency)
 
+export(variational)
 export(cvb)
 export(mml)
 export(predict_curve)
@@ -16,9 +17,8 @@ export(jaba_py_status)
 export(jaba_py_sitrep)
 export(install_jaba_py)
 
-S3method(jaba.graph::fit_graph, jaba_method_cvb)
-S3method(jaba.graph::fit_graph, jaba_method_iwvi)
-S3method(jaba.graph::fit_graph, jaba_method_mml)
+S3method(jaba.graph::fit_graph, jaba_method_variational)
+S3method(jaba.graph::method_for_graph, jaba_method_variational)
 S3method(jaba.graph::fit_graph, jaba_method_torch_solver)
 
 S3method(jaba.graph::fit_scores, jaba_torch_fit)

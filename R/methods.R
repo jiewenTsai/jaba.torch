@@ -1,215 +1,181 @@
-# Method constructors (`cvb()`, `mml()`, `iwvi()`)
-# and `fit_graph()` S3 dispatchers for jaba.torch v1.0.0.
-# Each constructor calls jaba.graph::graph_method() directly at top level so method$call is captured accurately.
+# `variational()` and the dispatchers of `fit()` for jaba.torch.
 
-#' PyTorch-based GLLVAM inference methods for `fit()`
+#' Variational inference: the posterior as an optimisation problem
 #'
-#' Construct method specifications for [jaba.graph::fit()] over a [jaba.graph::jaba_graph()]:
-#' - `cvb()`: collapsed variational Bayes in three layers. The latent variables of the units are integrated out
-#'   (adaptive Gauss-Hermite quadrature, or a sum over classes). The shared parameters then get a normal
-#'   approximation, centred where its expected gradient is zero (the mode when these steps do not converge, see
-#'   `mean_corrected` in the diagnostics), with the curvature there. The hyperparameters are integrated on a grid
-#'   or by Pareto-smoothed importance sampling. It is not the CVB algorithm for topic models.
-#' - `mml()`: marginal maximum likelihood. The same integrals as `cvb()`, but the parameters are at one point and have no
-#'   priors, so `logLik()`, `AIC()`, `BIC()` and `anova()` work. All parameters move together, with the gradient that the E
-#'   step of EM gives. At most three continuous latent variables for each unit; classes too. A model in which one parameter is
-#'   the mean or the sd of another one needs `cvb()`.
-#' - `iwvi()`: unified Importance-Weighted Variational Inference (Domke & Sheldon 2018;
-#'   non-amortized / auto-decoding). Supports `rule = "mc"` (scales to `d_theta > 3`,
-#'   minibatchable; `K = 1L` recovers MC-GVA ELBO) and `rule = "gh"` (deterministic
-#'   Gauss-Hermite quadrature; `K = 1L` gives each unit the normal distribution that natural gradient steps find, for any
-#'   number of latent variables; `K > 1L`, for `d_theta <= 3`, gives deterministic importance-weighted GH-VI).
+#' A method for [jaba.graph::fit()]. Of all distributions in a family, it finds the one with the smallest
+#' *expected loss of the data + distance from the prior*. When the family has every distribution, the answer is the posterior of
+#' Bayes' theorem, the likelihood times the prior; for a smaller family it is the nearest member. The model stays as you wrote
+#' it: the package finds the integrals, derivatives, steps and standard errors. The derivatives come from automatic
+#' differentiation in PyTorch.
 #'
-#' To add a method of your own, see [register_torch_solver()] and the three commented plugins in
+#' The unknowns are in three layers, and each has its own family:
+#'
+#' | argument | layer | families |
+#' |---|---|---|
+#' | `theta` | latent variables of each unit, such as the ability of a person | `"exact"`, `"normal"` |
+#' | `parameters` | shared parameters, such as those of the items | `"normal"`, `"point"` |
+#' | `hyper` | sds and other parameters of the priors | `"exact"`, `"point"` |
+#'
+#' `"exact"` is every distribution: the layer is integrated out. `"normal"` is the normal distributions, `"point"` a single value.
+#' What you do not give follows from the graph: `theta` is `"exact"` for at most three latent variables per unit and `"normal"`
+#' above that; `parameters` and `hyper` are then the first row of this table that fits. These combinations exist:
+#'
+#' | `theta` | `parameters` | `hyper` | known as |
+#' |---|---|---|---|
+#' | `"exact"` | `"normal"` | `"exact"` | normal approximation after the latent variables are integrated out |
+#' | `"exact"` | `"point"` | `"point"` | posterior mode; with `prior = FALSE` marginal maximum likelihood |
+#' | `"normal"` | `"point"` | `"point"` | Gaussian variational approximation (`K = 1`); importance weighted (`K > 1`) |
+#'
+#' `$variational()` of cmdstanr has the same name and another content: it uses a normal distribution for the latent variables
+#' too, and one family for all unknowns.
+#'
+#' With `parameters = "point"` the standard errors come from the curvature at that point. With `theta = "exact"` it is the mode in
+#' the scale of the model, as that of `ecm()`; with `theta = "normal"` in the unconstrained scale, such as the log of a slope. A model in which one parameter is the
+#' mean or the sd of another one has no such point when `theta` is `"exact"`: use `"normal"`.
+#'
+#' To add a method of your own, see [register_torch_solver()] and the commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
 #'
-#' @param n_points Quadrature points per continuous Layer 1 dimension (default `11L`, at least 3 for `cvb()`).
+#' @section Further settings:
+#' These go in `...`. A setting that the chosen way does not use is an error.
+#'
+#' For `theta = "exact"`, `parameters = "normal"`:
+#' * `curvature`: `"auto"` (the Hessian), `"hessian"`, `"ggn"`, `"louis_ggn"` or `"fisher_mc"`, with `louis_gamma`,
+#'   `fisher_draws` (32) and `sparse_curvature`.
+#' * `outer_method`: how the hyperparameters are integrated, `"aghq"` (a grid, for at most 3 of them) or `"psis"` (weighted
+#'   points), with `outer_n_points` (5), `outer_draws` (800) and `k_stop` (0.7), the largest Pareto k.
+#'
+#' For `theta = "exact"`, `parameters = "point"`: `max_iter`.
+#'
+#' For `theta = "normal"`:
+#' * `K`: importance samples per unit, 64 by default. With `K = 1` and a predictor that is linear in the latent variables, all
+#'   integrals are one-dimensional quadrature.
+#' * `rule`: `"mc"` (quasi-random nodes) or `"gh"` (Gauss-Hermite nodes; with `K > 1` for at most 3 latent variables).
+#' * `cov`: `"full"` or `"diag"`, the covariance matrix of a unit. `se`: `"schur"`, `"cond"` (holds the distributions of the
+#'   units) or `"qmc"`. `max_iter`.
+#' * `batch_size`, `lr`: use Adam, with this many units per step (0 is all). It is the way for a nonlinear predictor.
+#' * `amortized = TRUE`: a network gives the distribution of each unit, with `hidden` and `polish`.
+#'
+#' @param theta,parameters,hyper The family of each layer; see Details.
+#' @param prior With `theta = "exact"`, `parameters = "point"` only: `FALSE` leaves out the priors of the parameters, so the
+#'   answer is the maximum likelihood estimate, not a posterior. Then `AIC()`, `BIC()` and `anova()` work.
+#' @param ... Further settings; see below.
+#' @param n_points Quadrature points per latent variable (11 by default).
 #'   When all units can share one grid, its spacing is such that this many points cover the narrowest posterior.
-#' @param outer_method Layer 3 outer integration rule: `"auto"` (AGHQ for 1-3D, PSIS for 4-15D),
-#'   `"aghq"`, or `"psis"`.
-#' @param outer_n_points Quadrature points per Layer 3 dimension when using `"aghq"` (default `5L`).
-#' @param draws Number of posterior draws (default `1000L`).
-#' @param outer_draws Number of antithetic PSIS proposal draws for Layer 3 (default `800L`).
-#' @param k_stop Vehtari Pareto-k hard stop for PSIS (default `0.7`).
-#' @param K Importance samples per unit for `iwvi()`: 1 is the Gaussian variational approximation. By default 64, and 16 for Adam and
-#'   for `rule = "gh"`.
-#' @param rule Nodes for `iwvi()`. `"mc"` (default), for any number of latent dimensions: with a predictor that is linear in them,
-#'   natural gradient steps give the normal distribution of each unit, and the parameters are then found on quasi-random nodes
-#'   with importance weights. For another predictor, or when `batch_size` or `lr` is given, Adam with new nodes in every step.
-#'   `"gh"`: Gauss-Hermite nodes, for at most 3 dimensions unless `K = 1`.
-#' @param amortized A neural network returns the normal distribution of each unit. It uses the bound of
-#'   `rule = "gh"` with `K = 1`.
-#' @param max_iter Largest number of iterations. By default 800 steps of Adam, 400 for `rule = "gh"` with `K > 1`,
-#'   and 500 for the other ways and for `mml()`.
-#' @param batch_size,lr For `rule = "mc"` and `amortized` only: units per step of Adam (default 500, 0 takes all) and its
-#'   learning rate (default 0.04).
-#' @param hidden,polish For `amortized` only: width of the network (default 64), and iterations of L-BFGS-B after Adam that
-#'   free the distributions of the units from it (default 40).
-#' @param cov Normal distribution of a unit: `"full"` or `"diag"`. `"auto"` is `"full"`, except above 8 latent variables with
-#'   `rule = "mc"`.
-#' @param se Standard errors of `iwvi()`: `"schur"` lets the distributions of the units move with the parameters (`K = 1`),
-#'   `"cond"` holds them, `"qmc"` uses many quasi-random nodes (`rule = "mc"` with `K > 1`).
-#'   An argument that the chosen way does not use is an error.
+#' @param draws Number of posterior draws.
+#' @param align Give the classes or dimensions the same labels in all draws.
+#' @param compile Compile the likelihood with `torch.compile`: `"auto"`, `"on"` or `"off"`.
 #' @param num_threads CPU threads for the persistent Python worker (default `1L`, fork/simulation-safe).
 #' @param device Compute device: `"cpu"` (default) or `"cuda"`.
 #' @param seed Optional integer RNG seed. When `NULL` (default), draws a fresh 31-bit seed from
 #'   R's active RNG stream (integrating cleanly with `set.seed()`, `SimDesign`, and `future.seed`).
-#' @param curvature Layer 2 curvature matrix for `cvb()`: `"auto"` (defaults to observed sparse
-#'   `"hessian"` for classical `jaba.graph` graphs), `"hessian"`, `"ggn"`, `"louis_ggn"`
-#'   (colored matrix-free Louis-corrected GGN with automatic `"fisher_mc"` fallback if non-PD),
-#'   or `"fisher_mc"` (Monte Carlo expected marginal Fisher).
-#' @param louis_gamma Optional explicit damping factor in `(0, 1]` for `curvature = "louis_ggn"`.
-#' @param fisher_draws Integer number of simulated replicate datasets for `curvature = "fisher_mc"`
-#'   (default `32L`).
 #' @param python Optional explicit path to a Python executable.
-#' @param ... Unused; passing `objective` raises an error.
 #' @return A `jaba_method` object for [jaba.graph::fit()].
-#' @name jaba_torch_methods
-NULL
-
-.normalize_compile_arg <- function(compile) {
-  if (is.logical(compile) && length(compile) == 1L && !is.na(compile)) {
-    return(if (isTRUE(compile)) "on" else "off")
-  }
-  match.arg(as.character(compile)[1L], c("auto", "off", "on"))
-}
-
-#' @rdname jaba_torch_methods
+#' @examples
+#' \dontrun{
+#' g <- jaba_graph(model, data) |> integrate_out(theta)
+#' fit(g, variational())                                     # the posterior
+#' fit(g, variational(parameters = "point"))                 # its mode
+#' fit(g, variational(parameters = "point", prior = FALSE))  # maximum likelihood
+#' fit(g, variational(theta = "normal", K = 1))              # Gaussian variational approximation
+#' }
 #' @export
-cvb <- function(n_points = 11L, outer_method = c("auto", "aghq", "psis"),
-                outer_n_points = 5L, draws = 1000L, outer_draws = 800L, k_stop = 0.7,
-                curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc"),
-                louis_gamma = NULL, fisher_draws = 32L,
-                sparse_curvature = c("auto", "on", "off"),
-                align = FALSE, compile = "auto",
-                num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.graph::graph_method_dots("cvb", ...)
-  outer_method <- match.arg(outer_method)
-  curvature <- match.arg(curvature)
-  sparse_curvature <- match.arg(sparse_curvature)
-  compile <- .normalize_compile_arg(compile)
+variational <- function(theta = NULL, parameters = NULL, hyper = NULL, prior = TRUE, ...,
+                        n_points = NULL, draws = 1000L, align = FALSE, compile = "auto",
+                        num_threads = 1L, device = "cpu", seed = NULL, python = NULL) {
+  family <- function(x, name, known) {
+    if (!is.null(x) && !(is.character(x) && length(x) == 1L && x %in% known)) {
+      stop(sprintf("variational(): `%s` is %s.", name, paste0("\"", known, "\"", collapse = " or ")), call. = FALSE)
+    }
+    x
+  }
+  settings <- list(...)
+  integers <- c("K", "max_iter", "batch_size", "polish", "hidden", "outer_n_points", "outer_draws", "fisher_draws")
+  numbers <- c("lr", "k_stop", "louis_gamma")
+  others <- c("rule", "cov", "se", "amortized", "curvature", "sparse_curvature", "outer_method")
+  known <- c(integers, numbers, others)
+  bad <- setdiff(names(settings) %||% rep("", length(settings)), known)
+  if (length(bad) > 0L) {
+    do.call(jaba.graph::graph_method_dots, c("variational", settings[!names(settings) %in% known]))
+  }
+  for (k in intersect(names(settings), integers)) if (!is.null(settings[[k]])) settings[[k]] <- as.integer(settings[[k]])
+  for (k in intersect(names(settings), numbers)) if (!is.null(settings[[k]])) settings[[k]] <- as.numeric(settings[[k]])
+  if (is.logical(compile) && !is.na(compile[1L])) compile <- if (compile[1L]) "on" else "off"
+
   jaba.graph::graph_method(
-    name = "cvb",
-    objective = NULL,
-    integral = NULL,
-    args = list(
-      n_points = as.integer(n_points),
-      outer_method = outer_method,
-      outer_n_points = as.integer(outer_n_points),
-      draws = as.integer(draws),
-      outer_draws = as.integer(outer_draws),
-      k_stop = as.numeric(k_stop),
-      curvature = curvature,
-      louis_gamma = if (is.null(louis_gamma)) NULL else as.numeric(louis_gamma),
-      fisher_draws = as.integer(fisher_draws),
-      sparse_curvature = sparse_curvature,
-      align = isTRUE(align),
-      compile = compile,
-      num_threads = as.integer(num_threads),
-      device = as.character(device),
-      seed = if (is.null(seed)) NULL else as.integer(seed),
-      python = python
+    name = "variational",
+    objective = if (identical(prior, FALSE)) "ml",
+    args = c(
+      list(
+        theta = family(theta, "theta", c("exact", "normal")),
+        parameters = family(parameters, "parameters", c("normal", "point")),
+        hyper = family(hyper, "hyper", c("exact", "point")),
+        prior = isTRUE(prior)
+      ),
+      settings,
+      list(
+        n_points = if (!is.null(n_points)) as.integer(n_points),
+        draws = as.integer(draws),
+        align = isTRUE(align),
+        compile = match.arg(as.character(compile)[1L], c("auto", "off", "on")),
+        num_threads = as.integer(num_threads),
+        device = as.character(device),
+        seed = if (!is.null(seed)) as.integer(seed),
+        python = python
+      )
     ),
     capabilities = list(
       mode = "bayes",
       supports_actions = "integrate_out",
       supports_crossed_mixed = TRUE,
       requires_gllvam = TRUE,
-      max_d_theta = 3L,
-      max_C = 64L,
-      max_dim_h = 15L,
       supports_fix_integrated = TRUE,
-      has_marginal_lik = TRUE
+      has_marginal_lik = TRUE,
+      max_C = 64L
     )
   )
 }
 
-#' @rdname jaba_torch_methods
-#' @export
-mml <- function(n_points = 11L, max_iter = NULL, draws = 1000L, compile = "auto",
-                num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  jaba.graph::graph_method_dots("mml", ...)
-  jaba.graph::graph_method(
-    name = "mml",
-    objective = "ml",
-    integral = NULL,
-    args = list(
-      n_points = as.integer(n_points),
-      max_iter = if (!is.null(max_iter)) as.integer(max_iter),
-      draws = as.integer(draws),
-      compile = .normalize_compile_arg(compile),
-      num_threads = as.integer(num_threads),
-      device = as.character(device),
-      seed = if (!is.null(seed)) as.integer(seed),
-      python = python
-    ),
-    capabilities = list(
-      mode = "point",
-      supports_actions = "integrate_out",
-      supports_crossed_mixed = FALSE,
-      requires_gllvam = TRUE,
-      max_d_theta = 3L,
-      max_C = 64L,
-      max_dim_h = Inf,
-      supports_fix_integrated = TRUE,
-      one_objective = TRUE,
-      has_marginal_lik = TRUE
-    )
-  )
+# The families that the call leaves out follow from the graph, and what the method can do follows from the families.
+# The same rule as choose_way() of pyjaba.
+method_for_graph.jaba_method_variational <- function(method, g) {
+  a <- method$args
+  if (is.null(a$theta)) a$theta <- if (jaba.graph::graph_gllvam_view(g)$counts$d_theta <= 3L) "exact" else "normal"
+  exact <- a$theta == "exact"
+  if (is.null(a$parameters)) a$parameters <- if (exact && !identical(a$hyper, "point")) "normal" else "point"
+  if (is.null(a$hyper)) a$hyper <- if (exact && a$parameters == "normal") "exact" else "point"
+  method$args <- utils::modifyList(a, a[c("theta", "parameters", "hyper")])
+  if (exact && a$parameters == "point") {
+    method$objective <- if (a$prior) "map" else "ml"
+    caps <- list(mode = "point", prior_argument = TRUE, max_d_theta = 3L)
+  } else if (exact) {
+    caps <- list(max_d_theta = 3L, max_dim_h = 15L)
+  } else {
+    if (!is.null(a$n_points) && !identical(a$K, 1L) && !identical(a$rule, "gh") && !isTRUE(a$amortized)) {
+      stop("variational(theta = \"normal\") uses `n_points` with `K = 1` or `rule = \"gh\"` only.", call. = FALSE)
+    }
+    caps <- list(mode = "vi", max_C = 1L, has_marginal_lik = FALSE, max_d_theta = if (identical(a$rule, "gh") && !identical(a$K, 1L)) 3L else Inf)
+  }
+  method$capabilities <- utils::modifyList(method$capabilities, caps)
+  method
 }
 
-#' @rdname jaba_torch_methods
+#' Former methods
+#'
+#' `cvb()`, `mml()` and `iwvi()` are now one function, [variational()]. They stop with the new call.
+#' @param ... Not used.
+#' @name former_methods
+#' @keywords internal
 #' @export
-iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
-                 max_iter = NULL, lr = NULL, draws = 1000L,
-                 cov = c("auto", "full", "diag"), se = c("auto", "schur", "cond", "qmc"),
-                 polish = NULL, amortized = FALSE, hidden = NULL, align = FALSE, compile = "auto",
-                 num_threads = 1L, device = "cpu", seed = NULL, python = NULL, ...) {
-  if ("optimizer" %in% names(list(...))) stop("iwvi(): there is no `optimizer`: rule = \"mc\" uses Adam, rule = \"gh\" uses L-BFGS-B.", call. = FALSE)
-  jaba.graph::graph_method_dots("iwvi", ...)
-  amortized <- isTRUE(amortized)
-  rule <- if (is.null(rule)) if (amortized) "gh" else "mc" else match.arg(rule, c("mc", "gh"))
-  K <- as.integer(K %||% if (amortized) 1L else if (rule == "gh") 16L)
-  if (length(K) == 0L) K <- NULL
-  if (rule == "mc" && !is.null(n_points)) stop("iwvi(rule = \"mc\") does not use `n_points`.", call. = FALSE)
-  whole <- \(x) if (!is.null(x)) as.integer(x)
-  jaba.graph::graph_method(
-    name = "iwvi",
-    objective = NULL,
-    integral = NULL,
-    args = list(
-      K = K,
-      rule = rule,
-      n_points = whole(n_points),
-      batch_size = whole(batch_size),
-      max_iter = whole(max_iter),
-      lr = if (!is.null(lr)) as.numeric(lr),
-      draws = as.integer(draws),
-      cov = match.arg(cov),
-      se = match.arg(se),
-      polish = whole(polish),
-      amortized = amortized,
-      hidden = whole(hidden),
-      align = isTRUE(align),
-      compile = .normalize_compile_arg(compile),
-      num_threads = as.integer(num_threads),
-      device = as.character(device),
-      seed = whole(seed),
-      python = python
-    ),
-    capabilities = list(
-      mode = "vi",
-      supports_actions = "integrate_out",
-      supports_crossed_mixed = TRUE,
-      requires_gllvam = TRUE,
-      max_d_theta = if (rule == "gh" && isTRUE(K > 1L)) 3L else Inf,
-      max_C = 1L,
-      max_dim_h = Inf,
-      supports_fix_integrated = TRUE,
-      has_marginal_lik = FALSE
-    )
-  )
-}
+cvb <- function(...) stop("cvb() is now variational().", call. = FALSE)
+
+#' @rdname former_methods
+#' @export
+mml <- function(...) stop("mml() is now variational(parameters = \"point\", prior = FALSE).", call. = FALSE)
+
+#' @rdname former_methods
+#' @export
+iwvi <- function(...) stop("iwvi() is now variational(theta = \"normal\").", call. = FALSE)
 
 .solver_registry <- new.env(parent = emptyenv())
 
@@ -242,7 +208,7 @@ iwvi <- function(K = NULL, rule = NULL, n_points = NULL, batch_size = NULL,
 #' Load and call custom Python/PyTorch inference algorithms (registered via
 #' `@jaba_py.plugin.solver(name)`) directly on any certified `jaba.graph` GLLVAM graph:
 #' - `register_torch_solver()`: register a `.py` plugin file (or inline `code`) once and
-#'   receive a reusable R method constructor that works like `cvb()`.
+#'   receive a reusable R method constructor that works like `variational()`.
 #' - `torch_solver()`: construct a `jaba_method` for a built-in or external plugin solver.
 #' - `list_torch_solvers()`: list all built-in, loaded, and R-registered solver names.
 #' - `use_torch_solver_template()`: write a clean, runnable plugin `.py` starter file.
@@ -370,7 +336,7 @@ register_torch_solver <- function(name, file = NULL, code = NULL, ...,
 #' @rdname jaba_torch_plugins
 #' @export
 list_torch_solvers <- function(python = NULL) {
-  built_in <- c("cvb", "iwvi", "mml")
+  built_in <- "variational"
   r_reg <- ls(envir = .solver_registry, all.names = FALSE)
   worker_solvers <- character(0)
   if (jaba_py_available(python)) {
@@ -627,6 +593,7 @@ torch_fit_graph_core <- function(method, g) {
       view = spec_obj$view,
       par_shapes = par_shapes,
       l1_cont_specs = spec_obj$spec$layer1_cont,
+      problem = torch_problem(spec_obj$spec),
       estimate = est,
       sd = sd_v,
       vcov = vc,
@@ -651,7 +618,7 @@ torch_fit_graph_core <- function(method, g) {
   )
 }
 
-#' Response curves with intervals from a `cvb()` fit
+#' Response curves with intervals
 #'
 #' Gives the linear predictor at chosen values of the latent variables, with its standard deviation and interval, and the
 #' probability for a binary outcome. The interval comes from the delta method: the curve is treated as linear in the
@@ -661,7 +628,7 @@ torch_fit_graph_core <- function(method, g) {
 #' (`nn_monotone()`, `nn_mlp()`): there, curves computed from draws of the weights are far too wide. In 6 simulated data sets
 #' they were 2.3 times as wide as those of a long HMC run, and the curves of this function 1.1 to 1.2 times.
 #'
-#' @param fit A `jaba_graph_fit` or `jaba_torch_fit` object produced by `cvb()`.
+#' @param fit A `jaba_graph_fit` or `jaba_torch_fit` object with `parameters = "normal"`.
 #' @param outcome Optional character name of the outcome variable (defaults to the first outcome).
 #' @param theta Optional numeric vector or matrix of latent ability values at which to evaluate
 #'   predictions (defaults to the fitted posterior unit means `unit_scores$mean`).
@@ -675,11 +642,11 @@ predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
   } else if (is.list(fit) && inherits(fit$raw, "jaba_torch_fit")) {
     fit$raw
   } else {
-    stop("predict_curve(): `fit` must be a `cvb()` fit returned by jaba.torch.", call. = FALSE)
+    stop("predict_curve(): `fit` must be a fit of jaba.torch.", call. = FALSE)
   }
   fid <- raw$diagnostics$fit_id
   if (is.null(fid) || !nzchar(as.character(fid))) {
-    stop("predict_curve(): this fit has no cached Laplace state (use cvb()).", call. = FALSE)
+    stop("predict_curve(): use variational(parameters = \"normal\").", call. = FALSE)
   }
   td <- tempfile("jaba_pl_")
   dir.create(td, recursive = TRUE, showWarnings = FALSE)
@@ -713,7 +680,5 @@ predict_curve <- function(fit, outcome = NULL, theta = NULL, level = 0.95) {
   read_result_bin(out_bin, meta$result_manifest)
 }
 
-fit_graph.jaba_method_cvb  <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_mml  <- function(method, g) torch_fit_graph_core(method, g)
-fit_graph.jaba_method_iwvi <- function(method, g) torch_fit_graph_core(method, g)
+fit_graph.jaba_method_variational <- function(method, g) torch_fit_graph_core(method, g)
 fit_graph.jaba_method_torch_solver <- function(method, g) torch_fit_graph_core(method, g)

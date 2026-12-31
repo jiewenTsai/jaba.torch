@@ -1,6 +1,6 @@
-# iwvi() with one point and quadrature (1D-GH + full Cholesky + Schur SE), with free or amortized q (MLP encoder); plugins
+# variational(theta = "normal") with one point and quadrature (1D-GH + full Cholesky + Schur SE), with free or amortized q (MLP encoder); plugins
 
-test_that("iwvi(K = 1, rule = 'gh') and iwvi(amortized = TRUE) recover 2D correlated MGRM cleanly with finite Schur SEs", {
+test_that("variational(theta = 'normal', K = 1, rule = 'gh') and variational(theta = 'normal', amortized = TRUE) recover 2D correlated MGRM cleanly with finite Schur SEs", {
   skip_if_not(jaba.torch::jaba_py_available())
   set.seed(909)
   N <- 120L; J <- 8L; K <- 2L; R1 <- 2L
@@ -27,8 +27,8 @@ test_that("iwvi(K = 1, rule = 'gh') and iwvi(amortized = TRUE) recover 2D correl
   )
   g <- jaba.graph::jaba_graph(m, dat)
 
-  fg <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 15L, draws = 200L, seed = 909L))
-  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, n_points = 15L, hidden = 32L, max_iter = 200L, batch_size = 120L, polish = 25L, draws = 200L, seed = 909L))
+  fg <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 15L, draws = 200L, seed = 909L))
+  fa <- jaba.graph::fit(g, variational(theta = "normal", amortized = TRUE, n_points = 15L, hidden = 32L, max_iter = 200L, batch_size = 120L, polish = 25L, draws = 200L, seed = 909L))
 
   expect_true(fg$converged)
   expect_true(fa$converged)
@@ -126,7 +126,7 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   expect_true(all(is.finite(sqrt(diag(vcov(f_mc)))) & sqrt(diag(vcov(f_mc))) > 0))
 
   # The default max_iter grows with the problem; a small one gives a warning
-  f_auto <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 11L, draws = 100L, seed = 910L))
+  f_auto <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 100L, seed = 910L))
   expect_true(f_auto$converged)
   expect_gte(f_auto$diagnostics$max_iter_used, 400L)
   expect_warning(
@@ -140,11 +140,11 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
     "tpl_obj.*unknown argument `gh_point_typo`"
   )
 
-  expect_error(cvb(S = 10L), "`S` is now `draws`")
-  expect_error(iwvi(steps = 10L), "`steps` is now `max_iter`")
-  expect_error(iwvi(optimizer = "adam"), "there is no `optimizer`")
-  expect_error(iwvi(n_points = 9L), "does not use `n_points`")
-  expect_error(jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", lr = 0.1)), "does not use `lr`")
+  expect_error(variational(S = 10L), "`S` is now `draws`")
+  expect_error(variational(theta = "normal", steps = 10L), "`steps` is now `max_iter`")
+  expect_error(variational(theta = "normal", optimizer = "adam"), "unknown argument `optimizer`")
+  expect_error(jaba.graph::fit(g, variational(theta = "normal", n_points = 9L)), "uses `n_points` with `K = 1`")
+  expect_error(jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", lr = 0.1)), "does not use `lr`")
   expect_error(jaba.graph::fit(g, torch_solver("cvb", S = 10L)), "`S` is now `draws`")
 
   # Runtime error inside plugin surfaces Python file/line traceback automatically
@@ -162,7 +162,7 @@ test_that("torch_solver() dynamically loads and runs an external Python plugin f
   )
 })
 
-test_that("the teaching plugins run from R and agree with iwvi()", {
+test_that("the teaching plugins run from R and agree with variational(theta = 'normal')", {
   skip_if_not(jaba.torch::jaba_py_available())
   set.seed(7)
   N <- 150L; J <- 5L
@@ -174,7 +174,7 @@ test_that("the teaching plugins run from R and agree with iwvi()", {
     y ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
   }), d)
   plugin <- function(name) register_torch_solver(name, file = system.file("plugins", paste0(name, ".py"), package = "jaba.torch"))
-  ref <- jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 15L, draws = 500L, seed = 1L))
+  ref <- jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 15L, draws = 500L, seed = 1L))
   f <- jaba.graph::fit(g, plugin("gvaq")(n_points = 15L, draws = 500L, seed = 1L))
   expect_equal(f$log_lik, ref$log_lik, tolerance = 1e-6)
   expect_equal(jaba.graph::fit(g, plugin("gva")(K = 64L, draws = 200L, seed = 1L))$log_lik, ref$log_lik, tolerance = 0.01)

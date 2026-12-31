@@ -16,12 +16,12 @@ test_that("persistent worker reuses one Python process across fits, respects max
   g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.graph::integrate_out(theta)
 
   # Fit 1 spawns worker; Fit 2 reuses the exact same worker PID
-  f1 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L, seed = 1L))
+  f1 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L, seed = 1L))
   st1 <- jaba_py_status()
   expect_equal(nrow(st1), 1L)
   pid1 <- st1$worker_pid[1L]
 
-  f2 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L, seed = 1L))
+  f2 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L, seed = 1L))
   st2 <- jaba_py_status()
   expect_equal(st2$worker_pid[1L], pid1)
   expect_equal(st2$jobs_done[1L], 2L)
@@ -35,9 +35,9 @@ test_that("persistent worker reuses one Python process across fits, respects max
   # Periodic max_jobs recycling cleanly rotates worker PID
   old_max <- options(jaba.torch.max_jobs = 3L)
   on.exit(options(old_max), add = TRUE)
-  f3 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L, seed = 2L))
+  f3 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L, seed = 2L))
   expect_equal(nrow(jaba_py_status()), 0L) # recycled cleanly at job 3!
-  f4 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L, seed = 2L))
+  f4 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L, seed = 2L))
   expect_true(jaba_py_status()$worker_pid[1L] != pid1)
   expect_equal(coef(f3), coef(f4), tolerance = 1e-12)
 
@@ -60,14 +60,14 @@ test_that("seed = NULL hooks into R set.seed() for reproducible yet independent 
   g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.graph::integrate_out(theta)
 
   set.seed(999L)
-  fa1 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L))
-  fa2 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L))
+  fa1 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L))
+  fa2 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L))
   # Consecutive replications under seed = NULL MUST get distinct seeds
   expect_false(identical(fa1$diagnostics$seed, fa2$diagnostics$seed))
 
   # Re-seeding R reproduces the exact same sequence of Python seeds and estimates
   set.seed(999L)
-  fb1 <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 200L))
+  fb1 <- jaba.graph::fit(g, variational(n_points = 7L, draws = 200L))
   expect_identical(fa1$diagnostics$seed, fb1$diagnostics$seed)
   expect_equal(coef(fa1), coef(fb1), tolerance = 1e-12)
 })
@@ -88,11 +88,11 @@ test_that("parallel::mclapply fork safety: parent worker stays alive and forked 
   g <- jaba.graph::jaba_graph(m, list(y = y, person = p, item = i, N = N, J = J)) |> jaba.graph::integrate_out(theta)
 
   # Start parent worker BEFORE forking (the exact fork-corruption trigger!)
-  f_parent_before <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 150L, seed = 10L))
+  f_parent_before <- jaba.graph::fit(g, variational(n_points = 7L, draws = 150L, seed = 10L))
   parent_w_pid <- jaba_py_status()$worker_pid[1L]
 
   res_mc <- parallel::mclapply(1:4, function(rep_i) {
-    fit_i <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 150L, seed = 10L + rep_i))
+    fit_i <- jaba.graph::fit(g, variational(n_points = 7L, draws = 150L, seed = 10L + rep_i))
     list(est = coef(fit_i), w_pid = jaba_py_status()$worker_pid[1L], r_pid = Sys.getpid())
   }, mc.cores = 2L)
 
@@ -108,6 +108,6 @@ test_that("parallel::mclapply fork safety: parent worker stays alive and forked 
   st_after <- jaba_py_status()
   expect_equal(st_after$worker_pid[1L], parent_w_pid)
   expect_true(st_after$alive[1L])
-  f_parent_after <- jaba.graph::fit(g, cvb(n_points = 7L, draws = 150L, seed = 10L))
+  f_parent_after <- jaba.graph::fit(g, variational(n_points = 7L, draws = 150L, seed = 10L))
   expect_equal(coef(f_parent_before), coef(f_parent_after), tolerance = 1e-12)
 })

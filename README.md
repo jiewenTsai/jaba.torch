@@ -4,13 +4,20 @@
 
 Version: 1.0.0. Status: under active development (not yet on CRAN).
 
-`jaba.torch` brings deterministic and semi-deterministic 3-layer Bayesian and latent-variable inference (`cvb()`, `mml()`, `iwvi()`) to any certified [`jaba.graph`](https://github.com/jiewenTsai/jaba.graph) graph—with **zero C++ compilation**, **zero R `torch` dependency**, and **zero `lumos` ABI coupling**. Following a `cmdstanr`-style architecture, it manages a fork-safe persistent Python subprocess worker via `processx` and binary Fortran-order IPC, powered directly by the [`pyjaba`](https://github.com/jiewenTsai/pyjaba) runtime core.
+`jaba.torch` brings deterministic and semi-deterministic 3-layer Bayesian and latent-variable inference (`variational()`) to any certified [`jaba.graph`](https://github.com/jiewenTsai/jaba.graph) graph—with **zero C++ compilation**, **zero R `torch` dependency**, and **zero `lumos` ABI coupling**. Following a `cmdstanr`-style architecture, it manages a fork-safe persistent Python subprocess worker via `processx` and binary Fortran-order IPC, powered directly by the [`pyjaba`](https://github.com/jiewenTsai/pyjaba) runtime core.
 
 ## Key Features
 
-- **Two Primary Inference Engines over Certified GLLVAM Graphs**
-  - `cvb()`: Collapsed variational Bayes in three layers — Adaptive Gauss-Hermite Quadrature (**AGHQ**) or exact discrete enumeration in Layer 1, the exact Hessian from **Louis' identity** or another curvature (`curvature = c("auto", "hessian", "ggn", "louis_ggn", "fisher_mc")`, with `louis_gamma` and `fisher_mc_draws`) + **RCM Cholesky** for a normal approximation in Layer 2, centred on the variational mean rather than the mode, and product **AGHQ** ($\dim(h) \le 3$) or **Vehtari et al. (2024) PSIS** ($\dim(h) \le 15$) with Pareto-$\hat{k}$ diagnostics in Layer 3.
-  - `iwvi()`: Unified Importance-Weighted Variational Inference (Domke & Sheldon 2018; non-amortized / auto-decoding) — `rule = "mc"` scales to high-dimensional $d_\theta > 3$ with minibatching (`K = 1L` recovers MC-GVA ELBO); `rule = "gh"` uses deterministic Gauss-Hermite quadrature + L-BFGS-B for $d_\theta \le 3$ (`K = 1L` gives deterministic GVAQ, `K > 1L` gives deterministic importance-weighted GH-VI).
+- **The posterior as an optimisation problem: `variational()`**
+  - You write the model, likelihood and priors, and nothing else. Of all distributions in a family, `variational()` finds the one with the smallest *expected loss of the data + distance from the prior*. When the family has every distribution, that is the posterior of Bayes' theorem.
+  - One family for each layer: `theta` (latent variables of a unit) `"exact"` or `"normal"`, `parameters` `"normal"` or `"point"`, `hyper` `"exact"` or `"point"`. What you leave out follows from the graph, and the fit prints what was used.
+
+| `theta` | `parameters` | `hyper` | known as |
+|---|---|---|---|
+| `"exact"` | `"normal"` | `"exact"` | normal approximation after the latent variables are integrated out (default up to 3 latent variables) |
+| `"exact"` | `"point"` | `"point"` | posterior mode; with `prior = FALSE` marginal maximum likelihood |
+| `"normal"` | `"point"` | `"point"` | Gaussian variational approximation (`K = 1`), importance weighted (`K > 1`); default above 3 |
+
 - **Production-Hardened Persistent Python Worker**
   - Per-PID worker pool (`Sys.getpid()` keyed) safe under `parallel::mclapply()` and `SimDesign` / `future` simulation workflows.
   - OS-level `fd-1` protocol isolation and Linux `PR_SET_PDEATHSIG(SIGTERM)` orphan prevention.
@@ -70,7 +77,7 @@ m <- jaba_model({
 })
 
 g <- jaba_graph(m, dat)
-f <- fit(g, cvb(n_points = 11L, draws = 1000L, curvature = "auto", seed = 42L))
+f <- fit(g, variational(seed = 42L))
 
 summary(f)
 logLik(f)
@@ -102,9 +109,9 @@ Three commented files in `system.file("plugins", package = "jaba.torch")` go fro
 
 | File | Shows | Same answer from |
 |---|---|---|
-| `gvaq.py` | an objective in closed form plus quadrature | `iwvi(K = 1L, rule = "gh")` |
-| `gva.py` | the same objective by Monte Carlo, for any predictor | `iwvi(K = 1L)`, up to simulation error |
-| `amvi.py` | your own training loop with a neural network | `iwvi(amortized = TRUE)` |
+| `gvaq.py` | an objective in closed form plus quadrature | `variational(theta = "normal", K = 1)` |
+| `gva.py` | the same objective by Monte Carlo, for any predictor | the same, up to simulation error |
+| `amvi.py` | your own training loop with a neural network | `variational(theta = "normal", amortized = TRUE)` |
 
 ## The `jaba` Big 5 Ecosystem
 
@@ -112,7 +119,7 @@ Three commented files in `system.file("plugins", package = "jaba.torch")` go fro
 |---|---|---|
 | **[jaba.graph](https://github.com/jiewenTsai/jaba.graph)** | R | Shared model DSL, `jaba_graph()`, 5-slot GLLVAM view/spec exporter, and post-processing generics. |
 | **[pyjaba](https://github.com/jiewenTsai/pyjaba)** | Python | Standalone float64 PyTorch + SciPy 3-layer GLLVAM & MADL inference engine (single source of truth for `jaba.torch`). |
-| **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | **This package.** Thin R bridge (`cmdstanr`-style) driving `pyjaba` via a fork-safe persistent worker (`cvb()`, `mml()`, `iwvi()`). |
+| **[jaba.torch](https://github.com/jiewenTsai/jaba.torch)** | R | **This package.** Thin R bridge (`cmdstanr`-style) driving `pyjaba` via a fork-safe persistent worker (`variational()`). |
 | **[jaba.nuts](https://github.com/jiewenTsai/jaba.nuts)** | R | Writes a `jaba_graph()` as a Stan program (`stan_code()`) and samples it with CmdStan: `nuts()`. |
 | **[jaba](https://github.com/jiewenTsai/jaba)** | R / Rcpp | Self-contained C++ `gibbs()` (universal MCMC fallback) and `ecm()` (MAP/ML/CML) engine plus psychometric scoring, SE, and diagnostic tools. |
 

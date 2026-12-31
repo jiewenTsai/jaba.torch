@@ -42,7 +42,7 @@ def require_joint_mode(method: str, unknown_scale_vars: List[str]) -> None:
         v = unknown_scale_vars[0]
         raise ValueError(
             f"{method}(): the prior of `{v}` has an unknown scale, so the joint density of `{v}` and its scale is "
-            f"unbounded and has no mode. `{v}` must be integrated out: use cvb() (d_theta <= 3) or jaba.rcpp::gibbs()."
+            f"unbounded and has no mode. `{v}` must be integrated out: use parameters = 'normal' (d_theta <= 3) or jaba.rcpp::gibbs()."
         )
 
 
@@ -381,6 +381,7 @@ def settle(
             ev, U = np.linalg.eigh(H[0])
             fit["min_curvature"] = float(ev[0])
             fit["newton_decrease"] = float(np.sum((U.T @ fit["grad"]) ** 2 / np.maximum(ev, 1e-6)) / 2.0)
+            fit["distance_sd"] = math.sqrt(2.0 * fit["newton_decrease"] / len(x))
             fit["converged"] = bool(v is None and ev[0] > 1e-6 and fit["newton_decrease"] < 1e-3)
             return x, fit, H
         x, saddles = x + 0.5 * v, saddles + 1
@@ -481,9 +482,9 @@ class _Variational:
     def __init__(self, eng: GLLVAMPyTorchEngine, method: str = "iwvi", cov: str = "auto", seed: int = 1) -> None:
         require_joint_mode(method, eng.unknown_scale_vars)
         if eng.d_theta <= 0:
-            raise ValueError(f"{method}() requires continuous Layer 1 latents (d_theta > 0); use cvb().")
+            raise ValueError(f"{method}() needs continuous latent variables; use theta = 'exact'.")
         if eng.C_classes > 1:
-            raise ValueError(f"{method}() does not support discrete Layer 1 latents (C_classes = {eng.C_classes}); use cvb().")
+            raise ValueError(f"{method}() does not support discrete Layer 1 latents (C_classes = {eng.C_classes}); use theta = 'exact'.")
         self.t0 = time.perf_counter()
         self.eng = eng
         self.method = method
@@ -746,7 +747,7 @@ def _solve_iwvi_layers(eng: GLLVAMPyTorchEngine, K: int, max_iter: Optional[int]
         {
             "rule": "mc", "objective": "iwvi", "optimizer": "natural gradient, lbfgs", "K": K, "ess_min": float(ess.min()),
             "ess_median": float(ess.median()), "first_nit": first["nit"],
-            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease") if k in fit},
+            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease", "distance_sd") if k in fit},
         },
         se="schur" if H is not None else "none", curvature=H, units=_weighted_scores(prob, nodes, psi, phi, chunks),
     )
@@ -823,7 +824,7 @@ def _solve_iwvi_gh(
     prob = _Variational(eng, "iwvi", cov, seed)
     d = eng.d_theta
     if d > 3:
-        raise ValueError(f"iwvi(K > 1, rule='gh') requires d_theta <= 3 (got {d}); use iwvi(rule='mc') or gvaq().")
+        raise ValueError(f"K > 1 with rule = 'gh' needs d_theta <= 3 (got {d}); use rule = 'mc', or K = 1.")
     Z, log_w = (prob._tensor(x) for x in gh_grid_nd(d, eng.n_points))
     log_w = log_w - torch.logsumexp(log_w, dim=0)
     nodes = lambda idx, B: (Z, log_w)
@@ -889,16 +890,19 @@ def solve_iwvi(
     `amortized=True`: a network returns q; this is the bound of `rule="gh"` with K = 1.
     None takes the default. An argument that the chosen way does not use is an error.
     """
-    rule = ("gh" if amortized else "mc") if rule is None else str(rule).lower()
     adam = {"batch_size": batch_size, "lr": lr, "pretrain_dtype": pretrain_dtype}
+    if rule is None:  # one sample is no importance weighting: a linear predictor then needs one-dimensional integrals only
+        one = K is not None and int(K) == 1 and all(v is None for v in adam.values()) and _is_eta_affine_in_theta(eng)
+        rule = "gh" if amortized or one else "mc"
+    rule = str(rule).lower()
     in_layers = rule == "mc" and all(v is None for v in adam.values()) and se != "cond" and _is_eta_affine_in_theta(eng)
     K = (1 if amortized else 64 if in_layers else 16) if K is None else int(K)
     se = str(se).lower()
-    way = f"iwvi(rule = '{rule}', K = {K}{', amortized' if amortized else ''})"
+    way = f"theta = 'normal' (rule = '{rule}', K = {K}{', amortized' if amortized else ''})"
     if rule not in ("mc", "gh") or K < 1:
-        raise ValueError("iwvi(): `rule` is 'mc' or 'gh', and K is at least 1.")
+        raise ValueError("`rule` is 'mc' or 'gh', and K is at least 1.")
     if amortized and (rule != "gh" or K != 1):
-        raise ValueError("iwvi(amortized = True) has one way: rule = 'gh' with K = 1.")
+        raise ValueError("amortized = True has one way: rule = 'gh' with K = 1.")
     if rule == "gh" and eng.n_points < 5:
         raise ValueError(f"{way} needs n_points of at least 5 (got {eng.n_points}).")
     network = {"polish": polish, "hidden": hidden}
@@ -952,8 +956,8 @@ def _setup_1d(eng: GLLVAMPyTorchEngine, cov: str, seed: int, se: str) -> Tuple[_
     prob = _Variational(eng, "iwvi", cov, seed)
     if not _is_eta_affine_in_theta(eng):
         raise ValueError(
-            'iwvi() with K = 1 and rule = "gh", or amortized, needs a predictor that is linear in the latent variables. '
-            'Use cvb(), or iwvi(K = 16).'
+            'K = 1 with rule = "gh", or amortized, needs a predictor that is linear in the latent variables. '
+            'Use theta = "exact", or K = 16.'
         )
     rule = gh_1d(eng.n_points, eng.device)
 
@@ -1082,7 +1086,7 @@ def solve_gvaq(
         psi, phi, -fit["loss"], fit["converged"] and units.solved, draws,
         {
             "rule": "gh", "objective": "gvaq", "optimizer": "natural gradient, lbfgs", "n_points": eng.n_points, "inner_steps": units.steps,
-            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease") if k in fit},
+            **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease", "distance_sd") if k in fit},
         },
         **how,
     )

@@ -1,4 +1,4 @@
-# mml(): the same likelihood as ecm(objective = "ml"), and natural gradient iwvi(K = 1) in ten dimensions
+# variational(parameters = "point", prior = FALSE): the same likelihood as ecm(objective = "ml"), and natural gradient variational(theta = "normal", K = 1) in ten dimensions
 
 two_pl <- function(N = 400, J = 6) {
   set.seed(1)
@@ -25,11 +25,11 @@ m_1pl <- jaba.graph::jaba_model({
 
 fit_with <- function(m, d, how) suppressMessages(jaba.graph::fit(jaba.graph::integrate_out(jaba.graph::jaba_graph(m, d), th), how))
 
-test_that("mml() gives the maximum of the likelihood, and the tools for it work", {
+test_that("variational(parameters = 'point', prior = FALSE) gives the maximum of the likelihood, and the tools for it work", {
   skip_if_no_jaba_py()
   d <- two_pl()
-  f <- fit_with(m_2pl, d, mml())
-  r <- fit_with(m_1pl, d, mml())
+  f <- fit_with(m_2pl, d, variational(parameters = "point", prior = FALSE))
+  r <- fit_with(m_1pl, d, variational(parameters = "point", prior = FALSE))
   expect_true(f$converged)
   ll <- logLik(f)
   expect_equal(attr(ll, "df"), 12)
@@ -42,7 +42,7 @@ test_that("mml() gives the maximum of the likelihood, and the tools for it work"
   expect_equal(sqrt(diag(vcov(f))), sqrt(diag(vcov(e)))[names(coef(f))], tolerance = 1e-3)
 })
 
-test_that("mml() refuses a hierarchical prior", {
+test_that("variational(parameters = 'point', prior = FALSE) refuses a hierarchical prior", {
   skip_if_no_jaba_py()
   m <- jaba.graph::jaba_model({
     tau ~ half_normal(1)
@@ -50,10 +50,10 @@ test_that("mml() refuses a hierarchical prior", {
     th ~ normal(0, 1, dim = N)
     y ~ bernoulli(logit = th[p] - b[i], observed = TRUE)
   })
-  expect_error(fit_with(m, two_pl(), mml()), "does not say how to treat `b`.*integrate_out\\(th, b\\), cvb\\(\\)")
+  expect_error(fit_with(m, two_pl(), variational(parameters = "point", prior = FALSE)), "does not say how to treat `b`.*integrate_out\\(th, b\\), variational\\(\\)")
 })
 
-test_that("iwvi(K = 1) works with ten latent dimensions", {
+test_that("variational(theta = 'normal', K = 1) works with ten latent dimensions", {
   skip_if_no_jaba_py()
   set.seed(3)
   D <- 10
@@ -73,7 +73,7 @@ test_that("iwvi(K = 1) works with ten latent dimensions", {
     th ~ multi_normal(m0, R, dim = N)
     y ~ bernoulli(logit = a[i] * th[p, dm[i]] - b[i], observed = TRUE)
   })
-  f <- fit_with(m, d, iwvi(K = 1, rule = "gh", seed = 1))
+  f <- fit_with(m, d, variational(theta = "normal", K = 1, rule = "gh", seed = 1))
   expect_true(f$converged)
   est <- coef(f)
   expect_lt(abs(mean(est[sprintf("a[%d]", 1:J)] / a) - 1), 0.06)

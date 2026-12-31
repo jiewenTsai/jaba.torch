@@ -13,7 +13,7 @@ computes it with `n_points` Gauss-Hermite nodes (an argument of every fit), for 
 What `@variational_objective` adds: starting values, L-BFGS over (u, h, all q_i), standard errors that account for the
 uncertainty of the q_i (Schur complement), person scores, and the result object.
 
-The same answer from the package: iwvi(K = 1, rule = "gh").
+The same answer from the package: variational(theta = "normal", K = 1).
 """
 
 try:  # inside the R package jaba.torch

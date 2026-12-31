@@ -95,7 +95,7 @@ test_that("_vi_cond_coloring does not miscolor dense unindexed regression block 
   })
   g <- jaba.graph::jaba_graph(m, d) |> jaba.graph::integrate_out(theta)
 
-  f <- jaba.graph::fit(g, jaba.torch::iwvi(K = 1L, max_iter = 60L, se = "cond", draws = 40L, seed = 1L))
+  f <- jaba.graph::fit(g, jaba.torch::variational(theta = "normal", K = 1L, max_iter = 60L, se = "cond", draws = 40L, seed = 1L))
   # Must NOT collapse beta into 1 color (n_colors must be P = 15, not 1)
   expect_equal(as.integer(f$diagnostics$n_colors), P)
 })

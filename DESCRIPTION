@@ -2,8 +2,8 @@ Package: jaba.torch
 Title: Persistent PyTorch 3-Layer GLLVAM Inference Backend for 'jaba'
 Version: 1.0.0
 Authors@R: person("Jie-Wen", "Tsai", email = "tsai.jiewen@gmail.com", role = c("aut", "cre", "cph"))
-Description: Provides three-layer collapsed variational and quadrature-Laplace
-    Bayes ('cvb') and importance-weighted variational ('iwvi') inference over certified GLLVAM graphs from 'jaba.graph'.
+Description: Provides variational inference in three layers for certified GLLVAM graphs from 'jaba.graph': the
+    posterior is the solution of an optimisation problem, with a family of distributions for each layer.
     Runs a fork-safe persistent Python PyTorch subprocess worker via 'processx'
     with binary Fortran-order IPC and zero C++ LibTorch ABI coupling.
 Depends:
@@ -26,3 +26,4 @@ BugReports: https://github.com/jiewenTsai/jaba.torch/issues
 Encoding: UTF-8
 Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
+Config/roxygen2/version: 8.1.0

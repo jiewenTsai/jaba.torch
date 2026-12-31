@@ -13,7 +13,7 @@ log p(y, z) [units, K], and `entropy` is the entropy of each q_i.
 
 Try next: return `torch.logsumexp(ctx.log_joint(z) - log_q, dim=1) - math.log(K)` with
 `z, log_q = ctx.sample_z(K, return_log_q=True)`. With fixed draws that importance-weighted bound can be driven up
-without limit; `iwvi()` therefore draws new points in every step.
+without limit; `variational()` therefore draws new points in every step.
 """
 
 try:  # inside the R package jaba.torch

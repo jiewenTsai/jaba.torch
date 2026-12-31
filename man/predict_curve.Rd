@@ -1,11 +1,11 @@
 \name{predict_curve}
 \alias{predict_curve}
-\title{Response curves with intervals from a \code{cvb()} fit}
+\title{Response curves with intervals}
 \usage{
 predict_curve(fit, outcome = NULL, theta = NULL, level = 0.95)
 }
 \arguments{
-\item{fit}{A \code{jaba_graph_fit} or \code{jaba_torch_fit} object produced by \code{\link{cvb}}.}
+\item{fit}{A \code{jaba_graph_fit} or \code{jaba_torch_fit} object with \code{parameters = "normal"}.}
 \item{outcome}{Optional character name of the outcome variable (defaults to the first outcome).}
 \item{theta}{Optional numeric vector or matrix of latent ability values at which to evaluate
 predictions (defaults to the fitted posterior unit means \code{unit_scores$mean}).}

@@ -20,7 +20,7 @@ from scipy import linalg, optimize, stats
 
 from .engine import FitResult, GLLVAMPyTorchEngine, register_solver
 from .ops import _LOG_2PI, _lagrange_weights, finite_diff_hessian, gh_grid_nd, psis_smooth_log_weights
-from .solvers_vi import pack_fit_result
+from .solvers_vi import _distance, pack_fit_result
 from .sparse_hess import (
     BandedCholeskyFactor,
     half_logdet,
@@ -324,7 +324,7 @@ def solve_cvb(
 ) -> FitResult:
     """Integrate theta, a normal distribution for u, integrate h."""
     if eng.d_theta > 0 and eng.n_points < 3:  # the nodes are held in the gradient, which is right only when the rule is accurate
-        raise ValueError(f"cvb() needs at least 3 quadrature points per latent dimension (got {eng.n_points}); 7 or more is advised.")
+        raise ValueError(f"theta = 'exact' with parameters = 'normal' needs at least 3 quadrature points per latent dimension (got {eng.n_points}); 7 or more is advised.")
     t0 = time.perf_counter()
     draws = max(2, int(draws))
     rng = np.random.default_rng(int(seed))
@@ -353,6 +353,7 @@ def solve_cvb(
         )
         ok = bool(ok and peak.ok and np.isfinite(log_ev))
 
+    distance = _distance([peak.factor], [eng.eval_neg_log_post(peak.u, peak.h, z_cache=peak.z)[1]])
     unit_mean, unit_sd = eng._compute_unit_scores(mean, peak.h, peak.z)
     fit = pack_fit_result(
         eng, np.concatenate([mean, peak.h]), log_ev, ok, draws_u=draws_u, draws_h=draws_h, draws=draws, unit_mean=unit_mean, unit_sd=unit_sd,
@@ -367,6 +368,7 @@ def solve_cvb(
             "n_colors": eng.n_colors,
             "shared_nodes": eng._shared.n_nodes if eng._shared is not None else None,
             **info,
+            "distance_sd": distance,
             "mean_corrected": bool((mean != peak.u).any()),
             **layer.meta,
         },

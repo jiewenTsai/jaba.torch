@@ -3,14 +3,63 @@
 
 #' @export
 print.jaba_torch_fit <- function(x, ...) {
-  cat(sprintf("jaba.torch %s() fit (converged = %s, logLik = %.4f, engine = %.3fs)\n",
-              x$method, x$converged, x$log_lik, x$diagnostics$fit_sec %||% NA_real_))
+  torch_print_problem(x)
   if (length(x$estimate) > 0L) {
     tab <- data.frame(estimate = x$estimate, sd = x$sd, row.names = names(x$estimate))
     print(utils::head(tab, 20L), digits = 4L)
     if (nrow(tab) > 20L) cat(sprintf("... (%d more parameters)\n", nrow(tab) - 20L))
   }
   invisible(x)
+}
+
+# The parts of the model that the header names: outcomes, and the variables of each layer with their priors
+torch_problem <- function(spec) {
+  names_in <- function(x) if (is.list(x)) unique(unlist(lapply(x, names_in), use.names = FALSE)) else if (is.character(x)) x
+  layers <- list(theta = c(spec$layer1_cont, spec$layer1_disc), parameters = spec$layer2_u, hyper = spec$layer3_h)
+  vars <- unlist(lapply(layers, \(l) vapply(l, \(b) b$var, "")), use.names = FALSE)
+  part <- function(name, dist, asts) {
+    reads <- intersect(vars, names_in(unname(asts)))
+    sprintf("%s(%s%s)", dist, name, if (length(reads) > 0L) paste(" |", paste(reads, collapse = ", ")) else "")
+  }
+  prior <- function(b) part(b$var, b$dist, b[grep("ast", names(b))])
+  list(
+    likelihood = vapply(spec$outcomes, \(o) part(o$name, o$dist, list(o$eta_ast, o$extra_asts)), ""),
+    priors = lapply(layers, \(l) vapply(l, prior, "")),
+    vars = lapply(layers, \(l) vapply(l, \(b) b$var, "")),
+    numbers = vapply(layers, \(l) sum(vapply(l, \(b) prod(unlist(b$dim)), 1)), 1),
+    counts = spec$counts
+  )
+}
+
+# The same fit in two ways: as Bayes' theorem, and as the problem that was solved
+torch_print_problem <- function(x) {
+  p <- x$problem
+  d <- x$diagnostics
+  how <- c(theta = d$theta, parameters = d$parameters, hyper = d$hyper)
+  if (length(how) < 3L) {
+    cat(sprintf("jaba.torch %s() fit (converged = %s, logLik = %.4f)\n", x$method, x$converged, x$log_lik))
+    return(invisible())
+  }
+  utf8 <- isTRUE(l10n_info()[["UTF-8"]])
+  times <- if (utf8) " \u00d7 " else " * "
+  ml <- identical(d$prior, FALSE)
+  priors <- if (ml) p$priors$theta else unlist(p$priors, use.names = FALSE)
+  cat(strwrap(paste0(if (ml) "likelihood = " else if (utf8) "posterior \u221d " else "posterior is proportional to ", paste(c(p$likelihood, priors), collapse = times)), exdent = 2L), sep = "\n")
+  cat(sprintf("minimised: loss of %s responses%s\n", format(p$counts$n_obs, big.mark = ","), if (ml) "" else " + distance from the priors"))
+  K <- d$K %||% 1L
+  what <- c(
+    theta = if (how[["theta"]] == "exact") paste0("all distributions (integrated out", if (!is.null(d$shared_nodes)) sprintf(", %d shared nodes", d$shared_nodes), ")")
+      else paste0("normal distributions", if (K > 1L) sprintf(", %d importance samples per unit", K)),
+    parameters = if (how[["parameters"]] == "normal") "normal distributions" else if (ml) "one point, no priors: maximum likelihood" else "one point, sds from the curvature",
+    hyper = if (how[["hyper"]] == "exact") "all distributions (integrated out)" else "one point"
+  )
+  used <- names(p$vars)[lengths(p$vars) > 0L]
+  vars <- vapply(p$vars[used], paste, "", collapse = ", ")
+  size <- ifelse(used == "theta", sprintf("%s units", format(p$counts$n_units, big.mark = ",")), sprintf("%s number%s", format(p$numbers[used], big.mark = ",", trim = TRUE), ifelse(p$numbers[used] == 1, "", "s")))
+  cat(sprintf("  %s  %s  %s\n", format(vars), format(size), what[used]), sep = "")
+  cat(sprintf("%s%s; %s %.4f\n", if (x$converged) "converged" else "NOT converged",
+    if (!is.null(d$distance_sd)) sprintf(", %.2f sd from the optimum", d$distance_sd) else "",
+    if (how[["parameters"]] == "normal") "log p(y)" else if (how[["theta"]] == "normal") "bound of log p(y, parameters)" else "log-likelihood", x$log_lik))
 }
 
 #' @export

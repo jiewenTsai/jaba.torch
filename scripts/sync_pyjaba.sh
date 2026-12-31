@@ -36,6 +36,7 @@ CORE_FILES=(
   "solvers_mml.py"
   "solvers_vi.py"
   "sparse_hess.py"
+  "variational.py"
   "worker.py"
 )
 

@@ -201,7 +201,7 @@ class FitResult:
         """Curves with intervals from this fit, by the delta method (see the engine)."""
         st = self._laplace_state
         if st is None or "engine" not in st:
-            raise ValueError("predict_curve() requires a FitResult produced by cvb() with an attached Laplace state.")
+            raise ValueError("predict_curve() needs a fit with parameters = 'normal'.")
         return st["engine"].predict_curve(self, outcome=outcome, theta=theta, level=level, eta_fn=eta_fn)
 
     def summary(self, max_rows: int = 25) -> str:
@@ -608,8 +608,9 @@ class GLLVAMPyTorchEngine:
         return link
 
     def _unpack_env(
-        self, u_t: torch.Tensor, h_t: torch.Tensor
+        self, u_t: torch.Tensor, h_t: torch.Tensor, jacobian: bool = True
     ) -> Tuple[Dict[str, torch.Tensor], torch.Tensor, torch.Tensor]:
+        """The parameters on their own scale, log p(u | h) and log p(h). Without `jacobian`, as densities on that scale."""
         param_env = dict(self.raw_tensors)
         lp_h = torch.tensor(0.0, dtype=torch.float64, device=self.device)
         lp_u = torch.tensor(0.0, dtype=torch.float64, device=self.device)
@@ -621,7 +622,7 @@ class GLLVAMPyTorchEngine:
             param_env[blk["var"]] = nat
             l3_items.append((blk, nat, lj, aux_chol, free_nat, p_args))
         for blk, nat, lj, aux_chol, free_nat, p_args in l3_items:
-            lp_h = lp_h + log_prior_block(nat, lj, blk["dist"], p_args, aux_chol=aux_chol, free_nat=free_nat)
+            lp_h = lp_h + log_prior_block(nat, lj if jacobian else 0.0 * lj, blk["dist"], p_args, aux_chol=aux_chol, free_nat=free_nat)
 
         l2_items = []
         for blk, a, b, shp in self.u_slices:
@@ -634,7 +635,7 @@ class GLLVAMPyTorchEngine:
             l2_items.append((blk, nat, lj, aux_chol, free_nat))
         for blk, nat, lj, aux_chol, free_nat in l2_items:
             p_args = [eval_ast(ast_a, param_env, context="param", device=self.device) for ast_a in blk["arg_asts"]]
-            lp_u = lp_u + log_prior_block(nat, lj, blk["dist"], p_args, aux_chol=aux_chol, free_nat=free_nat)
+            lp_u = lp_u + log_prior_block(nat, lj if jacobian else 0.0 * lj, blk["dist"], p_args, aux_chol=aux_chol, free_nat=free_nat)
         for factor in self.prior_factors:
             lp_u = lp_u + eval_ast(factor, param_env, context="param", device=self.device)
 
@@ -989,7 +990,7 @@ class GLLVAMPyTorchEngine:
     ) -> Tuple[List[Tuple[torch.Tensor, Dict[str, Any]]], torch.Tensor, Any]:
         """Nodes of its own for each unit, around its posterior mode: ([(z [B, Q, d], class)], log weights [B, S], modes)."""
         if self.d_theta > 0 and self.Z_t is None:
-            raise RuntimeError(f"cvb() integrates at most 3 latent dimensions of a unit (got {self.d_theta}); use iwvi() or gibbs().")
+            raise RuntimeError(f"theta = 'exact' integrates at most 3 latent dimensions of a unit (got {self.d_theta}); use theta = 'normal'.")
         grids, log_w, modes = [], [], []
         for c, kw in enumerate(self._classes()):
             if self.d_theta == 0:
@@ -2157,7 +2158,7 @@ class GLLVAMPyTorchEngine:
                 h0[a:b] = 0.0
         return u0, h0
 
-    def fit(self, method: str = "cvb", compile: Any = "auto", **kwargs: Any) -> FitResult:
+    def fit(self, method: str = "variational", compile: Any = "auto", **kwargs: Any) -> FitResult:
         """Run a solver of the registry; `kwargs` are its own arguments, and one it does not know is an error."""
         if method not in SOLVER_REGISTRY:
             raise ValueError(f"Unknown solver '{method}'. Registered solvers: {sorted(SOLVER_REGISTRY)}.")
@@ -2182,3 +2183,4 @@ from .solvers_mml import solve_mml  # noqa: E402,F401
 from .solvers_vi import solve_amvi, solve_gvaq, solve_iwvi  # noqa: E402,F401
 
 register_solver("iwvi")(solve_iwvi)
+from .variational import solve_variational  # noqa: E402,F401

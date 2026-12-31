@@ -14,7 +14,7 @@ This plugin writes its own optimisation loop, so it uses `VariationalProblem` in
 The network is a restriction: it cannot reach every (mu_i, L_i). The last step therefore frees them for a few L-BFGS
 iterations. `amortization_gap` in the diagnostics is what that step gains.
 
-The same idea in the package: iwvi(amortized = TRUE).
+The same idea in the package: variational(theta = "normal", amortized = TRUE).
 """
 
 import torch

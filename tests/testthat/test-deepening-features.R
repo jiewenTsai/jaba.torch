@@ -2,7 +2,7 @@
 # A1 (a nonlinear predictor is refused), A2 (iwvi amortized=TRUE), B1 (R nn_monotone + auto Louis-GGN),
 # B2 (iwvi QMC marginal SE), B3 (jaba_data wide->long), B4 (align = TRUE).
 
-test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() to louis_ggn", {
+test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes variational() to louis_ggn", {
   skip_if_no_jaba_py()
   set.seed(901)
   N <- 160L; J <- 6L; H <- 3L
@@ -24,14 +24,14 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes cvb() 
     y     ~ bernoulli(logit = eta) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  f <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 150L, seed = 1L))
+  f <- jaba.graph::fit(g, variational(n_points = 9L, draws = 150L, seed = 1L))
   expect_true(f$converged)
   expect_identical(f$diagnostics$curvature_used, "louis_ggn")
   expect_true(all(is.finite(coef(f))))
   expect_gt(cor(f$unit_scores$mean[, 1], th), 0.70)
 })
 
-test_that("A1: iwvi(K = 1, rule = 'gh') refuses a nonlinear predictor", {
+test_that("A1: variational(theta = 'normal', K = 1, rule = 'gh') refuses a nonlinear predictor", {
   skip_if_no_jaba_py()
   set.seed(902)
   N <- 100L; J <- 5L; H <- 2L
@@ -49,11 +49,11 @@ test_that("A1: iwvi(K = 1, rule = 'gh') refuses a nonlinear predictor", {
     y     ~ bernoulli(logit = eta) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  expect_error(jaba.graph::fit(g, iwvi(K = 1L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L)), "linear in the latent")
-  expect_true(jaba.graph::fit(g, iwvi(K = 8L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L))$converged)
+  expect_error(jaba.graph::fit(g, variational(theta = "normal", K = 1L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L)), "linear in the latent")
+  expect_true(jaba.graph::fit(g, variational(theta = "normal", K = 8L, rule = "gh", n_points = 9L, draws = 100L, seed = 1L))$converged)
 })
 
-test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TRUE) work cleanly", {
+test_that("A2 + B2 + B4: variational(theta = 'normal', amortized=TRUE), QMC marginal SE, and variational(align=TRUE) work cleanly", {
   skip_if_no_jaba_py()
   set.seed(903)
   N <- 200L; J <- 8L
@@ -71,11 +71,11 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
   })
   g <- jaba.graph::jaba_graph(m, d)
 
-  fc <- jaba.graph::fit(g, cvb(n_points = 11L, draws = 300L, align = TRUE, seed = 1L))
+  fc <- jaba.graph::fit(g, variational(n_points = 11L, draws = 300L, align = TRUE, seed = 1L))
   expect_true(fc$converged)
   expect_true(isTRUE(fc$diagnostics$alignment$applied))
 
-  fi <- jaba.graph::fit(g, iwvi(K = 16L, rule = "mc", batch_size = 100L, max_iter = 350L, draws = 300L, seed = 1L))
+  fi <- jaba.graph::fit(g, variational(theta = "normal", K = 16L, rule = "mc", batch_size = 100L, max_iter = 350L, draws = 300L, seed = 1L))
   expect_true(fi$converged)
   expect_identical(fi$diagnostics$se_method, "qmc_marginal_hess")
   expect_gt(cor(coef(fi), coef(fc)), 0.995)
@@ -83,7 +83,7 @@ test_that("A2 + B2 + B4: iwvi(amortized=TRUE), QMC marginal SE, and cvb(align=TR
   expect_gt(se_ratio, 0.90)
   expect_lt(se_ratio, 1.10)
 
-  fa <- jaba.graph::fit(g, iwvi(amortized = TRUE, n_points = 11L, hidden = 32L, max_iter = 150L, batch_size = 100L, polish = 15L, draws = 200L, seed = 1L))
+  fa <- jaba.graph::fit(g, variational(theta = "normal", amortized = TRUE, n_points = 11L, hidden = 32L, max_iter = 150L, batch_size = 100L, polish = 15L, draws = 200L, seed = 1L))
   expect_true(fa$converged)
   expect_true(fa$diagnostics$amortized)
   expect_gt(cor(coef(fa), coef(fc)), 0.99)
@@ -108,11 +108,11 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
     y     ~ bernoulli(logit = eta) |> manifest()
   })
   g_hcm <- jaba.graph::jaba_graph(m_hcm, d)
-  f_cvb <- jaba.graph::fit(g_hcm, cvb(n_points = 11L, draws = 200L, seed = 1L))
+  f_cvb <- jaba.graph::fit(g_hcm, variational(n_points = 11L, draws = 200L, seed = 1L))
   expect_true(f_cvb$converged)
   expect_true(all(is.finite(coef(f_cvb))))
 
-  expect_error(jaba.graph::fit(g_hcm, iwvi(K = 1L, rule = "gh", n_points = 11L, draws = 150L, seed = 1L)), "linear in the latent")
+  expect_error(jaba.graph::fit(g_hcm, variational(theta = "normal", K = 1L, rule = "gh", n_points = 11L, draws = 150L, seed = 1L)), "linear in the latent")
 
   # Also check log(cosh(...)) directly
   m_hcm2 <- jaba.graph::jaba_model({
@@ -122,7 +122,7 @@ test_that("Unfolding IRT (Hyperbolic Cosine Model with log_cosh / log(cosh)) wor
     eta   <- log(cosh(rho[item])) - log(cosh(theta[person] - delta[item]))
     y     ~ bernoulli(logit = eta) |> manifest()
   })
-  f_cosh <- jaba.graph::fit(jaba.graph::jaba_graph(m_hcm2, d), cvb(n_points = 11L, draws = 100L, seed = 1L))
+  f_cosh <- jaba.graph::fit(jaba.graph::jaba_graph(m_hcm2, d), variational(n_points = 11L, draws = 100L, seed = 1L))
   expect_true(f_cosh$converged)
   expect_equal(as.numeric(logLik(f_cvb)), as.numeric(logLik(f_cosh)), tolerance = 1e-4)
 })
@@ -140,8 +140,8 @@ test_that("PyTorch 2.x compile = TRUE matches eager mode to machine precision in
     y     ~ bernoulli(logit = theta[person] - b[item]) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  f_off <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 150L, seed = 1L, compile = FALSE))
-  f_on  <- jaba.graph::fit(g, cvb(n_points = 9L, draws = 150L, seed = 1L, compile = TRUE))
+  f_off <- jaba.graph::fit(g, variational(n_points = 9L, draws = 150L, seed = 1L, compile = FALSE))
+  f_on  <- jaba.graph::fit(g, variational(n_points = 9L, draws = 150L, seed = 1L, compile = TRUE))
   expect_true(f_on$converged)
   expect_true(isTRUE(f_on$diagnostics$torch_compile))
   expect_false(isTRUE(f_off$diagnostics$torch_compile))
@@ -165,8 +165,8 @@ test_that("Sparse Louis-GGN and predict_curve() work end-to-end in jaba.torch", 
     y     ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  f_dense  <- jaba.graph::fit(g, cvb(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "off", draws = 150L, seed = 1L))
-  f_sparse <- jaba.graph::fit(g, cvb(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "on",  draws = 150L, seed = 1L))
+  f_dense  <- jaba.graph::fit(g, variational(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "off", draws = 150L, seed = 1L))
+  f_sparse <- jaba.graph::fit(g, variational(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "on",  draws = 150L, seed = 1L))
   expect_true(f_sparse$converged)
   expect_true(isTRUE(f_sparse$diagnostics$sparse_curvature))
   expect_true(isTRUE(f_sparse$diagnostics$banded_cholesky))

@@ -161,7 +161,7 @@ def _handle_predict_curve(req: Dict[str, Any]) -> Dict[str, Any]:
     if not fid or fid not in _FIT_CACHE:
         raise RuntimeError(
             f"predict_curve: fit_id '{fid}' is not cached in the active worker "
-            "(the worker may have been restarted or >8 newer fits were run). Refit with cvb() first."
+            "(the worker may have been restarted or >8 newer fits were run). Fit again first."
         )
     eng, res = _FIT_CACHE[fid]
     outcome = req.get("outcome")
