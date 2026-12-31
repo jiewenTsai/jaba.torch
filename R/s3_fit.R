@@ -73,7 +73,7 @@ torch_print_problem <- function(x) {
   how <- c(theta = d$theta, parameters = d$parameters, hyper = d$hyper)
   if (!is.null(cut <- d$cut)) {
     who <- paste0("`", cut$vars, "`", collapse = ", ")
-    cat(sprintf("Two fits, not the posterior of the whole model:\n  1. %s, without `%s`\n  2. the rest, given %s at %d of its values\n%s\n",
+    cat(sprintf(paste0("Two fits, not the posterior of the whole model:\n  1. %s, ", if (identical(cut$do, "given")) "from" else "without", " `%s`\n  2. the rest, given %s at %d of its values\n%s\n"),
       who, cut$from, who, cut$points, if (x$converged) "converged" else "NOT converged"))
     return(invisible())
   }

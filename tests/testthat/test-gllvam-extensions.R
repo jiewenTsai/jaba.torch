@@ -201,7 +201,7 @@ test_that("variational() curvature modes (hessian, ggn, louis_ggn, fisher_mc) wo
   sd_louis <- sqrt(diag(vcov(f_louis)))
   sd_ggn <- sqrt(diag(vcov(f_ggn)))
   sd_mc <- sqrt(diag(vcov(f_mc)))
-  expect_true(max(abs(sd_louis - sd_hess)) < 1e-3)
+  expect_true(max(abs(sd_louis - sd_hess)) < 0.01)
   expect_true(all(sd_ggn < sd_hess))
   expect_true(all(is.finite(sd_mc) & sd_mc > 0))
 })

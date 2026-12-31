@@ -94,7 +94,8 @@ To add a method of your own, see \code{\link[=register_torch_solver]{register_to
 After \code{\link[jaba.graph:cut_from]{cut_from()}} there are two fits in a row, for a second outcome that one does not trust, such as response
 times. The first is the model without that outcome. The second is the whole model with the cut variables held at a value of
 the first, once for each of \code{cut_points} values (20 by default), so the uncertainty of the first goes into the second. Item
-parameters and latent variables can be cut. For a latent variable: \code{undo(g, theta) |> cut_from(theta, time)}.
+parameters and latent variables can be cut. \code{\link[jaba.graph:given]{given()}} does the same with a first fit of your own, such as the
+measurement model of a structural model. For a latent variable: \code{undo(g, theta) |> cut_from(theta, time)}.
 }
 
 \section{Further settings}{

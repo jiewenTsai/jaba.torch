@@ -23,7 +23,7 @@ test_that("a negative loading is found although all loadings start positive", {
   }
 })
 
-test_that("estimates that stay at the mode of a skewed posterior come with a warning that names them", {
+test_that("a posterior far from normal comes with a warning that names the variables", {
   skip_if_not(jaba_py_available())
   set.seed(1)
   N <- 300L; J <- 5L
@@ -36,6 +36,24 @@ test_that("estimates that stay at the mode of a skewed posterior come with a war
     y ~ bernoulli(p = g[item] + (1 - g[item]) * plogis(a[item] * theta[person] - b[item])) |> manifest()
   })
   expect_warning(f <- suppressMessages(jaba.graph::fit(jaba.graph::jaba_graph(m, jaba.graph::jaba_data(y)), variational(seed = 1))), "far from normal")
-  expect_false(f$diagnostics$mean_corrected)
-  expect_gt(f$diagnostics$off_centre, 0.2)
+  expect_true(f$diagnostics$mean_corrected)
+})
+
+test_that("a category that few chose: the centre and the width follow the posterior, whatever the seed", {
+  skip_if_not(jaba_py_available())
+  set.seed(9)
+  N <- 200L; J <- 5L
+  th <- rnorm(N)
+  y <- matrix(findInterval(outer(th, rep(1, J)) + rlogis(N * J), c(-1, 1, 1.02)) + 1L, N)
+  m <- jaba.graph::jaba_model({
+    a ~ lognormal(0, 0.5, dim = J)
+    k ~ normal(0, 3, dim = c(J, 3)) |> ordered()
+    theta ~ normal(0, 1, dim = N) |> latent()
+    y ~ ordered_logistic(a[item] * theta[person], k[item, ]) |> manifest()
+  })
+  g <- jaba.graph::jaba_graph(m, jaba.graph::jaba_data(y))
+  one <- suppressMessages(suppressWarnings(jaba.graph::fit(g, variational(seed = 1, draws = 20000))))
+  two <- suppressMessages(suppressWarnings(jaba.graph::fit(g, variational(seed = 2, draws = 20000))))
+  expect_true(one$diagnostics$mean_corrected)
+  expect_lt(max(abs(coef(one) - coef(two)) / sqrt(diag(vcov(one)))), 0.05)
 })

@@ -268,6 +268,18 @@ def half_logdet(L_perm: Any) -> float:
     return float(np.sum(np.log(L_perm.cb[0] if isinstance(L_perm, BandedCholeskyFactor) else np.diag(L_perm))))
 
 
+def scale_factor(factor: Tuple[Any, np.ndarray], d: np.ndarray) -> Tuple[Any, np.ndarray]:
+    """The factor of D^-1 H D^-1: the draws of `sample_from_rcm_cholesky()` times d."""
+    L, perm = factor
+    w = 1.0 / d[perm]
+    if not isinstance(L, BandedCholeskyFactor):
+        return L * w[:, None], perm
+    cb = L.cb.copy()
+    for k in range(L.bw + 1):
+        cb[k, : L.q - k] *= w[k:]
+    return BandedCholeskyFactor(cb, L.bw, L.q), perm
+
+
 def whiten_gradient(L_perm: Any, perm: np.ndarray, g: np.ndarray) -> np.ndarray:
     """Gradient with respect to the x of `unwhiten()`."""
     if isinstance(L_perm, BandedCholeskyFactor):

@@ -20,12 +20,12 @@ from scipy import linalg, optimize, stats
 
 from .engine import FitResult, GLLVAMPyTorchEngine, register_solver
 from .ops import _LOG_2PI, _lagrange_weights, gh_grid_nd, psis_smooth_log_weights
-from .solvers_vi import _distance, pack_fit_result, settle
+from .solvers_vi import _NOT_FINITE, _distance, pack_fit_result, settle
 from .sparse_hess import (
     BandedCholeskyFactor,
-    half_logdet,
     rcm_cholesky,
     sample_from_rcm_cholesky,
+    scale_factor,
     solve_from_rcm_cholesky,
     unwhiten,
     whiten_gradient,
@@ -55,7 +55,6 @@ class NormalLayer:
         self.curvature_args = curvature_args
         self.factor: Optional[Factor] = None
         self.z: Any = None
-        self.wanted = np.zeros(eng.q_u)  # the first step from the mode towards the mean, in sds
         if eng.d_theta > 0:
             zero = lambda: torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device)  # noqa: E731
             self.z = [zero() for _ in range(eng.C_classes)] if eng.C_classes > 1 else zero()
@@ -120,65 +119,45 @@ class NormalLayer:
         ok = ok and meta["damping_added"] <= 1e-3  # a mode has positive curvature
         return Peak(h, u, new, -float(value) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet, z, ok)
 
-    def _pairs(self, factor: Factor) -> np.ndarray:
-        eps = sample_from_rcm_cholesky(*factor, np.zeros(self.eng.q_u), 32, np.random.default_rng(self.seed))
-        return np.vstack([eps, -eps])
+    def best(self, peak: Peak) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+        """(shift m, scales d, how it went) of the normal u = mode + m + d * e, e ~ N(0, H^-1), with the smallest E_q[loss] - log|d|:
+        the variational normal with the correlations of the curvature at the mode.
 
-    def mean_shift(self, peak: Peak) -> Tuple[np.ndarray, float]:
-        """Shift from the mode to the mean m of the Gaussian q(u) = N(m, H^-1) that solves E_q[grad] = 0.
-
-        Two steps of m <- m - H^-1 E_q[grad] (Khan & Rue, 2023, eq. 12, with H held), antithetic draws.
-        No shift when the second step is not shorter: then the steps do not converge (a weakly identified model).
-        Also returns E_q[loss] at the mode, for the test in `mean()`.
+        The mean is over one set of mirrored Sobol points, moved so that their covariance is exactly H^-1. The function of (m, d) is
+        then an ordinary one (a sample average approximation), and has no error when the posterior is normal.
         """
-        shift = np.zeros(self.eng.q_u)
-        if self.eng.q_u == 0 or self.meta["curvature_used"] != "hessian" or self.meta["damping_added"] > 0.0:
-            return shift, 0.0
-        length, loss_mode = np.inf, None
-        draws = self._pairs(peak.factor)
-        for _ in range(2):
+        eng, (q, factor) = self.eng, (self.eng.q_u, peak.factor)
+        if q == 0 or self.meta["curvature_used"] != "hessian" or self.meta["damping_added"] > 0.0:
+            return np.zeros(q), np.ones(q), {"mean_corrected": False, "not_normal": []}
+        unif = torch.quasirandom.SobolEngine(q, scramble=True, seed=0).draw(max(32, q + 8), dtype=torch.float64).numpy()
+        x = stats.norm.ppf(np.clip(unif, 1e-9, 1.0 - 1e-9)).T
+        x = linalg.solve_triangular(linalg.cholesky(x @ x.T / x.shape[1], lower=True), x, lower=True)
+        e = unwhiten(*factor, np.hstack([x, -x])).T
+
+        def loss(at: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
+            m, d = unwhiten(*factor, at[:q]), np.exp(at[q:])
             try:
-                ev = [self.eng.eval_neg_log_post(peak.u + shift + e, peak.h, z_cache=peak.z, newton_steps=3) for e in draws]
-            except torch.linalg.LinAlgError:  # a draw where a unit has no posterior
-                ev = []
-            if not ev or not all(np.isfinite(v[0]) and np.isfinite(v[1]).all() for v in ev):  # too weakly identified for the steps
-                self.wanted[:] = np.inf
-                return np.zeros(self.eng.q_u), 0.0
-            loss_mode = float(np.mean([v[0] for v in ev])) if loss_mode is None else loss_mode
-            g = np.mean([v[1] for v in ev], axis=0)
-            step = solve_from_rcm_cholesky(*peak.factor, g)
-            if not shift.any():
-                self.wanted = np.abs(step) / np.sqrt(np.mean(draws**2, axis=0))
-            if not step @ g < length:
-                return np.zeros(self.eng.q_u), loss_mode
-            length = step @ g
-            shift = shift - step
-        return shift, loss_mode
+                ev = [eng.eval_neg_log_post(peak.u + m + d * ei, peak.h, z_cache=peak.z, newton_steps=3) for ei in e]
+            except torch.linalg.LinAlgError:  # a unit has no posterior there
+                return _NOT_FINITE, np.zeros(2 * q), np.zeros_like(e)
+            value, g = np.mean([v[0] for v in ev]) - at[q:].sum(), np.array([v[1] for v in ev])
+            if not (np.isfinite(value) and np.isfinite(g).all()):
+                return _NOT_FINITE, np.zeros(2 * q), np.zeros_like(e)
+            return float(value), np.concatenate([whiten_gradient(*factor, g.mean(axis=0)), np.mean(g * e, axis=0) * d - 1.0]), g
 
-    def mean(self, peak: Peak, shift: np.ndarray, loss_mode: Optional[float] = None) -> Tuple[np.ndarray, Factor]:
-        """(mean, factor of the curvature there). The mode stays when the curvature at the mean is not positive or, with
-        `loss_mode`, when the variational bound -E_q[loss] - log|H| / 2 is not higher at the mean."""
-        if shift.any():
-            u = peak.u + shift
-            factor, _, meta = self.factor_at(u, peak.h, peak.z)
-            better = meta["damping_added"] == 0.0
-            if better and loss_mode is not None:
-                loss = np.mean([
-                    self.eng.eval_neg_log_post(u + e, peak.h, z_cache=peak.z, need_grad=False, newton_steps=3)[0] for e in self._pairs(factor)
-                ])
-                better = loss + half_logdet(factor[0]) < loss_mode + half_logdet(peak.factor[0])
-            if better:
-                return u, factor
-        return peak.u, peak.factor
-
-    def off_centre(self, moved: bool) -> Dict[str, Any]:
-        """The variables that stay at the mode although their mean is elsewhere, and how far, in sds.
-
-        In 139 fits of 14 models beside NUTS, all 27 that did not move were off by 0.26 to 1.3 sds, the 112 others by 0.3 at most.
-        """
-        far = {} if moved else {str(b["var"]): float(self.wanted[i:j].max()) for b, i, j, _ in self.eng.u_slices if j > i}
-        far = {k: v for k, v in far.items() if v > 0.2}
-        return {"not_normal": sorted(far), "off_centre": max(far.values(), default=0.0)}
+        res = optimize.minimize(lambda at: loss(at)[:2], np.zeros(2 * q), method="L-BFGS-B", jac=True, options={"gtol": 1e-2, "maxiter": 60})
+        m, d = unwhiten(*factor, res.x[:q]), np.exp(res.x[q:])
+        value, _, g = loss(res.x)
+        if value >= _NOT_FINITE:
+            return np.zeros(q), np.ones(q), {"mean_corrected": False, "not_normal": sorted({str(b["var"]) for b, i, j, _ in eng.u_slices if j > i})}
+        # The gradient at a point less that of the normal, as a distance in sds: 0 for a normal posterior
+        left = np.array([solve_from_rcm_cholesky(*scale_factor(factor, d), gi) for gi in g]) - d * e
+        left = np.sqrt(np.mean(left**2, axis=0)) / (d * np.sqrt(np.mean(e**2, axis=0)))
+        # Beside NUTS, 179 fits of 6 models: with a mean below 0.33 no estimate was off by more than 0.2 sd. The limit is from one
+        # half of the fits, and holds in the other
+        rms = float(np.sqrt(np.mean(left**2)))
+        far = [str(b["var"]) for b, i, j, _ in eng.u_slices if j > i and np.sqrt(np.mean(left[i:j] ** 2)) > 0.33] if rms > 0.33 else []
+        return m, d, {"mean_corrected": True, "not_normal": sorted(set(far)), "not_normal_by": rms, "normal_steps": int(res.nfev)}
 
 
 # --- Integrators over h: nodes in the coordinates of p(h | y), centre h_hat and spread S ---
@@ -369,7 +348,8 @@ def solve_cvb(
         while (other := eng.better_signs(peak.u, peak.h)) is not None:
             layer = new_layer()
             peak = layer.mode(np.zeros(0), other[0], 250)
-        mean, factor = layer.mean(peak, *layer.mean_shift(peak))
+        shift, scale, normal = layer.best(peak)
+        mean, factor = peak.u + shift, scale_factor(peak.factor, scale)
         draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
@@ -382,12 +362,12 @@ def solve_cvb(
         ok = H_h is not None and found["converged"]
         peak = over.mode(h_hat, None)
         H_h = np.eye(eng.dim_h) if H_h is None else H_h
-        mean = layer.mean(peak, *layer.mean_shift(peak))[0]
-        shift = mean - peak.u
+        shift, scale, normal = layer.best(peak)
+        mean = peak.u + shift
 
         def evaluate(h_vec: np.ndarray, max_iter: int) -> Tuple[float, np.ndarray, Factor, bool]:
             p = layer.mode(h_vec, peak.u, max_iter)
-            return (p.log_prob, *layer.mean(p, shift), p.ok)
+            return p.log_prob, p.u + shift, scale_factor(p.factor, scale), p.ok
 
         draws_u, draws_h, log_ev, info = integrate_h(
             evaluate, peak.h, H_h, peak.log_prob, outer_method, outer_n_points, outer_draws, k_stop, draws, rng
@@ -411,8 +391,7 @@ def solve_cvb(
             **info,
             **eng.node_quality(mean, peak.h, peak.z),
             "distance_sd": distance,
-            "mean_corrected": bool((mean != peak.u).any()),
-            **layer.off_centre(moved=bool((mean != peak.u).any())),
+            **normal,
             **layer.meta,
         },
     )
