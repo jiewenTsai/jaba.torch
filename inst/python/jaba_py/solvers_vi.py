@@ -361,28 +361,50 @@ def settle(
 ) -> Tuple[np.ndarray, Dict[str, Any], Optional[Tuple[np.ndarray, Dict[str, Any]]]]:
     """The outer search with psi at one point: a minimum of `fg`, how it was found, and the curvature there.
 
-    The inner layers are solved inside `fg`. `moved(x)`: did they change their nodes at x? Then the search goes on from there.
+    With a curvature H the steps are natural gradient steps: L-BFGS-B searches in the coordinates y of x + |H|^-1/2 y, where the
+    loss is close to round, and H is renewed every few iterations. The inner layers are solved inside `fg`. `moved(x)`: did they
+    change their nodes at x? Then the search goes on from there.
     """
-    saddles = 0
-    while True:
+    if curvature is None or len(x) == 0:
         x, fit = minimise(fg, x, max_iter)
-        fit["saddles_left"] = saddles
+        while moved(x):
+            x, fit = minimise(fg, x, max_iter)
+        return x, {**fit, "saddles_left": 0}, None
+    H, saddles, nit, nfev = curvature(x), 0, 0, 0
+    while True:
+        ev, U = np.linalg.eigh(H[0])
+        W = U / np.sqrt(np.maximum(np.abs(ev), 1e-6 * max(1.0, abs(ev[-1]))))
+        start = x
+
+        def rounded(y: np.ndarray) -> Tuple[float, np.ndarray]:
+            value, g = fg(start + W @ y)
+            return value, W.T @ g
+
+        y, fit = minimise(rounded, np.zeros(len(x)), min(8, max(1, max_iter - nit)))
+        x, nit, nfev = start + W @ y, nit + fit["nit"], nfev + fit["nfev"]
+        fit["grad"] = np.linalg.solve(W.T, fit["grad"])
+        fit.update(
+            nit=nit, nfev=nfev, max_iter_used=int(max_iter), saddles_left=saddles, max_grad=float(np.max(np.abs(fit["grad"]))),
+            hit_max_iter=nit >= max_iter, converged=False,
+        )
         if not np.isfinite(fit["loss"]):
             return x, fit, None
-        if moved(x):
+        if moved(x) and nit < max_iter:
+            H = curvature(x)
             continue
-        H = curvature(x) if curvature is not None and len(x) else None
-        if H is None:
-            return x, fit, None
+        H = curvature(x)
+        ev, U = np.linalg.eigh(H[0])
+        fit["min_curvature"] = float(ev[0])
+        fit["newton_decrease"] = float(np.sum((U.T @ fit["grad"]) ** 2 / np.maximum(ev, 1e-6)) / 2.0)
+        fit["distance_sd"] = math.sqrt(2.0 * fit["newton_decrease"] / len(x))
+        if fit["newton_decrease"] > 1e-8 and fit["nit"] < max_iter and y.any():
+            continue
         v = downhill(H[0])
         if v is None or saddles == 3:
             # A minimum: it does not bend down, no direction is flat (a parameter that runs off, or a rotation), and a Newton
             # step would lower the loss by less than 1e-3
-            ev, U = np.linalg.eigh(H[0])
-            fit["min_curvature"] = float(ev[0])
-            fit["newton_decrease"] = float(np.sum((U.T @ fit["grad"]) ** 2 / np.maximum(ev, 1e-6)) / 2.0)
-            fit["distance_sd"] = math.sqrt(2.0 * fit["newton_decrease"] / len(x))
             fit["converged"] = bool(v is None and ev[0] > 1e-6 and fit["newton_decrease"] < 1e-3)
+            fit["hit_max_iter"] = bool(fit["hit_max_iter"] and not fit["converged"])
             return x, fit, H
         x, saddles = x + 0.5 * v, saddles + 1
 
@@ -705,8 +727,9 @@ def _solve_iwvi_layers(eng: GLLVAMPyTorchEngine, K: int, max_iter: Optional[int]
     prob, _, how = _setup_1d(eng, "full" if cov == "auto" and eng.d_theta > 1 else cov, seed, "auto")
     units = NormalUnits(prob, how["rule_1d"], how["chunks"])
     q, n_max = prob.q_u, max_iter or 500
-    psi, first = minimise(
+    psi, first, _ = settle(
         lambda x: prob._value_and_grad(how["loss"], x, units(x), how["chunks"], free_phi=False)[:2], prob._start()[0], n_max,
+        lambda x: _schur_curvature(eng, how["loss"], x, units(x), how["rule_1d"]),
     )
     phi = units(psi)
     K = 2 * max(1, (K + 1) // 2)
@@ -745,7 +768,7 @@ def _solve_iwvi_layers(eng: GLLVAMPyTorchEngine, K: int, max_iter: Optional[int]
     return prob._finish(
         psi, phi, -prob._value_and_grad(new_loss, psi, phi, new_chunks, free_phi=False)[0], fit["converged"] and units.solved, draws,
         {
-            "rule": "mc", "objective": "iwvi", "optimizer": "natural gradient, lbfgs", "K": K, "ess_min": float(ess.min()),
+            "rule": "mc", "objective": "iwvi", "optimizer": "natural gradient", "K": K, "ess_min": float(ess.min()),
             "ess_median": float(ess.median()), "first_nit": first["nit"],
             **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease", "distance_sd") if k in fit},
         },
@@ -1017,6 +1040,8 @@ class NormalUnits:
         m, S, eye = self.m[part], self.S[part], torch.eye(self.prob.d_theta, device=self.prob.device)
         with torch.no_grad():
             lines = self._linear(env, idx)
+        at = torch.arange(len(m), device=m.device)  # the units that still move; the others leave
+        done_m, done_S, worst = m.clone(), S.clone(), 0.0
         rate, last = torch.ones((len(m), 1), device=m.device), torch.full((len(m), 1), torch.inf, device=m.device)
         for it in range(max_iter):
             P, g = eye.expand(len(m), -1, -1).clone(), -m
@@ -1039,10 +1064,18 @@ class NormalUnits:
             last = size
             m, S = m + rate * step, S + rate.unsqueeze(2) * (new - S)
             self.steps += 1
-            if float(size.max()) < tol and not bool(bad.any()):
-                break
-        self.m[part], self.S[part] = m, S
-        return bool(float(size.max()) < 1e-5 and not bad.any())
+            moving = (size[:, 0] >= tol) | (bad > 0)
+            n = int(moving.sum())
+            if n < 0.8 * len(m) or it == max_iter - 1:
+                done_m[at], done_S[at] = m, S
+                if n == 0:
+                    break
+                worst = max(float(size[moving].max()), float("inf") if bool(bad.any()) else 0.0)
+                part_of = lambda v: v[moving] if isinstance(v, torch.Tensor) and v.ndim >= 3 and v.shape[0] == len(moving) else v
+                lines = [({k: {n: part_of(v) for n, v in x.items()} if k == "extra" else part_of(x) for k, x in read.items()}, o[moving], c[moving]) for read, o, c in lines]
+                at, m, S, rate, last = at[moving], m[moving], S[moving], rate[moving], last[moving]
+        self.m[part], self.S[part] = done_m, done_S
+        return n == 0 or worst < 1e-5
 
     def __call__(self, psi: np.ndarray) -> np.ndarray:
         """phi at the solution for psi. It starts from the last solution."""
@@ -1085,7 +1118,7 @@ def solve_gvaq(
     return prob._finish(
         psi, phi, -fit["loss"], fit["converged"] and units.solved, draws,
         {
-            "rule": "gh", "objective": "gvaq", "optimizer": "natural gradient, lbfgs", "n_points": eng.n_points, "inner_steps": units.steps,
+            "rule": "gh", "objective": "gvaq", "optimizer": "natural gradient", "n_points": eng.n_points, "inner_steps": units.steps,
             **{k: fit[k] for k in ("nit", "max_iter_used", "hit_max_iter", "max_grad", "saddles_left", "min_curvature", "newton_decrease", "distance_sd") if k in fit},
         },
         **how,

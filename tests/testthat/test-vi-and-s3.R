@@ -71,7 +71,7 @@ test_that("variational(theta = 'normal', rule = 'gh') match variational() tightl
   expect_identical(fq1$diagnostics$objective, "gvaq")
   expect_identical(fq2$diagnostics$objective, "gvaq")
   expect_identical(fq_iw$diagnostics$objective, "iwvi_gh")
-  expect_identical(fq1$diagnostics$optimizer, "natural gradient, lbfgs")
+  expect_identical(fq1$diagnostics$optimizer, "natural gradient")
   expect_equal(fq1$log_lik, fq2$log_lik, tolerance = 1e-6)
   expect_gte(fq_iw$log_lik, fq1$log_lik - 1e-4)
   expect_error(stats::logLik(fq1), "variational")
