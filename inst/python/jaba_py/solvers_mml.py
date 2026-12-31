@@ -76,8 +76,7 @@ def solve_mml(eng: GLLVAMPyTorchEngine, max_iter: Optional[int] = None, draws: i
     natural = lambda x: eng._to_natural_batch(x[:, :q], x[:, q:])
     res.estimate = natural(x[None])[0]
     if H is not None:
-        eps = 1e-5 * np.eye(q + m)
-        J = (natural(x + eps) - natural(x - eps)).T / 2e-5
+        J = eng.natural_jacobian(x)
         res.vcov = J @ np.linalg.solve(H[0] + damping * np.eye(q + m), J.T)
         res.sd = np.sqrt(np.maximum(np.diag(res.vcov), 0.0))
     return res

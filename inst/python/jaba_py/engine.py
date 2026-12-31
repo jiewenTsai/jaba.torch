@@ -640,6 +640,14 @@ class GLLVAMPyTorchEngine:
 
         return param_env, lp_u, lp_h
 
+    def natural_jacobian(self, x: np.ndarray) -> np.ndarray:
+        """The derivative of the parameters on their own scale, in the order of `par_names`, in x = (u, h)."""
+        x_t = torch.tensor(x, dtype=torch.float64, device=self.device, requires_grad=True)
+        env, _, _ = self._unpack_env(x_t[: self.q_u], x_t[self.q_u :])
+        values = [env[blk["var"]] for blk, *_ in [*self.h_slices, *self.u_slices]]
+        flat = torch.cat([(v.permute(*range(v.ndim - 1, -1, -1)) if v.ndim > 1 else v).reshape(-1) for v in values])  # column-major, as in R
+        return grad_rows(flat, x_t, torch.eye(len(flat), device=self.device), len(flat)).cpu().numpy()
+
     def _to_natural_batch(self, draws_u: np.ndarray, draws_h: np.ndarray) -> np.ndarray:
         """
         Single-source-of-truth natural draw conversion: reuses the exact PyTorch `biject_block`

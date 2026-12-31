@@ -21,8 +21,9 @@ from scipy import optimize
 from .ast_eval import ast_linear_in, ast_names
 from .ops import _LOG_2PI, compiled_kernels, gh_grid_nd, maybe_compile, outcome_loglik_safe
 from .sparse_hess import (
-    eval_colored_hessian,
+    from_groups,
     grad_rows,
+    group_seeds,
     Coloring,
     distance2_coloring,
     rcm_cholesky,
@@ -580,19 +581,35 @@ class _Variational:
         chunks: Sequence[Optional[slice]], coloring: Any, draws: int,
     ) -> Tuple[np.ndarray, float]:
         """Normal draws of psi from the curvature at fixed phi, by differences of the gradient, u and h apart; the damping added."""
+        H, g = self._hessian(loss, psi, phi, chunks, coloring)
+        L, perm, _, damping = rcm_cholesky(H, return_info=True)
+        self.distance = _distance([(L, perm)], [g])
+        return sample_from_rcm_cholesky(L, perm, psi, draws, self.rng), damping
+
+    @compiled_kernels(False)  # torch.compile has no second derivatives
+    def _hessian(
+        self, loss: Callable[..., torch.Tensor], psi: np.ndarray, phi: np.ndarray, chunks: Sequence[Optional[slice]], coloring: Any = None,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """The Hessian and the gradient of a loss in psi = (u, h), phi held, by automatic differentiation.
+
+        Parameters of one group of the `coloring` of u do not meet, so one backward pass gives the rows of all of them. Without a
+        coloring only the rows of h are computed, and the block of u is left 0.
+        """
         q, m = self.q_u, self.dim_h
-
-        def grad(u: np.ndarray, h: np.ndarray) -> np.ndarray:
-            return self._value_and_grad(loss, np.concatenate([u, h]), phi, chunks, free_phi=False)[1]
-
-        u, h = psi[:q], psi[q:]
-        H_u = eval_colored_hessian(lambda x: grad(x, h)[:q], u, coloring)
-        H_h = eval_colored_hessian(lambda x: grad(u, x)[q:], h, distance2_coloring(np.ones((m, m), dtype=bool)), eps=1e-4)
-        factors = [rcm_cholesky(H, return_info=True) for H in (H_u, H_h)]
-        g = grad(u, h)
-        self.distance = _distance([(L, perm) for L, perm, *_ in factors], [g[:q], g[q:]])
-        x = [sample_from_rcm_cholesky(L, perm, mean, draws, self.rng) for (L, perm, *_), mean in zip(factors, (u, h))]
-        return np.hstack(x), max(f[3] for f in factors)
+        groups = np.zeros((0, q)) if coloring is None else group_seeds(q, coloring[2])
+        seeds = np.vstack([np.hstack([groups, np.zeros((len(groups), m))]), np.hstack([np.zeros((m, q)), np.eye(m)])])
+        psi_t, phi_t, seeds = self._tensor(psi).requires_grad_(), self._tensor(phi), self._tensor(seeds)
+        rows, g = torch.zeros_like(seeds), torch.zeros_like(psi_t)
+        for c, idx in enumerate(chunks):
+            out = torch.autograd.grad(loss(psi_t, phi_t if idx is None else phi_t[idx], idx, c == 0), psi_t, create_graph=True)[0]
+            size = (self.n_units if idx is None else len(range(*idx.indices(self.n_units)))) * self.eng._max_r_ov * 64
+            rows, g = rows + grad_rows(out, psi_t, seeds, size), g + out.detach()
+        rows, H = rows.cpu().numpy(), np.zeros((q + m, q + m))
+        if len(groups):
+            H[:q, :q] = from_groups(coloring, rows[: len(groups), :q].T).toarray()
+        H[q:] = rows[len(groups) :]
+        H[:, q:] = H[q:].T
+        return 0.5 * (H + H.T), g.cpu().numpy()
 
     def _finish(
         self, psi: np.ndarray, phi: np.ndarray, log_evidence: float, converged: bool, draws: int, diagnostics: Dict[str, Any],
@@ -710,13 +727,14 @@ def _solve_iwvi_layers(eng: GLLVAMPyTorchEngine, K: int, max_iter: Optional[int]
         return torch.cat([z for z, _ in out]), torch.softmax(torch.cat([r for _, r in out]), dim=1)
 
     def curvature(x: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
-        H, g0 = np.zeros((len(x), len(x))), fg(x)[1]
+        H = np.zeros((len(x), len(x)))
         if q > 0:
             z, w = weights(x)
             seen = eng.has_obs_unit.to(torch.float64).unsqueeze(1)
             H[:q, :q] = eng._louis_hessian(x[:q], x[q:], frozen={"grids": [(z, {})], "r_post": w * seen, "shared": False})
-        for j in range(q, len(x)):
-            H[j] = H[:, j] = (fg(x + 1e-5 * (np.arange(len(x)) == j))[1] - g0) / 1e-5
+        if len(x) > q:
+            H_h = prob._hessian(loss, x, phi, chunks)[0]
+            H[q:], H[:, q:] = H_h[q:], H_h[:, q:]
         return 0.5 * (H + H.T), {"se_method": "louis"}
 
     psi, fit, H = settle(fg, psi, n_max, curvature)
