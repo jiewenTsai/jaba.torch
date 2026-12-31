@@ -84,7 +84,7 @@ With \code{parameters = "point"} the standard errors come from the curvature at 
 the scale of the model, as that of \code{ecm()}; with \code{theta = "normal"} in the unconstrained scale, such as the log of a slope.
 
 Random effects, the parameters whose mean or sd is another parameter, have no such point. They keep a normal distribution, and
-only the others are one point. \code{parameters = c(b = "normal")} does the same for a variable that you name.
+only the others are one point. They need no \code{integrate_out()}. When their posterior is too far from normal, a warning names them. \code{parameters = c(b = "normal")} does the same for a variable that you name.
 
 To add a method of your own, see \code{\link[=register_torch_solver]{register_torch_solver()}} and the commented plugins in
 \code{system.file("plugins", package = "jaba.torch")}.

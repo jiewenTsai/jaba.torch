@@ -55,6 +55,7 @@ class NormalLayer:
         self.curvature_args = curvature_args
         self.factor: Optional[Factor] = None
         self.z: Any = None
+        self.not_normal: List[str] = []  # variables whose posterior is too far from normal to move its centre
         if eng.d_theta > 0:
             zero = lambda: torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device)  # noqa: E731
             self.z = [zero() for _ in range(eng.C_classes)] if eng.C_classes > 1 else zero()
@@ -87,7 +88,10 @@ class NormalLayer:
         to_u = (lambda x: start + x) if factor is None else (lambda x: start + unwhiten(*factor, x))
 
         def loss(x: np.ndarray) -> Tuple[float, np.ndarray]:
-            value, g, _, self.z = eng.eval_neg_log_post(to_u(x), h, z_cache=self.z, need_grad=True)
+            value, g, _, z = eng.eval_neg_log_post(to_u(x), h, z_cache=self.z, need_grad=True)
+            if not (np.isfinite(value) and np.isfinite(g).all()):  # a step so long that the density is 0 there
+                return np.inf, np.zeros_like(x)
+            self.z = z
             return value, g if factor is None else whiten_gradient(*factor, g)
 
         # Near the mode of the last h a full step x - g is Newton's, and the gradient is the distance to the mode in posterior sds
@@ -95,7 +99,7 @@ class NormalLayer:
         ok = False
         while factor is not None and not ok:
             new_value, new_g = loss(x - g)
-            if not np.linalg.norm(new_g) < 0.5 * np.linalg.norm(g):
+            if not (np.isfinite(new_value) and np.linalg.norm(new_g) < 0.5 * np.linalg.norm(g)):
                 break
             x, value, g = x - g, new_value, new_g
             ok = bool(np.linalg.norm(g) < 1e-6)
@@ -129,6 +133,7 @@ class NormalLayer:
             return shift, 0.0
         length, loss_mode = np.inf, None
         draws = self._pairs(peak.factor)
+        sd = np.sqrt(np.mean(draws**2, axis=0))
         for _ in range(2):
             try:
                 ev = [self.eng.eval_neg_log_post(peak.u + shift + e, peak.h, z_cache=peak.z, newton_steps=3) for e in draws]
@@ -138,6 +143,8 @@ class NormalLayer:
             g = np.mean([v[1] for v in ev], axis=0)
             step = solve_from_rcm_cholesky(*peak.factor, g)
             if not step @ g < length:
+                far = np.abs(step) > 0.5 * sd
+                self.not_normal = sorted({str(b["var"]) for b, i, j, _ in self.eng.u_slices if far[i:j].any()})
                 return np.zeros(self.eng.q_u), loss_mode
             length = step @ g
             shift = shift - step
@@ -244,11 +251,10 @@ class HyperLayer:
     """-log p(y, h) with theta integrated out and u normal (Laplace): the layer of h. Without u, theta alone is integrated out.
 
     `prior` of h: "free", its density on the free scale; "natural", on the scale of the parameters themselves; "none".
-    With `exact = False` the curvature is `rough()` where that is positive: enough to place nodes, not for standard errors.
     """
 
-    def __init__(self, inside: NormalLayer, u: np.ndarray, prior: str = "free", exact: bool = True) -> None:
-        self.eng, self.inside, self.u, self.prior, self.exact = inside.eng, inside, u.copy(), prior, exact
+    def __init__(self, inside: NormalLayer, u: np.ndarray, prior: str = "free") -> None:
+        self.eng, self.inside, self.u, self.prior = inside.eng, inside, u.copy(), prior
 
     def mode(self, h: np.ndarray, curvature: Optional[str] = "hessian") -> Peak:
         p = self.inside.mode(h, self.u, max(180, 3 * self.eng.q_u), curvature)
@@ -277,15 +283,14 @@ class HyperLayer:
         h_t = torch.tensor(h, dtype=torch.float64, device=self.eng.device)
         if self.eng.q_u == 0:
             H = self.eng.marginal(self.u, h).curvature(h)
-        elif not self.exact and np.linalg.eigvalsh(R := self.rough(h))[0] > 1e-6:
-            return R
         else:
             u = self.mode(h).u
             H = self.eng.marginal(u, h).profile(np.concatenate([u, h]), hessian=True)
         return H + torch.func.hessian(self._less)(h_t).cpu().numpy()
 
     def rough(self, h: np.ndarray) -> np.ndarray:
-        """`curvature()` without the part of log|H_uu|: enough for the steps, and no third derivatives."""
+        """`curvature()` without the part of log|H_uu|: enough for the steps, and no third derivatives. Not for the width of
+        p(h | y): near a small sd of a random effect it is several times too flat."""
         if self.eng.q_u == 0:
             return self.curvature(h)
         q, h_t = self.eng.q_u, torch.tensor(h, dtype=torch.float64, device=self.eng.device)
@@ -327,7 +332,7 @@ def solve_cvb(
         draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
-        over = HyperLayer(layer, u, exact=False)
+        over = HyperLayer(layer, u)
         h_hat, found, H_h = settle(over, h, 50)
         ok = H_h is not None and found["converged"]
         peak = over.mode(h_hat, None)
@@ -362,6 +367,7 @@ def solve_cvb(
             **eng.node_quality(mean, peak.h, peak.z),
             "distance_sd": distance,
             "mean_corrected": bool((mean != peak.u).any()),
+            "not_normal": layer.not_normal,
             **layer.meta,
         },
     )

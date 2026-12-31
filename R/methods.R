@@ -34,7 +34,8 @@
 #' the scale of the model, as that of `ecm()`; with `theta = "normal"` in the unconstrained scale, such as the log of a slope.
 #'
 #' Random effects, the parameters whose mean or sd is another parameter, have no such point. They keep a normal distribution, and
-#' only the others are one point. `parameters = c(b = "normal")` does the same for a variable that you name.
+#' only the others are one point. They need no `integrate_out()`. When their posterior is too far from normal, a warning names them.
+#' `parameters = c(b = "normal")` does the same for a variable that you name.
 #'
 #' To add a method of your own, see [register_torch_solver()] and the commented plugins in
 #' `system.file("plugins", package = "jaba.torch")`.
@@ -164,6 +165,7 @@ method_for_graph.jaba_method_variational <- function(method, g) {
     method$objective <- NULL
   }
   if (!exact) caps$max_C <- 1L
+  caps$keeps_distributions <- TRUE  # of every parameter whose prior has unknowns
   method$capabilities <- utils::modifyList(method$capabilities, caps)
   method
 }
@@ -545,6 +547,11 @@ torch_fit_graph_core <- function(method, g) {
       ),
       call. = FALSE
     )
+  }
+  far <- unlist(res$diagnostics$not_normal)
+  if (length(far) > 0L) {
+    warning(sprintf("The posterior of %s is far from normal: the estimates are around the mode and can be off. Compare them with nuts().",
+      paste0("`", far, "`", collapse = " and ")), call. = FALSE)
   }
   arrays <- read_result_bin(out_bin, res$result_manifest)
   # The names and the order that all methods share

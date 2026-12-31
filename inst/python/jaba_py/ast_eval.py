@@ -26,6 +26,11 @@ def register_op(*names: str):
     return _dec
 
 
+@register_op(":")
+def _op_range(a, b):  # an index such as x[1:J]
+    return torch.arange(int(a), int(b) + 1, dtype=torch.float64)
+
+
 @register_op("exp")
 def _op_exp(x): return torch.exp(x)
 

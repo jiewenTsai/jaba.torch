@@ -454,35 +454,94 @@ def biject_block(
 # In these priors the elements are independent given the arguments
 ELEMENTWISE_PRIORS = {
     "normal", "lognormal", "half_normal", "student_t", "t", "half_t", "exponential", "gamma", "beta", "uniform", "flat",
+    "half_flat", "inv_gamma", "weibull", "logistic", "pc_sd", "pc_prec",
 }
 
 # The densities are those of torch.distributions; `x` is always inside the support, so its checks are off.
 
-def _torch_prior(make: Callable[..., td.Distribution], *default: float) -> Callable[..., torch.Tensor]:
-    """A prior from a torch distribution. `default` fills the arguments that the model left out, from the right."""
+def _torch_prior(make: Callable[..., td.Distribution], names: Tuple[str, ...], default: Tuple[float, ...]) -> Callable[..., torch.Tensor]:
+    """A prior from a torch distribution. `names` are torch's names in our order; `default` fills what the model left out."""
     def lp(x, nat, log_jac, args, aux_chol):
         full = list(args) + [x.new_tensor(v) for v in default[len(args):]]
-        return make(*full, validate_args=False).log_prob(x).sum() + log_jac
+        return make(**dict(zip(names, full)), validate_args=False).log_prob(x).sum() + log_jac
     return lp
 
 
-register_prior("normal")(_torch_prior(td.Normal, 0.0, 1.0))
-register_prior("lognormal")(_torch_prior(td.LogNormal, 0.0, 1.0))
-register_prior("half_normal")(_torch_prior(td.HalfNormal, 1.0))
-register_prior("gamma")(_torch_prior(td.Gamma, 2.0, 2.0))
-register_prior("exponential")(_torch_prior(td.Exponential, 1.0))
-register_prior("student_t", "t")(_torch_prior(td.StudentT, 3.0, 0.0, 1.0))
+# A new prior with independent elements is one line here (and its arguments in jaba.graph).
+_LOC_SCALE = ("loc", "scale")
+TORCH_PRIORS = {
+    "normal": (td.Normal, _LOC_SCALE, (0.0, 1.0)),
+    "lognormal": (td.LogNormal, _LOC_SCALE, (0.0, 1.0)),
+    "half_normal": (td.HalfNormal, ("scale",), (1.0,)),
+    "gamma": (td.Gamma, ("concentration", "rate"), (2.0, 2.0)),
+    "inv_gamma": (td.InverseGamma, ("concentration", "rate"), (2.0, 1.0)),
+    "exponential": (td.Exponential, ("rate",), (1.0,)),
+    "student_t": (td.StudentT, ("df", "loc", "scale"), (3.0, 0.0, 1.0)),
+    "t": (td.StudentT, ("df", "loc", "scale"), (3.0, 0.0, 1.0)),
+    "weibull": (td.Weibull, ("concentration", "scale"), (2.0, 1.0)),
+    "beta": (td.Beta, ("concentration1", "concentration0"), (2.0, 2.0)),
+}
+for _name, _row in TORCH_PRIORS.items():
+    register_prior(_name)(_torch_prior(*_row))
+
+
+@register_prior("logistic")
+def _prior_logistic(x, nat, log_jac, args, aux_chol):
+    """The logit of a uniform number, moved and scaled."""
+    unit = td.Uniform(torch.zeros_like(args[0]), torch.ones_like(args[0]), validate_args=False)
+    steps = [td.SigmoidTransform().inv, td.AffineTransform(args[0], args[1])]
+    return td.TransformedDistribution(unit, steps, validate_args=False).log_prob(x).sum() + log_jac
+
+
+@register_prior("pc_sd")
+def _prior_pc_sd(x, nat, log_jac, args, aux_chol):
+    """P(sd > u) = alpha (Simpson et al., 2017)."""
+    return td.Exponential(-torch.log(args[1]) / args[0], validate_args=False).log_prob(x).sum() + log_jac
+
+
+@register_prior("pc_prec")
+def _prior_pc_prec(x, nat, log_jac, args, aux_chol):
+    """The same prior for a precision x = sd^-2."""
+    return _prior_pc_sd(x**-0.5, nat, log_jac, args, aux_chol) - (1.5 * torch.log(x) + math.log(2.0)).sum()
+
+
+@register_prior("normal_above_0")
+def _prior_normal_above_0(x, nat, log_jac, args, aux_chol):
+    """normal(mean, sd, lower = 0): the mass above 0 depends on the arguments."""
+    lp = td.Normal(args[0], args[1], validate_args=False).log_prob(x) - torch.special.log_ndtr(args[0] / args[1])
+    return lp.sum() + log_jac
+
+
+@register_prior("random_walk")
+def _prior_random_walk(x, nat, log_jac, args, aux_chol):
+    """x[1] ~ N(0, init_sigma), x[t] ~ N(x[t - 1], sigma)."""
+    sd = torch.cat([args[1].reshape(1), args[0].reshape(-1).expand(len(x) - 1)])
+    return td.Normal(0.0, sd, validate_args=False).log_prob(torch.diff(x, prepend=x.new_zeros(1))).sum() + log_jac
+
+
+@register_prior("ar1")
+def _prior_ar1(x, nat, log_jac, args, aux_chol):
+    """x[1] ~ N(0, sigma / sqrt(1 - rho^2)), x[t] ~ N(rho x[t - 1], sigma)."""
+    rho, sd = args
+    first = td.Normal(0.0, sd / torch.sqrt(1.0 - rho**2), validate_args=False).log_prob(x[0])
+    return first + td.Normal(rho * x[:-1], sd, validate_args=False).log_prob(x[1:]).sum() + log_jac
+
+
+@register_prior("multi_normal", "multi_normal_sd")
+def _prior_multi_normal(x, nat, log_jac, args, aux_chol):
+    """Each row of x: N(mean, cov), or with (mean, sd, corr)."""
+    x = nat.reshape(-1, nat.shape[-1])
+    d = x.shape[1]
+    L = torch.linalg.cholesky(args[1] if len(args) == 2 else args[2])
+    L = L if len(args) == 2 else args[1].reshape(-1).expand(d).unsqueeze(1) * L
+    mean = args[0] if args[0].ndim < 2 else args[0].reshape(-1, d)
+    return td.MultivariateNormal(mean.expand(x.shape), scale_tril=L, validate_args=False).log_prob(x).sum() + log_jac
 
 
 @register_prior("half_t")
 def _prior_half_t(x, nat, log_jac, args, aux_chol):
     df, sd = list(args) + [x.new_tensor(v) for v in (3.0, 1.0)[len(args):]]
     return (td.StudentT(df, 0.0, sd, validate_args=False).log_prob(x) + math.log(2.0)).sum() + log_jac
-
-
-@register_prior("beta")
-def _prior_beta(x, nat, log_jac, args, aux_chol):
-    return _torch_prior(td.Beta, 2.0, 2.0)(x.clamp(1e-15, 1.0 - 1e-15), nat, log_jac, args, aux_chol)
 
 
 @register_prior("uniform")
@@ -515,7 +574,7 @@ def _prior_inv_wishart(x, nat, log_jac, args, aux_chol):
     return prec - 2.0 * (d + 1) * torch.log(torch.diagonal(L)).sum() + log_jac
 
 
-@register_prior("flat")
+@register_prior("flat", "half_flat")
 def _prior_flat(x, nat, log_jac, args, aux_chol):
     return log_jac
 
