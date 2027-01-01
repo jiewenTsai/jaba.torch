@@ -458,7 +458,6 @@ TORCH_PRIORS = {
     "inv_gamma": (td.InverseGamma, ("concentration", "rate"), (2.0, 1.0)),
     "exponential": (td.Exponential, ("rate",), (1.0,)),
     "student_t": (td.StudentT, ("df", "loc", "scale"), (3.0, 0.0, 1.0)),
-    "t": (td.StudentT, ("df", "loc", "scale"), (3.0, 0.0, 1.0)),
     "weibull": (td.Weibull, ("concentration", "scale"), (2.0, 1.0)),
     "beta": (td.Beta, ("concentration1", "concentration0"), (2.0, 2.0)),
 }
@@ -508,7 +507,7 @@ def _prior_ar1(x, nat, log_jac, args, aux_chol):
     return first + td.Normal(rho * x[:-1], sd, validate_args=False).log_prob(x[1:]).sum() + log_jac
 
 
-@register_prior("multi_normal", "multi_normal_sd", location=0)
+@register_prior("multi_normal", location=0)
 def _prior_multi_normal(x, nat, log_jac, args, aux_chol):
     """Each row of x: N(mean, cov), or with (mean, sd, corr)."""
     x = nat.reshape(-1, nat.shape[-1])
@@ -545,7 +544,7 @@ def _prior_dirichlet(x, nat, log_jac, args, aux_chol):
     return td.Dirichlet(args[0].reshape(-1).expand(p.shape), validate_args=False).log_prob(p).sum() + log_jac
 
 
-@register_prior("lkj_corr", "lkj", "lkj_corr_cholesky")
+@register_prior("lkj_corr")
 def _prior_lkj(x, nat, log_jac, args, aux_chol):
     L = aux_chol if aux_chol is not None else torch.linalg.cholesky(nat)
     return td.LKJCholesky(L.shape[0], args[0] if args else 1.0).log_prob(L) + log_jac
