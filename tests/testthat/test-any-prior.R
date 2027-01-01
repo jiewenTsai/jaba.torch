@@ -60,3 +60,33 @@ test_that("the sd of nearly equal items is small: its nodes lie where the poster
   # 0.145 on a fine grid and with nuts(); it was 0.53 with nodes 4.6 times too far apart
   expect_equal(coef(f)[["tau"]], 0.145, tolerance = 0.15)
 })
+
+test_that("class probabilities of their own for each group: one dirichlet() prior with rows", {
+  skip_if_not(jaba_py_available())
+  set.seed(2)
+  N <- 200L
+  g <- rep(1:2, N / 2)
+  z <- ifelse(g == 1, sample(3, N, TRUE, c(0.6, 0.3, 0.1)), sample(3, N, TRUE, c(0.1, 0.3, 0.6)))
+  d <- list(y = rnorm(N * 4, c(-2, 0, 2)[rep(z, 4)], 0.7), person = rep(1:N, 4), N = N, g = g, al = c(1, 1, 1))
+  m <- jaba.graph::jaba_model({
+    p ~ dirichlet(al, dim = 2)
+    m ~ normal(0, 3, dim = 3) |> ordered()
+    z ~ categorical(p[g, ], dim = N) |> latent()
+    y ~ normal(m[z[person]], 0.7) |> manifest()
+  })
+  f <- suppressMessages(jaba.graph::fit(jaba.graph::jaba_graph(m, d), variational(seed = 1)))
+  # nuts(): 0.603 0.106 0.232 0.245 0.164 0.649
+  expect_equal(unname(coef(f)[c("p[1,1]", "p[2,1]", "p[1,3]", "p[2,3]")]), c(0.603, 0.106, 0.164, 0.649), tolerance = 0.03)
+  expect_equal(sum(coef(f)[c("p[1,1]", "p[1,2]", "p[1,3]")]), 1)
+})
+
+test_that("probabilities that do not sum to 1 are divided by their sum, as in ecm()", {
+  skip_if_not(jaba_py_available())
+  g <- jaba.graph::jaba_graph(jaba.graph::jaba_model({
+    w ~ gamma(2, 1, dim = 3)
+    y ~ categorical(w) |> manifest()
+  }), list(y = rep(1:3, c(45, 40, 35))))
+  f <- suppressMessages(jaba.graph::fit(g, variational(parameters = "point")))
+  expect_lt(max(coef(f)), 3)  # it was 46, 41, 36: the likelihood grew with the size of w
+  expect_equal(unname(coef(f) / sum(coef(f))), c(45, 40, 35) / 120, tolerance = 0.02)
+})

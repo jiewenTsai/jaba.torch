@@ -121,6 +121,7 @@ def compiled_kernels(enabled: bool):
 BIJECTOR_REGISTRY: Dict[str, Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]] = {}
 PRIOR_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
 OUTCOME_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
+OUTCOME_LINKS: Dict[str, Optional[Tuple[str, ...]]] = {}
 
 
 def register_bijector(*names: str):
@@ -141,11 +142,12 @@ def register_prior(*names: str):
     return _dec
 
 
-def register_outcome(*names: str):
-    """Register a custom outcome log-likelihood: fn(y, eta, valid_mask, link, extra) -> elementwise Tensor."""
+def register_outcome(*names: str, links: Optional[Tuple[str, ...]] = None):
+    """Register a custom outcome log-likelihood: fn(y, eta, valid_mask, link, extra) -> elementwise Tensor. `links` are the links
+    that it knows; another one stops."""
     def _dec(fn: Callable[..., torch.Tensor]):
         for nm in names:
-            OUTCOME_REGISTRY[nm] = fn
+            OUTCOME_REGISTRY[nm], OUTCOME_LINKS[nm] = fn, links
         return fn
     return _dec
 
@@ -334,9 +336,10 @@ def _bij_interval(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Te
 
 @register_bijector("simplex")
 def _bij_simplex(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
-    z = torch.cat([unc, torch.zeros(1, dtype=torch.float64, device=unc.device)])
-    log_pi = F.log_softmax(z, dim=0)
-    return reshape_fortran(torch.exp(log_pi), shp), log_pi.sum(), None
+    """One probability vector, or one in each row: the last element of a row is the reference."""
+    z = reshape_fortran(unc, (*shp[:-1], shp[-1] - 1)) if len(shp) > 1 else unc
+    log_pi = F.log_softmax(torch.cat([z, torch.zeros_like(z[..., :1])], dim=-1), dim=-1)
+    return torch.exp(log_pi), log_pi.sum(), None
 
 
 @register_bijector("corr")
@@ -509,8 +512,8 @@ def _prior_uniform(x, nat, log_jac, args, aux_chol):
 
 @register_prior("dirichlet")
 def _prior_dirichlet(x, nat, log_jac, args, aux_chol):
-    p = nat.reshape(-1).clamp(1e-15, 1.0)
-    return td.Dirichlet(args[0].reshape(-1).expand(p.shape), validate_args=False).log_prob(p) + log_jac
+    p = nat.reshape(-1, nat.shape[-1]).clamp(1e-15, 1.0)  # one row for each vector
+    return td.Dirichlet(args[0].reshape(-1).expand(p.shape), validate_args=False).log_prob(p).sum() + log_jac
 
 
 @register_prior("lkj_corr", "lkj", "lkj_corr_cholesky")
@@ -626,7 +629,7 @@ def _fill(x: torch.Tensor, valid_mask: torch.Tensor, value: float) -> torch.Tens
     return torch.where(valid_mask, x, x.new_tensor(value))
 
 
-@register_outcome("bernoulli", "bern")
+@register_outcome("bernoulli", "bern", links=("prob", "identity", "logit", "probit", "cloglog"))
 def _out_bernoulli(y, eta, valid_mask, link, extra):
     y_s = _fill(y, valid_mask, 0.0)
     eta_s = _fill(eta, valid_mask, 0.0)
@@ -676,7 +679,7 @@ def _out_lognormal(y, eta, valid_mask, link, extra):
     return td.LogNormal(_fill(eta, valid_mask, 0.0), sd, validate_args=False).log_prob(torch.clamp(_fill(y, valid_mask, 1.0), min=1e-15))
 
 
-@register_outcome("poisson")
+@register_outcome("poisson", links=("identity", "log"))
 def _out_poisson(y, eta, valid_mask, link, extra):
     y_s = _fill(y, valid_mask, 0.0)
     eta_s = _fill(eta, valid_mask, 0.0)
@@ -684,7 +687,7 @@ def _out_poisson(y, eta, valid_mask, link, extra):
     return poisson_log_loglik(y_s, log_lam)
 
 
-@register_outcome("negative_binomial", "neg_binomial")
+@register_outcome("negative_binomial", "neg_binomial", links=("identity", "log"))
 def _out_neg_binomial(y, eta, valid_mask, link, extra):
     y_s = _fill(y, valid_mask, 0.0)
     eta_s = _fill(eta, valid_mask, 0.0)
@@ -739,9 +742,9 @@ def _out_pcm(y, eta, valid_mask, link, extra):
     return partial_credit_loglik(y_safe, eta_s, extra["cut"], disc=disc_s)
 
 
-@register_outcome("categorical", "cat")
+@register_outcome("categorical", "cat", links=("prob", "identity", "logit"))
 def _out_cat(y, eta, valid_mask, link, extra):
-    log_probs = F.log_softmax(eta, dim=-1) if link == "logit" else torch.log(torch.clamp(eta, min=1e-15))
+    log_probs = F.log_softmax(eta if link == "logit" else torch.log(torch.clamp(eta, min=1e-15)), dim=-1)  # p is divided by its sum
     K_m1 = log_probs.shape[-1] - 1
     y_idx = torch.clamp(_fill(y, valid_mask, 1.0).long() - 1, 0, K_m1)
     prefix = torch.broadcast_shapes(y_idx.shape, log_probs.shape[:-1])
@@ -749,7 +752,7 @@ def _out_cat(y, eta, valid_mask, link, extra):
     return torch.gather(lp_b, dim=-1, index=y_idx.expand(prefix).unsqueeze(-1)).squeeze(-1)
 
 
-@register_outcome("binomial", "binom")
+@register_outcome("binomial", "binom", links=("prob", "identity", "logit"))
 def _out_binomial(y, eta, valid_mask, link, extra):
     eta_s = _fill(eta, valid_mask, 0.0)
     size = torch.clamp(_fill(extra["size"], valid_mask, 1.0), min=1.0)
@@ -806,6 +809,8 @@ def outcome_loglik_safe(
     global _COMPILE_RUNTIME_OK
     if dist not in OUTCOME_REGISTRY:
         raise ValueError(f"Unsupported outcome distribution '{dist}'. Registered: {sorted(OUTCOME_REGISTRY)}")
+    if OUTCOME_LINKS.get(dist) and link not in OUTCOME_LINKS[dist]:
+        raise ValueError(f"The outcome '{dist}' has no link '{link}'. It has: {', '.join(OUTCOME_LINKS[dist])}.")
     fn = OUTCOME_REGISTRY[dist]
     if _USE_COMPILED_KERNELS and _COMPILE_RUNTIME_OK is not False and (dist, link) in _COMPILED_OUTCOMES:
         try:

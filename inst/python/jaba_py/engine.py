@@ -776,7 +776,7 @@ class GLLVAMPyTorchEngine:
             spec_d["prob_ast"], param_env, context="unit",
             l1_tensors=l1_tensors, n_units=B, device=self.device,
         )
-        lp_c = torch.log(torch.clamp(pi_t[..., c_idx], min=1e-15))
+        lp_c = torch.log(torch.clamp(pi_t[..., c_idx], min=1e-15)) - torch.log(pi_t.sum(dim=-1))  # p is divided by its sum
         return lp_c.unsqueeze(1) if lp_c.ndim == 1 else lp_c
 
     def _build_l1_cont_tensors(
@@ -1462,7 +1462,7 @@ class GLLVAMPyTorchEngine:
             arr_t = np.moveaxis(arr, int(ord_ax) - 1, -1)
             arr_t[..., 0] = -0.8
             u0[a:b] = np.moveaxis(arr_t, -1, int(ord_ax) - 1).ravel(order="F")
-        elif self.C_classes > 1 and len(shp) == 2 and (shp[1] == self.C_classes or shp[0] == self.C_classes) and blk.get("fix_vals") is None:
+        elif self.C_classes > 1 and len(shp) == 2 and (shp[1] == self.C_classes or shp[0] == self.C_classes) and blk.get("fix_vals") is None and blk["bijector"] != "simplex":
             if shp[1] == self.C_classes:
                 spread = np.linspace(-0.75, 0.75, shp[1])[None, :] + np.linspace(-0.15, 0.15, shp[0])[:, None]
             else:
