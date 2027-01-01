@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 import torch.distributions as td
+from torch.distributions import constraints
 import torch.nn.functional as F
 
 MIN_TORCH_VERSION: Tuple[int, int] = (2, 0)
@@ -119,25 +120,34 @@ def compiled_kernels(enabled: bool):
         _USE_COMPILED_KERNELS = prev
 
 BIJECTOR_REGISTRY: Dict[str, Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]] = {}
+BIJECTOR_FACTS: Dict[str, Tuple[Callable[[Tuple[int, ...]], int], bool]] = {}  # size, elementwise
 PRIOR_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
+PRIOR_FACTS: Dict[str, Tuple[Optional[int], bool]] = {}  # location, elementwise
 OUTCOME_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
 OUTCOME_LINKS: Dict[str, Optional[Tuple[str, ...]]] = {}
 
 
-def register_bijector(*names: str):
-    """Register a custom unconstrained -> natural PyTorch bijector: fn(unc, shp, p_args) -> (nat, log_jac, aux_chol)."""
+def register_bijector(*names: str, size: Callable[[Tuple[int, ...]], int] = math.prod, elementwise: bool = False):
+    """Register a custom unconstrained -> natural PyTorch bijector: fn(unc, shp, p_args) -> (nat, log_jac, aux_chol).
+
+    `size(shp)` is how many unconstrained numbers a variable of shape `shp` has: one for each element, unless it says otherwise.
+    `elementwise=True` says that each element moves alone: then some of them can be fixed, and the curvature stays sparse."""
     def _dec(fn: Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]):
         for nm in names:
-            BIJECTOR_REGISTRY[nm] = fn
+            BIJECTOR_REGISTRY[nm], BIJECTOR_FACTS[nm] = fn, (size, elementwise)
         return fn
     return _dec
 
 
-def register_prior(*names: str):
-    """Register a custom prior log-density: fn(x, nat, log_jac, args, aux_chol) -> scalar Tensor."""
+def register_prior(*names: str, location: Optional[int] = None, elementwise: bool = False):
+    """Register a custom prior log-density: fn(x, nat, log_jac, args, aux_chol) -> scalar Tensor.
+
+    `location` is the position in `args` of the argument that only moves the density (None: it has none); a parameter read by
+    any other argument is an unknown scale or shape. `elementwise=True` says that the elements of x are independent given the
+    arguments, which keeps the curvature sparse."""
     def _dec(fn: Callable[..., torch.Tensor]):
         for nm in names:
-            PRIOR_REGISTRY[nm] = fn
+            PRIOR_REGISTRY[nm], PRIOR_FACTS[nm] = fn, (location, elementwise)
         return fn
     return _dec
 
@@ -308,33 +318,33 @@ def ordered_transform(x: torch.Tensor, axis_1based: int, positive: bool = False)
     return torch.cumsum(steps, dim=ax), gaps.sum() + (first.sum() if positive else 0.0)
 
 
-@register_bijector("identity")
-def _bij_identity(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
-    return reshape_fortran(unc, shp), torch.tensor(0.0, dtype=torch.float64, device=unc.device), None
+def _bij_elementwise(transform: Any) -> Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]:
+    """Each element alone, by a transform of torch, or by a function that makes one from the arguments of the prior."""
+    def fn(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
+        t = transform if isinstance(transform, td.Transform) else transform(*p_args)
+        nat = t(unc)
+        return reshape_fortran(nat, shp), t.log_abs_det_jacobian(unc, nat).sum(), None
+    return fn
 
 
-@register_bijector("log", "positive")
-def _bij_log(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
-    return reshape_fortran(torch.exp(unc), shp), unc.sum(), None
+# A new transform of this kind is one line with torch's transform. (biject_to(constraints.positive) is exp() too, with a step
+# "times 1, plus 0" that changes the last digit of a gradient.)
+for _names, _transform in [
+    ("identity", td.identity_transform), ("log positive", td.ExpTransform()),
+    ("interval", lambda lo=0.0, hi=1.0, *_: td.biject_to(constraints.interval(lo, hi))),
+]:
+    register_bijector(*_names.split(), elementwise=True)(_bij_elementwise(_transform))
 
 
-@register_bijector("logit", "unit_interval")
+@register_bijector("logit", "unit_interval", elementwise=True)
 def _bij_logit(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
+    # The same function as td.SigmoidTransform(). It stays here for the order of its two lines: with the value first, the
+    # last digit of a gradient differs, and the stored fit 3pl_400x10 moves by 5.5e-10 in its log evidence.
     lj = (-F.softplus(-unc) - F.softplus(unc)).sum()
     return reshape_fortran(torch.sigmoid(unc), shp), lj, None
 
 
-@register_bijector("interval")
-def _bij_interval(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
-    dev = unc.device
-    lo = p_args[0] if len(p_args) >= 1 else torch.tensor(0.0, dtype=torch.float64, device=dev)
-    hi = p_args[1] if len(p_args) >= 2 else torch.tensor(1.0, dtype=torch.float64, device=dev)
-    nat = lo + (hi - lo) * torch.sigmoid(unc)
-    lj = (torch.log(torch.clamp(hi - lo, min=1e-15)) - F.softplus(-unc) - F.softplus(unc)).sum()
-    return reshape_fortran(nat, shp), lj, None
-
-
-@register_bijector("simplex")
+@register_bijector("simplex", size=lambda shp: max(1, math.prod(shp) - math.prod(shp[:-1])))
 def _bij_simplex(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
     """One probability vector, or one in each row: the last element of a row is the reference."""
     z = reshape_fortran(unc, (*shp[:-1], shp[-1] - 1)) if len(shp) > 1 else unc
@@ -342,22 +352,42 @@ def _bij_simplex(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Ten
     return torch.exp(log_pi), log_pi.sum(), None
 
 
-@register_bijector("corr")
+def _n_pairs(shp: Tuple[int, ...]) -> int:
+    return math.comb((*shp, 1)[0], 2)
+
+
+@register_bijector("corr", size=_n_pairs)
 def _bij_corr(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
     R, L, lj = corr_cholesky_from_unc(unc, shp[0])
     return R, lj, L
 
 
-@register_bijector("corr_cholesky")
+@register_bijector("corr_cholesky", size=_n_pairs)
 def _bij_corr_chol(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
     _, L, lj = corr_cholesky_from_unc(unc, shp[0])
     return L, lj, L
 
 
-@register_bijector("cov")
+@register_bijector("cov", size=lambda shp: _n_pairs(shp) + (*shp, 1)[0])
 def _bij_cov(unc: torch.Tensor, shp: Tuple[int, ...], p_args: List[torch.Tensor]):
     Phi, L, lj = cov_cholesky_from_unc(unc, shp[0])
     return Phi, lj, L
+
+
+def bijector_of(name: str) -> Callable[..., Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]]:
+    """The transform registered under a name."""
+    if name not in BIJECTOR_REGISTRY:
+        raise ValueError(
+            f"There is no transform '{name}'. Write one: @register_bijector(\"{name}\") (see EXTENDING.md). "
+            f"There are: {', '.join(sorted(BIJECTOR_REGISTRY))}."
+        )
+    return BIJECTOR_REGISTRY[name]
+
+
+def bijector_facts(name: str) -> Tuple[Callable[[Tuple[int, ...]], int], bool]:
+    """(size, elementwise) as registered; a transform put into the dictionary by hand has the defaults of the decorator."""
+    bijector_of(name)
+    return BIJECTOR_FACTS.get(name, (math.prod, False))
 
 
 def biject_block(
@@ -384,10 +414,9 @@ def biject_block(
         free_mask = np.isnan(fix_np)
         if ord_ax is not None and int(free_mask.sum()) > 0:
             raise ValueError("Partial fix() combined with ordered_axis is not supported")
-        if bij not in ("identity", "log", "positive", "logit", "unit_interval", "interval"):
+        if not bijector_facts(bij)[1]:
             raise ValueError(f"fix() is not supported with structured bijector '{bij}'")
-        bij_fn = BIJECTOR_REGISTRY[bij]
-        free_nat, lj, _ = bij_fn(unc, (int(free_mask.sum()),), p_args)
+        free_nat, lj, _ = bijector_of(bij)(unc, (int(free_mask.sum()),), p_args)
         free_nat = free_nat.reshape(-1)
         elems: List[torch.Tensor] = []
         k_free = 0
@@ -404,19 +433,10 @@ def biject_block(
             return (*ordered_transform(reshape_fortran(unc, shp), int(ord_ax), positive=bij != "identity"), None, None)
         raise ValueError(f"ordered_axis is not supported with bijector '{bij}'")
 
-    if bij not in BIJECTOR_REGISTRY:
-        raise ValueError(f"Unsupported bijector '{bij}'. Registered: {sorted(BIJECTOR_REGISTRY)}")
-    nat, lj, aux_chol = BIJECTOR_REGISTRY[bij](unc, shp, p_args)
-    return nat, lj, aux_chol, None
+    return (*bijector_of(bij)(unc, shp, p_args), None)
 
 
 # --- Built-in Prior Registry ---
-# In these priors the elements are independent given the arguments
-ELEMENTWISE_PRIORS = {
-    "normal", "lognormal", "half_normal", "student_t", "t", "half_t", "exponential", "gamma", "beta", "uniform", "flat",
-    "half_flat", "inv_gamma", "weibull", "logistic", "pc_sd", "pc_prec",
-}
-
 # The densities are those of torch.distributions; `x` is always inside the support, so its checks are off.
 
 def _torch_prior(make: Callable[..., td.Distribution], names: Tuple[str, ...], default: Tuple[float, ...]) -> Callable[..., torch.Tensor]:
@@ -427,7 +447,8 @@ def _torch_prior(make: Callable[..., td.Distribution], names: Tuple[str, ...], d
     return lp
 
 
-# A new prior with independent elements is one line here (and its arguments in jaba.graph).
+# A new prior with independent elements is one line here (and its arguments in jaba.graph). torch calls the argument that
+# only moves a density `loc`.
 _LOC_SCALE = ("loc", "scale")
 TORCH_PRIORS = {
     "normal": (td.Normal, _LOC_SCALE, (0.0, 1.0)),
@@ -442,10 +463,10 @@ TORCH_PRIORS = {
     "beta": (td.Beta, ("concentration1", "concentration0"), (2.0, 2.0)),
 }
 for _name, _row in TORCH_PRIORS.items():
-    register_prior(_name)(_torch_prior(*_row))
+    register_prior(_name, location=_row[1].index("loc") if "loc" in _row[1] else None, elementwise=True)(_torch_prior(*_row))
 
 
-@register_prior("logistic")
+@register_prior("logistic", location=0, elementwise=True)
 def _prior_logistic(x, nat, log_jac, args, aux_chol):
     """The logit of a uniform number, moved and scaled."""
     unit = td.Uniform(torch.zeros_like(args[0]), torch.ones_like(args[0]), validate_args=False)
@@ -453,19 +474,19 @@ def _prior_logistic(x, nat, log_jac, args, aux_chol):
     return td.TransformedDistribution(unit, steps, validate_args=False).log_prob(x).sum() + log_jac
 
 
-@register_prior("pc_sd")
+@register_prior("pc_sd", elementwise=True)
 def _prior_pc_sd(x, nat, log_jac, args, aux_chol):
     """P(sd > u) = alpha (Simpson et al., 2017)."""
     return td.Exponential(-torch.log(args[1]) / args[0], validate_args=False).log_prob(x).sum() + log_jac
 
 
-@register_prior("pc_prec")
+@register_prior("pc_prec", elementwise=True)
 def _prior_pc_prec(x, nat, log_jac, args, aux_chol):
     """The same prior for a precision x = sd^-2."""
     return _prior_pc_sd(x**-0.5, nat, log_jac, args, aux_chol) - (1.5 * torch.log(x) + math.log(2.0)).sum()
 
 
-@register_prior("normal_above_0")
+@register_prior("normal_above_0", elementwise=True)
 def _prior_normal_above_0(x, nat, log_jac, args, aux_chol):
     """normal(mean, sd, lower = 0): the mass above 0 depends on the arguments."""
     lp = td.Normal(args[0], args[1], validate_args=False).log_prob(x) - torch.special.log_ndtr(args[0] / args[1])
@@ -487,7 +508,7 @@ def _prior_ar1(x, nat, log_jac, args, aux_chol):
     return first + td.Normal(rho * x[:-1], sd, validate_args=False).log_prob(x[1:]).sum() + log_jac
 
 
-@register_prior("multi_normal", "multi_normal_sd")
+@register_prior("multi_normal", "multi_normal_sd", location=0)
 def _prior_multi_normal(x, nat, log_jac, args, aux_chol):
     """Each row of x: N(mean, cov), or with (mean, sd, corr)."""
     x = nat.reshape(-1, nat.shape[-1])
@@ -498,13 +519,21 @@ def _prior_multi_normal(x, nat, log_jac, args, aux_chol):
     return td.MultivariateNormal(mean.expand(x.shape), scale_tril=L, validate_args=False).log_prob(x).sum() + log_jac
 
 
-@register_prior("half_t")
+@register_prior("half_t", elementwise=True)
 def _prior_half_t(x, nat, log_jac, args, aux_chol):
     df, sd = list(args) + [x.new_tensor(v) for v in (3.0, 1.0)[len(args):]]
     return (td.StudentT(df, 0.0, sd, validate_args=False).log_prob(x) + math.log(2.0)).sum() + log_jac
 
 
-@register_prior("uniform")
+@register_prior("half_t_var", elementwise=True)
+def _prior_half_t_var(x, nat, log_jac, args, aux_chol):
+    """The variance of a half-t standard deviation: the square of a half-t number."""
+    df, sd = list(args) + [x.new_tensor(v) for v in (3.0, 1.0)[len(args):]]
+    square = td.TransformedDistribution(td.StudentT(df, 0.0, sd, validate_args=False), td.PowerTransform(2.0), validate_args=False)
+    return (square.log_prob(x) + math.log(2.0)).sum() + log_jac
+
+
+@register_prior("uniform", elementwise=True)
 def _prior_uniform(x, nat, log_jac, args, aux_chol):
     lo, hi = list(args) + [x.new_tensor(v) for v in (0.0, 1.0)[len(args):]]
     return -torch.log(hi - lo).expand(x.shape).sum() + log_jac
@@ -534,9 +563,25 @@ def _prior_inv_wishart(x, nat, log_jac, args, aux_chol):
     return prec - 2.0 * (d + 1) * torch.log(torch.diagonal(L)).sum() + log_jac
 
 
-@register_prior("flat", "half_flat")
+@register_prior("flat", "half_flat", elementwise=True)
 def _prior_flat(x, nat, log_jac, args, aux_chol):
     return log_jac
+
+
+def prior_of(dist: str) -> Callable[..., torch.Tensor]:
+    """The density registered under a name."""
+    if dist not in PRIOR_REGISTRY:
+        raise ValueError(
+            f"There is no prior '{dist}'. Write a density for it: @register_prior(\"{dist}\") (see EXTENDING.md). "
+            f"There are: {', '.join(sorted(PRIOR_REGISTRY))}."
+        )
+    return PRIOR_REGISTRY[dist]
+
+
+def prior_facts(dist: str) -> Tuple[Optional[int], bool]:
+    """(location, elementwise) as registered; a density put into the dictionary by hand has the defaults of the decorator."""
+    prior_of(dist)
+    return PRIOR_FACTS.get(dist, (None, False))
 
 
 def log_prior_block(
@@ -547,10 +592,7 @@ def log_prior_block(
     aux_chol: Optional[torch.Tensor] = None,
     free_nat: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    if dist not in PRIOR_REGISTRY:
-        raise ValueError(f"Unsupported prior distribution '{dist}'. Registered: {sorted(PRIOR_REGISTRY)}")
-    x = free_nat if free_nat is not None else nat
-    return PRIOR_REGISTRY[dist](x, nat, log_jac, args, aux_chol)
+    return prior_of(dist)(free_nat if free_nat is not None else nat, nat, log_jac, args, aux_chol)
 
 
 # --- Public Log-Likelihood Helpers & Outcome Registry ---
@@ -808,7 +850,10 @@ def outcome_loglik_safe(
 ) -> torch.Tensor:
     global _COMPILE_RUNTIME_OK
     if dist not in OUTCOME_REGISTRY:
-        raise ValueError(f"Unsupported outcome distribution '{dist}'. Registered: {sorted(OUTCOME_REGISTRY)}")
+        raise ValueError(
+            f"There is no outcome '{dist}'. Write a log-likelihood for it: @register_outcome(\"{dist}\") (see EXTENDING.md). "
+            f"There are: {', '.join(sorted(OUTCOME_REGISTRY))}."
+        )
     if OUTCOME_LINKS.get(dist) and link not in OUTCOME_LINKS[dist]:
         raise ValueError(f"The outcome '{dist}' has no link '{link}'. It has: {', '.join(OUTCOME_LINKS[dist])}.")
     fn = OUTCOME_REGISTRY[dist]

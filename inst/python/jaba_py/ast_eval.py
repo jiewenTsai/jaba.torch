@@ -12,6 +12,8 @@ import torch
 import torch.nn.functional as F
 
 _SQRT2 = math.sqrt(2.0)
+_INT_TYPES = (torch.int32, torch.int64, torch.int16, torch.int8)
+BINARY = {"+": torch.add, "-": torch.sub, "*": torch.mul, "/": torch.div, "^": torch.pow, "pow": torch.pow}
 
 OP_REGISTRY: Dict[str, Callable[..., torch.Tensor]] = {}
 _CONST_TENSOR_CACHE: Dict[Tuple[float, Optional[torch.device]], torch.Tensor] = {}
@@ -31,21 +33,16 @@ def _op_range(a, b):  # an index such as x[1:J]
     return torch.arange(int(a), int(b) + 1, dtype=torch.float64)
 
 
-@register_op("exp")
-def _op_exp(x): return torch.exp(x)
+# torch's own functions, under the names of R, BUGS and Stan
+for _names, _fn in [
+    ("exp", torch.exp), ("log", torch.log), ("sqrt", torch.sqrt), ("abs", torch.abs), ("neg", torch.neg),
+    ("plogis ilogit expit inv_logit", torch.sigmoid), ("softplus", F.softplus), ("log1p", torch.log1p), ("expm1", torch.expm1),
+    ("sin", torch.sin), ("cos", torch.cos), ("tan", torch.tan), ("atan", torch.atan), ("sinh", torch.sinh), ("cosh", torch.cosh),
+    ("asinh", torch.asinh), ("tanh", torch.tanh), ("lgamma", torch.lgamma), ("mean", torch.mean),
+]:
+    register_op(*_names.split())(lambda x, _fn=_fn: _fn(x))  # one argument: torch's own extra ones (beta, dim) are not ours
 
-@register_op("log")
-def _op_log(x): return torch.log(x)
-
-@register_op("sqrt")
-def _op_sqrt(x): return torch.sqrt(x)
-
-@register_op("abs")
-def _op_abs(x): return torch.abs(x)
-
-@register_op("plogis", "ilogit", "expit", "inv_logit")
-def _op_plogis(x): return torch.sigmoid(x)
-
+# The same, held inside the domain
 @register_op("qlogis", "logit")
 def _op_qlogis(x):
     p = torch.clamp(x, 1e-12, 1.0 - 1e-12)
@@ -67,65 +64,25 @@ def _op_cloglog(x):
 @register_op("icloglog")
 def _op_icloglog(x): return -torch.expm1(-torch.exp(torch.clamp(x, -30.0, 30.0)))
 
-@register_op("softplus")
-def _op_softplus(x): return F.softplus(x)
-
-@register_op("log1p")
-def _op_log1p(x): return torch.log1p(x)
-
-@register_op("expm1")
-def _op_expm1(x): return torch.expm1(x)
-
-@register_op("sin")
-def _op_sin(x): return torch.sin(x)
-
-@register_op("cos")
-def _op_cos(x): return torch.cos(x)
-
-@register_op("tan")
-def _op_tan(x): return torch.tan(x)
-
 @register_op("asin")
 def _op_asin(x): return torch.asin(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
 
 @register_op("acos")
 def _op_acos(x): return torch.acos(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
 
-@register_op("atan")
-def _op_atan(x): return torch.atan(x)
+@register_op("acosh")
+def _op_acosh(x): return torch.acosh(torch.clamp(x, min=1.0 + 1e-12))
 
-@register_op("sinh")
-def _op_sinh(x): return torch.sinh(x)
-
-@register_op("cosh")
-def _op_cosh(x): return torch.cosh(x)
+@register_op("atanh")
+def _op_atanh(x): return torch.atanh(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
 
 @register_op("log_cosh")
 def _op_log_cosh(x):
     # Smooth at 0: |x| + softplus(-2|x|) has the right value there but loses its second derivative
     return torch.logaddexp(x, -x) - math.log(2.0)
 
-
-@register_op("asinh")
-def _op_asinh(x): return torch.asinh(x)
-
-@register_op("acosh")
-def _op_acosh(x): return torch.acosh(torch.clamp(x, min=1.0 + 1e-12))
-
-@register_op("tanh")
-def _op_tanh(x): return torch.tanh(x)
-
-@register_op("atanh")
-def _op_atanh(x): return torch.atanh(torch.clamp(x, -1.0 + 1e-12, 1.0 - 1e-12))
-
-@register_op("lgamma")
-def _op_lgamma(x): return torch.lgamma(x)
-
 @register_op("gamma")
 def _op_gamma(x): return torch.exp(torch.lgamma(x))
-
-@register_op("mean")
-def _op_mean(x): return torch.mean(x)
 
 @register_op("c")
 def _op_c(*args): return torch.stack([a.reshape(()) for a in args], dim=0)
@@ -150,46 +107,30 @@ def _op_inprod(a, b):
     return (a * b).sum(dim=-1)
 
 
-def _nn_align_hidden(
-    x: torch.Tensor,
-    w1: torch.Tensor,
-    b1: torch.Tensor,
-    w2: torch.Tensor,
-):
-    w1_b, b1_b, w2_b = torch.broadcast_tensors(w1, b1, w2)
-    if w1_b.ndim == 1:
-        x_a = x.unsqueeze(-1)
-    elif x.ndim == w1_b.ndim - 1:
-        x_a = x.unsqueeze(-1)
-    else:
-        x_a = x
-    return x_a, w1_b, b1_b, w2_b
+def _nn_hidden(x, w1, b1, w2, b2, positive: bool):
+    """sum_h w2_h * tanh(w1_h * x + b1_h) (+ b2); with `positive`, softplus(w1) and softplus(w2) are the weights."""
+    w1, b1, w2 = torch.broadcast_tensors(w1, b1, w2)
+    if w1.ndim == 1 or x.ndim == w1.ndim - 1:
+        x = x.unsqueeze(-1)
+    h = torch.tanh((F.softplus(w1) if positive else w1) * x + b1)
+    out = ((F.softplus(w2) if positive else w2) * h).sum(dim=-1)
+    if b2 is not None:
+        if b2.ndim == 1 and out.ndim == 3 and b2.shape[0] == out.shape[-1]:
+            b2 = b2.view(1, 1, -1)
+        out = out + b2
+    return out
 
 
 @register_op("nn_monotone")
 def _op_nn_monotone(x, w1, b1, w2, b2=None):
     """Strictly monotone 1-hidden-layer neural map: sum_h softplus(w2_h) * tanh(softplus(w1_h) * x + b1_h) (+ b2)."""
-    x_a, w1_a, b1_a, w2_a = _nn_align_hidden(x, w1, b1, w2)
-    h = torch.tanh(F.softplus(w1_a) * x_a + b1_a)
-    out = (F.softplus(w2_a) * h).sum(dim=-1)
-    if b2 is not None:
-        if b2.ndim == 1 and out.ndim == 3 and b2.shape[0] == out.shape[-1]:
-            b2 = b2.view(1, 1, -1)
-        out = out + b2
-    return out
+    return _nn_hidden(x, w1, b1, w2, b2, positive=True)
 
 
 @register_op("nn_mlp")
 def _op_nn_mlp(x, w1, b1, w2, b2=None):
     """Smooth 1-hidden-layer neural map: sum_h w2_h * tanh(w1_h * x + b1_h) (+ b2)."""
-    x_a, w1_a, b1_a, w2_a = _nn_align_hidden(x, w1, b1, w2)
-    h = torch.tanh(w1_a * x_a + b1_a)
-    out = (w2_a * h).sum(dim=-1)
-    if b2 is not None:
-        if b2.ndim == 1 and out.ndim == 3 and b2.shape[0] == out.shape[-1]:
-            b2 = b2.view(1, 1, -1)
-        out = out + b2
-    return out
+    return _nn_hidden(x, w1, b1, w2, b2, positive=False)
 
 
 def _as_tensor(val: Any, device: Optional[torch.device] = None) -> torch.Tensor:
@@ -224,7 +165,7 @@ def _align_binary(
 
 def _to_0based_index(idx_val: Any, dim_size: int, device: Optional[torch.device] = None) -> torch.Tensor:
     t = _as_tensor(idx_val, device=device)
-    if t.dtype in (torch.int32, torch.int64, torch.int16, torch.int8):
+    if t.dtype in _INT_TYPES:
         idx = (t - 1).to(torch.long)
     else:
         if not bool(torch.isfinite(t).all().item()):
@@ -249,19 +190,11 @@ def _to_0based_index_fast(
     checked_flag: Optional[list] = None,
 ) -> torch.Tensor:
     """Zero-sync 1-based -> 0-based indexer after one-time bounds verification (torch.compile-safe)."""
-    if (
-        checked_flag is not None
-        and checked_flag[0]
-        and isinstance(idx_val, torch.Tensor)
-        and idx_val.dtype in (torch.int32, torch.int64, torch.int16, torch.int8)
-    ):
+    is_int = isinstance(idx_val, torch.Tensor) and idx_val.dtype in _INT_TYPES
+    if checked_flag is not None and checked_flag[0] and is_int:
         return (idx_val - 1).to(torch.long)
     idx = _to_0based_index(idx_val, dim_size, device=device)
-    if (
-        checked_flag is not None
-        and isinstance(idx_val, torch.Tensor)
-        and idx_val.dtype in (torch.int32, torch.int64, torch.int16, torch.int8)
-    ):
+    if checked_flag is not None and is_int:
         checked_flag[0] = True
     return idx
 
@@ -283,30 +216,27 @@ def compile_ast_fn(
     """
     kind = node["kind"]
 
+    def sub(n: Dict[str, Any], context: str = context):
+        return compile_ast_fn(n, context=context, plate_var=plate_var, device=device, trusted_indices=trusted_indices)
+
     if kind == "native":  # an opaque Python function; `args` lists its parents in the graph
         return node["fn"]
 
-    if kind == "const":
-        val_f = float(node["val"])
-        ckey = (val_f, device)
-        t_const = _CONST_TENSOR_CACHE.get(ckey)
-        if t_const is None:
-            t_const = torch.tensor(val_f, dtype=torch.float64, device=device)
-            if len(_CONST_TENSOR_CACHE) < 4096:
-                _CONST_TENSOR_CACHE[ckey] = t_const
+    if kind in ("const", "const_vec"):
+        if kind == "const_vec":
+            value = torch.tensor(node["val"], dtype=torch.float64, device=device)
+        else:
+            ckey = (float(node["val"]), device)
+            value = _CONST_TENSOR_CACHE.get(ckey)
+            if value is None:
+                value = torch.tensor(ckey[0], dtype=torch.float64, device=device)
+                if len(_CONST_TENSOR_CACHE) < 4096:
+                    _CONST_TENSOR_CACHE[ckey] = value
 
         def _fn_const(env, l1_tensors=None, n_units=None):
-            return t_const
+            return value
 
         return _fn_const
-
-    if kind == "const_vec":
-        t_vec = torch.tensor(node["val"], dtype=torch.float64, device=device)
-
-        def _fn_cvec(env, l1_tensors=None, n_units=None):
-            return t_vec
-
-        return _fn_cvec
 
     if kind == "var":
         nm = node["name"]
@@ -324,36 +254,19 @@ def compile_ast_fn(
     if kind == "index":
         target_node = node["target"]
         idx_nodes = node["idx"]
-        t_is_var = target_node["kind"] == "var"
-        t_name = target_node["name"] if t_is_var else None
-        i0_is_var = len(idx_nodes) >= 1 and idx_nodes[0]["kind"] == "var"
-        i0_name = idx_nodes[0]["name"] if i0_is_var else None
         n_idx = len(idx_nodes)
+        both_vars = target_node["kind"] == "var" and n_idx >= 1 and idx_nodes[0]["kind"] == "var"
+        t_name = target_node["name"] if both_vars else None
+        i0_name = idx_nodes[0]["name"] if both_vars else None
         i1_is_slice = (n_idx >= 2 and idx_nodes[1]["kind"] == "slice_all")
 
-        col_fn = None
-        if t_is_var and i0_is_var and n_idx >= 2 and not i1_is_slice:
-            col_fn = compile_ast_fn(
-                idx_nodes[1], context=context, plate_var=plate_var,
-                device=device, trusted_indices=trusted_indices,
-            )
-
-        target_fn = compile_ast_fn(
-            target_node, context="param", plate_var=plate_var,
-            device=device, trusted_indices=trusted_indices,
-        )
-        axis_fns = [
-            None if ixn["kind"] == "slice_all" else compile_ast_fn(
-                ixn, context=context, plate_var=plate_var,
-                device=device, trusted_indices=trusted_indices,
-            )
-            for ixn in idx_nodes
-        ]
+        target_fn = sub(target_node, context="param")
+        axis_fns = [None if ixn["kind"] == "slice_all" else sub(ixn) for ixn in idx_nodes]
         col_checked = [False] if trusted_indices else None
         axis_checked = [[False] if trusted_indices else None for _ in idx_nodes]
 
         def _fn_index(env, l1_tensors=None, n_units=None):
-            if t_is_var and i0_is_var and l1_tensors is not None and t_name in l1_tensors:
+            if both_vars and l1_tensors is not None and t_name in l1_tensors:
                 if plate_var is not None and i0_name != plate_var:
                     raise ValueError(
                         f"eval_ast: Layer 1 latent '{t_name}' indexed by "
@@ -364,7 +277,7 @@ def compile_ast_fn(
                     return base_l1
                 if i1_is_slice:
                     return base_l1.unsqueeze(2) if base_l1.ndim == 3 else base_l1
-                col_ix = col_fn(env, l1_tensors, n_units)
+                col_ix = axis_fns[1](env, l1_tensors, n_units)
                 col_0 = _to_0based_index_fast(col_ix, base_l1.shape[2], device=device, checked_flag=col_checked)
                 if col_0.ndim == 0:
                     return base_l1[:, :, col_0].unsqueeze(-1)
@@ -412,19 +325,10 @@ def compile_ast_fn(
             and args[0].get("fn") == "cosh"
             and len(args[0].get("args", [])) == 1
         ):
-            inner_fn = compile_ast_fn(
-                args[0]["args"][0], context=context, plate_var=plate_var,
-                device=device, trusted_indices=trusted_indices,
-            )
-
-            def _fn_log_cosh(env, l1_tensors=None, n_units=None):
-                return _op_log_cosh(inner_fn(env, l1_tensors, n_units))
-
-            return _fn_log_cosh
+            fn, args = "log_cosh", args[0]["args"]  # the form that does not overflow
 
         if fn == "%*%":
-            lhs_fn = compile_ast_fn(args[0], context=context, plate_var=plate_var, device=device, trusted_indices=trusted_indices)
-            rhs_fn = compile_ast_fn(args[1], context="param", plate_var=plate_var, device=device, trusted_indices=trusted_indices)
+            lhs_fn, rhs_fn = sub(args[0]), sub(args[1], context="param")
             is_obs = (context == "obs")
 
             def _fn_matmul(env, l1_tensors=None, n_units=None):
@@ -435,98 +339,33 @@ def compile_ast_fn(
 
             return _fn_matmul
 
-        arg_fns = [
-            compile_ast_fn(a, context=context, plate_var=plate_var, device=device, trusted_indices=trusted_indices)
-            for a in args
-        ]
+        arg_fns = [sub(a) for a in args]
 
-        if fn == "+":
-            f0, f1 = arg_fns[0], arg_fns[1]
+        if fn in BINARY:
+            op, f0, f1 = BINARY[fn], arg_fns[0], arg_fns[1]
 
-            def _fn_add(env, l1_tensors=None, n_units=None):
-                a0, a1 = _align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units)
-                return a0 + a1
+            def _fn_binary(env, l1_tensors=None, n_units=None):
+                return op(*_align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units))
 
-            return _fn_add
+            return _fn_binary
 
-        if fn == "-":
-            f0, f1 = arg_fns[0], arg_fns[1]
-
-            def _fn_sub(env, l1_tensors=None, n_units=None):
-                a0, a1 = _align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units)
-                return a0 - a1
-
-            return _fn_sub
-
-        if fn == "neg":
-            f0 = arg_fns[0]
-
-            def _fn_neg(env, l1_tensors=None, n_units=None):
-                return -f0(env, l1_tensors, n_units)
-
-            return _fn_neg
-
-        if fn == "*":
-            f0, f1 = arg_fns[0], arg_fns[1]
-
-            def _fn_mul(env, l1_tensors=None, n_units=None):
-                a0, a1 = _align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units)
-                return a0 * a1
-
-            return _fn_mul
-
-        if fn == "/":
-            f0, f1 = arg_fns[0], arg_fns[1]
-
-            def _fn_div(env, l1_tensors=None, n_units=None):
-                a0, a1 = _align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units)
-                return a0 / a1
-
-            return _fn_div
-
-        if fn in ("^", "pow"):
-            f0, f1 = arg_fns[0], arg_fns[1]
-
-            def _fn_pow(env, l1_tensors=None, n_units=None):
-                a0, a1 = _align_binary(f0(env, l1_tensors, n_units), f1(env, l1_tensors, n_units), context=context, n_units=n_units)
-                return torch.pow(a0, a1)
-
-            return _fn_pow
-
-        if fn == "sum":
-            f0 = arg_fns[0]
+        if fn in ("sum", "prod"):
+            reduce, f0 = getattr(torch, fn), arg_fns[0]
             is_obs = (context == "obs")
 
-            def _fn_sum(env, l1_tensors=None, n_units=None):
+            def _fn_reduce(env, l1_tensors=None, n_units=None):
                 v = f0(env, l1_tensors, n_units)
-                return torch.sum(v, dim=-1) if (is_obs and v.ndim >= 4) else torch.sum(v)
+                return reduce(v, dim=-1) if (is_obs and v.ndim >= 4) else reduce(v)
 
-            return _fn_sum
-
-        if fn == "prod":
-            f0 = arg_fns[0]
-            is_obs = (context == "obs")
-
-            def _fn_prod(env, l1_tensors=None, n_units=None):
-                v = f0(env, l1_tensors, n_units)
-                return torch.prod(v, dim=-1) if (is_obs and v.ndim >= 4) else torch.prod(v)
-
-            return _fn_prod
+            return _fn_reduce
 
         if fn in OP_REGISTRY:
             op_fn = OP_REGISTRY[fn]
-            if len(arg_fns) == 1:
-                f0 = arg_fns[0]
 
-                def _fn_op1(env, l1_tensors=None, n_units=None):
-                    return op_fn(f0(env, l1_tensors, n_units))
+            def _fn_op(env, l1_tensors=None, n_units=None):
+                return op_fn(*[af(env, l1_tensors, n_units) for af in arg_fns])
 
-                return _fn_op1
-
-            def _fn_opn(env, l1_tensors=None, n_units=None):
-                return op_fn(*(af(env, l1_tensors, n_units) for af in arg_fns))
-
-            return _fn_opn
+            return _fn_op
 
         raise ValueError(f"eval_ast: unsupported function '{fn}'. Registered ops: {sorted(OP_REGISTRY)}")
 

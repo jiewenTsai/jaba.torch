@@ -30,14 +30,15 @@ from scipy import linalg, special
 
 from .ast_eval import ast_children, ast_names, compile_ast_fn, eval_ast
 from .ops import (
-    ELEMENTWISE_PRIORS,
     _LOG_2PI,
     biject_block,
+    bijector_facts,
     compiled_kernels,
     ensure_torch_2x,
     gh_grid_nd,
     log_prior_block,
     outcome_loglik_safe,
+    prior_facts,
     reshape_fortran,
     resolve_compile_flag,
     resolve_device,
@@ -116,6 +117,12 @@ def load_data_bin(bin_path: str, manifest: Dict[str, Any]) -> Dict[str, np.ndarr
             arr = arr.reshape(shp).copy()
         out[name] = arr
     return out
+
+
+def split_location(blk: Dict[str, Any]) -> Tuple[Optional[Any], List[Any]]:
+    """The arguments of a prior: the one that only moves it (None: it has none) and the others, as its registration says."""
+    args, at = list(blk.get("arg_asts") or []), prior_facts(blk["dist"])[0]
+    return (None, args) if at is None or at >= len(args) else (args[at], args[:at] + args[at + 1 :])
 
 
 def _ast_contains_fn(node: Any, names: Tuple[str, ...]) -> bool:
@@ -445,11 +452,7 @@ class GLLVAMPyTorchEngine:
         # Edges scale -> u: p(u | scale) is unbounded at scale = 0, so (u, scale) has no joint mode
         par_names = h_names | {str(blk["var"]) for blk in self.l2_blocks}
         self.unknown_scale_vars = [
-            str(blk["var"]) for blk in self.l2_blocks
-            if any(
-                ast_names(a) & par_names
-                for a in (blk.get("arg_asts") or [])[1 if blk["dist"] in ("normal", "lognormal") else 0:]
-            )
+            str(blk["var"]) for blk in self.l2_blocks if any(ast_names(a) & par_names for a in split_location(blk)[1])
         ] + (["prior factor"] if h_in_factor else [])
         self._groups_cache: Any = None
         for name in ("coloring", "_shared", "_units"):
@@ -515,7 +518,7 @@ class GLLVAMPyTorchEngine:
         ids = np.full(n, -1, dtype=np.int64)
         fix = blk.get("fix_vals")
         free = np.ones(n, bool) if fix is None else np.array([v is None or isinstance(v, str) or np.isnan(float(v)) for v in fix])
-        if int(free.sum()) != b - a or blk["bijector"] not in ("identity", "log", "positive", "logit", "unit_interval", "interval"):
+        if int(free.sum()) != b - a or not bijector_facts(blk["bijector"])[1]:
             return None
         ids[free] = np.arange(a, b)
         ax = blk.get("ordered_axis")
@@ -633,7 +636,7 @@ class GLLVAMPyTorchEngine:
             together(up)
             link[np.ix_(own, up)] = link[np.ix_(up, own)] = True
             sets = self._free_ids(blk, a, b, shp)
-            if sets is None or blk["dist"] not in ELEMENTWISE_PRIORS:
+            if sets is None or not prior_facts(blk["dist"])[1]:
                 together(own)
             elif sets.shape[1] > 1:
                 for row in np.unique(sets.cpu().numpy(), axis=0):
@@ -1449,6 +1452,11 @@ class GLLVAMPyTorchEngine:
                         best, found = value, (x[0], x[1])
         return found
 
+    def _start_location(self, blk: Dict[str, Any]) -> float:
+        """Where the prior is, when that is one known number; 0 otherwise."""
+        loc = split_location(blk)[0]
+        return (self._try_eval_scalar(loc) if loc is not None else None) or 0.0
+
     def _start_block(self, u0: np.ndarray, blk: Dict[str, Any], a: int, b: int, shp: Tuple[int, ...]) -> None:
         """Starting values of one variable, into x[a:b]."""
         d = b - a
@@ -1469,8 +1477,7 @@ class GLLVAMPyTorchEngine:
                 spread = np.linspace(-0.75, 0.75, shp[0])[:, None] + np.linspace(-0.15, 0.15, shp[1])[None, :]
             u0[a:b] = spread.ravel(order="F")
         elif self.C_classes > 1 and len(shp) == 1 and shp[0] == self.C_classes and blk["bijector"] == "identity" and blk.get("fix_vals") is None:
-            base_m = self._try_eval_scalar(blk["arg_asts"][0]) if (blk["dist"] == "normal" and len(blk["arg_asts"]) >= 1) else 0.0
-            u0[a:b] = (base_m or 0.0) + np.linspace(-0.6, 0.6, self.C_classes)
+            u0[a:b] = self._start_location(blk) + np.linspace(-0.6, 0.6, self.C_classes)
         elif blk["bijector"] in ("logit", "unit_interval"):
             a_p = self._try_eval_scalar(blk["arg_asts"][0]) if len(blk["arg_asts"]) >= 1 else None
             b_p = self._try_eval_scalar(blk["arg_asts"][1]) if len(blk["arg_asts"]) >= 2 else None
@@ -1480,8 +1487,7 @@ class GLLVAMPyTorchEngine:
             else:
                 u0[a:b] = -1.2
         elif blk["bijector"] == "identity":
-            loc = {"normal": blk["arg_asts"][0:1], "student_t": blk["arg_asts"][1:2]}.get(blk["dist"])
-            mu_p = (self._try_eval_scalar(loc[0]) if loc else None) or 0.0
+            mu_p = self._start_location(blk)
             if abs(mu_p) < 1e-8 and str(blk["var"]) in self.loading_vars:
                 u0[a:b] = 0.5 + 0.1 * np.sin(np.arange(1, d + 1, dtype=np.float64))
             else:
