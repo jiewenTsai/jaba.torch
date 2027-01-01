@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 import torch
@@ -20,19 +20,13 @@ from scipy import linalg, optimize, stats
 
 from .engine import FitResult, GLLVAMPyTorchEngine, register_solver
 from .ops import _LOG_2PI, _lagrange_weights, gh_grid_nd, psis_smooth_log_weights
-from .solvers_vi import _NOT_FINITE, _distance, pack_fit_result, settle
+from .solvers_vi import _NOT_FINITE, _distance, downhill, pack_fit_result, settle
 from .sparse_hess import (
-    BandedCholeskyFactor,
-    rcm_cholesky,
-    sample_from_rcm_cholesky,
-    scale_factor,
-    solve_from_rcm_cholesky,
+    cholesky,
+    normal_draws,
     unwhiten,
     whiten_gradient,
 )
-
-Factor = Tuple[Any, np.ndarray]  # Cholesky factor of a curvature, and its permutation
-
 
 @dataclass
 class Peak:
@@ -40,7 +34,7 @@ class Peak:
 
     h: np.ndarray
     u: np.ndarray
-    factor: Factor
+    factor: np.ndarray  # L of the curvature L L'
     log_prob: float
     z: Any  # the centres of the Layer 1 quadrature
     ok: bool
@@ -49,59 +43,39 @@ class Peak:
 class NormalLayer:
     """A normal distribution of u for a given h. It remembers the last curvature and centres as a warm start."""
 
-    def __init__(self, eng: GLLVAMPyTorchEngine, seed: int, curvature: str, **curvature_args: Any) -> None:
-        self.eng, self.seed = eng, int(seed)
-        self.curvature = curvature
-        self.curvature_args = curvature_args
-        self.factor: Optional[Factor] = None
+    def __init__(self, eng: GLLVAMPyTorchEngine) -> None:
+        self.eng = eng
+        self.factor: Optional[np.ndarray] = None
         self.z: Any = None
         if eng.d_theta > 0:
             zero = lambda: torch.zeros((eng.n_units, eng.d_theta), dtype=torch.float64, device=eng.device)  # noqa: E731
             self.z = [zero() for _ in range(eng.C_classes)] if eng.C_classes > 1 else zero()
-        name = str(curvature).lower()
-        self.meta: Dict[str, Any] = {
-            "curvature_requested": name,
-            "curvature_used": ("louis_ggn" if eng._has_neural_ops else "hessian") if name == "auto" else name,
-            "damping_added": 0.0,
-            "fallback_to_fisher_mc": False,
-        }
 
-    def factor_at(self, u: np.ndarray, h: np.ndarray, z: Any, curvature: Optional[str] = None) -> Tuple[Factor, float, Dict[str, Any]]:
-        """(factor of the curvature at u, its log determinant, how it was computed)."""
-        H, meta = self.eng._curvature_u(u, h, z_cache=z, curvature=curvature or self.curvature, seed=self.seed, **self.curvature_args)
-        ready = meta.pop("_pre_factor", None)
-        if ready is not None:
-            return (ready[0], ready[1]), ready[2], meta
-        L, perm, logdet, meta["damping_added"] = rcm_cholesky(H, return_info=True)
-        meta["banded_cholesky"] = isinstance(L, BandedCholeskyFactor)
-        return (L, perm), logdet, meta
-
-    def mode(self, h: np.ndarray, start: np.ndarray, max_iter: int, curvature: Optional[str] = None) -> Peak:
-        eng = self.eng
-        if eng.q_u == 0:
+    def mode(self, h: np.ndarray, start: np.ndarray, max_iter: int, saddles: int = 0) -> Peak:
+        eng, q = self.eng, self.eng.q_u
+        if q == 0:
             value, _, _, self.z = eng.eval_neg_log_post(np.zeros(0), h, z_cache=self.z, need_grad=False)
-            return Peak(h, np.zeros(0), (np.zeros((0, 0)), np.zeros(0, dtype=np.int64)), -value, self.z, True)
+            return Peak(h, np.zeros(0), np.zeros((0, 0)), -value, self.z, True)
 
         # Search in the coordinates x of u = start + H^-1/2 x, with the latest curvature H: there the loss is close to round
         factor = self.factor
-        to_u = (lambda x: start + x) if factor is None else (lambda x: start + unwhiten(*factor, x))
+        to_u = (lambda x: start + x) if factor is None else (lambda x: start + unwhiten(factor, x))
 
         def loss(x: np.ndarray) -> Tuple[float, np.ndarray]:
             value, g, _, z = eng.eval_neg_log_post(to_u(x), h, z_cache=self.z, need_grad=True)
             if not (np.isfinite(value) and np.isfinite(g).all()):  # a step so long that the density is 0 there
-                return np.inf, np.zeros_like(x)
+                return _NOT_FINITE, np.zeros_like(x)
             self.z = z
-            return value, g if factor is None else whiten_gradient(*factor, g)
+            return value, g if factor is None else whiten_gradient(factor, g)
 
         # Near the mode of the last h a full step x - g is Newton's, and the gradient is the distance to the mode in posterior sds
-        x, (value, g) = np.zeros(eng.q_u), loss(np.zeros(eng.q_u))
-        if not np.isfinite(value):  # an h so far out that the density is 0: the search over h steps back
-            q = eng.q_u
-            return Peak(h, start, factor or (np.eye(q), np.arange(q)), -np.inf, self.z, False)
+        x, (value, g) = np.zeros(q), loss(np.zeros(q))
+        if value >= _NOT_FINITE:  # an h so far out that the density is 0: the search over h steps back
+            return Peak(h, start, np.eye(q) if factor is None else factor, -np.inf, self.z, False)
         ok = False
         while factor is not None and not ok:
             new_value, new_g = loss(x - g)
-            if not (np.isfinite(new_value) and np.linalg.norm(new_g) < 0.5 * np.linalg.norm(g)):
+            if not (new_value < _NOT_FINITE and np.linalg.norm(new_g) < 0.5 * np.linalg.norm(g)):
                 break
             x, value, g = x - g, new_value, new_g
             ok = bool(np.linalg.norm(g) < 1e-6)
@@ -110,14 +84,15 @@ class NormalLayer:
             x, value, ok = res.x, float(res.fun), bool(res.success)
         u, z = to_u(x), self.z
         if eng.refine_nodes(u, h):
-            return self.mode(h, u, max_iter, curvature)
-        new, logdet, meta = self.factor_at(u, h, z, curvature)
-        if meta["damping_added"] == 0.0:
-            self.factor = new
-        if curvature is None:
-            self.meta = meta
-        ok = ok and meta["damping_added"] <= 1e-3  # a mode has positive curvature
-        return Peak(h, u, new, -float(value) + 0.5 * eng.q_u * _LOG_2PI - 0.5 * logdet, z, ok)
+            return self.mode(h, u, max_iter, saddles)
+        H = eng._hessian_u(u, h, z)
+        L, logdet, damping = cholesky(H)
+        if damping == 0.0:
+            self.factor = L
+        elif saddles < 20 and (v := downhill(H)) is not None:  # not a mode: the loss bends down along v
+            self.factor = None
+            return self.mode(h, u + 0.5 * v, max_iter, saddles + 1)
+        return Peak(h, u, L, -float(value) + 0.5 * q * _LOG_2PI - 0.5 * logdet, z, ok and damping <= 1e-3)
 
     def best(self, peak: Peak) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
         """(shift m, scales d, how it went) of the normal u = mode + m + d * e, e ~ N(0, H^-1), with the smallest E_q[loss] - log|d|:
@@ -126,16 +101,16 @@ class NormalLayer:
         The mean is over one set of mirrored Sobol points, moved so that their covariance is exactly H^-1. The function of (m, d) is
         then an ordinary one (a sample average approximation), and has no error when the posterior is normal.
         """
-        eng, (q, factor) = self.eng, (self.eng.q_u, peak.factor)
-        if q == 0 or self.meta["curvature_used"] != "hessian" or self.meta["damping_added"] > 0.0:
+        eng, q, factor = self.eng, self.eng.q_u, peak.factor
+        if q == 0 or not peak.ok:
             return np.zeros(q), np.ones(q), {"mean_corrected": False, "not_normal": []}
         unif = torch.quasirandom.SobolEngine(q, scramble=True, seed=0).draw(max(32, q + 8), dtype=torch.float64).numpy()
         x = stats.norm.ppf(np.clip(unif, 1e-9, 1.0 - 1e-9)).T
         x = linalg.solve_triangular(linalg.cholesky(x @ x.T / x.shape[1], lower=True), x, lower=True)
-        e = unwhiten(*factor, np.hstack([x, -x])).T
+        e = unwhiten(factor, np.hstack([x, -x])).T
 
         def loss(at: np.ndarray) -> Tuple[float, np.ndarray, np.ndarray]:
-            m, d = unwhiten(*factor, at[:q]), np.exp(at[q:])
+            m, d = unwhiten(factor, at[:q]), np.exp(at[q:])
             try:
                 ev = [eng.eval_neg_log_post(peak.u + m + d * ei, peak.h, z_cache=peak.z, newton_steps=3) for ei in e]
             except torch.linalg.LinAlgError:  # a unit has no posterior there
@@ -143,15 +118,15 @@ class NormalLayer:
             value, g = np.mean([v[0] for v in ev]) - at[q:].sum(), np.array([v[1] for v in ev])
             if not (np.isfinite(value) and np.isfinite(g).all()):
                 return _NOT_FINITE, np.zeros(2 * q), np.zeros_like(e)
-            return float(value), np.concatenate([whiten_gradient(*factor, g.mean(axis=0)), np.mean(g * e, axis=0) * d - 1.0]), g
+            return float(value), np.concatenate([whiten_gradient(factor, g.mean(axis=0)), np.mean(g * e, axis=0) * d - 1.0]), g
 
         res = optimize.minimize(lambda at: loss(at)[:2], np.zeros(2 * q), method="L-BFGS-B", jac=True, options={"gtol": 1e-2, "maxiter": 60})
-        m, d = unwhiten(*factor, res.x[:q]), np.exp(res.x[q:])
+        m, d = unwhiten(factor, res.x[:q]), np.exp(res.x[q:])
         value, _, g = loss(res.x)
         if value >= _NOT_FINITE:
             return np.zeros(q), np.ones(q), {"mean_corrected": False, "not_normal": sorted({str(b["var"]) for b, i, j, _ in eng.u_slices if j > i})}
         # The gradient at a point less that of the normal, as a distance in sds: 0 for a normal posterior
-        left = np.array([solve_from_rcm_cholesky(*scale_factor(factor, d), gi) for gi in g]) - d * e
+        left = d * (unwhiten(factor, whiten_gradient(factor, (d * g).T)).T - e)
         left = np.sqrt(np.mean(left**2, axis=0)) / (d * np.sqrt(np.mean(e**2, axis=0)))
         # Beside NUTS, 179 fits of 6 models: with a mean below 0.33 no estimate was off by more than 0.2 sd. The limit is from one
         # half of the fits, and holds in the other
@@ -185,7 +160,7 @@ def t_nodes(dim: int, n: int, width: np.ndarray, seed: int) -> Tuple[np.ndarray,
 
 
 def integrate_h(
-    evaluate: Callable[[np.ndarray, int], Tuple[float, np.ndarray, Factor, bool]],
+    evaluate: Callable[[np.ndarray, int], Tuple[float, np.ndarray, np.ndarray, bool]],
     h_hat: np.ndarray, H_h: np.ndarray, log_prob_hat: float,
     method: str, n_points: int, outer_draws: int, k_stop: float, draws: int, rng: np.random.Generator,
 ) -> Tuple[np.ndarray, np.ndarray, float, Dict[str, Any]]:
@@ -256,7 +231,7 @@ def integrate_h(
     draws_u = np.zeros((draws, u.shape[1]))
     for m in np.unique(nearest):
         rows = np.where(nearest == m)[0]
-        draws_u[rows] = centre[rows] + sample_from_rcm_cholesky(*found[m][2], np.zeros(u.shape[1]), len(rows), rng)
+        draws_u[rows] = centre[rows] + normal_draws(found[m][2], np.zeros(u.shape[1]), len(rows), rng)
     return draws_u, draws_h, float(log_ev), info
 
 
@@ -269,9 +244,9 @@ class HyperLayer:
     def __init__(self, inside: NormalLayer, u: np.ndarray, prior: str = "free") -> None:
         self.eng, self.inside, self.u, self.prior, self.best = inside.eng, inside, u.copy(), prior, -np.inf
 
-    def mode(self, h: np.ndarray, curvature: Optional[str] = "hessian") -> Peak:
+    def mode(self, h: np.ndarray) -> Peak:
         before = self.inside.factor, self.inside.z
-        p = self.inside.mode(h, self.u, max(180, 3 * self.eng.q_u), curvature)
+        p = self.inside.mode(h, self.u, max(180, 3 * self.eng.q_u))
         if np.isfinite(p.u).all() and p.log_prob > self.best - 10.0:
             self.u, self.best = p.u, max(self.best, p.log_prob)
         else:  # a trial step of the search, far out: the next one starts from the last good place
@@ -327,47 +302,40 @@ def solve_cvb(
     outer_draws: int = 800,
     k_stop: float = 0.7,
     seed: int = 1,
-    curvature: str = "auto",
-    louis_gamma: Optional[float] = None,
-    fisher_draws: int = 32,
-    sparse_curvature: Any = "auto",
 ) -> FitResult:
     """Integrate theta, a normal distribution for u, integrate h."""
     eng.check_nodes()
     t0 = time.perf_counter()
     draws = max(2, int(draws))
     rng = np.random.default_rng(int(seed))
-    new_layer = lambda: NormalLayer(  # noqa: E731
-        eng, seed, curvature, louis_gamma=louis_gamma, fisher_draws=fisher_draws, sparse_curvature=sparse_curvature
-    )
-    layer = new_layer()
+    layer = NormalLayer(eng)
     u, h = eng._smart_init()
 
     if eng.dim_h == 0:
         peak = layer.mode(np.zeros(0), u, 250)
         while (other := eng.better_signs(peak.u, peak.h)) is not None:
-            layer = new_layer()
+            layer = NormalLayer(eng)
             peak = layer.mode(np.zeros(0), other[0], 250)
         shift, scale, normal = layer.best(peak)
-        mean, factor = peak.u + shift, scale_factor(peak.factor, scale)
-        draws_u, draws_h = sample_from_rcm_cholesky(*factor, mean, draws, rng), np.zeros((draws, 0))
+        mean, factor = peak.u + shift, peak.factor / scale[:, None]
+        draws_u, draws_h = normal_draws(factor, mean, draws, rng), np.zeros((draws, 0))
         log_ev, ok, info = peak.log_prob, peak.ok, {"outer_method": "laplace", "pareto_k_h": None}
     else:
         over = HyperLayer(layer, u)
         h_hat, found, H_h = settle(over, h, 50)
         while (other := eng.better_signs(over.u, h_hat)) is not None:
-            layer = new_layer()
+            layer = NormalLayer(eng)
             over = HyperLayer(layer, other[0])
             h_hat, found, H_h = settle(over, other[1], 50)
         ok = H_h is not None and found["converged"]
-        peak = over.mode(h_hat, None)
+        peak = over.mode(h_hat)
         H_h = np.eye(eng.dim_h) if H_h is None else H_h
         shift, scale, normal = layer.best(peak)
         mean = peak.u + shift
 
-        def evaluate(h_vec: np.ndarray, max_iter: int) -> Tuple[float, np.ndarray, Factor, bool]:
+        def evaluate(h_vec: np.ndarray, max_iter: int) -> Tuple[float, np.ndarray, np.ndarray, bool]:
             p = layer.mode(h_vec, peak.u, max_iter)
-            return p.log_prob, p.u + shift, scale_factor(p.factor, scale), p.ok
+            return p.log_prob, p.u + shift, p.factor / scale[:, None], p.ok
 
         draws_u, draws_h, log_ev, info = integrate_h(
             evaluate, peak.h, H_h, peak.log_prob, outer_method, outer_n_points, outer_draws, k_stop, draws, rng
@@ -386,14 +354,13 @@ def solve_cvb(
             "fit_sec": time.perf_counter() - t0,
             "q_u": eng.q_u,
             "dim_h": eng.dim_h,
-            "n_colors": eng.n_colors,
             "shared_nodes": eng._shared.n_nodes if eng._shared is not None else None,
             **info,
             **eng.node_quality(mean, peak.h, peak.z),
             "distance_sd": distance,
             **normal,
-            **layer.meta,
+            "damping_added": 0.0 if peak.ok else None,
         },
     )
-    fit._laplace_state = {"u_hat": peak.u.copy(), "h_hat": peak.h.copy(), "L_perm": peak.factor[0], "perm": peak.factor[1], "engine": eng}
+    fit._laplace_state = {"u_hat": peak.u.copy(), "h_hat": peak.h.copy(), "L": peak.factor, "engine": eng}
     return fit

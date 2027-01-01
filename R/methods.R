@@ -51,8 +51,6 @@
 #' These go in `...`. A setting that the chosen way does not use is an error.
 #'
 #' For `theta = "exact"`, `parameters = "normal"`:
-#' * `curvature`: `"auto"` (the Hessian), `"hessian"`, `"ggn"`, `"louis_ggn"` or `"fisher_mc"`, with `louis_gamma`,
-#'   `fisher_draws` (32) and `sparse_curvature`.
 #' * `outer_method`: how the hyperparameters are integrated, `"aghq"` (a grid, for at most 3 of them) or `"psis"` (weighted
 #'   points), with `outer_n_points` (5), `outer_draws` (800) and `k_stop` (0.7), the largest Pareto k.
 #'
@@ -102,9 +100,9 @@ variational <- function(theta = NULL, parameters = NULL, hyper = NULL, prior = T
     x
   }
   settings <- list(...)
-  integers <- c("K", "max_iter", "batch_size", "polish", "hidden", "outer_n_points", "outer_draws", "fisher_draws", "cut_points")
-  numbers <- c("lr", "k_stop", "louis_gamma")
-  others <- c("rule", "cov", "se", "amortized", "curvature", "sparse_curvature", "outer_method")
+  integers <- c("K", "max_iter", "batch_size", "polish", "hidden", "outer_n_points", "outer_draws", "cut_points")
+  numbers <- c("lr", "k_stop")
+  others <- c("rule", "cov", "se", "amortized", "outer_method")
   known <- c(integers, numbers, others)
   bad <- setdiff(names(settings) %||% rep("", length(settings)), known)
   if (length(bad) > 0L) {

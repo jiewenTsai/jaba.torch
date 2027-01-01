@@ -28,9 +28,9 @@ from .sparse_hess import (
     group_seeds,
     Coloring,
     distance2_coloring,
-    rcm_cholesky,
-    sample_from_rcm_cholesky,
-    solve_from_rcm_cholesky,
+    cholesky,
+    normal_draws,
+    whiten_gradient,
     unit_hessian,
 )
 
@@ -347,8 +347,8 @@ def _compute_schur_vcov(
     if len(psi_hat) == 0:
         return np.zeros((draws, 0)), {"se_method": "none"}
     H, meta = curvature or _schur_curvature(eng, loss, psi_hat, phi_hat, rule_1d, chunked)
-    L_perm, perm, _, damp = rcm_cholesky(H, return_info=True)
-    return sample_from_rcm_cholesky(L_perm, perm, psi_hat, draws, rng), {**meta, "damping_added": float(damp)}
+    L, _, damp = cholesky(H)
+    return normal_draws(L, psi_hat, draws, rng), {**meta, "damping_added": damp}
 
 
 def downhill(H: np.ndarray) -> Optional[np.ndarray]:
@@ -520,7 +520,7 @@ def minimise(
 
 def _distance(factors: Sequence[Any], gradients: Sequence[np.ndarray]) -> float:
     """How far psi is from the optimum: the length of the Newton step in posterior sds, for one parameter on average."""
-    steps = sum(float(g @ solve_from_rcm_cholesky(L, perm, g)) for (L, perm), g in zip(factors, gradients) if len(g))
+    steps = sum(float(np.sum(whiten_gradient(L, g) ** 2)) for L, g in zip(factors, gradients) if len(g))
     return math.sqrt(max(steps, 0.0) / max(1, sum(len(g) for g in gradients)))
 
 
@@ -637,9 +637,9 @@ class _Variational:
     ) -> Tuple[np.ndarray, float]:
         """Normal draws of psi from the curvature at fixed phi, by differences of the gradient, u and h apart; the damping added."""
         H, g = self._hessian(loss, psi, phi, chunks, coloring)
-        L, perm, _, damping = rcm_cholesky(H, return_info=True)
-        self.distance = _distance([(L, perm)], [g])
-        return sample_from_rcm_cholesky(L, perm, psi, draws, self.rng), damping
+        L, _, damping = cholesky(H)
+        self.distance = _distance([L], [g])
+        return normal_draws(L, psi, draws, self.rng), damping
 
     @compiled_kernels(False)  # torch.compile has no second derivatives
     def _hessian(

@@ -1,16 +1,14 @@
 """
-Sparse Hessians: groups of columns that one product recovers, and the Cholesky factor of a
-reordered matrix (reverse Cuthill-McKee) with solves and draws.
+Hessians: groups of columns that one product recovers, and the Cholesky factor of a precision with its solves and draws.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, List, Optional, Tuple, Union
+from typing import Any, List, Optional, Tuple
 
 import numpy as np
 import torch
 from scipy import linalg, sparse
-from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 Coloring = Tuple[np.ndarray, np.ndarray, List[np.ndarray]]  # rows and columns of the nonzero entries, groups of columns
 
@@ -92,257 +90,28 @@ def from_groups(coloring: Coloring, products: np.ndarray) -> sparse.csc_matrix:
     return 0.5 * (H + H.T)
 
 
-class BandedCholeskyFactor:
-    """Memory-efficient O(q * bw) lower-banded Cholesky factor for sparse RCM matrices."""
-
-    def __init__(self, cb: np.ndarray, bw: int, q: int):
-        self.cb = cb  # SciPy lower-banded shape (bw + 1, q): cb[i - j, j] = L[i, j]
-        self.bw = int(bw)
-        self.q = int(q)
-        self.shape = (self.q, self.q)
-        self.dtype = np.float64
-
-    def to_dense(self) -> np.ndarray:
-        L = np.zeros((self.q, self.q), dtype=np.float64)
-        for k in range(self.bw + 1):
-            if k == 0:
-                np.fill_diagonal(L, self.cb[0])
-            else:
-                idx = np.arange(self.q - k)
-                L[idx + k, idx] = self.cb[k, : self.q - k]
-        return L
-
-    def __array__(self, dtype=None):
-        arr = self.to_dense()
-        return arr if dtype is None else arr.astype(dtype)
+def cholesky(H: np.ndarray, min_eig: float = 1e-6) -> Tuple[np.ndarray, float, float]:
+    """(L, log|H|, damping) with H = L L'. An H that is not positive gets its eigenvalues raised to `min_eig`; damping > 0 says so."""
+    H = 0.5 * (H + H.T)
+    try:
+        L, damping = linalg.cholesky(H, lower=True), 0.0
+    except linalg.LinAlgError:
+        values, vectors = linalg.eigh(H)
+        least = max(min_eig, 1e-12 * float(values[-1]))  # smaller ones are rounding error
+        L, damping = linalg.cholesky((vectors * np.maximum(values, least)) @ vectors.T, lower=True), max(0.0, least - float(values[0]))
+    return L, 2.0 * float(np.sum(np.log(np.diag(L)))), float(damping)
 
 
-def _pack_lower_banded(Hp: np.ndarray, bw: int) -> np.ndarray:
-    q = Hp.shape[0]
-    ab = np.zeros((bw + 1, q), dtype=np.float64)
-    for k in range(bw + 1):
-        if k == 0:
-            ab[0, :] = np.diag(Hp)
-        else:
-            idx = np.arange(q - k)
-            ab[k, : q - k] = Hp[idx + k, idx]
-    return ab
+def unwhiten(L: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """u = H^-1/2 x (a vector, or one column each): a standard normal x gives u ~ N(0, H^-1)."""
+    return linalg.solve_triangular(L, x, lower=True, trans="T")
 
 
-def rcm_cholesky(
-    H: Any,
-    min_eig: float = 1e-6,
-    return_info: bool = False,
-) -> Union[Tuple[Any, np.ndarray, float], Tuple[Any, np.ndarray, float, float]]:
-    """
-    Single-pass Reverse Cuthill-McKee permutation + Cholesky of H[perm, perm].
-    Accepts either a dense `np.ndarray` or a `scipy.sparse.spmatrix`.
-    Uses O(q * bw^2) SciPy banded Cholesky directly from sparse CSC (zero dense
-    q x q allocation!) when H is sparse (or dense with q > 128) and bw <= q // 3,
-    falling back to dense Cholesky / eigenvalue clamping otherwise.
-    """
-    q = int(H.shape[0])
-    if q == 0:
-        if return_info:
-            return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0, 0.0
-        return np.zeros((0, 0), dtype=np.float64), np.zeros(0, dtype=np.int64), 0.0
-
-    is_sp = sparse.issparse(H)
-    if is_sp:
-        H_sym_sp = (0.5 * (H + H.T)).tocsc()
-        H_sym_sp.eliminate_zeros()
-        perm = reverse_cuthill_mckee(H_sym_sp, symmetric_mode=True).astype(np.int64)
-        Hp_sp = H_sym_sp[perm, :][:, perm].tocsc()
-        Hp_lo = sparse.tril(Hp_sp, format="coo")
-        bw = int(np.max(Hp_lo.row - Hp_lo.col)) if Hp_lo.nnz > 0 else 0
-        if 0 <= bw <= max(64, q // 3):
-            ab0 = np.zeros((bw + 1, q), dtype=np.float64)
-            if Hp_lo.nnz > 0:
-                ab0[Hp_lo.row - Hp_lo.col, Hp_lo.col] = Hp_lo.data
-            jitter = 0.0
-            max_jitter = max(float(min_eig) * 1e3, 1e-3)
-            for _ in range(5):
-                if jitter > max_jitter:
-                    break
-                try:
-                    ab = ab0 if jitter == 0.0 else ab0.copy()
-                    if jitter > 0.0:
-                        ab[0, :] += jitter
-                    cb = linalg.cholesky_banded(ab, lower=True)
-                    logdet = 2.0 * float(np.sum(np.log(cb[0, :])))
-                    fac = BandedCholeskyFactor(cb, bw, q)
-                    if return_info:
-                        return fac, perm, logdet, float(jitter)
-                    return fac, perm, logdet
-                except linalg.LinAlgError:
-                    jitter = min_eig if jitter == 0.0 else jitter * 10.0
-        Hp = Hp_sp.toarray()
-    else:
-        H_sym = 0.5 * (H + H.T)
-        nz = sparse.csr_matrix(np.abs(H_sym) > 1e-12)
-        perm = reverse_cuthill_mckee(nz, symmetric_mode=True).astype(np.int64)
-        Hp = H_sym[np.ix_(perm, perm)]
-
-        # Fast banded Cholesky path for large sparse psychometric Hessians (e.g. J >= 100 items)
-        if q > 128:
-            nz_p = sparse.coo_matrix(np.abs(Hp) > 1e-12)
-            bw = int(np.max(nz_p.row - nz_p.col)) if nz_p.nnz > 0 else 0
-            if 0 <= bw <= q // 3:
-                ab0 = _pack_lower_banded(Hp, bw)
-                jitter = 0.0
-                max_jitter = max(float(min_eig) * 1e3, 1e-3)
-                for _ in range(5):
-                    if jitter > max_jitter:
-                        break
-                    try:
-                        ab = ab0 if jitter == 0.0 else ab0.copy()
-                        if jitter > 0.0:
-                            ab[0, :] += jitter
-                        cb = linalg.cholesky_banded(ab, lower=True)
-                        logdet = 2.0 * float(np.sum(np.log(cb[0, :])))
-                        fac = BandedCholeskyFactor(cb, bw, q)
-                        if return_info:
-                            return fac, perm, logdet, float(jitter)
-                        return fac, perm, logdet
-                    except linalg.LinAlgError:
-                        jitter = min_eig if jitter == 0.0 else jitter * 10.0
-
-    jitter = 0.0
-    max_jitter = max(float(min_eig) * 1e3, 1e-3)
-    for _ in range(5):
-        if jitter > max_jitter:
-            break
-        try:
-            A = Hp if jitter == 0.0 else (Hp + jitter * np.eye(q, dtype=np.float64))
-            L_perm = linalg.cholesky(A, lower=True)
-            logdet = 2.0 * float(np.sum(np.log(np.diag(L_perm))))
-            if return_info:
-                return L_perm, perm, logdet, float(jitter)
-            return L_perm, perm, logdet
-        except linalg.LinAlgError:
-            jitter = min_eig if jitter == 0.0 else jitter * 10.0
-
-    evals, evecs = linalg.eigh(Hp)
-    min_eig = max(float(min_eig), 1e-12 * float(evals[-1]))  # smaller ones are rounding error
-    damping = float(max(0.0, float(min_eig) - float(evals[0])))
-    evals_clamped = np.maximum(evals, min_eig)
-    Hp_pd = (evecs * evals_clamped[None, :]) @ evecs.T
-    L_perm = linalg.cholesky(0.5 * (Hp_pd + Hp_pd.T), lower=True)
-    logdet = 2.0 * float(np.sum(np.log(np.diag(L_perm))))
-    if return_info:
-        return L_perm, perm, logdet, damping
-    return L_perm, perm, logdet
-
-
-def sample_from_rcm_cholesky(
-    L_perm: Any,
-    perm: np.ndarray,
-    mean: np.ndarray,
-    n_draws: int,
-    rng: np.random.Generator,
-) -> np.ndarray:
-    """Draw [n_draws, q] from N(mean, H^{-1}) directly via triangular or banded solve."""
-    q = len(mean)
-    if q == 0:
-        return np.zeros((n_draws, 0), dtype=np.float64)
-    return mean[None, :] + unwhiten(L_perm, perm, rng.standard_normal((q, n_draws))).T
-
-
-def unwhiten(L_perm: Any, perm: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """u = H^{-1/2} x (a vector, or one column each), so u'Hu = x'x and a standard normal x gives u ~ N(0, H^{-1})."""
-    if isinstance(L_perm, BandedCholeskyFactor):
-        bw, q = L_perm.bw, L_perm.q
-        ub = np.zeros((bw + 1, q), dtype=np.float64)
-        for k in range(bw + 1):
-            ub[bw - k, k:] = L_perm.cb[k, : q - k]
-        v = linalg.solve_banded((0, bw), ub, x)
-    else:
-        v = linalg.solve_triangular(L_perm.T, x, lower=False)
-    u = np.empty_like(v)
-    u[perm] = v
-    return u
-
-
-def half_logdet(L_perm: Any) -> float:
-    """log|H| / 2 from the dense or banded Cholesky factor of H."""
-    return float(np.sum(np.log(L_perm.cb[0] if isinstance(L_perm, BandedCholeskyFactor) else np.diag(L_perm))))
-
-
-def scale_factor(factor: Tuple[Any, np.ndarray], d: np.ndarray) -> Tuple[Any, np.ndarray]:
-    """The factor of D^-1 H D^-1: the draws of `sample_from_rcm_cholesky()` times d."""
-    L, perm = factor
-    w = 1.0 / d[perm]
-    if not isinstance(L, BandedCholeskyFactor):
-        return L * w[:, None], perm
-    cb = L.cb.copy()
-    for k in range(L.bw + 1):
-        cb[k, : L.q - k] *= w[k:]
-    return BandedCholeskyFactor(cb, L.bw, L.q), perm
-
-
-def whiten_gradient(L_perm: Any, perm: np.ndarray, g: np.ndarray) -> np.ndarray:
+def whiten_gradient(L: np.ndarray, g: np.ndarray) -> np.ndarray:
     """Gradient with respect to the x of `unwhiten()`."""
-    if isinstance(L_perm, BandedCholeskyFactor):
-        return linalg.solve_banded((L_perm.bw, 0), L_perm.cb, g[perm])
-    return linalg.solve_triangular(L_perm, g[perm], lower=True)
+    return linalg.solve_triangular(L, g, lower=True)
 
 
-def solve_from_rcm_cholesky(L_perm: Any, perm: np.ndarray, rhs: np.ndarray) -> np.ndarray:
-    """H^{-1} rhs from the dense or banded RCM Cholesky factor of H."""
-    out = np.empty(len(rhs), dtype=np.float64)
-    if isinstance(L_perm, BandedCholeskyFactor):
-        out[perm] = linalg.cho_solve_banded((L_perm.cb, True), rhs[perm])
-    else:
-        out[perm] = linalg.cho_solve((L_perm, True), rhs[perm])
-    return out
-
-
-def quad_form_from_rcm_cholesky(
-    L_perm: Any,
-    perm: np.ndarray,
-    J_2d: np.ndarray,
-) -> np.ndarray:
-    """
-    Compute epistemic predictive variances `v_k = J_k H^{-1} J_k^T = ||L^{-1} P J_k^T||_2^2`
-    directly from a dense or banded RCM Cholesky factor (zero dense q x q inversion).
-    """
-    J_arr = np.asarray(J_2d, dtype=np.float64)
-    if J_arr.ndim != 2:
-        raise ValueError(f"J_2d must be 2D [M, q], got shape {J_arr.shape}.")
-    M, q = J_arr.shape
-    if M == 0 or q == 0:
-        return np.zeros(M, dtype=np.float64)
-    rhs = np.ascontiguousarray(J_arr[:, perm].T)  # [q, M]
-    if isinstance(L_perm, BandedCholeskyFactor):
-        sol = linalg.solve_banded((L_perm.bw, 0), L_perm.cb, rhs)
-    else:
-        sol = linalg.solve_triangular(L_perm, rhs, lower=True)
-    return np.sum(sol * sol, axis=0)
-
-
-def louis_auto_gamma(
-    H_comp: np.ndarray,
-    I_miss: np.ndarray,
-    H_prior: np.ndarray,
-) -> Tuple[float, float, str]:
-    """
-    Shared Louis (1982) missing-information attenuation solver:
-    gamma* = min(1, (1 - 1e-6) / lambda_max(A^{-1/2} I_miss A^{-1/2})) with A = H_comp,
-    or A = H_comp + H_prior when H_comp is (near) singular.
-    Returns (gamma, lambda_max, whitening_basis).
-    """
-    A = 0.5 * (H_comp + H_comp.T)
-    whiten = "H_comp"
-    ev = np.linalg.eigvalsh(A)
-    if ev.size == 0:
-        return 1.0, 0.0, whiten
-    if ev[0] <= 1e-8 * max(float(ev[-1]), 1e-300):
-        A = 0.5 * ((H_comp + H_prior) + (H_comp + H_prior).T)
-        whiten = "H_comp+H_prior"
-    evA, VA = np.linalg.eigh(A)
-    evA = np.maximum(evA, 1e-12 * max(float(evA[-1]), 1e-300))
-    Wh = VA / np.sqrt(evA)[None, :]
-    M = Wh.T @ I_miss @ Wh
-    lam = float(np.linalg.eigvalsh(0.5 * (M + M.T))[-1])
-    gamma = 1.0 if lam <= 0.0 else float(min(1.0, (1.0 - 1e-6) / lam))
-    return gamma, lam, whiten
+def normal_draws(L: np.ndarray, mean: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
+    """[n, q] draws from N(mean, H^-1)."""
+    return mean + unwhiten(L, rng.standard_normal((len(mean), n))).T

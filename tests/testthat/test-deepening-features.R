@@ -2,7 +2,7 @@
 # A1 (a nonlinear predictor is refused), A2 (iwvi amortized=TRUE), B1 (R nn_monotone + auto Louis-GGN),
 # B2 (iwvi QMC marginal SE), B3 (jaba_data wide->long), B4 (align = TRUE).
 
-test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes variational() to louis_ggn", {
+test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() fits with variational()", {
   skip_if_no_jaba_py()
   set.seed(901)
   N <- 160L; J <- 6L; H <- 3L
@@ -26,7 +26,6 @@ test_that("B3 + B1: jaba_data() wide matrix + R nn_monotone() auto-routes variat
   g <- jaba.graph::jaba_graph(m, d)
   f <- jaba.graph::fit(g, variational(n_points = 9L, draws = 150L, seed = 1L))
   expect_true(f$converged)
-  expect_identical(f$diagnostics$curvature_used, "louis_ggn")
   expect_true(all(is.finite(coef(f))))
   expect_gt(cor(f$unit_scores$mean[, 1], th), 0.70)
 })
@@ -149,7 +148,7 @@ test_that("PyTorch 2.x compile = TRUE matches eager mode to machine precision in
   expect_lt(max(abs(coef(f_off) - coef(f_on))), 1e-4)
 })
 
-test_that("Sparse Louis-GGN and predict_curve() work end-to-end in jaba.torch", {
+test_that("predict_curve() works end-to-end in jaba.torch", {
   skip_if_no_jaba_py()
   set.seed(906)
   N <- 100L; J <- 6L
@@ -165,20 +164,16 @@ test_that("Sparse Louis-GGN and predict_curve() work end-to-end in jaba.torch", 
     y     ~ bernoulli(logit = a[item] * theta[person] - b[item]) |> manifest()
   })
   g <- jaba.graph::jaba_graph(m, d)
-  f_dense  <- jaba.graph::fit(g, variational(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "off", draws = 150L, seed = 1L))
-  f_sparse <- jaba.graph::fit(g, variational(n_points = 9L, curvature = "louis_ggn", sparse_curvature = "on",  draws = 150L, seed = 1L))
-  expect_true(f_sparse$converged)
-  expect_true(isTRUE(f_sparse$diagnostics$sparse_curvature))
-  expect_true(isTRUE(f_sparse$diagnostics$banded_cholesky))
-  expect_equal(as.numeric(logLik(f_dense)), as.numeric(logLik(f_sparse)), tolerance = 1e-8)
+  f <- jaba.graph::fit(g, variational(n_points = 9L, draws = 150L, seed = 1L))
+  expect_true(f$converged)
 
-  p_in <- predict_curve(f_sparse)
+  p_in <- predict_curve(f)
   expect_equal(dim(p_in$eta_mean), c(N, J))
   expect_equal(dim(p_in$prob_mean), c(N, J))
   expect_true(all(p_in$eta_sd > 0))
   expect_true(all(p_in$prob_lower <= p_in$prob_mean & p_in$prob_mean <= p_in$prob_upper))
 
-  p_grid <- predict_curve(f_sparse, theta = seq(-2, 2, length.out = 9L), level = 0.90)
+  p_grid <- predict_curve(f, theta = seq(-2, 2, length.out = 9L), level = 0.90)
   expect_equal(dim(p_grid$prob_mean), c(9L, J))
   expect_true(all(apply(p_grid$prob_mean, 2L, diff) > 0))
 })

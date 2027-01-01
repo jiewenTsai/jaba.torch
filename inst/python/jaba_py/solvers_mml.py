@@ -16,7 +16,7 @@ import torch
 from .engine import register_solver
 from .solvers_cvb import HyperLayer, NormalLayer
 from .solvers_vi import downhill, pack_fit_result, settle
-from .sparse_hess import rcm_cholesky, sample_from_rcm_cholesky
+from .sparse_hess import cholesky, normal_draws
 
 if TYPE_CHECKING:
     from .engine import FitResult, GLLVAMPyTorchEngine
@@ -36,10 +36,10 @@ def solve_mml(
     eng = eng.one_point(normal)
     q, m = eng.q_u, eng.dim_h
     u, h = eng._smart_init()
-    layer = HyperLayer(NormalLayer(eng, seed, "hessian"), u, "natural" if prior else "none")
+    layer = HyperLayer(NormalLayer(eng), u, "natural" if prior else "none")
     h, fit, H_h = settle(layer, h, max_iter or 500)
     while (other := eng.better_signs(layer.u, h)) is not None:
-        layer = HyperLayer(NormalLayer(eng, seed, "hessian"), other[0], "natural" if prior else "none")
+        layer = HyperLayer(NormalLayer(eng), other[0], "natural" if prior else "none")
         h, fit, H_h = settle(layer, other[1], max_iter or 500)
     u, z = layer.u, layer.inside.z
     x, damping, sample = np.concatenate([u, h]), 0.0, None
@@ -63,8 +63,8 @@ def solve_mml(
             P[:q] = H[:q]
             P[q:, :q] = H[q:, :q]
             P[q:, q:] += H[q:, :q] @ np.linalg.solve(H[:q, :q], H[:q, q:])
-        L, perm, _, damping = rcm_cholesky(P, return_info=True)
-        sample = sample_from_rcm_cholesky(L, perm, x, max(2, int(draws)), np.random.default_rng(int(seed)))
+        L, _, damping = cholesky(P)
+        sample = normal_draws(L, x, max(2, int(draws)), np.random.default_rng(int(seed)))
     sample = np.repeat(x[None], 2, axis=0) if sample is None else sample
     at = [torch.tensor(v, dtype=torch.float64, device=eng.device) for v in (u, h)]
     log_prior = float(eng._unpack_env(*at, jacobian=False)[2]) if prior else 0.0

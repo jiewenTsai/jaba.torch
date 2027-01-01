@@ -104,8 +104,6 @@ These go in \code{...}. A setting that the chosen way does not use is an error.
 
 For \code{theta = "exact"}, \code{parameters = "normal"}:
 \itemize{
-\item \code{curvature}: \code{"auto"} (the Hessian), \code{"hessian"}, \code{"ggn"}, \code{"louis_ggn"} or \code{"fisher_mc"}, with \code{louis_gamma},
-\code{fisher_draws} (32) and \code{sparse_curvature}.
 \item \code{outer_method}: how the hyperparameters are integrated, \code{"aghq"} (a grid, for at most 3 of them) or \code{"psis"} (weighted
 points), with \code{outer_n_points} (5), \code{outer_draws} (800) and \code{k_stop} (0.7), the largest Pareto k.
 }

@@ -14,7 +14,6 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy import linalg as _sp_linalg, stats
 import torch
 import torch.distributions as td
 import torch.nn.functional as F
@@ -175,14 +174,10 @@ def gh_rule_standard_normal(n: int) -> Tuple[np.ndarray, np.ndarray]:
 
 
 def gh_grid_nd(d: int, n: int) -> Tuple[np.ndarray, np.ndarray]:
-    z1, lw1 = gh_rule_standard_normal(n)
-    if d == 1:
-        return z1[:, None], lw1
-    mesh = np.meshgrid(*([z1] * d), indexing="ij")
-    Z = np.stack([m.ravel() for m in mesh], axis=-1)
-    wmesh = np.meshgrid(*([lw1] * d), indexing="ij")
-    log_w = np.sum(np.stack([m.ravel() for m in wmesh], axis=-1), axis=-1)
-    return Z, log_w
+    """The product rule: nodes [n^d, d], the last axis moving first, and log weights."""
+    z, log_w = gh_rule_standard_normal(n)
+    at = np.indices((n,) * d).reshape(d, -1)
+    return z[at].T, log_w[at].sum(axis=0)
 
 
 def _lagrange_weights(z: np.ndarray, n: int) -> np.ndarray:
@@ -281,13 +276,6 @@ def reshape_fortran(flat_1d: torch.Tensor, shape: Tuple[int, ...]) -> torch.Tens
     return flat_1d.reshape(rev).permute(*reversed(range(len(shape))))
 
 
-def flatten_fortran_np(tensor: torch.Tensor) -> np.ndarray:
-    arr = tensor.detach().cpu().numpy()
-    if arr.ndim == 0:
-        return arr.reshape(1)
-    return arr.ravel(order="F")
-
-
 def corr_cholesky_from_unc(unc: torch.Tensor, D: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """unc [D(D-1)/2] -> (R = L L^T, L, log|det dL/dunc|)."""
     if D < 2:
@@ -300,37 +288,22 @@ def corr_cholesky_from_unc(unc: torch.Tensor, D: int) -> Tuple[torch.Tensor, tor
 
 def cov_cholesky_from_unc(unc: torch.Tensor, D: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Map unc [D + D(D-1)/2] -> (Phi = L L^T, L, log|det dPhi/dunc|)."""
-    dev = unc.device
     log_diag = torch.clamp(unc[:D], -10.0, 10.0)
-    diag_vals = torch.exp(log_diag)
-    rows: List[List[torch.Tensor]] = [
-        [torch.tensor(0.0, dtype=torch.float64, device=dev) for _ in range(D)] for _ in range(D)
-    ]
-    k = D
-    for i in range(D):
-        for j in range(i):
-            rows[i][j] = unc[k]
-            k += 1
-        rows[i][i] = diag_vals[i]
-    L = torch.stack([torch.stack(r) for r in rows], dim=0)
-    weights = torch.tensor([float(D - i + 1) for i in range(D)], dtype=torch.float64, device=dev)
-    log_jac = float(D) * math.log(2.0) + (weights * log_diag).sum()
-    return L @ L.T, L, log_jac
+    below = tuple(torch.tril_indices(D, D, -1, device=unc.device))
+    L = torch.diag(torch.exp(log_diag)).index_put(below, unc[D:])
+    weights = torch.arange(D + 1, 1, -1, dtype=torch.float64, device=unc.device)
+    return L @ L.T, L, float(D) * math.log(2.0) + (weights * log_diag).sum()
 
 
-def ordered_transform(x_mat: torch.Tensor, axis_1based: int) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Cumulative exp-gap ordered transform along axis (1-based axis -> 0-based Python axis)."""
+def ordered_transform(x: torch.Tensor, axis_1based: int, positive: bool = False) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Increasing numbers along an axis (counted from 1): the first as it is, or its exp when `positive`, and then the log gaps."""
     ax = max(0, int(axis_1based) - 1)
-    if x_mat.ndim == 0 or ax >= x_mat.ndim or x_mat.shape[ax] <= 1:
-        return x_mat, torch.tensor(0.0, dtype=torch.float64, device=x_mat.device)
-    slices = torch.unbind(x_mat, dim=ax)
-    out = [slices[0]]
-    lj = torch.tensor(0.0, dtype=torch.float64, device=x_mat.device)
-    for k in range(1, len(slices)):
-        sk = torch.clamp(slices[k], -12.0, 12.0)
-        out.append(out[-1] + torch.exp(sk))
-        lj = lj + sk.sum()
-    return torch.stack(out, dim=ax), lj
+    if x.ndim == 0 or ax >= x.ndim:
+        return (torch.exp(x), x.sum()) if positive else (x, torch.zeros_like(x.sum()))
+    first, gaps = x.split([1, x.shape[ax] - 1], dim=ax)
+    gaps = torch.clamp(gaps, -12.0, 12.0)
+    steps = torch.cat([torch.exp(first) if positive else first, torch.exp(gaps)], dim=ax)
+    return torch.cumsum(steps, dim=ax), gaps.sum() + (first.sum() if positive else 0.0)
 
 
 @register_bijector("identity")
@@ -424,24 +397,8 @@ def biject_block(
         return reshape_fortran(torch.stack(elems, dim=0), shp), lj, None, free_nat
 
     if ord_ax is not None:
-        raw_mat = reshape_fortran(unc, shp)
-        if bij == "identity":
-            nat_ord, lj = ordered_transform(raw_mat, int(ord_ax))
-            return nat_ord, lj, None, None
-        if bij in ("log", "positive"):
-            ax_py = int(ord_ax) - 1
-            if raw_mat.ndim == 0 or raw_mat.shape[ax_py] <= 1:
-                return torch.exp(raw_mat), raw_mat.sum(), None, None
-            sl_first = [slice(None)] * raw_mat.ndim
-            sl_first[ax_py] = slice(0, 1)
-            sl_rest = [slice(None)] * raw_mat.ndim
-            sl_rest[ax_py] = slice(1, None)
-            first_raw = raw_mat[tuple(sl_first)]
-            rest_raw = raw_mat[tuple(sl_rest)]
-            parts = torch.cat([torch.exp(first_raw), torch.exp(rest_raw)], dim=ax_py)
-            nat_ord = torch.cumsum(parts, dim=ax_py)
-            lj = raw_mat.sum()
-            return nat_ord, lj, None, None
+        if bij in ("identity", "log", "positive"):
+            return (*ordered_transform(reshape_fortran(unc, shp), int(ord_ax), positive=bij != "identity"), None, None)
         raise ValueError(f"ordered_axis is not supported with bijector '{bij}'")
 
     if bij not in BIJECTOR_REGISTRY:
